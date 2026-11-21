@@ -716,6 +716,40 @@ pub fn sys_mremap(old: u64, old_len: u64, new_len: u64, flags: u32) -> i64 {
     new
 }
 
+/// mincore: which pages of a range are in memory (one byte each in `vec`,
+/// 1 for a page handed out). A range with a page no area, segment, heap
+/// or stack holds is ENOMEM, as on Linux: programs ask it to learn whether
+/// an address can be read at all (Mesa's EGL does, to tell a wl_egl_window's
+/// version from an old one's pointer).
+pub fn sys_mincore(addr: u64, len: u64, vec: u64) -> i64 {
+    if addr % PAGE_SIZE != 0 {
+        return -err::EINVAL;
+    }
+    let end = match addr.checked_add(mem::align_up(len, PAGE_SIZE)) {
+        Some(e) if e <= USER_TOP => e,
+        _ => return -err::ENOMEM,
+    };
+    let pages = ((end - addr) / PAGE_SIZE) as usize;
+    let cr3 = cpu::read_cr3();
+    let mut out = Vec::with_capacity(pages);
+    let mut p = addr;
+    while p < end {
+        let present = paging::user_accessible(cr3, p);
+        if !present && with_state(|st| free_range(st, p, p + PAGE_SIZE)) {
+            return -err::ENOMEM;
+        }
+        out.push(present as u8);
+        p += PAGE_SIZE;
+    }
+    match super::user_bytes(vec, pages as u64) {
+        Ok(b) => {
+            b.copy_from_slice(&out);
+            0
+        }
+        Err(e) => e,
+    }
+}
+
 /// madvise: MADV_DONTNEED gives pages back; inside reserved areas they
 /// come back as zeroes (or the file's bytes) when next touched. MADV_FREE
 /// only allows that, for when memory is short: the pages stay (allocators
