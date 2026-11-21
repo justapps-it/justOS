@@ -21,6 +21,9 @@
 #                   (needs the image with Wine, by hand, not part of test)
 #   make test-wine-audio  a Windows program plays and records through Wine
 #                   (the same: the image with Wine, by hand)
+#   make test-win3d  a Windows program draws with OpenGL, Direct3D 9, 11
+#                   and 12 (and finds Vulkan), drawn by the processor; the
+#                   pixels are checked (the same: by hand)
 #   make test-audio    play sounds on every emulated sound card and check them
 #   make test-display  switch the resolution on every emulated display, and
 #                   wake up with the picture back
@@ -122,6 +125,11 @@ LINUX_SKIP ?= dictionaries-common
 # runs without the multimedia, camera, scanner, smart card and OpenCL
 # libraries its packages pull in (sound goes through libpulse, above).
 WINE_PKGS := wine wine64 libwine fonts-wine
+# 3D drawn by the processor, for Windows programs (Direct3D through
+# wined3d, OpenGL, Vulkan) and Firefox's WebGL: Mesa's llvmpipe behind EGL
+# on Wayland (wl_shm buffers, no GPU), and lavapipe for Vulkan (debroot.py
+# keeps only that one of Mesa's Vulkan drivers).
+WINE_PKGS += libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libwayland-egl1 mesa-vulkan-drivers libvulkan1
 WINE_SKIP := libavcodec61,libavformat61,libavutil59,libcapi20-3t64,libgphoto2-6t64,libgphoto2-port12t64,libgstreamer-plugins-base1.0-0,libgstreamer1.0-0,libpcap0.8t64,libpcsclite1,libusb-1.0-0,ocl-icd-libopencl1,libopencl1,libopencl-1.2-1
 comma    := ,
 # With Wine and without, the Linux tree and the system volume's files are
@@ -169,7 +177,7 @@ ifeq ($(PROFILE),release)
 CARGO_PROFILE := --release
 endif
 
-.PHONY: photos all uefi system tools live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-wifi
+.PHONY: photos all uefi system tools live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-wifi test-win3d
 
 all: image
 
@@ -337,6 +345,11 @@ test-winprep: image
 # The same: Wine's sound (winepulse.drv), playing and recording.
 test-wine-audio: image
 	scripts/test-wine-audio.sh $(BUILD)/justos.img
+
+# The same: Windows programs' 3D (OpenGL, Direct3D 9, 11 and 12, Vulkan)
+# drawn with the processor; the pixels read back and on the screen.
+test-win3d: image
+	scripts/test-win3d.sh $(BUILD)/justos.img
 
 test-gtk: test-image
 	scripts/test-gtk.sh $(TEST_IMAGE)

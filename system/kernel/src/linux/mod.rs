@@ -1009,7 +1009,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         }
         25 => mm::sys_mremap(a[0], a[1], a[2], a[3] as u32),
         26 => mm::sys_msync(a[0], a[1]),
-        27 => 0, // mincore
+        27 => mm::sys_mincore(a[0], a[1], a[2]),
         28 => mm::sys_madvise(a[0], a[1], a[2]),
         285 => shm::sys_fallocate(fd0, a[1], a[2], a[3]),
         319 => shm::sys_memfd_create(a[0], a[1] as u32),
@@ -1810,9 +1810,13 @@ fn sys_sched_getaffinity(len: u64, mask: u64) -> i64 {
     if len < 8 {
         return -err::EINVAL;
     }
+    // Every processor that runs: the threads of a program run on all of
+    // them (llvmpipe and lavapipe draw with as many threads as this says).
+    let n = crate::arch::smp::count().clamp(1, 64);
+    let bits = if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
     match user_bytes(mask, 8) {
         Ok(b) => {
-            b.copy_from_slice(&1u64.to_le_bytes()); // one CPU
+            b.copy_from_slice(&bits.to_le_bytes());
             8
         }
         Err(e) => e,

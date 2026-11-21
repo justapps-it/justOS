@@ -405,6 +405,23 @@ fn proc_file(pid: u32, name: &str) -> Option<String> {
     })
 }
 
+/// /sys/devices/system/cpu/cpu<rest>: a processor's topology files
+/// ("3/topology/core_id"), for the processors that run.
+fn cpu_topology(rest: &str) -> Option<String> {
+    let (num, file) = rest.split_once("/topology/")?;
+    let i: usize = num.parse().ok()?;
+    if i >= crate::arch::smp::count().max(1) {
+        return None;
+    }
+    Some(match file {
+        "physical_package_id" | "die_id" | "cluster_id" => String::from("0\n"),
+        "core_id" => alloc::format!("{i}\n"),
+        "thread_siblings" | "core_cpus" => alloc::format!("{:x}\n", 1u64 << i),
+        "thread_siblings_list" | "core_cpus_list" => alloc::format!("{i}\n"),
+        _ => return None,
+    })
+}
+
 /// Contents of the virtual files, by Linux path.
 fn virtual_file(text: &str) -> Option<Kind> {
     let data = |s: String| Some(Kind::Virtual { data: s.into_bytes(), pos: IrqLock::new(0), sink: None });
@@ -436,7 +453,20 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/proc/mounts" | "/etc/mtab" => proc_file(task::current_pid(), "mounts").and_then(data),
         // What uname says (LibreOffice looks here to see that /proc is there).
         "/proc/version" => data(String::from("Linux version 6.1.0-justos (justOS) #1 SMP justOS\n")),
-        "/proc/cpuinfo" => data(String::from("processor\t: 0\nmodel name\t: justOS virtual CPU\ncpu cores\t: 1\n\n")),
+        "/proc/cpuinfo" => {
+            let n = crate::arch::smp::count().max(1);
+            data((0..n).map(|i| alloc::format!("processor\t: {i}\nmodel name\t: justOS virtual CPU\nphysical id\t: 0\ncore id\t\t: {i}\ncpu cores\t: {n}\n\n")).collect())
+        }
+        // The processors, as sysfs lists them: Wine reads them for
+        // GetLogicalProcessorInformation (without them it fails, and
+        // programs that size their thread pools by it stop), glibc and
+        // Mesa's llvmpipe to count them. Each is a core of its own, of one
+        // package.
+        "/sys/devices/system/cpu/online" | "/sys/devices/system/cpu/possible" | "/sys/devices/system/cpu/present" => {
+            let n = crate::arch::smp::count().max(1);
+            data(if n == 1 { String::from("0\n") } else { alloc::format!("0-{}\n", n - 1) })
+        }
+        t if t.starts_with("/sys/devices/system/cpu/cpu") => cpu_topology(&t["/sys/devices/system/cpu/cpu".len()..]).and_then(data),
         "/proc/meminfo" => {
             let (free, total) = crate::mem::frame::stats();
             let cached = crate::dev::block::cached();

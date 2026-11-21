@@ -67,6 +67,15 @@ DOCS = ("usr/share/doc/", "usr/share/man/", "usr/share/info/", TRANSLATIONS, "us
         "usr/share/bug/", "usr/share/doc-base/", "usr/share/bash-completion/", "usr/share/menu/",
         "usr/lib/x86_64-linux-gnu/gconv/", "usr/share/hunspell-bdic/")
 
+# Mesa's Vulkan drivers for graphics cards justOS has no driver for (and
+# their layers): only lavapipe, which draws with the processor, is kept
+# (libvulkan_lvp.so, icd.d/lvp_icd.json). 70 MiB.
+VULKAN = "usr/lib/x86_64-linux-gnu/libvulkan_"
+DROPPED = tuple(f"{VULKAN}{d}.so" for d in ("intel", "intel_hasvk", "nouveau", "radeon", "virtio", "gfxstream")) + \
+    tuple(f"usr/share/vulkan/icd.d/{d}_icd.json" for d in ("intel", "intel_hasvk", "nouveau", "radeon", "virtio", "gfxstream_vk")) + \
+    ("usr/lib/x86_64-linux-gnu/libVkLayer_", "usr/share/vulkan/implicit_layer.d/", "usr/share/vulkan/explicit_layer.d/",
+     "usr/bin/mesa-overlay-control.py")
+
 
 def fetch(url, dest):
     """Downloads `url` to `dest` (through a temporary file)."""
@@ -299,6 +308,8 @@ def unpack(deb, out, keep_docs, names, listing=None, languages=()):
             if not rel or rel.startswith("..") or "/../" in rel:
                 continue
             if not keep_docs and (rel.rstrip("/") + "/").startswith(DOCS) and not translation_kept(rel, languages):
+                continue
+            if rel.startswith(DROPPED) and not m.isdir():
                 continue
             rel = names.place(rel, m.isdir())
             if rel is None:

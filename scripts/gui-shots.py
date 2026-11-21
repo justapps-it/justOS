@@ -6,8 +6,8 @@ positions, keys are sent as key codes, and `screendump` saves the screen.
 A script is a list of steps, one per line:
 
     wait <seconds>
-    until <seconds> <text>      wait until the serial log has that text (colours
-                                left out), at most that long
+    until <seconds> <text>      wait until the serial log has that text (terminal
+                                codes left out), at most that long
     shot <name>                 save <out>/<name>.png (with HEADS=n, each
                                 head in <out>/<name>-h<i>.png too, and all
                                 of them side by side in <name>.png)
@@ -282,7 +282,9 @@ def main():
                         log = open(os.path.join(out, "serial.log"), "rb").read().decode("utf-8", "replace")
                     except OSError:
                         log = ""
-                    if text in re.sub(r"\x1b\[[0-9;]*m", "", log):
+                    # Every terminal code left out: Wine's console wraps each
+                    # character in some, and moves the cursor for spaces.
+                    if text in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", log):
                         print("until", text, "after", round(time.time() - start, 1), flush=True)
                         break
                     if time.time() - start > float(a[0]):
