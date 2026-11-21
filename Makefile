@@ -236,6 +236,8 @@ root: live-root $(LINUX)/usr/PACKAGES
 	# Debian's files, under justOS's: rootfs/ wins where both have one.
 	cp -a $(LINUX)/. $(ROOT)/
 	cp -r rootfs/. $(ROOT)/
+	# Wine Mono and Wine Gecko, for .NET programs and HTML in programs.
+	$(if $(filter 0,$(WINE)),,sh tools/linux/wineaddons.sh $(ROOT) $(BUILD)/wineaddons)
 	# Windows programs (Wine, when there) take justOS's look too.
 	tools/linux/winelook.py $(ROOT)
 	# Wine's Windows DLLs without the debugging sections Debian builds them
