@@ -6,9 +6,12 @@
 //! preparation (see `view`).
 //! So the preparation is a step of its own, before the program starts:
 //! `wineboot --init` runs with no display to show anything on (Wine falls
-//! back to its null driver: the dialog is made and never mapped) and with no
-//! Mono or Gecko prompt (`WINEDLLOVERRIDES`); when it and Wine's server are
-//! done the programs that waited start as usual, and find the prefix ready.
+//! back to its null driver: the dialog is made and never mapped). Wine Mono
+//! and Wine Gecko come with the system (`tools/linux/wineaddons.sh`), and
+//! wineboot finds them in Wine's data folder; when one is missing its DLL is
+//! switched off (`WINEDLLOVERRIDES`, see [`missing_addons`]), so that Wine
+//! does not offer to download it. When wineboot and Wine's server are done
+//! the programs that waited start as usual, and find the prefix ready.
 //!
 //! The same step runs when the prefix is out of date (Wine's own files were
 //! updated: Wine would show the same dialog). Which one is decided by
@@ -100,6 +103,25 @@ fn read_text(path: &str) -> Option<String> {
 
 fn exists(path: &str) -> bool {
     fs::abs(path).is_ok_and(|p| fs::exists(&p))
+}
+
+/// Wine Mono and Wine Gecko where Wine 10 looks for them (the versions its
+/// appwiz.cpl asks for), with the DLL that needs each.
+const ADDONS: [(&str, &str); 2] = [
+    ("sys:/usr/share/wine/mono/wine-mono-9.4.0/bin/libmono-2.0-x86_64.dll", "mscoree"),
+    ("sys:/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64/xul.dll", "mshtml"),
+];
+
+/// The `WINEDLLOVERRIDES` entry that switches off the DLLs whose add-on is
+/// not in the system ("mscoree,mshtml=", or empty when both are there):
+/// without it Wine would offer to download them.
+pub fn missing_addons() -> String {
+    let off: Vec<&str> = ADDONS.iter().filter(|(file, _)| !exists(file)).map(|&(_, dll)| dll).collect();
+    if off.is_empty() {
+        String::new()
+    } else {
+        format!("{}=", off.join(","))
+    }
 }
 
 /// What identifies this build of Wine's prefix contents: size and date of
@@ -219,7 +241,12 @@ fn prepare() {
     let dir = prefix();
     let total = expected();
     let base = free();
-    let env = alloc::vec![String::from("WAYLAND_DISPLAY="), String::from("XDG_RUNTIME_DIR="), String::from("WINEDLLOVERRIDES=mscoree,mshtml="), String::from("WINEDEBUG=-all")];
+    let env = alloc::vec![
+        String::from("WAYLAND_DISPLAY="),
+        String::from("XDG_RUNTIME_DIR="),
+        format!("WINEDLLOVERRIDES={}", missing_addons()),
+        String::from("WINEDEBUG=-all")
+    ];
     let spawned = fs::abs(WINE)
         .map_err(|_| justdk::syscall::Error::NotFound)
         .and_then(|p| crate::user::spawn_env(&p, "wineboot --init", fs::abs("sys:/home").unwrap_or_else(|_| fs::Path::root("sys")), env));

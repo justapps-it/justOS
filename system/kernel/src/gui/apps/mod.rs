@@ -501,11 +501,14 @@ fn has_wine() -> bool {
 
 /// What Wine's programs get in their environment: no debugging messages
 /// (they slow a program down and fill the terminal; unless the user chose
-/// them with `export WINEDEBUG=...` in the terminal), and no offer to
-/// download Mono or Gecko (nothing in the system can use them), and no
-/// winedbg (its console and dialog on a crash; the desktop says it).
+/// them with `export WINEDEBUG=...` in the terminal), no offer to
+/// download Mono or Gecko when the system lacks one (they come with it:
+/// [`winprep::missing_addons`]), and no winedbg (its console and dialog on
+/// a crash; the desktop says it).
 fn wine_env() -> Vec<String> {
-    let mut env = alloc::vec![String::from("WINEDLLOVERRIDES=mscoree,mshtml=;winedbg.exe=d")];
+    let missing = winprep::missing_addons();
+    let sep = if missing.is_empty() { "" } else { ";" };
+    let mut env = alloc::vec![alloc::format!("WINEDLLOVERRIDES={missing}{sep}winedbg.exe=d")];
     if !crate::linux::extra_env().iter().any(|v| v.starts_with("WINEDEBUG=")) {
         env.push(String::from("WINEDEBUG=-all"));
     }
