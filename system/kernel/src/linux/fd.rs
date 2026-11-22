@@ -65,6 +65,7 @@ pub enum Kind {
     Memfd { shm: Arc<super::shm::Shm>, pos: IrqLock<u64> },
     Socket(super::sock::Socket),
     Unix(super::unix::Unix),
+    Netlink(super::netlink::Netlink),
     Epoll(super::poll::Epoll),
     Inotify(Arc<super::inotify::Inotify>),
     /// /dev/binder and its siblings: a binder process (Android's IPC).
@@ -749,6 +750,7 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
             n as i64
         }
         Kind::Socket(s) => s.recv(d, buf, 0).0,
+        Kind::Netlink(n) => n.recv(buf, 0, d.nonblocking()).0,
         Kind::Unix(u) => u.read(d, buf),
         Kind::Inotify(i) => i.read(d, buf),
         // Binder is read and written through its ioctl.
@@ -822,6 +824,7 @@ pub fn write_desc(d: &Desc, data: &[u8]) -> i64 {
             }
         }
         Kind::Socket(s) => s.send(d, data, 0),
+        Kind::Netlink(n) => n.send(data),
         Kind::Unix(u) => u.write(d, data),
         Kind::Virtual { sink: Some(sink), pos, .. } => {
             let r = sink.write(data, *pos.lock());
@@ -1049,7 +1052,7 @@ pub fn stat_of_desc(d: &Desc) -> Result<StatInfo, i64> {
         Kind::Zero => device(0o020666, 0x105),
         Kind::Random => device(0o020666, 0x109),
         Kind::PipeRead(_) | Kind::PipeWrite(_) => simple(0o010600),
-        Kind::Socket(_) | Kind::Unix(_) => simple(0o140777),
+        Kind::Socket(_) | Kind::Unix(_) | Kind::Netlink(_) => simple(0o140777),
         Kind::Event(_) | Kind::Epoll(_) | Kind::Inotify(_) | Kind::Timer(_) | Kind::Signal(_) => simple(0o100600),
         Kind::Binder(_) => device(0o020666, BINDER_RDEV),
         Kind::Ashmem(_) => device(0o020666, super::ashmem::RDEV),
@@ -1546,6 +1549,7 @@ pub fn sys_ioctl(fd: i32, req: u64, arg: u64) -> i64 {
             let n = match &d.kind {
                 Kind::PipeRead(p) => p.buf.lock().len() as u32,
                 Kind::Socket(s) => s.pending() as u32,
+                Kind::Netlink(n) => n.pending() as u32,
                 Kind::Unix(u) => u.pending() as u32,
                 Kind::Console => super::tty::pending() as u32,
                 Kind::Inotify(i) => i.pending() as u32,
@@ -1584,6 +1588,7 @@ pub fn readiness(d: &Desc) -> (bool, bool, bool) {
         }
         Kind::Event(e) => (e.count.load(Ordering::Relaxed) > 0, true, false),
         Kind::Socket(s) => s.readiness(),
+        Kind::Netlink(n) => (n.readable(), true, false),
         Kind::Unix(u) => u.readiness(),
         Kind::Console => (super::tty::pending() > 0, true, false),
         Kind::Epoll(e) => (e.any_ready(), false, false),
@@ -1631,6 +1636,7 @@ pub fn kind_name(d: &Desc) -> &'static str {
         Kind::Event(_) => "eventfd",
         Kind::Memfd { .. } => "memfd",
         Kind::Socket(_) => "socket",
+        Kind::Netlink(_) => "netlink",
         Kind::Unix(_) => "unix",
         Kind::Epoll(_) => "epoll",
         Kind::Inotify(_) => "inotify",

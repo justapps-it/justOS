@@ -5,6 +5,7 @@
 //! them on.
 
 use super::fd::{self, Desc, Kind, O_NONBLOCK, O_RDWR};
+use super::netlink::{self, Netlink};
 use super::{err, unix, user_bytes};
 use crate::net::tcp::{self, Conn, Read};
 use crate::net::{self, Ip};
@@ -92,7 +93,7 @@ fn write_addr(ptr: u64, lenp: u64, ip: Ip, port: u16) -> i64 {
 fn socket_of(fd: i32) -> Result<alloc::sync::Arc<Desc>, i64> {
     let d = fd::get(fd).ok_or(-err::EBADF)?;
     match d.kind {
-        Kind::Socket(_) | Kind::Unix(_) => Ok(d),
+        Kind::Socket(_) | Kind::Unix(_) | Kind::Netlink(_) => Ok(d),
         _ => Err(-err::ENOTSOCK),
     }
 }
@@ -105,6 +106,14 @@ fn local(d: &Desc) -> Option<&unix::Unix> {
     }
 }
 
+/// The netlink socket behind `d`, if it is one.
+fn link(d: &Desc) -> Option<&Netlink> {
+    match &d.kind {
+        Kind::Netlink(n) => Some(n),
+        _ => None,
+    }
+}
+
 fn sock(d: &Desc) -> &Socket {
     match &d.kind {
         Kind::Socket(s) => s,
@@ -112,9 +121,17 @@ fn sock(d: &Desc) -> &Socket {
     }
 }
 
-pub fn sys_socket(domain: u64, ty: u64, _proto: u64) -> i64 {
+pub fn sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
     if domain == unix::AF_UNIX {
         return unix::socket(ty);
+    }
+    if domain == netlink::AF_NETLINK {
+        let n = match Netlink::new(proto) {
+            Ok(n) => n,
+            Err(e) => return e,
+        };
+        let flags = O_RDWR | if ty & SOCK_NONBLOCK != 0 { O_NONBLOCK } else { 0 };
+        return fd::install(Desc::new(Kind::Netlink(n), flags), ty & SOCK_CLOEXEC != 0);
     }
     if domain != AF_INET {
         return -err::EAFNOSUPPORT;
@@ -143,6 +160,9 @@ pub fn sys_connect(fd: i32, addr: u64, len: u64) -> i64 {
         Ok(d) => d,
         Err(e) => return e,
     };
+    if let Some(_n) = link(&d) {
+        return 0;
+    }
     if let Some(u) = local(&d) {
         return u.connect(&d, addr, len);
     }
@@ -370,6 +390,9 @@ pub fn sys_bind(fd: i32, addr: u64, len: u64) -> i64 {
     if let Some(u) = local(&d) {
         return u.bind(addr, len);
     }
+    if link(&d).is_some() {
+        return 0;
+    }
     let s = sock(&d);
     let (_, port) = match read_addr(addr, len) {
         Ok(a) => a,
@@ -396,6 +419,9 @@ pub fn sys_listen(fd: i32, backlog: u64) -> i64 {
     };
     if let Some(u) = local(&d) {
         return u.listen(backlog);
+    }
+    if link(&d).is_some() {
+        return -err::EOPNOTSUPP;
     }
     let s = sock(&d);
     let port = match *s.state.lock() {
@@ -424,6 +450,9 @@ pub fn sys_accept4(fd: i32, addr: u64, lenp: u64, flags: u64) -> i64 {
     };
     if let Some(u) = local(&d) {
         return u.accept(&d, addr, lenp, flags);
+    }
+    if link(&d).is_some() {
+        return -err::EOPNOTSUPP;
     }
     let s = sock(&d);
     let State::Listening(l, _) = *s.state.lock() else { return -err::EINVAL };
@@ -455,6 +484,12 @@ pub fn sys_sendto(fd: i32, ptr: u64, len: u64, flags: u64, addr: u64, alen: u64)
     if let Some(u) = local(&d) {
         return match user_bytes(ptr, len) {
             Ok(b) => unix::sendto(u, &d, b, flags, addr, alen),
+            Err(e) => e,
+        };
+    }
+    if let Some(n) = link(&d) {
+        return match user_bytes(ptr, len) {
+            Ok(b) => n.send(b),
             Err(e) => e,
         };
     }
@@ -508,6 +543,13 @@ pub fn sys_recvfrom(fd: i32, ptr: u64, len: u64, flags: u64, addr: u64, lenp: u6
     if let Some(u) = local(&d) {
         return unix::recvfrom(u, &d, buf, flags, addr, lenp);
     }
+    if let Some(n) = link(&d) {
+        let (r, _) = n.recv(buf, flags, d.nonblocking() || flags & MSG_DONTWAIT != 0);
+        if r >= 0 {
+            netlink::write_addr(addr, lenp, 0);
+        }
+        return r;
+    }
     let (n, from) = sock(&d).recv(&d, buf, flags);
     if let Some((ip, port)) = from {
         write_addr(addr, lenp, ip, port);
@@ -533,6 +575,9 @@ pub fn sys_sendmsg(fd: i32, msg: u64, flags: u64) -> i64 {
     };
     if let Some(u) = local(&d) {
         return unix::sendmsg(u, &d, msg, &data, flags);
+    }
+    if let Some(n) = link(&d) {
+        return n.send(&data);
     }
     if name != 0 && !sock(&d).stream {
         let (ip, port) = match read_addr(name, namelen) {
@@ -595,6 +640,23 @@ pub fn sys_recvmsg(fd: i32, msg: u64, flags: u64) -> i64 {
             Ok((n, data)) => (n, data, None),
             Err(e) => return e,
         },
+        None if link(&d).is_some() => {
+            let mut tmp = alloc::vec![0u8; cap];
+            let (n, cut) = link(&d).unwrap().recv(&mut tmp, flags, d.nonblocking() || flags & MSG_DONTWAIT != 0);
+            if n < 0 {
+                return n;
+            }
+            tmp.truncate((n as usize).min(cap));
+            if name != 0 {
+                netlink::write_addr(name, msg + 8, 0);
+            }
+            if let Ok(b) = user_bytes(msg + 40, 16) {
+                b[0..8].copy_from_slice(&0u64.to_le_bytes()); // msg_controllen
+                b[8..12].copy_from_slice(&(if cut { 0x20u32 } else { 0 }).to_le_bytes()); // MSG_TRUNC
+            }
+            scatter(iov, iovlen, &tmp);
+            return n;
+        }
         None => {
             let mut tmp = alloc::vec![0u8; cap];
             let (n, from) = sock(&d).recv(&d, &mut tmp, flags);
@@ -605,21 +667,7 @@ pub fn sys_recvmsg(fd: i32, msg: u64, flags: u64) -> i64 {
             (n, tmp, from)
         }
     };
-    // Scatter into the buffers.
-    let mut off = 0usize;
-    let v = user_bytes(iov, iovlen * 16).map(|b| b.to_vec()).unwrap_or_default();
-    for c in v.chunks(16) {
-        if off >= tmp.len() {
-            break;
-        }
-        let base = u64::from_le_bytes(c[..8].try_into().unwrap());
-        let len = u64::from_le_bytes(c[8..].try_into().unwrap()) as usize;
-        let k = len.min(tmp.len() - off);
-        if let Ok(b) = user_bytes(base, k as u64) {
-            b.copy_from_slice(&tmp[off..off + k]);
-        }
-        off += k;
-    }
+    scatter(iov, iovlen, &tmp);
     if let (Some((ip, port)), true) = (from, name != 0) {
         // msg_namelen is at offset 8 (a u32).
         write_addr(name, msg + 8, ip, port);
@@ -634,11 +682,32 @@ pub fn sys_recvmsg(fd: i32, msg: u64, flags: u64) -> i64 {
     n
 }
 
+/// Copies `tmp` into the buffers of an iovec array.
+fn scatter(iov: u64, iovlen: u64, tmp: &[u8]) {
+    let mut off = 0usize;
+    let v = user_bytes(iov, iovlen.saturating_mul(16)).map(|b| b.to_vec()).unwrap_or_default();
+    for c in v.chunks(16) {
+        if off >= tmp.len() {
+            break;
+        }
+        let base = u64::from_le_bytes(c[..8].try_into().unwrap());
+        let len = u64::from_le_bytes(c[8..].try_into().unwrap()) as usize;
+        let k = len.min(tmp.len() - off);
+        if let Ok(b) = user_bytes(base, k as u64) {
+            b.copy_from_slice(&tmp[off..off + k]);
+        }
+        off += k;
+    }
+}
+
 pub fn sys_shutdown(fd: i32, how: u64) -> i64 {
     let d = match socket_of(fd) {
         Ok(d) => d,
         Err(e) => return e,
     };
+    if let Some(_n) = link(&d) {
+        return 0;
+    }
     if let Some(u) = local(&d) {
         return u.shutdown(how);
     }
@@ -655,6 +724,9 @@ pub fn sys_getsockname(fd: i32, addr: u64, lenp: u64) -> i64 {
         Ok(d) => d,
         Err(e) => return e,
     };
+    if let Some(n) = link(&d) {
+        return netlink::write_addr(addr, lenp, n.port);
+    }
     if let Some(u) = local(&d) {
         return u.sockname(addr, lenp);
     }
@@ -672,6 +744,9 @@ pub fn sys_getpeername(fd: i32, addr: u64, lenp: u64) -> i64 {
         Ok(d) => d,
         Err(e) => return e,
     };
+    if let Some(_n) = link(&d) {
+        return netlink::write_addr(addr, lenp, 0);
+    }
     if let Some(u) = local(&d) {
         return u.peername(addr, lenp);
     }
@@ -705,6 +780,19 @@ pub fn sys_getsockopt(fd: i32, level: u64, name: u64, val: u64, lenp: u64) -> i6
             }
             if let Ok(b) = user_bytes(lenp, 4) {
                 b.copy_from_slice(&(k as u32).to_le_bytes());
+            }
+        }
+        return 0;
+    }
+    if link(&d).is_some() {
+        // SO_TYPE: SOCK_RAW; anything else 0.
+        let v: i32 = if (level, name) == (SOL_SOCKET, SO_TYPE) { 3 } else { 0 };
+        if val != 0 {
+            if let Ok(b) = user_bytes(val, 4) {
+                b.copy_from_slice(&v.to_le_bytes());
+            }
+            if let Ok(b) = user_bytes(lenp, 4) {
+                b.copy_from_slice(&4u32.to_le_bytes());
             }
         }
         return 0;
