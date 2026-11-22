@@ -130,6 +130,14 @@ WINE_PKGS := wine wine64 libwine fonts-wine
 # on Wayland (wl_shm buffers, no GPU), and lavapipe for Vulkan (debroot.py
 # keeps only that one of Mesa's Vulkan drivers).
 WINE_PKGS += libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libwayland-egl1 mesa-vulkan-drivers libvulkan1
+# Typefaces with the measures of Windows's: Liberation (Arial, Times New
+# Roman, Courier New), Carlito (Calibri), Caladea (Cambria); winelook.py
+# puts them in place of those names, so documents and dialogs laid out for
+# Windows's keep their lines.
+WINE_PKGS += fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea
+# Named, since fonts-liberation alone would answer fontconfig's need for a
+# typeface and DejaVu (the terminal's, and Wine's fixed-width one) would go.
+WINE_PKGS += fonts-dejavu-core
 WINE_SKIP := libavcodec61,libavformat61,libavutil59,libcapi20-3t64,libgphoto2-6t64,libgphoto2-port12t64,libgstreamer-plugins-base1.0-0,libgstreamer1.0-0,libpcap0.8t64,libpcsclite1,libusb-1.0-0,ocl-icd-libopencl1,libopencl1,libopencl-1.2-1
 comma    := ,
 # With Wine and without, the Linux tree and the system volume's files are
