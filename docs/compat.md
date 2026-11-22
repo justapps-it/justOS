@@ -497,8 +497,10 @@ preparazione il programma parte da solo. Dettagli
 
 - `wineboot --init` gira con `WAYLAND_DISPLAY` e `XDG_RUNTIME_DIR` vuoti
   (servono tutti e due, altrimenti libwayland ripiega su `wayland-0` e la
-  finestra di Wine compare), `WINEDLLOVERRIDES=mscoree,mshtml=` (niente
-  richieste di Mono/Gecko) e `WINEDEBUG=-all`.
+  finestra di Wine compare) e `WINEDEBUG=-all`. Wine Mono e Wine Gecko sono
+  nell'immagine (vedi sotto), quindi Wine non chiede di scaricarli;
+  `WINEDLLOVERRIDES=mscoree,mshtml=` li spegne solo se mancano (un'immagine
+  costruita senza).
 - L'avanzamento sono i byte scritti sul volume di sistema rispetto al totale
   atteso; il totale si impara alla prima volta
   (`sys:/home/.cache/justos-winprep`), prima è stimato dalle DLL.
@@ -517,19 +519,28 @@ launcher con il loro nome e la loro icona
 (`system/kernel/src/gui/apps/winapps.rs`), e una notifica dice
 ««Nome» è installato». Un programma installato si avvia dal launcher e può
 essere fissato nel dock. I `.msp` e i `.msix`/`.appx` non sono supportati e
-lo dicono. Non testati: MSI a 32 bit, percorsi non ASCII, installer con
-finestre proprie.
+lo dicono. Provati in QEMU: l'MSI di 7-Zip a 64 bit e quello di PuTTY
+(`msiexec /i ... /qn`), l'installatore a 32 bit di 7-Zip e quello di
+Notepad++ (programmi con un installatore proprio, NSIS, con `/S`: girano
+nel modo WoW64), e il collegamento `.lnk` che Notepad++ mette nel menu
+Start, che diventa `Notepad++.desktop` (quindi una voce del launcher) e che
+`start` apre. I nomi di file non ASCII passano dall'API larga di Windows
+(`CreateFileW`/`FindFirstFileW` con «caffè àèìòù 日本.txt») e tornano
+uguali. Non provati: un MSI a 32 bit vero e proprio.
 
 **Quanto spazio.** Debian costruisce le DLL di Wine con le informazioni di
 debug dentro: 1302 MiB, di cui 1019 servono solo a un debugger. Quando si
 costruisce l'immagine `tools/linux/pestrip.py` toglie quelle sezioni, che
 sono sempre le ultime del file, e lascia uguale tutto il resto, compreso il
 segno «Wine builtin DLL» con cui Wine riconosce le proprie (`strip` e
-`objcopy` lo riscriverebbero). Le DLL restano 283 MiB. Il disco `C:` che Wine
-prepara al primo avvio le copia in `system32` e `syswow64`: 335 MiB scritti
-invece di 1,4 GiB, e la preparazione dura meno. L'immagine resta da 5 GiB:
-dopo restano circa 3,9 GiB per i file dell'utente e i programmi dello
-store. `make SIZE=8G` la fa più grande.
+`objcopy` lo riscriverebbero). Le DLL restano 283 MiB. Accanto ci sono
+431 MiB di Wine Mono e Wine Gecko, circa 220 MiB di Mesa (soprattutto LLVM,
+per llvmpipe e lavapipe) e 7 MiB di caratteri Liberation, Carlito e
+Caladea. Il disco `C:` che Wine prepara al primo avvio copia le DLL in
+`system32` e `syswow64` (Mono e Gecko no: Wine li usa dalla loro
+cartella): 335 MiB scritti invece di 1,4 GiB, e la preparazione dura meno.
+L'immagine resta da 5 GiB: dopo restano circa 3 GiB per i file dell'utente
+e i programmi dello store. `make SIZE=8G` la fa più grande.
 
 Le finestre passano per il driver Wayland di Wine e diventano **finestre di
 justOS**. Wine disegna da sé la cornice di Windows, perché Wayland non gliene
@@ -542,11 +553,92 @@ Google Sans Flex per l'interfaccia (menu, finestre di dialogo, messaggi) e
 DejaVu Sans Mono per i caratteri a larghezza fissa e il Blocco note.
 
 Provati: Blocco note, WordPad, Editor del Registro, winecfg, Task Manager,
-WineMine, `cmd`. Il suono passa da `winepulse.drv` e dal server PulseAudio
+WineMine, `cmd`; e programmi veri scaricati: 7-Zip 26.06 (l'MSI a 64 bit,
+l'installatore a 32 bit, `7z.exe` che comprime ed elenca un archivio, il
+File Manager), PuTTY 0.85 (l'`.exe` da solo e l'MSI a 64 bit) e
+Notepad++ 8.9.9.1 (installatore e programma). Non si garantisce che un dato
+programma funzioni: i programmi grandi possono usare parti di Windows che
+Wine non ha, o chiamate di Linux che il kernel non fa ancora. Il suono passa da `winepulse.drv` e dal server PulseAudio
 del kernel (vedi sopra), in uscita (WASAPI, `waveOut`) e in entrata (la
 cattura di WASAPI, dal microfono, con il suo permesso): lo prova
-`make test-wine-audio`. Mancano ancora Vulkan e DirectX accelerati, gli
-appunti condivisi con justOS e le icone nell'area di notifica.
+`make test-wine-audio`. Mancano ancora gli appunti condivisi con justOS e
+le icone nell'area di notifica.
+
+**Grafica 3D, con il processore.** Con Wine l'immagine porta Mesa di
+Debian (`libegl-mesa0`, `libgl1-mesa-dri`, `mesa-vulkan-drivers` in
+`WINE_PKGS`): *llvmpipe* disegna OpenGL e *lavapipe* Vulkan, tutti e due con
+il processore, senza scheda grafica. Il driver Wayland di Wine apre OpenGL
+con EGL sulla sua finestra Wayland, e Mesa consegna i fotogrammi come buffer
+`wl_shm` normali, che il compositor mostra come le altre finestre (niente
+dmabuf). Sopra ci sono le strade di Wine: **OpenGL** (WGL) direttamente,
+**Direct3D 9, 10 e 11** con wined3d (che traduce in OpenGL; si presenta ai
+programmi come una «NVIDIA GeForce GTX 470», la scheda finta che wined3d
+sceglie per llvmpipe), **Direct3D 12** con vkd3d (che traduce in Vulkan) e
+**Vulkan** con `winevulkan`. `debroot.py` tiene solo lavapipe tra i driver
+Vulkan di Mesa (gli altri sono per schede che il kernel non pilota) e
+lascia fuori i livelli di Vulkan. La stessa Mesa dà a Firefox **WebGL**
+(una pagina che colora un `<canvas>` WebGL e rilegge il pixel lo vede
+giusto, con il renderer «llvmpipe»).
+
+Al kernel sono servite due cose. `mincore` dice davvero quali pagine sono
+mappate: Mesa la usa per distinguere una `wl_egl_window` da un puntatore di
+una versione vecchia, e quando `mincore` diceva «tutte» Mesa leggeva il
+numero di versione come un indirizzo e si fermava (ogni contesto OpenGL
+falliva, e con lui wined3d). E i processori: `sched_getaffinity`,
+`/proc/cpuinfo` e `/sys/devices/system/cpu` (`online`, `cpuN/topology/...`)
+li elencano tutti, perché Wine ne ricava `GetLogicalProcessorInformation` e
+llvmpipe disegna con tanti thread quanti processori vede.
+
+`make test-win3d` (a mano, non nelle 14 suite: vuole l'immagine con Wine
+e ci mette circa 8 minuti) avvia `scripts/compat/d3dtest.c`, un programma
+Windows che disegna un triangolo giallo su fondo blu con OpenGL, Direct3D 9
+e Direct3D 11, pulisce un quadrato con Direct3D 12 ed elenca i dispositivi
+Vulkan. Controlla i colori che il programma rilegge da ciò che ha disegnato
+e quelli sullo schermo, nella finestra di justOS (`build/win3d-test/` tiene
+le schermate). Limiti: è tutto disegnato dal processore, quindi i giochi 3D
+recenti vanno lenti (in QEMU con 4 processori il triangolo fa circa 60
+fotogrammi al secondo a 256×256); il kernel non attiva ancora AVX (salva
+solo lo stato SSE), quindi llvmpipe lavora a 128 bit invece che a 256.
+
+**.NET e HTML: Wine Mono e Wine Gecko.** `tools/linux/wineaddons.sh` mette
+nell'immagine Wine Mono 9.4.0 e Wine Gecko 2.47.4 (a 64 e a 32 bit), le
+versioni che Wine 10.0 chiede, scaricate da dl.winehq.org e controllate con
+lo SHA-256 (gli `.msi` della stessa versione hanno le somme scritte in
+`appwiz.cpl` di Wine). Stanno in `/usr/share/wine/mono` e
+`/usr/share/wine/gecko`, dove Wine li cerca per primi e li usa senza
+copiarli nel disco `C:`; `/usr/share/wine/ADDONS` dice licenze (Mono: LGPL,
+MIT, MS-PL, zlib; Gecko: MPL 2.0, tutte permettono di ridistribuirli) e
+dove sono i sorgenti. Una facciata di Mono ha un nome più lungo dei 56 byte
+di JustFS e resta fuori (`System.Security.Cryptography.Encryption.ECDiffieHellman.dll`,
+per un'API che Mono non ha). Provati: un programma .NET da console a 64 e a
+32 bit e uno WinForms (`scripts/compat/wftest.cs`, una finestra con
+un'etichetta e un pulsante), e una pagina HTML in Wine Internet Explorer
+(Gecko, cioè `mshtml`, che usano anche i programmi con pagine dentro). I
+prefissi fatti prima, con `mscoree` e `mshtml` spenti, li riaccendono quando
+wineboot rilegge il `wine.inf` nuovo.
+
+Al kernel è servito leggere i file per intero: `read` e `pread` si
+fermavano a 1 MiB per chiamata. È permesso, ma Linux legge i file normali
+fino in fondo e Wine ci conta: le DLL con un allineamento dei file più
+piccolo di una pagina le carica leggendo ogni sezione con un solo `pread`,
+e la parte dopo il primo MiB restava a zero. Così libmono (3 MiB di codice)
+partiva su zeri, `7z.dll` di 7-Zip non si caricava (STATUS_ILLEGAL_INSTRUCTION)
+e Notepad++ si fermava all'avvio.
+
+**Caratteri come quelli di Windows.** Con Wine arrivano Liberation (stesse
+misure di Arial, Times New Roman e Courier New), Carlito (Calibri) e
+Caladea (Cambria), e `winelook.py` li sostituisce a quei nomi in ogni
+prefisso: i testi impaginati per Windows tengono le righe, e le finestre
+che mettono il testo in caselle di misura fissa non lo tagliano. Il resto
+dell'interfaccia resta in Google Sans Flex. Lucida Console e Consolas vanno
+su DejaVu Sans Mono.
+
+**La rete vista dai programmi.** I socket netlink di Linux (`AF_NETLINK`,
+`NETLINK_ROUTE`) rispondono con le interfacce (`lo` e una `ethN` per
+scheda di rete) e i loro indirizzi IPv4 (`system/kernel/src/linux/netlink.rs`).
+Li usano `getifaddrs` e `if_nameindex` della glibc, e attraverso loro
+`nsiproxy` di Wine (GetAdaptersAddresses, NetworkInterface di .NET): prima
+`if_nameindex` dava NULL e Wine ci leggeva dentro a ogni avvio.
 
 **Programmi a 32 bit.** Wine li esegue nel suo modo "nuovo WoW64": il
 caricatore resta a 64 bit e passa al codice a 32 bit cambiando segmento,
