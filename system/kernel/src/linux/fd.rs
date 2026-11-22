@@ -675,6 +675,32 @@ impl Waits {
     }
 }
 
+/// Reads a file at `off` into `buf`, all of it up to the end of the file,
+/// as Linux does for regular files: programs count on it (Wine reads the
+/// sections of a DLL whose file alignment is not a page's with one pread
+/// each and does not check for less; a 3 MiB .text came in as 1 MiB and
+/// zeros). In pieces of 1 MiB through a buffer of the kernel's.
+fn read_file(path: &Path, off: u64, buf: &mut [u8]) -> Result<usize, i64> {
+    let mut tmp = vec![0u8; buf.len().min(1 << 20)];
+    let mut done = 0;
+    while done < buf.len() {
+        let want = (buf.len() - done).min(tmp.len());
+        let at = off + done as u64;
+        let n = match fs::read_at(path, at, &mut tmp[..want]) {
+            Ok(n) => n,
+            Err(e) if done == 0 => return Err(-errno(user::fs_error(e))),
+            Err(_) => break,
+        };
+        super::mm::file_read(path, at, &mut tmp[..n]);
+        buf[done..done + n].copy_from_slice(&tmp[..n]);
+        done += n;
+        if n < want {
+            break;
+        }
+    }
+    Ok(done)
+}
+
 pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
     if buf.is_empty() {
         return 0;
@@ -682,15 +708,12 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
     match &d.kind {
         Kind::File { path, pos, .. } => {
             let at = *pos.lock();
-            let mut tmp = vec![0u8; buf.len().min(1 << 20)];
-            match fs::read_at(path, at, &mut tmp) {
+            match read_file(path, at, buf) {
                 Ok(n) => {
-                    super::mm::file_read(path, at, &mut tmp[..n]);
-                    buf[..n].copy_from_slice(&tmp[..n]);
                     *pos.lock() = at + n as u64;
                     n as i64
                 }
-                Err(e) => -errno(user::fs_error(e)),
+                Err(e) => e,
             }
         }
         Kind::Virtual { data, pos, .. } => {
@@ -863,17 +886,10 @@ pub fn sys_pread(fd: i32, ptr: u64, len: u64, off: u64) -> i64 {
         Err(e) => return e,
     };
     match &d.kind {
-        Kind::File { path, .. } => {
-            let mut tmp = vec![0u8; buf.len().min(1 << 20)];
-            match fs::read_at(path, off, &mut tmp) {
-                Ok(n) => {
-                    super::mm::file_read(path, off, &mut tmp[..n]);
-                    buf[..n].copy_from_slice(&tmp[..n]);
-                    n as i64
-                }
-                Err(e) => -errno(user::fs_error(e)),
-            }
-        }
+        Kind::File { path, .. } => match read_file(path, off, buf) {
+            Ok(n) => n as i64,
+            Err(e) => e,
+        },
         Kind::Virtual { data, .. } => {
             let at = (off as usize).min(data.len());
             let n = (data.len() - at).min(buf.len());
