@@ -69,19 +69,40 @@ COLORS = {
 # fixed-width typeface the Linux programs have. Wine substitutes only names
 # it has no typeface of: those it brings along (Tahoma, System, MS Sans
 # Serif, Courier, Fixedsys) stay its own. The interface (menus, dialogs,
-# message boxes) is in MS Shell Dlg, which it has not.
+# message boxes) is in MS Shell Dlg, which it has not. Arial and Courier New
+# are document typefaces: see METRIC.
 TYPEFACE = "Google Sans Flex"
-SUBSTITUTED = ["MS Shell Dlg", "MS Shell Dlg 2", "Segoe UI", "Microsoft Sans Serif", "Arial"]
+SUBSTITUTED = ["MS Shell Dlg", "MS Shell Dlg 2", "Segoe UI", "Microsoft Sans Serif"]
 MONO_TYPEFACE = "DejaVu Sans Mono"
-MONO_SUBSTITUTED = ["Courier New", "Lucida Console", "Consolas"]
+MONO_SUBSTITUTED = ["Lucida Console", "Consolas"]
+# Windows's document typefaces, as free ones with the same measures (each
+# letter as wide), when the system has them (the Makefile's WINE_PKGS):
+# text laid out for Windows keeps its lines and pages, and programs that
+# draw text into boxes of a fixed size do not cut it.
+METRIC = {
+    "Arial": "Liberation Sans",
+    "Helvetica": "Liberation Sans",
+    "Arial Narrow": "Liberation Sans Narrow",
+    "Times New Roman": "Liberation Serif",
+    "Times": "Liberation Serif",
+    "Courier New": "Liberation Mono",
+    "Calibri": "Carlito",
+    "Cambria": "Caladea",
+}
+FONT_DIRS = ["usr/share/fonts/truetype/liberation", "usr/share/fonts/truetype/crosextra"]
 
 
-def section() -> list[str]:
+def section(metric: bool = False) -> list[str]:
     lines = [f"[{SECTION}]"]
     lines += [f'HKCU,"Control Panel\\Colors","{name}",,"{value}"' for name, value in COLORS.items()]
     subst = "Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes"
     lines += [f'HKLM,"{subst}","{face}",,"{TYPEFACE}"' for face in SUBSTITUTED]
     lines += [f'HKLM,"{subst}","{face}",,"{MONO_TYPEFACE}"' for face in MONO_SUBSTITUTED]
+    if metric:
+        lines += [f'HKLM,"{subst}","{face}",,"{free}"' for face, free in METRIC.items()]
+    else:
+        # Without them, Arial and Courier New look like the rest.
+        lines += [f'HKLM,"{subst}","Arial",,"{TYPEFACE}"', f'HKLM,"{subst}","Courier New",,"{MONO_TYPEFACE}"']
     # Smooth (greyscale) text, as justOS's own.
     lines += ['HKCU,"Control Panel\\Desktop","FontSmoothing",,"2"',
               'HKCU,"Control Panel\\Desktop","FontSmoothingType",0x10001,1']
@@ -100,11 +121,11 @@ def section() -> list[str]:
     return lines
 
 
-def patch(text: str) -> str:
+def patch(text: str, metric: bool = False) -> str:
     if f"\n[{SECTION}]\n" in text:
         # Patched before: the section (last in the file) is made anew.
         head = text.split(f"\n[{SECTION}]\n")[0]
-        return head.rstrip("\n") + "\n\n" + "\n".join(section()) + "\n"
+        return head.rstrip("\n") + "\n\n" + "\n".join(section(metric)) + "\n"
     lines = text.split("\n")
     out = []
     i = 0
@@ -127,7 +148,7 @@ def patch(text: str) -> str:
                 out.append(lines[i].rstrip() + ",\\")
                 out.append(f"    {SECTION}")
                 i += 1
-    return "\n".join(out).rstrip("\n") + "\n\n" + "\n".join(section()) + "\n"
+    return "\n".join(out).rstrip("\n") + "\n\n" + "\n".join(section(metric)) + "\n"
 
 
 def main() -> int:
@@ -138,7 +159,8 @@ def main() -> int:
     if not inf.exists():
         return 0
     text = inf.read_text(encoding="utf-8", errors="surrogateescape")
-    patched = patch(text)
+    metric = all((Path(sys.argv[1]) / d).is_dir() for d in FONT_DIRS)
+    patched = patch(text, metric)
     if patched != text:
         inf.write_text(patched, encoding="utf-8", errors="surrogateescape")
         print(f"winelook: justOS's look for Windows programs in {inf}")
