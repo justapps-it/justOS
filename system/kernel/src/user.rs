@@ -1775,7 +1775,15 @@ pub fn fault(frame: &mut TrapFrame, what: &str) {
     }
     let cr2 = cpu::read_cr2();
     cpu::enable_irq();
-    let extra = if frame.vector == 14 { alloc::format!(" (address {cr2:#x})") } else { String::new() };
+    let extra = match frame.vector {
+        14 => alloc::format!(" (address {cr2:#x})"),
+        // An invalid opcode: the bytes from the one before it, to tell which.
+        6 => match user_slice(frame.rip.wrapping_sub(1), 9) {
+            Ok(b) => alloc::format!(" (bytes {:02x?})", &b[..]),
+            Err(_) => String::new(),
+        },
+        _ => String::new(),
+    };
     // Where, in a Linux program: the library and the offset in it.
     let place = match crate::linux::mm::describe(task::current_pid(), frame.rip) {
         p if p.starts_with('(') => alloc::format!("{:#x}", frame.rip),
