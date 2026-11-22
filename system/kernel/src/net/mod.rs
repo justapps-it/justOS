@@ -806,6 +806,17 @@ pub fn udp_peek(port: u16) -> Option<usize> {
     STACK.lock().udp.get(&port).and_then(|q| q.first().map(|d| d.2.len()))
 }
 
+/// Every network card: its hardware address and, when it has one, its
+/// configuration (for the Linux layer's netlink).
+pub fn interfaces() -> Vec<([u8; 6], Option<Config>)> {
+    STACK
+        .lock()
+        .ifaces
+        .values()
+        .map(|i| (i.mac, (i.dhcp == Dhcp::Bound || i.config.ip != Ip::ANY).then_some(i.config)))
+        .collect()
+}
+
 /// The address of the first interface that has one (for the interface).
 pub fn address() -> Option<Ip> {
     STACK.lock().ifaces.values().find(|i| i.dhcp == Dhcp::Bound).map(|i| i.config.ip)

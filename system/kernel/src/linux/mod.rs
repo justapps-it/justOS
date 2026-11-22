@@ -28,6 +28,7 @@ pub mod calls;
 pub mod fd;
 mod inotify;
 pub mod mm;
+mod netlink;
 mod ns;
 pub mod opener;
 mod poll;
@@ -93,6 +94,7 @@ pub mod err {
     pub const EMSGSIZE: i64 = 90;
     pub const EOPNOTSUPP: i64 = 95;
     pub const EAFNOSUPPORT: i64 = 97;
+    pub const EPROTONOSUPPORT: i64 = 93;
     pub const EADDRINUSE: i64 = 98;
     pub const EADDRNOTAVAIL: i64 = 99;
     pub const ENETUNREACH: i64 = 101;
