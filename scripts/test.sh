@@ -14,6 +14,8 @@
 # that copy as it is after the session, to look at what the session wrote.
 #
 # QEMU_TIMEOUT (seconds, default 120) ends the machine however far the session got.
+# QEMU_OPTS adds options to QEMU's (for example "-cpu max", a processor with
+# AVX for the suites that call this one).
 #
 # Prints the whole session; exits non-zero if the kernel stopped.
 set -eu
@@ -60,7 +62,7 @@ fi
     done < "$COMMANDS"
     sleep 1
 } | timeout "${QEMU_TIMEOUT:-120}" "$QEMU" -m 512M -display none -no-reboot -monitor none -serial stdio \
-    $FIRMWARE $DRIVE "$@" > "$OUT" 2>&1 || true
+    $FIRMWARE $DRIVE ${QEMU_OPTS:-} "$@" > "$OUT" 2>&1 || true
 # Strip colours for readability.
 sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\r//g' "$OUT"
 STATUS=0

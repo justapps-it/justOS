@@ -14,6 +14,7 @@
 
 use crate::arch::smp::{self, MAX_CPUS};
 use crate::arch::{cpu, gdt, syscall};
+use crate::arch::cpu::FpuArea;
 use crate::mem::{self, region};
 use crate::sync::IrqLock;
 use alloc::boxed::Box;
@@ -50,35 +51,6 @@ impl State {
     }
 }
 
-/// 512-byte FXSAVE area for a thread's x87/SSE state, 16-byte aligned.
-#[repr(C, align(16))]
-struct FpuArea([u8; 512]);
-
-impl FpuArea {
-    fn new() -> Box<FpuArea> {
-        // A clean initial state: FCW = 0x037F, MXCSR = 0x1F80.
-        let mut a = Box::new(FpuArea([0; 512]));
-        a.0[0..2].copy_from_slice(&0x037Fu16.to_le_bytes());
-        a.0[24..28].copy_from_slice(&0x1F80u32.to_le_bytes());
-        a
-    }
-}
-
-/// # Safety
-/// `area` must point at a 16-byte aligned 512-byte buffer.
-unsafe fn fxsave(area: *mut FpuArea) {
-    // SAFETY: guaranteed by the caller.
-    unsafe { core::arch::asm!("fxsave [{}]", in(reg) area, options(nostack, preserves_flags)) };
-}
-
-/// # Safety
-/// `area` must point at a buffer previously written by `fxsave` (or a valid
-/// initial state).
-unsafe fn fxrstor(area: *const FpuArea) {
-    // SAFETY: guaranteed by the caller.
-    unsafe { core::arch::asm!("fxrstor [{}]", in(reg) area, options(nostack, preserves_flags)) };
-}
-
 struct Thread {
     tid: Tid,
     name: String,
@@ -103,7 +75,8 @@ struct Thread {
     /// Its data segment registers and own descriptors, likewise.
     segs: gdt::Segments,
     /// x87/SSE registers, while the thread is not running.
-    fpu: Box<FpuArea>,
+    /// x87/SSE/AVX state while the thread is not running.
+    fpu: FpuArea,
     /// Running on a processor, or not yet handed over after it stopped:
     /// its registers are not saved yet.
     on_cpu: bool,
@@ -522,18 +495,19 @@ fn schedule() {
                 let (new_rsp, top, cr3, fs, gs, has_stack, pid, holding) = (n.rsp, n.stack_top(), n.cr3, n.fs_base, n.gs_base, n.stack != 0, n.pid, n.holding);
                 let (segs, in_call) = (n.segs, n.in_call);
                 FLAGS[me].store(n.flags, Ordering::Relaxed);
-                let new_fpu: *const FpuArea = &*n.fpu;
+                let new_fpu: *const u8 = n.fpu.as_ptr();
                 let c = s.threads.get_mut(&cur).unwrap();
                 (c.fs_base, c.gs_base) = syscall::user_bases();
                 c.segs = gdt::segments();
                 c.holding = HOLDING[me].swap(holding, Ordering::Relaxed);
                 c.in_call = IN_CALL[me].swap(in_call, Ordering::Relaxed);
-                // SAFETY: the area is this thread's own aligned buffer.
-                unsafe { fxsave(&mut *c.fpu) };
+                // SAFETY: the area is this thread's own aligned buffer, and
+                // only this switch writes it (so XSAVEOPT may skip parts).
+                unsafe { cpu::fpu_save(c.fpu.as_mut_ptr(), true) };
                 // SAFETY: new_fpu is the next thread's aligned buffer; the
                 // kernel is soft-float, so nothing touches SSE before the
                 // switch completes and the new thread resumes.
-                unsafe { fxrstor(new_fpu) };
+                unsafe { cpu::fpu_restore(new_fpu) };
                 // The selectors first: loading FS replaces its base.
                 gdt::set_segments(&segs);
                 syscall::set_user_bases(fs, gs);

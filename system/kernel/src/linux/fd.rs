@@ -456,7 +456,8 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/proc/version" => data(String::from("Linux version 6.1.0-justos (justOS) #1 SMP justOS\n")),
         "/proc/cpuinfo" => {
             let n = crate::arch::smp::count().max(1);
-            data((0..n).map(|i| alloc::format!("processor\t: {i}\nmodel name\t: justOS virtual CPU\nphysical id\t: 0\ncore id\t\t: {i}\ncpu cores\t: {n}\n\n")).collect())
+            let flags = cpu_flags();
+            data((0..n).map(|i| alloc::format!("processor\t: {i}\nmodel name\t: justOS virtual CPU\nphysical id\t: 0\ncore id\t\t: {i}\ncpu cores\t: {n}\nflags\t\t: {flags}\n\n")).collect())
         }
         // The processors, as sysfs lists them: Wine reads them for
         // GetLogicalProcessorInformation (without them it fails, and
@@ -481,6 +482,49 @@ fn virtual_file(text: &str) -> Option<Kind> {
         }
         _ => None,
     }
+}
+
+/// /proc/cpuinfo's flags, Linux's names for what CPUID reports, the AVX
+/// families only when XCR0 enables their state (as Linux clears them).
+fn cpu_flags() -> String {
+    use crate::arch::cpu::{cpuid, xcr0};
+    let (one, seven) = (cpuid(1, 0), cpuid(7, 0));
+    let ext = cpuid(0x8000_0001, 0);
+    let (avx, avx512) = (xcr0() & 0b110 == 0b110, xcr0() & 0xe6 == 0xe6);
+    let list: [(&str, bool); 30] = [
+        ("fpu", one.edx & 1 != 0),
+        ("tsc", one.edx & 1 << 4 != 0),
+        ("cx8", one.edx & 1 << 8 != 0),
+        ("cmov", one.edx & 1 << 15 != 0),
+        ("mmx", one.edx & 1 << 23 != 0),
+        ("fxsr", one.edx & 1 << 24 != 0),
+        ("sse", one.edx & 1 << 25 != 0),
+        ("sse2", one.edx & 1 << 26 != 0),
+        ("syscall", ext.edx & 1 << 11 != 0),
+        ("nx", ext.edx & 1 << 20 != 0),
+        ("lm", ext.edx & 1 << 29 != 0),
+        ("pni", one.ecx & 1 != 0),
+        ("pclmulqdq", one.ecx & 1 << 1 != 0),
+        ("ssse3", one.ecx & 1 << 9 != 0),
+        ("fma", avx && one.ecx & 1 << 12 != 0),
+        ("cx16", one.ecx & 1 << 13 != 0),
+        ("sse4_1", one.ecx & 1 << 19 != 0),
+        ("sse4_2", one.ecx & 1 << 20 != 0),
+        ("movbe", one.ecx & 1 << 22 != 0),
+        ("popcnt", one.ecx & 1 << 23 != 0),
+        ("aes", one.ecx & 1 << 25 != 0),
+        ("xsave", xcr0() != 0),
+        ("avx", avx && one.ecx & 1 << 28 != 0),
+        ("f16c", avx && one.ecx & 1 << 29 != 0),
+        ("rdrand", one.ecx & 1 << 30 != 0),
+        ("lahf_lm", ext.ecx & 1 != 0),
+        ("bmi1", seven.ebx & 1 << 3 != 0),
+        ("avx2", avx && seven.ebx & 1 << 5 != 0),
+        ("bmi2", seven.ebx & 1 << 8 != 0),
+        ("avx512f", avx512 && seven.ebx & 1 << 16 != 0),
+    ];
+    let names: Vec<&str> = list.iter().filter(|(_, on)| *on).map(|(n, _)| *n).collect();
+    names.join(" ")
 }
 
 /// open / openat / creat: `mode` gives a file it creates its permissions
