@@ -761,6 +761,8 @@ const AT_HWCAP: u64 = 16;
 const AT_CLKTCK: u64 = 17;
 const AT_SECURE: u64 = 23;
 const AT_EXECFN: u64 = 31;
+const AT_HWCAP2: u64 = 26;
+const AT_MINSIGSTKSZ: u64 = 51;
 
 /// Builds the initial stack: argc, argv, envp, the auxiliary vector and the
 /// strings they point at. Returns the stack pointer to start the program on.
@@ -825,6 +827,11 @@ fn build_stack(info: &Loaded, interp_base: u64, argv: &[String], envp: &[String]
         (AT_SECURE, 0),
         (AT_CLKTCK, 100),
         (AT_HWCAP, crate::arch::cpu::cpuid(1, 0).edx as u64),
+        // Linux's HWCAP2 bits on x86 are ring-3 MWAIT and FSGSBASE, neither
+        // of which the kernel turns on.
+        (AT_HWCAP2, 0),
+        // A handler's frame grows with the XSAVE area (AVX-512: ~3 KiB).
+        (AT_MINSIGSTKSZ, signal::min_frame()),
         (AT_PLATFORM, platform),
         (AT_EXECFN, execfn),
         (AT_NULL, 0),

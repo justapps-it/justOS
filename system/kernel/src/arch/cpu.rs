@@ -1,6 +1,7 @@
 //! Thin wrappers over privileged x86-64 instructions.
 
 use core::arch::asm;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 #[inline]
 pub fn inb(port: u16) -> u8 {
@@ -305,5 +306,149 @@ pub fn enable_sse() {
         asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags));
         cr4 |= (1 << 9) | (1 << 10);
         asm!("mov cr4, {}", in(reg) cr4, options(nomem, nostack, preserves_flags));
+    }
+    enable_xsave();
+}
+
+// ----------------------------------------------------------------------------
+// Programs' floating-point and vector state: FXSAVE, or XSAVE with AVX
+
+/// The state components the kernel turns on when the processor has them:
+/// x87 and SSE always; AVX (the upper halves of YMM); AVX-512 (opmasks, the
+/// upper halves of ZMM0-15, ZMM16-31) only all three together.
+const XFEATURE_X87_SSE: u64 = 0b11;
+const XFEATURE_AVX: u64 = 1 << 2;
+const XFEATURE_AVX512: u64 = 0b111 << 5;
+
+/// XCR0 as set (0: no XSAVE, the FXSAVE path), the size of a standard-form
+/// XSAVE area for it, and whether XSAVEOPT is there.
+static XCR0: AtomicU64 = AtomicU64::new(0);
+static XSAVE_SIZE: AtomicU32 = AtomicU32::new(512);
+static XSAVEOPT: AtomicBool = AtomicBool::new(false);
+
+/// Turns on XSAVE (CR4.OSXSAVE) and, in XCR0, the components above the
+/// processor supports: this is what makes AVX usable by programs (CPUID
+/// then reports OSXSAVE, and XGETBV the enabled state). Without XSAVE
+/// nothing changes and threads keep a 512-byte FXSAVE area. Run on every
+/// processor (and after waking from sleep, which clears XCR0); they agree.
+fn enable_xsave() {
+    if cpuid(1, 0).ecx & (1 << 26) == 0 {
+        return;
+    }
+    let d = cpuid(0xD, 0);
+    let supported = d.eax as u64 | (d.edx as u64) << 32;
+    let mut xcr0 = XFEATURE_X87_SSE;
+    if supported & XFEATURE_AVX != 0 {
+        xcr0 |= XFEATURE_AVX;
+        if supported & XFEATURE_AVX512 == XFEATURE_AVX512 {
+            xcr0 |= XFEATURE_AVX512;
+        }
+    }
+    // SAFETY: ring 0; CR4.OSXSAVE (bit 18) exists as CPUID said, and XCR0
+    // gets only supported bits, x87 included, AVX-512 only with AVX.
+    unsafe {
+        write_cr4(read_cr4() | 1 << 18);
+        asm!("xsetbv", in("ecx") 0u32, in("eax") xcr0 as u32, in("edx") (xcr0 >> 32) as u32, options(nomem, nostack, preserves_flags));
+    }
+    // EBX: the size of the area for the components now in XCR0.
+    let size = cpuid(0xD, 0).ebx.max(576);
+    XSAVE_SIZE.store(size, Ordering::Relaxed);
+    XSAVEOPT.store(cpuid(0xD, 1).eax & 1 != 0, Ordering::Relaxed);
+    XCR0.store(xcr0, Ordering::Relaxed);
+}
+
+/// The enabled XSAVE components (0: FXSAVE only).
+pub fn xcr0() -> u64 {
+    XCR0.load(Ordering::Relaxed)
+}
+
+/// Bytes of a thread's saved state: the XSAVE area, or 512 for FXSAVE.
+pub fn fpu_size() -> usize {
+    if xcr0() != 0 { XSAVE_SIZE.load(Ordering::Relaxed) as usize } else { 512 }
+}
+
+/// Saves the processor's state into `area` (fpu_size bytes, 64-byte
+/// aligned). `opt`: XSAVEOPT may skip what is unchanged since the last
+/// XRSTOR from the same area, so only for an area nothing else writes.
+///
+/// # Safety
+/// `area` must be writable for fpu_size bytes and 64-byte aligned.
+pub unsafe fn fpu_save(area: *mut u8, opt: bool) {
+    // SAFETY: guaranteed by the caller; EDX:EAX all ones asks for every
+    // component XCR0 enables.
+    unsafe {
+        if xcr0() == 0 {
+            asm!("fxsave64 [{}]", in(reg) area, options(nostack, preserves_flags));
+        } else if opt && XSAVEOPT.load(Ordering::Relaxed) {
+            asm!("xsaveopt64 [{}]", in(reg) area, in("eax") u32::MAX, in("edx") u32::MAX, options(nostack, preserves_flags));
+        } else {
+            asm!("xsave64 [{}]", in(reg) area, in("eax") u32::MAX, in("edx") u32::MAX, options(nostack, preserves_flags));
+        }
+    }
+}
+
+/// Loads the processor's state from `area`.
+///
+/// # Safety
+/// `area` must be a 64-byte aligned image as fpu_save writes it, with a
+/// valid MXCSR and (for XSAVE) a header of only enabled components.
+pub unsafe fn fpu_restore(area: *const u8) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        if xcr0() == 0 {
+            asm!("fxrstor64 [{}]", in(reg) area, options(nostack, preserves_flags));
+        } else {
+            asm!("xrstor64 [{}]", in(reg) area, in("eax") u32::MAX, in("edx") u32::MAX, options(nostack, preserves_flags));
+        }
+    }
+}
+
+/// A heap buffer for a thread's FPU state, fpu_size bytes, 64-byte aligned.
+pub struct FpuArea {
+    ptr: *mut u8,
+    size: usize,
+}
+
+// SAFETY: a plain owned buffer.
+unsafe impl Send for FpuArea {}
+unsafe impl Sync for FpuArea {}
+
+impl FpuArea {
+    /// The initial state: FCW 0x037F, MXCSR 0x1F80, every XSAVE component
+    /// in its initial configuration (an all-zero header).
+    pub fn new() -> FpuArea {
+        let size = fpu_size();
+        let layout = alloc::alloc::Layout::from_size_align(size, 64).unwrap();
+        // SAFETY: a non-zero size.
+        let ptr = unsafe { alloc::alloc::alloc_zeroed(layout) };
+        if ptr.is_null() {
+            alloc::alloc::handle_alloc_error(layout);
+        }
+        let mut a = FpuArea { ptr, size };
+        let b = a.bytes_mut();
+        b[0..2].copy_from_slice(&0x037Fu16.to_le_bytes());
+        b[24..28].copy_from_slice(&0x1F80u32.to_le_bytes());
+        a
+    }
+
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        // SAFETY: our own buffer of `size` bytes.
+        unsafe { core::slice::from_raw_parts_mut(self.ptr, self.size) }
+    }
+
+    pub fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.ptr
+    }
+
+    pub fn as_ptr(&self) -> *const u8 {
+        self.ptr
+    }
+}
+
+impl Drop for FpuArea {
+    fn drop(&mut self) {
+        let layout = alloc::alloc::Layout::from_size_align(self.size, 64).unwrap();
+        // SAFETY: allocated in new with this layout.
+        unsafe { alloc::alloc::dealloc(self.ptr, layout) };
     }
 }

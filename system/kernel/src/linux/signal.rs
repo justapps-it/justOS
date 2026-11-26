@@ -513,7 +513,25 @@ const UC: u64 = 8;
 const MC: u64 = UC + 40;
 const INFO: u64 = 312;
 const FRAME: u64 = 440;
-const FPU: u64 = 512;
+
+/// The FPU state in a frame, as Linux lays it out: with XSAVE, the whole
+/// standard-form area, described in the legacy area's software-reserved
+/// bytes (464..512) and followed by a second magic number; a program (Wine,
+/// glibc's makecontext users) reads the AVX registers there and may change
+/// them for the return. Without XSAVE, the 512 FXSAVE bytes.
+const FP_XSTATE_MAGIC1: u32 = 0x4650_5853;
+const FP_XSTATE_MAGIC2: u32 = 0x4650_5845;
+const UC_FP_XSTATE: u64 = 1;
+
+fn fpu_frame_size() -> u64 {
+    let size = crate::arch::cpu::fpu_size() as u64;
+    if crate::arch::cpu::xcr0() != 0 { size + 4 } else { size }
+}
+
+/// The least stack a handler's frame takes, for AT_MINSIGSTKSZ.
+pub fn min_frame() -> u64 {
+    FRAME + 8 + fpu_frame_size() + 64
+}
 
 /// Builds the frame of `p`'s handler and points the registers at it.
 fn setup_frame(frame: &mut TrapFrame, p: &Pending, a: &Act, restore: u64, alt: AltStack, trap: Option<(u64, u64, u64)>) -> Result<(), i64> {
@@ -523,10 +541,11 @@ fn setup_frame(frame: &mut TrapFrame, p: &Pending, a: &Act, restore: u64, alt: A
     } else {
         frame.rsp.wrapping_sub(128) // below the red zone
     };
-    let fp = top.checked_sub(FPU).ok_or(-err::EFAULT)? & !63;
+    let fpu_len = fpu_frame_size();
+    let fp = top.checked_sub(fpu_len).ok_or(-err::EFAULT)? & !63;
     // As if called: rsp + 8 is 16-byte aligned at the handler's entry.
     let base = (fp.checked_sub(FRAME + 8).ok_or(-err::EFAULT)? & !15) + 8;
-    let len = fp + FPU - base;
+    let len = fp + fpu_len - base;
     super::mm::populate(base, len);
     let b = user_bytes(base, len)?;
     b.fill(0);
@@ -560,10 +579,29 @@ fn setup_frame(frame: &mut TrapFrame, p: &Pending, a: &Act, restore: u64, alt: A
     put(b, MC + 184, fp); // fpstate
     put(b, UC + 296, restore); // uc_sigmask
     b[INFO as usize..INFO as usize + 32].copy_from_slice(&p.info);
-    // SAFETY: `fp` is 64-byte aligned and its 512 bytes are mapped user
-    // memory (checked above). The FPU holds this thread's user state: the
-    // kernel does not use it.
-    unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) fp, options(nostack, preserves_flags)) };
+    // SAFETY: `fp` is 64-byte aligned and its bytes are mapped user memory
+    // (checked above), zeroed, so an XSAVE header's reserved part is clear.
+    // The FPU holds this thread's user state: the kernel does not use it.
+    unsafe { crate::arch::cpu::fpu_save(fp as *mut u8, false) };
+    let xcr0 = crate::arch::cpu::xcr0();
+    if xcr0 != 0 {
+        let size = crate::arch::cpu::fpu_size();
+        let f = &mut b[(fp - base) as usize..];
+        // XSAVE leaves out what is in its initial state. Written out, so a
+        // handler finds every register in the frame: zeros are the initial
+        // state of all of them but the x87 control word.
+        let bv = u64::from_le_bytes(f[512..520].try_into().unwrap());
+        if bv & 1 == 0 {
+            f[0..2].copy_from_slice(&0x037Fu16.to_le_bytes());
+        }
+        f[512..520].copy_from_slice(&xcr0.to_le_bytes());
+        f[464..468].copy_from_slice(&FP_XSTATE_MAGIC1.to_le_bytes());
+        f[468..472].copy_from_slice(&(size as u32 + 4).to_le_bytes());
+        f[472..480].copy_from_slice(&xcr0.to_le_bytes());
+        f[480..484].copy_from_slice(&(size as u32).to_le_bytes());
+        f[size..size + 4].copy_from_slice(&FP_XSTATE_MAGIC2.to_le_bytes());
+        put(b, UC, UC_FP_XSTATE);
+    }
     frame.rsp = base;
     frame.rip = a.handler;
     // Handlers are 64-bit code, whatever was running (32-bit Windows code
@@ -577,9 +615,6 @@ fn setup_frame(frame: &mut TrapFrame, p: &Pending, a: &Act, restore: u64, alt: A
     frame.rflags &= !(0x100 | 0x400 | 0x1_0000); // TF, DF, RF
     Ok(())
 }
-
-#[repr(C, align(16))]
-struct FxArea([u8; 512]);
 
 /// rt_sigreturn: the registers, mask and FPU state saved in the frame of
 /// the handler that is returning (its restorer's `syscall` runs with the
@@ -620,17 +655,43 @@ pub fn sys_rt_sigreturn(frame: &mut TrapFrame) {
     let me = task::current_tid();
     try_state(|st| thread(st, me).mask = mask & !UNBLOCKABLE);
     if fp != 0 {
-        if let Ok(src) = user_bytes(fp, FPU) {
-            let mut area = FxArea([0; 512]);
-            area.0.copy_from_slice(src);
-            // Reserved MXCSR bits would make fxrstor fault in the kernel.
-            let mxcsr = u32::from_le_bytes(area.0[24..28].try_into().unwrap()) & 0xffff;
-            area.0[24..28].copy_from_slice(&mxcsr.to_le_bytes());
-            // SAFETY: a 16-byte aligned fxsave image with a valid MXCSR.
-            unsafe { core::arch::asm!("fxrstor64 [{}]", in(reg) &area as *const FxArea, options(nostack, preserves_flags)) };
-        }
+        restore_fpu(fp);
     }
 }
+
+/// Loads the FPU state a returning handler's frame points at: an XSAVE
+/// image if its magic numbers say so, else the 512 legacy bytes (and, with
+/// XSAVE, every other component in its initial state). Checked first, as
+/// a bad image would fault in the kernel: MXCSR's reserved bits cleared,
+/// the header limited to the enabled components and not compacted.
+fn restore_fpu(fp: u64) {
+    let xcr0 = crate::arch::cpu::xcr0();
+    let size = crate::arch::cpu::fpu_size();
+    let Ok(legacy) = user_bytes(fp, 512) else { return };
+    let mut area = crate::arch::cpu::FpuArea::new();
+    let a = area.bytes_mut();
+    a[..512].copy_from_slice(legacy);
+    if xcr0 != 0 {
+        let word = |at: usize| u32::from_le_bytes(a[at..at + 4].try_into().unwrap());
+        let ext = word(464) == FP_XSTATE_MAGIC1 && word(480) as usize == size && word(468) as usize == size + 4;
+        let full = if ext { user_bytes(fp, size as u64 + 4).ok() } else { None };
+        let mut features = XFEATURES_LEGACY;
+        if let Some(src) = full.filter(|src| u32::from_le_bytes(src[size..size + 4].try_into().unwrap()) == FP_XSTATE_MAGIC2) {
+            a[512..size].copy_from_slice(&src[512..size]);
+            let user = u64::from_le_bytes(a[472..480].try_into().unwrap());
+            features |= u64::from_le_bytes(a[512..520].try_into().unwrap()) & user;
+        }
+        a[512..520].copy_from_slice(&(features & xcr0).to_le_bytes());
+        a[520..576].fill(0);
+    }
+    let mxcsr = u32::from_le_bytes(a[24..28].try_into().unwrap()) & 0xffff;
+    a[24..28].copy_from_slice(&mxcsr.to_le_bytes());
+    // SAFETY: an aligned image of our own, made valid above.
+    unsafe { crate::arch::cpu::fpu_restore(area.as_ptr()) };
+}
+
+/// x87 and SSE: what a frame without XSAVE data restores.
+const XFEATURES_LEGACY: u64 = 0b11;
 
 // ----------------------------------------------------------------------------
 // System calls

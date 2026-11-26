@@ -39,7 +39,7 @@ Usage: scripts/gui-shots.py <image> <script> <out folder> [qemu options...]
 Environment: QEMU (default qemu-system-x86_64), UEFI=1 for OVMF, CDROM=1 to
 boot the image as a CD, USB=1 as a USB stick (xHCI), KEEP=<file> to keep the
 disk as the session left it, SCREEN=<w>x<h> when the screen is not 1024x768,
-MEMORY (default 512M). HEADS=<n> for a display with several heads (the
+MEMORY (default 512M), QEMU_OPTS (more QEMU options, as "-cpu max"). HEADS=<n> for a display with several heads (the
 monitors of "-device virtio-gpu-pci,max_outputs=2,id=gpu"): screenshots
 take every head of the device named by GPU (default gpu), and SCREEN is
 then the whole desktop the pointer moves over (two 1280x800 monitors side
@@ -219,11 +219,11 @@ CHARS = {" ": "spc", ".": "dot", ",": "comma", "-": "minus", "/": "slash", ":": 
 
 def main():
     image, script, out = sys.argv[1:4]
-    extra = sys.argv[4:]
+    extra = sys.argv[4:] + os.environ.get("QEMU_OPTS", "").split()
     os.makedirs(out, exist_ok=True)
     work = tempfile.mkdtemp()
     disk = os.path.join(work, "disk.img")
-    # The image is mostly empty space (the one with Wine is 5 GiB): the copy
+    # The image is mostly empty space (the one with Wine is 8 GiB): the copy
     # keeps the holes.
     subprocess.run(["cp", "--sparse=always", image, disk], check=True)
     sock = os.path.join(work, "qmp.sock")
