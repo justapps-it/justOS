@@ -1641,7 +1641,7 @@ impl Shell {
         };
         // A program of Debian's archive: dpkg takes it away, with what came
         // with it.
-        if crate::store::installed(name).is_some_and(|p| !p.deb.is_empty()) {
+        if crate::store::installed(name).is_some_and(|p| p.removes_slowly()) {
             crate::store::start_remove(name);
             loop {
                 let Some(j) = crate::store::job(name) else { break };

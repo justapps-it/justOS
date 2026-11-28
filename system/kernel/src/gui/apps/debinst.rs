@@ -130,6 +130,8 @@ r=$?
 caches > /dev/null 2>&1
 exit $r ;;
 undo) exec dpkg --purge --force-remove-reinstreq --force-depends $PKG > \"$OUT.log\" 2>&1 ;;
+untar) rm -rf \"$PKG\" && mkdir -p \"$PKG\" && exec tar -xJf \"$DEB\" -C \"$PKG\" --strip-components=1 --no-same-owner > \"$OUT.log\" 2>&1 ;;
+rmtree) exec rm -rf \"$PKG\" > \"$OUT.log\" 2>&1 ;;
 esac
 exit 2
 ";
@@ -224,6 +226,38 @@ fn start_install(files: &[String]) -> Result<Step, String> {
     let file = fs::abs(&format!("{WORK}/{out}.list")).map_err(|_| String::from("non riesco a preparare la cartella di lavoro"))?;
     fs::write_file(&file, list.as_bytes()).map_err(|_| String::from("non riesco a preparare la cartella di lavoro"))?;
     start_as("install", &format!("{WORK_LINUX}/{out}.list"), "", out)
+}
+
+/// Whether `dir` is a folder the store may fill and empty: one of its own,
+/// under /opt (a program that comes as an archive, as Blender does).
+fn store_tree(dir: &str) -> bool {
+    dir.starts_with("/opt/") && dir.len() > 5 && !dir.contains("..") && !dir.contains('"')
+}
+
+/// Unpacks the archive `file` (`.tar.xz`, a Linux path) into the folder
+/// `dir` under /opt, without the archive's own top folder, with Linux's
+/// `tar` and `xz`. What was in `dir` goes first.
+pub fn unpack_tarball(file: &str, dir: &str) -> Result<(), String> {
+    if !store_tree(dir) {
+        return Err(format!("{dir}: non è una cartella dello store"));
+    }
+    let (code, log) = run("untar", file, dir)?;
+    if code != 0 {
+        return Err(format!("non riesco a estrarre l'archivio: {}", last_lines(&log, 3)));
+    }
+    Ok(())
+}
+
+/// Takes away a folder [`unpack_tarball`] filled.
+pub fn remove_tree(dir: &str) -> Result<(), String> {
+    if !store_tree(dir) {
+        return Err(format!("{dir}: non è una cartella dello store"));
+    }
+    let (code, log) = run("rmtree", "", dir)?;
+    if code != 0 {
+        return Err(format!("non riesco a togliere {dir}: {}", last_lines(&log, 3)));
+    }
+    Ok(())
 }
 
 /// What a package file says of itself (`dpkg-deb -f`).

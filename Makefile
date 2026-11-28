@@ -97,6 +97,8 @@ LINUX_PKGS += libpulse0 pulseaudio-utils
 # no package says it needs it, and a curses program from a .deb (sl) would
 # not start without it.
 LINUX_PKGS += debian-archive-keyring ncurses-base
+# xz for the archives some programs of the store come as (Blender's .tar.xz).
+LINUX_PKGS += xz-utils
 # What every Debian system has and the scripts of other packages count on
 # (the programs of the store come from Debian's archive): Perl and debconf,
 # with which they ask their questions (none: DEBIAN_FRONTEND=noninteractive),

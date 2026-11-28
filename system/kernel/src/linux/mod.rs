@@ -1083,7 +1083,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         86 => fd::sys_linkat(fd::AT_FDCWD, a[0], fd::AT_FDCWD, a[1]), // link: a copy
         88 => fd::sys_symlinkat(a[0], fd::AT_FDCWD, a[1]),
         89 => fd::sys_readlinkat(fd::AT_FDCWD, a[0], a[1], a[2]),
-        90 => fd::sys_fchmodat(fd::AT_FDCWD, a[0], a[1] as u32),
+        90 => fd::sys_fchmodat(fd::AT_FDCWD, a[0], a[1] as u32, 0),
         91 => fd::sys_fchmod(fd0, a[1] as u32),
         92..=94 => 0, // chown, fchown, lchown
         95 => with_state(|st| core::mem::replace(&mut st.umask, a[0] as u32 & 0o777)) as i64,
@@ -1152,7 +1152,8 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         265 => fd::sys_linkat(fd0, a[1], a[2] as i32, a[3]), // linkat: a copy
         266 => fd::sys_symlinkat(a[0], a[1] as i32, a[2]),
         267 => fd::sys_readlinkat(fd0, a[1], a[2], a[3]),
-        268 | 452 => fd::sys_fchmodat(fd0, a[1], a[2] as u32), // fchmodat, fchmodat2
+        268 => fd::sys_fchmodat(fd0, a[1], a[2] as u32, 0),
+        452 => fd::sys_fchmodat(fd0, a[1], a[2] as u32, a[3]), // fchmodat2
         260 | 277 | 280 => 0,     // fchownat, sync_file_range, utimensat
         269 | 439 => fd::sys_faccessat(fd0, a[1], a[2]),
         270 => poll::sys_pselect6(a[0], a[1], a[2], a[3], a[4]),

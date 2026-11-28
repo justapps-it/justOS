@@ -51,7 +51,7 @@ onestà cosa funziona e cosa no.
 |---|---|
 | **Avvio** | JustBoot: loader scritti da zero per BIOS (MBR e secondo stadio in assembly) e per UEFI (applicazione EFI in Rust). La stessa immagine parte da chiavetta USB, disco o CD live. |
 | **Desktop** | Una barra dinamica in basso al centro che fa da dock, launchpad con ricerca globale anche dentro i file (Ctrl+Spazio), centro di controllo con le pagine Wi-Fi e Bluetooth, blocco con PIN, volume e luminosità, notifiche, lettore musicale e spegnimento; finestre con cornice chiara, otto maniglie, riduzione a genio e schermo intero con la barra nascosta; centro notifiche, desktop virtuali, snap, tema scuro e chiaro, HiDPI a 2×, più monitor. |
-| **App** | File (con le anteprime delle immagini), Editor di testo, Note, Promemoria, Calendario, Orologio, Calcolatrice, Foto, Musica, Terminale, Monitor attività, Impostazioni, Info sistema, Cestino e un Negozio con giochi e programmi veri: LibreOffice Writer, GIMP, Inkscape, Thunderbird, Gnumeric, Xournal++, FileZilla, Remmina e altri, dall'archivio di Debian, installati e rimossi con un clic. |
+| **App** | File (con le anteprime delle immagini), Editor di testo, Note, Promemoria, Calendario, Orologio, Calcolatrice, Foto, Musica, Terminale, Monitor attività, Impostazioni, Info sistema, Cestino e un Negozio con giochi e programmi veri: LibreOffice Writer, GIMP, Inkscape, Thunderbird, Gnumeric, Xournal++, FileZilla, Remmina e altri dall'archivio di Debian, e Blender da blender.org, installati e rimossi con un clic. |
 | **Programmi Linux** | Eseguibili ELF statici e dinamici con la glibc di Debian, GTK 3, finestre Wayland, in italiano. **Firefox ESR è il browser di serie**, con l'audio e il dizionario italiano, e si presenta ai siti come Firefox per Windows, così propongono i programmi Windows da scaricare. I programmi con un file `.desktop` compaiono in Applicazioni. Un pacchetto `.deb` si installa con un doppio clic insieme alle dipendenze che gli mancano, scaricate dall'archivio di Debian e controllate con la sua firma; `deb get <nome>` installa per nome. |
 | **Programmi Windows** | Un doppio clic su un `.exe`, `.msi` o `.bat` lo avvia con Wine 10, a 64 e a 32 bit, con finestre di justOS e l'audio. OpenGL, Direct3D e Vulkan disegnati dal processore, .NET (Wine Mono) e pagine HTML (Wine Gecko). |
 | **Memoria** | Pensato per i computer con poca RAM: la scrivania appena accesa usa circa 60 MiB, la cache dei dischi si restituisce quando i programmi ne hanno bisogno, Firefox è configurato per consumare meno e Wine si prepara in 335 MiB. |
@@ -83,7 +83,7 @@ onestà cosa funziona e cosa no.
 <tr>
 <td><img src="docs/screenshots/permessi.png" alt="Popup che chiede se consentire a Firefox di usare il microfono" width="100%"><br><sub>Un permesso, chiesto come su un telefono.</sub></td>
 <td><img src="docs/screenshots/pacchetti.png" alt="Installazione di cowsay con 9 pacchetti dall'archivio di Debian" width="100%"><br><sub>Un .deb con le sue dipendenze da Debian.</sub></td>
-<td></td>
+<td><img src="docs/screenshots/blender.png" alt="Blender 5.2 installato dal Negozio, con la vista Material Preview" width="100%"><br><sub>Blender 5.2, dal Negozio.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/blocco.png" alt="La schermata di blocco: l'ora grande e la barra con il tastierino del PIN" width="100%"><br><sub>Il blocco con il PIN.</sub></td>

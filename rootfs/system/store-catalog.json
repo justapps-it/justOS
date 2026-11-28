@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updated": "2026-11-27",
+  "updated": "2026-11-28",
   "apps": [
     {
       "id": "libreoffice",
@@ -65,6 +65,34 @@
       "deb": "inkscape",
       "desktop": "org.inkscape.Inkscape.desktop",
       "size": "circa 200 MB",
+      "featured": true,
+      "platform": "linux"
+    },
+    {
+      "id": "blender",
+      "name": "Blender",
+      "category": "Creatività",
+      "developer": "Blender Foundation",
+      "license": "GPL-3.0",
+      "about": "Modellazione, animazione e rendering in 3D.",
+      "details": "Blender 5.2 LTS modella, scolpisce, anima e fa il rendering in 3D (EEVEE e Cycles), con nodi, simulazioni e montaggio video. È la versione ufficiale di blender.org, controllata con la sua somma SHA-256; disegna con il processore (Mesa llvmpipe), quindi va anche senza scheda grafica. Con EEVEE servono almeno 4 GB di memoria.",
+      "color": "#E87D0D",
+      "tags": [
+        "3d",
+        "modellazione",
+        "animazione",
+        "rendering",
+        "scultura",
+        "grafica"
+      ],
+      "tarball": "https://download.blender.org/release/Blender5.2/blender-5.2.5-linux-x64.tar.xz",
+      "sha256": "6a93f1316ea794dec3027129fbc05f48b368184be25a8f993dd0301a6020a204",
+      "bytes": 384243164,
+      "version": "5.2.5",
+      "file": "blender",
+      "desktop": "blender.desktop",
+      "needs": "libsm6 libice6 libxt6t64 libopengl0 libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri libwayland-egl1 libwayland-cursor0 libxkbcommon0 libx11-6 libxrender1 libxfixes3 libxi6 libxxf86vm1 libvulkan1",
+      "size": "circa 1,2 GB",
       "featured": true,
       "platform": "linux"
     },
