@@ -430,11 +430,17 @@ quel processo e ne libera la memoria. L'elenco delle chiamate è in
 [programmi.md](programmi.md).
 
 Ogni thread porta con sé, oltre ai registri, le basi dei segmenti FS e GS e
-lo stato dell'unità SSE (salvato e ripristinato a ogni cambio di contesto con
-`fxsave`/`fxrstor`); FS e GS servono alla memoria locale del thread, che i
-programmi C e C++ usano di continuo. Il kernel abilita SSE all'avvio
-(`arch::cpu::enable_sse`), così le istruzioni SSE dei programmi comuni non
-sollevano un'eccezione.
+lo stato dei registri vettoriali; FS e GS servono alla memoria locale del
+thread, che i programmi C e C++ usano di continuo. Il kernel abilita SSE
+all'avvio (`arch::cpu::enable_sse`), così le istruzioni SSE dei programmi
+comuni non sollevano un'eccezione, e, se il processore ha XSAVE, anche AVX
+(e AVX-512 quando c'è): accende CR4.OSXSAVE e mette in XCR0 i componenti
+che il processore supporta. Lo stato si salva a ogni cambio di contesto con
+`xsaveopt` (o `xsave`) e si ripristina con `xrstor`, in un'area per thread
+grande quanto dice CPUID; senza XSAVE con `fxsave`/`fxrstor`, 512 byte. Il
+gestore di un segnale trova lo stato nel suo frame come su Linux (l'area
+XSAVE con i numeri magici `FP_XSTATE_MAGIC1`/`2`), e lo stato che lascia lì
+è quello che il programma ritrova.
 
 ### Programmi Linux e Windows
 

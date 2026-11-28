@@ -10,7 +10,8 @@
 # vkd3d, on Vulkan); and lists the Vulkan devices. Checks: each mode read
 # back the right colours from what it drew (the middle and a corner), and
 # the screenshot taken while it runs has the same colours in a justOS
-# window, where the program's corner is.
+# window, where the program's corner is; and, when this machine has AVX2,
+# that llvmpipe uses it (256 bits).
 #
 # The GUI is driven with scripts/gui-shots.py (through the setup, then the
 # programs started from the serial console), on a copy of the image.
@@ -129,6 +130,11 @@ EOT
 problems=
 grep -a "^d3dtest:" "$WORK/prog.txt"
 grep -q "^d3dtest:vulkandevicellvmpipe" "$WORK/prog.txt" || problems="$problems [no lavapipe Vulkan device]"
+# The machine runs with -cpu host: with AVX2 there the kernel turns AVX on
+# and llvmpipe draws 256 bits at a time.
+if grep -qw avx2 /proc/cpuinfo && ! grep -q "^d3dtest:glrendererllvmpipe(LLVM[0-9.]*,256bits)" "$WORK/prog.txt"; then
+    problems="$problems [llvmpipe not at 256 bits: $(grep -a "^d3dtest:glrenderer" "$WORK/prog.txt")]"
+fi
 for mode in gl d3d9 d3d11 d3d12; do
     if ! grep -q "^d3dtest:${mode}center=e0a020corner=2080c0" "$WORK/prog.txt"; then
         problems="$problems [$mode: $(grep -a "^d3dtest:$mode" "$WORK/prog.txt" | grep -v renderer | head -n 1)]"
