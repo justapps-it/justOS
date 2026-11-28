@@ -172,7 +172,7 @@ pub struct Store {
 
 fn load_items() -> Vec<Item> {
     // The big programs of Debian's archive first, then justOS's own.
-    let (big, other): (Vec<_>, Vec<_>) = store::catalog().into_iter().partition(|a| !a.deb.is_empty());
+    let (big, other): (Vec<_>, Vec<_>) = store::catalog().into_iter().partition(|a| !a.deb.is_empty() || !a.tarball.is_empty());
     let mut v: Vec<Item> = big.into_iter().map(Item::Remote).collect();
     v.extend(store::available().into_iter().map(Item::Local));
     v.extend(other.into_iter().map(Item::Remote));
@@ -480,7 +480,7 @@ impl Store {
 
     fn remove(&mut self, it: &Item) -> Action {
         let name = it.name().to_string();
-        if it.installed().is_some_and(|p| !p.deb.is_empty()) {
+        if it.installed().is_some_and(|p| p.removes_slowly()) {
             // dpkg takes a while: in the background, with the ring.
             store::start_remove(it.id());
             self.watching.push(it.id().to_string());

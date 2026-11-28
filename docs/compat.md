@@ -745,6 +745,48 @@ justOS mette a disposizione quei comandi (`cat`, `grep`, `wc`, `seq`, `sort`,
 `ash`…): digitandone uno, la shell avvia `busybox` passandogli quel nome. I
 comandi propri di justOS (per esempio `ls`) hanno la precedenza.
 
+### Programmi dal sito di chi li fa: Blender
+
+Alcuni programmi del Negozio non vengono dall'archivio di Debian ma dal
+sito di chi li fa, come archivio `.tar.xz` già compilato: oggi
+[Blender](https://www.blender.org/) 5.2 LTS, nella categoria
+*Creatività*. Nel catalogo (`rootfs/system/store-catalog.json`) la voce ha
+`tarball` (l'indirizzo), `sha256` e `bytes` (per controllare quello che
+arriva), `needs` (le librerie di Debian che servono, installate prima se
+mancano), `file` (il programma dentro l'archivio) e `desktop`.
+
+Con «Installa» (o `install blender` dal Terminale, `store.rs`,
+`install_tarball`) il Negozio:
+
+1. installa con `dpkg` i pacchetti di `needs` che mancano (per Blender
+   `libSM`, `libXt`, `libOpenGL`; Mesa c'è già);
+2. scarica l'archivio (384 MB) in `sys:/home/.cache/store`, a pezzi da
+   1 MiB, e ne controlla dimensione e SHA-256;
+3. lo estrae con `tar` di Debian (e `xz-utils`, nell'immagine) in
+   `/opt/blender`, poi cancella l'archivio;
+4. scrive `/usr/share/applications/blender.desktop` con l'icona: Blender è
+   nel launcher.
+
+«Rimuovi» cancella la cartella e il `.desktop`, e toglie solo i pacchetti
+che l'installazione aveva portato: Mesa, che usa anche Wine, resta.
+
+Blender disegna l'interfaccia e la vista 3D con OpenGL 4.3 di Mesa
+(*llvmpipe*, sul processore, vedi «Grafica 3D» sotto) in una finestra
+Wayland; EEVEE e Cycles (CPU) renderizzano. Nell'emulatore con KVM (4
+processori, 4 GB) la finestra arriva circa un secondo dopo l'avvio, la
+vista «Material Preview» del cubo in una ventina di secondi la prima volta
+(Mesa compila gli shader), e il render EEVEE della scena di partenza in
+circa 20 secondi. La memoria è quella che usa su Linux: circa 0,9 GB
+all'avvio e 2,4 GB dopo un'anteprima e un render, per cui il Negozio dice
+che servono almeno 4 GB.
+
+Verificato con screenshot (1600x900, KVM): `install blender` scarica da
+`download.blender.org`, controlla, estrae e installa in 74 secondi; dal
+launcher (Ctrl+Spazio, «Blender», Invio) si apre la finestra con lo
+splash; Material Preview e render EEVEE (F12). Non verificati: Cycles,
+i file `.blend` aperti con un doppio clic, la rimozione dalla finestra del
+Negozio.
+
 ### Pacchetti con un doppio clic
 
 Nell'app File un doppio clic su un pacchetto lo installa in `sys:/apps`, in
@@ -902,9 +944,10 @@ Wine e Firefox vedono solo i file del volume di sistema (`sys:`).
   compilate con `invokedynamic` (quelle trasformate da `d8` vanno bene). I
   thread girano uno dopo l'altro.
 - **Linux**: `execve` da un programma con più thread e il controllo dei job
-  (`SIGSTOP`, `SIGTSTP`) non ci sono ancora. Le finestre si disegnano con il processore
-  (niente OpenGL o Vulkan, niente `linux-dmabuf`) e non c'è un server X11:
-  servono programmi che parlano Wayland.
+  (`SIGSTOP`, `SIGTSTP`) non ci sono ancora. OpenGL e Vulkan ci sono, ma
+  con il processore (Mesa, *llvmpipe* e *lavapipe*: niente scheda video,
+  niente `linux-dmabuf`), e non c'è un server X11: servono programmi che
+  parlano Wayland.
 - **Windows a 32 bit**: solo con Wine (nell'immagine di disco, non nel CD live); `winrun` esegue solo programmi a 64 bit.
 
 ## Provarlo

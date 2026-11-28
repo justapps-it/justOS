@@ -1356,14 +1356,17 @@ pub fn sys_mkdirat(dirfd: i32, path_ptr: u64, mode: u32) -> i64 {
     }
 }
 
-/// chmod / fchmodat (`flags` AT_SYMLINK_NOFOLLOW is refused, as by Linux
-/// for links) and fchmod: new permission bits.
-pub fn sys_fchmodat(dirfd: i32, path_ptr: u64, mode: u32) -> i64 {
+/// chmod, fchmodat and fchmodat2: new permission bits. With `flags`
+/// AT_SYMLINK_NOFOLLOW a link is refused (EOPNOTSUPP), as by Linux, whose
+/// links have no permissions: tar asks so for every link it unpacks, and
+/// takes the refusal as done (following it could find nothing yet).
+pub fn sys_fchmodat(dirfd: i32, path_ptr: u64, mode: u32, flags: u64) -> i64 {
     let text = super::path_text_at(dirfd, path_ptr).unwrap_or_default();
     if virtual_stat(&text, true).is_some() {
         return -err::EPERM;
     }
     match path_arg(dirfd, path_ptr) {
+        Ok((p, _)) if flags & AT_SYMLINK_NOFOLLOW != 0 && lstat_of_path(&p).is_ok_and(|s| s.mode & 0o170000 == 0o120000) => -err::EOPNOTSUPP,
         Ok((p, _)) => match fs::set_mode(&p, (mode & 0o7777) as u16) {
             Ok(()) => 0,
             Err(e) => -errno(user::fs_error(e)),

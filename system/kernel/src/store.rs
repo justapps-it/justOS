@@ -23,6 +23,12 @@
 //! program its `.desktop` file starts, its icon and the packages that came
 //! with it (removing it takes those away too, when nothing else needs
 //! them).
+//!
+//! A few programs come as an archive of their makers instead (`"tarball"`:
+//! Blender, from blender.org, built with what it needs inside): the store
+//! installs the Debian packages it still needs (`"needs"`), downloads the
+//! archive straight to disk, checks it against `"sha256"`, unpacks it into
+//! its folder under /opt with Linux's `tar` and writes its `.desktop` file.
 
 use crate::fs::{self, Error, Path};
 use crate::net::http;
@@ -111,6 +117,18 @@ pub struct PackageInfo {
     pub extra: String,
     /// Its icon ("@<file>"), when it has one elsewhere than `<id>.qoi`.
     pub icon: String,
+    /// The folder under /opt an archive was unpacked into, and the
+    /// `.desktop` file written for it (programs from a `"tarball"`).
+    pub tree: String,
+    pub desktop: String,
+}
+
+impl PackageInfo {
+    /// Whether taking it away is a job for the background (dpkg, or a big
+    /// folder to empty), see [`start_remove`].
+    pub fn removes_slowly(&self) -> bool {
+        !self.deb.is_empty() || !self.tree.is_empty()
+    }
 }
 
 pub fn parse_info(text: &str, id: &str) -> PackageInfo {
@@ -137,6 +155,8 @@ pub fn parse_info(text: &str, id: &str) -> PackageInfo {
             "deb" => p.deb = v,
             "extra" => p.extra = v,
             "icon" => p.icon = v,
+            "tree" => p.tree = v,
+            "desktop" => p.desktop = v,
             _ => {}
         }
     }
@@ -239,7 +259,7 @@ pub fn install(id: &str) -> Result<PackageInfo, Error> {
 
 pub fn remove(id: &str) -> Result<(), Error> {
     let p = read_info(&format!("{APPS}/{id}.info"), id).ok_or(Error::NotFound)?;
-    if !p.deb.is_empty() {
+    if p.removes_slowly() {
         let _ = fs::remove(&path(&format!("{APPS}/{id}.info"))?);
         return Ok(());
     }
@@ -289,6 +309,16 @@ pub struct CatalogApp {
     pub desktop: String,
     /// About how much it takes once installed ("350 MB"), for its page.
     pub size: String,
+    /// An archive of the program's makers (`.tar.xz`) to unpack into
+    /// `tree` (else /opt/<id>), with its SHA-256 and its size in bytes;
+    /// `needs` lists what it needs of Debian's (installed first, when
+    /// missing), `file` is the program inside, `version` its version.
+    pub tarball: String,
+    pub needs: String,
+    pub sha256: String,
+    pub bytes: u64,
+    pub tree: String,
+    pub version: String,
 }
 
 static CATALOG: IrqLock<Option<Vec<CatalogApp>>> = IrqLock::new(None);
@@ -319,6 +349,12 @@ fn parse_catalog(v: &Value) -> Vec<CatalogApp> {
                 deb: a.get("deb").str().to_string(),
                 desktop: a.get("desktop").str().to_string(),
                 size: a.get("size").str().to_string(),
+                tarball: a.get("tarball").str().to_string(),
+                needs: a.get("needs").str().to_string(),
+                sha256: a.get("sha256").str().to_ascii_lowercase(),
+                bytes: a.get("bytes").as_f64().unwrap_or(0.0) as u64,
+                tree: a.get("tree").str().to_string(),
+                version: a.get("version").str().to_string(),
                 command,
                 id,
             })
@@ -535,6 +571,9 @@ pub fn start_install(app: CatalogApp) {
 }
 
 fn install_remote(app: &CatalogApp) -> Result<(), String> {
+    if !app.tarball.is_empty() {
+        return install_tarball(app);
+    }
     if !app.deb.is_empty() {
         return install_deb(app);
     }
@@ -654,24 +693,7 @@ fn install_deb(app: &CatalogApp) -> Result<(), String> {
     let id = app.id.as_str();
     let before = deb_names();
     let names: Vec<&str> = app.deb.split_whitespace().collect();
-    let parts = names.len().max(1) as u64;
-    for (i, name) in names.iter().enumerate() {
-        if before.iter().any(|b| b == name) {
-            continue;
-        }
-        let base = i as u64 * 1000 / parts;
-        report_permille(id, "Preparo", base);
-        let prepared = debinst::prepare_name(name, &mut |s| {
-            if let crate::apt::Step::Index(_, got, total) = s {
-                report_permille(id, "Scarico l'indice", base + got * 150 / total.max(1) / parts);
-            }
-        })?;
-        debinst::install_prepared(&prepared, &mut |done, _| {
-            let phase = if done < 400 && prepared.downloads() { "Scarico" } else { "Installo" };
-            report_permille(id, phase, base + (150 + u64::from(done) * 850 / 1000) / parts);
-        })
-        .map_err(|(why, _)| why)?;
-    }
+    install_debs(id, &names, &before, 1000)?;
     let (program, icon) = debinst::desktop_program(&app.desktop).ok_or_else(|| format!("{} non ha una finestra da aprire", app.name))?;
     let extra: Vec<String> = deb_names().into_iter().filter(|n| !before.contains(n) && !names.contains(&n.as_str())).collect();
     let version = crate::apt::installed().into_iter().find(|p| Some(p.name.as_str()) == names.first().copied()).map(|p| p.version).unwrap_or_default();
@@ -687,6 +709,123 @@ fn install_deb(app: &CatalogApp) -> Result<(), String> {
         names.first().copied().unwrap_or(""),
         app.deb,
         extra.join(" "),
+    );
+    fs::write_file(&path(&format!("{APPS}/{id}.info")).map_err(|e| e.to_string())?, info.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Installs the Debian packages `names` that are not installed yet, as
+/// `deb get` does, reporting in the first `share` thousandths of the job.
+/// One may come with an earlier one (libice6 with libsm6): what is
+/// installed is looked at again before each.
+fn install_debs(id: &str, names: &[&str], before: &[String], share: u64) -> Result<(), String> {
+    use crate::gui::debinst;
+    let parts = names.len().max(1) as u64;
+    for (i, name) in names.iter().enumerate() {
+        if before.iter().any(|b| b == name) || (i > 0 && deb_names().iter().any(|b| b == name)) {
+            continue;
+        }
+        let base = i as u64 * share / parts;
+        report_permille(id, "Preparo", base);
+        let prepared = debinst::prepare_name(name, &mut |s| {
+            if let crate::apt::Step::Index(_, got, total) = s {
+                report_permille(id, "Scarico l'indice", base + got * share * 15 / 100 / total.max(1) / parts);
+            }
+        })?;
+        debinst::install_prepared(&prepared, &mut |done, _| {
+            let phase = if done < 400 && prepared.downloads() { "Scarico" } else { "Installo" };
+            report_permille(id, phase, base + (share * 15 / 100 + u64::from(done) * share * 85 / 100 / 1000) / parts);
+        })
+        .map_err(|(why, _)| why)?;
+    }
+    Ok(())
+}
+
+/// Where the store keeps a download while it comes (Linux path too).
+const DOWNLOADS: &str = "sys:/home/.cache/store";
+const DOWNLOADS_LINUX: &str = "/home/.cache/store";
+
+/// Installs a program its makers give as an archive (`"tarball"`): what it
+/// needs of Debian's, the archive (straight to disk, checked against its
+/// SHA-256), unpacked into its folder under /opt, and a `.desktop` file
+/// for it; then its `info`.
+fn install_tarball(app: &CatalogApp) -> Result<(), String> {
+    use crate::gui::debinst;
+    let id = app.id.as_str();
+    let tree = if app.tree.is_empty() { format!("/opt/{id}") } else { app.tree.clone() };
+    if app.sha256.len() != 64 {
+        return Err(format!("il catalogo non dà la somma SHA-256 di {}: non lo scarico", app.name));
+    }
+    let before = deb_names();
+    let names: Vec<&str> = app.needs.split_whitespace().collect();
+    install_debs(id, &names, &before, 150)?;
+    // Only what this installation brought goes away with it (the system's
+    // own Mesa, which Wine uses too, stays).
+    let brought: Vec<String> = deb_names().into_iter().filter(|n| !before.contains(n)).collect();
+
+    // The archive, piece by piece into a file: it is bigger than the
+    // memory a small computer has to spare.
+    make_dirs(DOWNLOADS);
+    let file = format!("{DOWNLOADS}/{id}.tar.xz");
+    let fp = path(&file).map_err(|e| e.to_string())?;
+    fs::write_file(&fp, &[]).map_err(|e| format!("{file}: {e}"))?;
+    let total = app.bytes.max(1);
+    let mut hash = justtls::sha2::Sha256::new();
+    let (mut got, mut buf, mut failed) = (0u64, Vec::with_capacity(1 << 20), None);
+    report_permille(id, "Scarico", 150);
+    let r = http::stream(&http::Request::get(&app.tarball), &mut |piece| {
+        hash.update(piece);
+        got += piece.len() as u64;
+        buf.extend_from_slice(piece);
+        if buf.len() >= 1 << 20 {
+            if let Err(e) = fs::append_file(&fp, &buf) {
+                failed = Some(e.to_string());
+                return false;
+            }
+            buf.clear();
+        }
+        report_permille(id, "Scarico", 150 + got.min(total) * 650 / total);
+        true
+    });
+    let done = (|| {
+        let r = r?;
+        if !r.ok() {
+            return Err(format!("il download non è riuscito ({})", r.status));
+        }
+        if let Some(e) = failed {
+            return Err(format!("non riesco a salvare il download (spazio?): {e}"));
+        }
+        fs::append_file(&fp, &buf).map_err(|_| String::from("non riesco a salvare il download (spazio?)"))?;
+        if (app.bytes != 0 && got != app.bytes) || justdeb::hex(&hash.finish()) != app.sha256 {
+            return Err(format!("{} scaricato non corrisponde alla somma del catalogo", app.name));
+        }
+        report_permille(id, "Installo", 820);
+        debinst::unpack_tarball(&format!("{DOWNLOADS_LINUX}/{id}.tar.xz"), &tree)
+    })();
+    let _ = fs::remove(&fp);
+    done?;
+
+    // How the launcher and a double click find it.
+    report_permille(id, "Installo", 980);
+    let program = if app.file.is_empty() { app.command.as_str() } else { app.file.as_str() };
+    let desktop = if app.desktop.is_empty() { format!("{id}.desktop") } else { app.desktop.clone() };
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={tree}/{program} %f\nIcon={id}\nTerminal=false\n",
+        app.name, app.about
+    );
+    fs::write_file(&path(&format!("sys:/usr/share/applications/{desktop}")).map_err(|e| e.to_string())?, entry.as_bytes()).map_err(|e| e.to_string())?;
+    let (program, icon) = debinst::desktop_program(&desktop).ok_or_else(|| format!("{} non si è installato in {tree}", app.name))?;
+    let icon = if icon.starts_with('@') { icon } else { String::new() };
+    let info = format!(
+        "name={}\ncategory={}\nabout={}\nversion={}\ndeveloper={}\ntype=linux\ngui=yes\nprogram={program}\ncolor={:06x}\nsource={}\nextra={}\nicon={icon}\ntree={tree}\ndesktop={desktop}\n",
+        app.name,
+        app.category,
+        app.about,
+        app.version,
+        app.developer,
+        app.color & 0xFF_FFFF,
+        app.tarball,
+        brought.join(" "),
     );
     fs::write_file(&path(&format!("{APPS}/{id}.info")).map_err(|e| e.to_string())?, info.as_bytes()).map_err(|e| e.to_string())?;
     Ok(())
@@ -715,6 +854,17 @@ pub fn start_remove(id: &str) {
 
 fn remove_deb(id: &str, p: &PackageInfo) -> Result<(), String> {
     use crate::gui::debinst;
+    // A program unpacked from an archive: its folder and its .desktop
+    // file; then what it needed of Debian's, like a package's.
+    if !p.tree.is_empty() {
+        report_permille(id, "Rimuovo", 0);
+        debinst::remove_tree(&p.tree)?;
+        if !p.desktop.is_empty() && !p.desktop.contains('/') {
+            if let Ok(f) = path(&format!("sys:/usr/share/applications/{}", p.desktop)) {
+                let _ = fs::remove(&f);
+            }
+        }
+    }
     let mut names: Vec<&str> = p.deb.split_whitespace().collect();
     names.extend(p.extra.split_whitespace());
     let total = names.len().max(1) as u64;
@@ -736,7 +886,7 @@ fn remove_deb(id: &str, p: &PackageInfo) -> Result<(), String> {
             break;
         }
     }
-    if deb_names().iter().any(|n| n == main) {
+    if p.tree.is_empty() && deb_names().iter().any(|n| n == main) {
         return Err(format!("dpkg non ha tolto «{main}»"));
     }
     remove(id).map_err(|e| e.to_string())

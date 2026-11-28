@@ -181,7 +181,7 @@ pub fn catalog() -> Vec<Entry> {
     let mut from_store = Vec::new();
     for p in crate::store::installed_all() {
         let launch = if p.gui { Launch::Spawn(crate::store::program_path(&p)) } else { Launch::Run(p.open.clone()) };
-        if !p.deb.is_empty() {
+        if p.removes_slowly() {
             from_store.push(crate::store::program_path(&p));
         }
         v.push(Entry { icon: package_icon(&p.id), name: p.name, launch });
@@ -272,7 +272,7 @@ pub fn linux_apps() -> Vec<Entry> {
 /// The name and icon a Linux program goes by on the desktop, from its
 /// .desktop file.
 pub fn linux_app_for(path: &str) -> Option<Entry> {
-    if !path.starts_with("sys:/usr/") {
+    if !path.starts_with("sys:/usr/") && !path.starts_with("sys:/opt/") {
         return None;
     }
     linux_apps().into_iter().find(|e| matches!(&e.launch, Launch::Spawn(p) if p == path))
