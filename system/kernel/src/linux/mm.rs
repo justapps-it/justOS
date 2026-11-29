@@ -110,14 +110,12 @@ fn release_pages(start: u64, end: u64) {
     let mut freed = Vec::new();
     let mut any = false;
     let mut p = start;
-    while p < end {
-        if paging::user_accessible(cr3, p) {
-            any = true;
-            if let Some(phys) = paging::unmap_owned_in(cr3, p) {
-                freed.push(phys);
-            }
+    while let Some(q) = paging::next_user_page(cr3, p, end) {
+        any = true;
+        if let Some(phys) = paging::unmap_owned_in(cr3, q) {
+            freed.push(phys);
         }
-        p += PAGE_SIZE;
+        p = q + PAGE_SIZE;
     }
     // Threads on other processors may still reach them through their TLBs.
     if any {
@@ -535,8 +533,13 @@ pub fn forget_file(path: &Path) {
 }
 
 pub fn sys_mmap(addr: u64, len: u64, prot: u32, flags: u32, fd: i32, off: u64) -> i64 {
-    if len == 0 || len > 1 << 40 || off % PAGE_SIZE != 0 {
+    // Any size up to the top of a program's half, as on Linux: V8 and Wine
+    // reserve more than a terabyte (Chromium's pointer cage).
+    if len == 0 || off % PAGE_SIZE != 0 {
         return -err::EINVAL;
+    }
+    if len > USER_TOP - MMAP_BASE {
+        return -err::ENOMEM;
     }
     let len = mem::align_up(len, PAGE_SIZE);
     let shared = flags & MAP_SHARED != 0;
@@ -702,15 +705,14 @@ pub fn sys_mremap(old: u64, old_len: u64, new_len: u64, flags: u32) -> i64 {
     }
     // Copy only the pages that exist; the rest come from the backing.
     let cr3 = cpu::read_cr3();
-    let mut p = 0;
-    while p < old_len && !shared {
-        if paging::user_accessible(cr3, old + p) {
-            if fault(new as u64 + p, true) {
-                // SAFETY: both pages are mapped user memory of this process.
-                unsafe { core::ptr::copy_nonoverlapping((old + p) as *const u8, (new as u64 + p) as *mut u8, PAGE_SIZE as usize) };
-            }
+    let mut at = old;
+    while let Some(q) = (!shared).then(|| paging::next_user_page(cr3, at, old + old_len)).flatten() {
+        let p = q - old;
+        if fault(new as u64 + p, true) {
+            // SAFETY: both pages are mapped user memory of this process.
+            unsafe { core::ptr::copy_nonoverlapping(q as *const u8, (new as u64 + p) as *mut u8, PAGE_SIZE as usize) };
         }
-        p += PAGE_SIZE;
+        at = q + PAGE_SIZE;
     }
     sys_munmap(old, old_len);
     new
@@ -774,26 +776,31 @@ pub fn sys_madvise(addr: u64, len: u64, advice: u64) -> i64 {
 /// A page fault at `addr`: gives the page if an area allows it. Returns
 /// whether the access may be retried.
 pub fn fault(addr: u64, write: bool) -> bool {
+    fault_in(crate::task::current_pid(), cpu::read_cr3(), addr, write)
+}
+
+/// [`fault`] in process `pid`, whose page tables are `cr3`: the running
+/// one, or another whose memory the kernel reaches (ptrace).
+fn fault_in(pid: u32, cr3: u64, addr: u64, write: bool) -> bool {
     let page = addr & !(PAGE_SIZE - 1);
     // A page fork left to both processes, wherever it is (the program's
     // segments and its break are not areas).
-    if write && paging::entry_in(cpu::read_cr3(), page).is_some_and(|e| e & paging::COPY != 0) {
-        return copy_on_write(page);
+    if write && paging::entry_in(cr3, page).is_some_and(|e| e & paging::COPY != 0) {
+        return copy_on_write_in(cr3, page);
     }
-    let found = super::try_state(|st| {
+    let found = super::with_state_of(pid, |st| {
         let (&s, v) = st.vmas.range(..=page).next_back()?;
         (page < v.end && v.prot != 0).then(|| (s, v.clone()))
     })
     .flatten();
     let Some((start, vma)) = found else { return false };
-    let cr3 = cpu::read_cr3();
     if let Some(e) = paging::entry_in(cr3, page) {
         if let (Backing::SharedFile(_), true) = (&vma.backing, write && e & paging::WRITE == 0 && vma.prot & PROT_WRITE != 0) {
             // Mapped before mprotect let it write: the same frame, writable.
             return paging::replace_in(cr3, page, e, e & paging::ADDR_MASK, paging::USER | paging::SHARED | paging::WRITE) || paging::user_accessible(cr3, page);
         }
         if write && e & paging::WRITE == 0 {
-            return copy_on_write(page);
+            return copy_on_write_in(cr3, page);
         }
         return paging::user_accessible(cr3, page);
     }
@@ -850,8 +857,11 @@ pub fn fault(addr: u64, write: bool) -> bool {
 /// nothing else), so the kernel can come here when it writes to a
 /// program's memory, whatever it holds.
 pub fn copy_on_write(addr: u64) -> bool {
+    copy_on_write_in(cpu::read_cr3(), addr)
+}
+
+fn copy_on_write_in(cr3: u64, addr: u64) -> bool {
     let page = addr & !(PAGE_SIZE - 1);
-    let cr3 = cpu::read_cr3();
     let Some(e) = paging::entry_in(cr3, page) else { return false };
     if e & paging::USER == 0 {
         return false;
@@ -874,6 +884,60 @@ pub fn copy_on_write(addr: u64) -> bool {
         crate::arch::smp::shootdown_user(cr3);
     } else {
         frame::free(phys);
+    }
+    true
+}
+
+/// Reads another process's memory at `addr` into `buf`, or writes `buf`
+/// there, for ptrace (PEEKDATA, POKEDATA). Pages it never touched are made
+/// as a fault there would make them; a write reaches a read-only page too,
+/// as Linux's FOLL_FORCE: a page shared with a file or after fork gets a
+/// copy of its own, which stays read-only. False if part of it is not
+/// mapped.
+pub fn access_in(pid: u32, addr: u64, buf: &mut [u8], write: bool) -> bool {
+    let Some(cr3) = user::cr3_of(pid) else { return false };
+    let mut done = 0;
+    while done < buf.len() {
+        let at = addr + done as u64;
+        if at >= USER_TOP {
+            return false;
+        }
+        let page = at & !(PAGE_SIZE - 1);
+        let n = ((page + PAGE_SIZE - at) as usize).min(buf.len() - done);
+        if !paging::user_accessible(cr3, page) && !fault_in(pid, cr3, page, false) {
+            return false;
+        }
+        if write {
+            let Some(e) = paging::entry_in(cr3, page) else { return false };
+            if e & paging::WRITE == 0 && e & (paging::COPY | paging::SHARED) != 0 {
+                let shared_file = super::with_state_of(pid, |st| {
+                    st.vmas.range(..=page).next_back().filter(|(_, v)| page < v.end).map(|(_, v)| (matches!(v.backing, Backing::SharedFile(_)), v.prot & PROT_WRITE != 0))
+                })
+                .flatten();
+                // A file mapped shared and read-only is not written.
+                if shared_file.is_some_and(|(s, _)| s) || !copy_on_write_in(cr3, page) {
+                    return false;
+                }
+                if !shared_file.is_some_and(|(_, w)| w) {
+                    if let Some(e) = paging::entry_in(cr3, page) {
+                        paging::replace_in(cr3, page, e, e & paging::ADDR_MASK, paging::USER);
+                    }
+                }
+                crate::arch::smp::shootdown_user(cr3);
+            }
+        }
+        let Some(phys) = paging::translate_in(cr3, at) else { return false };
+        let p = phys_to_virt(phys) as *mut u8;
+        // SAFETY: `n` bytes within one user page of that process, reached
+        // through the direct map.
+        unsafe {
+            if write {
+                core::ptr::copy_nonoverlapping(buf.as_ptr().add(done), p, n);
+            } else {
+                core::ptr::copy_nonoverlapping(p, buf.as_mut_ptr().add(done), n);
+            }
+        }
+        done += n;
     }
     true
 }

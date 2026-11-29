@@ -110,20 +110,29 @@ struct Process {
 
 /// Where a process's paths start: its current folder and, after a Linux
 /// chroot, the folder it was shut into (a Linux path; None: the whole
-/// volume). Linux processes made with CLONE_FS share one.
+/// volume), with the folders bind-mounted into its tree. Linux processes
+/// made with CLONE_FS share one; a fork gets a copy.
 struct FsView {
     cwd: Path,
     root: Option<String>,
+    /// Bind mounts: (where, what), both Linux paths of the whole tree.
+    binds: Vec<(String, String)>,
+}
+
+impl FsView {
+    fn copy(&self) -> SharedFs {
+        alloc::sync::Arc::new(IrqLock::new(FsView { cwd: self.cwd.clone(), root: self.root.clone(), binds: self.binds.clone() }))
+    }
 }
 
 type SharedFs = alloc::sync::Arc<IrqLock<FsView>>;
 
 fn new_fs(cwd: Path, root: Option<String>) -> SharedFs {
-    alloc::sync::Arc::new(IrqLock::new(FsView { cwd, root }))
+    alloc::sync::Arc::new(IrqLock::new(FsView { cwd, root, binds: Vec::new() }))
 }
 
-/// Set once any process has been shut into a folder: until then no path
-/// needs to be looked at for it.
+/// Set once any process has been shut into a folder or bound one: until
+/// then no path needs to be looked at for it.
 static CHROOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 static PROCS: IrqLock<BTreeMap<u32, Process>> = IrqLock::new(BTreeMap::new());
@@ -369,7 +378,7 @@ pub(crate) fn fork(child: TrapFrame, fs: u64, share_vm: bool, share_fs: bool) ->
         view
     } else {
         let v = view.lock();
-        new_fs(v.cwd.clone(), v.root.clone())
+        v.copy()
     };
     let child_cr3 = if share_vm { cr3 } else { paging::copy_address_space(cr3).ok_or(Error::NoMemory)? };
     let pid = next_pid();
@@ -1156,6 +1165,34 @@ pub(crate) fn root() -> Option<String> {
     root
 }
 
+/// The bind mounts of the calling process's view: (where, what).
+pub(crate) fn binds() -> Vec<(String, String)> {
+    if !CHROOTED.load(core::sync::atomic::Ordering::Relaxed) {
+        return Vec::new();
+    }
+    my_fs().map(|v| v.lock().binds.clone()).unwrap_or_default()
+}
+
+/// mount(MS_BIND): `what` is seen at `at` from now on, by the caller and
+/// those sharing its view, and by the children it makes.
+pub(crate) fn add_bind(at: String, what: String) {
+    CHROOTED.store(true, core::sync::atomic::Ordering::Relaxed);
+    if let Some(view) = my_fs() {
+        let mut v = view.lock();
+        v.binds.retain(|(w, _)| *w != at);
+        v.binds.push((at, what));
+    }
+}
+
+/// umount: takes the bind mount at `at` away; false if there is none.
+pub(crate) fn remove_bind(at: &str) -> bool {
+    let Some(view) = my_fs() else { return false };
+    let mut v = view.lock();
+    let n = v.binds.len();
+    v.binds.retain(|(w, _)| w != at);
+    v.binds.len() != n
+}
+
 /// chroot: shuts the calling process (and those sharing its fs view) into
 /// `root`, a Linux path.
 pub(crate) fn set_root(root: String) {
@@ -1171,10 +1208,7 @@ pub(crate) fn unshare_fs() {
     let pid = task::current_pid();
     let mut procs = PROCS.lock();
     if let Some(p) = procs.get_mut(&pid) {
-        let copy = {
-            let v = p.fs.lock();
-            new_fs(v.cwd.clone(), v.root.clone())
-        };
+        let copy = p.fs.lock().copy();
         p.fs = copy;
     }
 }
@@ -1303,6 +1337,16 @@ fn port_of(h: u64) -> Result<(u32, bool), Error> {
         Handle::Port { id, own } => Ok((*id, *own)),
         Handle::File { .. } => Err(Error::BadHandle),
     })?
+}
+
+/// The page tables of process `pid`.
+pub(crate) fn cr3_of(pid: u32) -> Option<u64> {
+    PROCS.lock().get(&pid).map(|p| p.cr3).filter(|&c| c != 0)
+}
+
+/// The Linux process that made process `pid` with fork or vfork.
+pub(crate) fn parent_of(pid: u32) -> Option<u32> {
+    PROCS.lock().get(&pid).and_then(|p| p.parent)
 }
 
 /// The app process `pid` runs as.

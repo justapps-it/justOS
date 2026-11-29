@@ -761,6 +761,23 @@ pub fn sys_getpeername(fd: i32, addr: u64, lenp: u64) -> i64 {
     }
 }
 
+/// setsockopt: only what a Unix socket keeps (SO_PASSCRED) matters; the
+/// rest is taken and ignored.
+pub fn sys_setsockopt(fd: i32, level: u64, name: u64, val: u64, len: u64) -> i64 {
+    const SOL_SOCKET: u64 = 1;
+    let d = match socket_of(fd) {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    if let (Some(u), SOL_SOCKET, 4..) = (local(&d), level, len) {
+        match user_bytes(val, 4) {
+            Ok(b) => u.set_option(name, u32::from_le_bytes(b[..4].try_into().unwrap())),
+            Err(e) => return e,
+        }
+    }
+    0
+}
+
 pub fn sys_getsockopt(fd: i32, level: u64, name: u64, val: u64, lenp: u64) -> i64 {
     const SOL_SOCKET: u64 = 1;
     const SO_TYPE: u64 = 3;

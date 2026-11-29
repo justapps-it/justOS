@@ -34,7 +34,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 mkdir www && echo "hello from the host" > www/hello.txt
 (cd www && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) & PID=$!
 
-C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0
+C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0
 if command -v musl-gcc >/dev/null 2>&1 && musl-gcc -static -O2 -o ct "$HERE/linux/threads-net.c" -lpthread 2>/dev/null; then
     strip ct; put ct ct && C=1
 fi
@@ -46,6 +46,12 @@ if command -v gcc >/dev/null 2>&1 && gcc -O2 -o bt "$HERE/linux/binder-test.c" 2
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o am "$HERE/linux/ashmem-test.c" 2>/dev/null; then
     strip am; put am am && A=1
+fi
+if command -v gcc >/dev/null 2>&1 && gcc -O2 -o bm "$HERE/linux/bindmount-test.c" 2>/dev/null; then
+    strip bm; put bm bm && BM=1
+fi
+if command -v gcc >/dev/null 2>&1 && gcc -O2 -o pm "$HERE/linux/pimutex-test.c" -lpthread 2>/dev/null; then
+    strip pm; put pm pm && PI=1
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o ms "$HERE/linux/mapshared-test.c" 2>/dev/null; then
     strip ms; put ms ms && M=1
@@ -82,6 +88,8 @@ fi
     [ $D = 1 ] && { echo "./dt"; echo '@sleep 6'; }
     [ $B = 1 ] && { echo "./bt"; echo '@sleep 3'; }
     [ $A = 1 ] && { echo "./am"; echo '@sleep 2'; }
+    [ $BM = 1 ] && { echo "./bm"; echo '@sleep 2'; }
+    [ $PI = 1 ] && { echo "./pm"; echo '@sleep 4'; }
     [ $M = 1 ] && { echo "./ms"; echo '@sleep 2'; }
     [ $T = 1 ] && { echo "./ft"; echo '@sleep 3'; }
     [ $L = 1 ] && { echo "./lc"; echo '@sleep 2'; }
@@ -130,6 +138,10 @@ fi
         'bt: dead cookie=0xdead clear=1 spawn=1' 'bt: done deadcall=-1 exit=0'
     [ $A = 1 ] && printf '%s
 ' 'am: open chr=1 same=1' 'am: region name=justos-region size=10000 early=1 e=0'         'am: map got=from the parent toobig=1 resize=1 pin=0/0/1' 'am: private zero=1'         'am: shared child=0 back=from the child' 'am: mask=1 back=1 denied=1 ro=from the parent e=0'         'am: done bootid=1'
+    [ $PI = 1 ] && printf '%s\n' 'pi: counter=400000' 'pi: trylock busy=1' 'pi: robust ownerdead=1 consistent=0'
+    [ $BM = 1 ] && printf '%s\n' 'bm: mounts 0 0 0 0 0 missing=2' \
+        'bm: chroot 0 0 cwd=/home read=from outside n=12' 'bm: etc=inside devnull=1 proc=1' \
+        'bm: umount 0 gone=2 again=22' 'bm: done exit=7 parent=2'
     [ $M = 1 ] && printf '%s\n' 'ms: reader exit=0 woken=1' 'ms: child wrote=from the child' \
         'ms: pread=second mapped=by pwrite msync=0' 'ms: done zero=1 back=kept'
     [ $T = 1 ] && printf '%s\n' 'tf: armed ready=1 ticks=1 waited=1 interval=20 eagain=1' \

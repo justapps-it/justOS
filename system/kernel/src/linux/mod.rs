@@ -32,6 +32,7 @@ mod netlink;
 mod ns;
 pub mod opener;
 mod poll;
+mod ptrace;
 pub mod pulse;
 mod seccomp;
 mod shm;
@@ -66,6 +67,9 @@ pub mod err {
     pub const EPERM: i64 = 1;
     pub const ENOENT: i64 = 2;
     pub const ESRCH: i64 = 3;
+    pub const EIO: i64 = 5;
+    pub const ENODEV: i64 = 19;
+    pub const EDEADLK: i64 = 35;
     pub const EINTR: i64 = 4;
     pub const E2BIG: i64 = 7;
     pub const ENOEXEC: i64 = 8;
@@ -328,16 +332,41 @@ pub fn keep_open(path: &Path) {
 /// process was shut into a folder with chroot. Then the path starts there
 /// (a relative one at the current folder inside it), and ".." never climbs
 /// above it.
+/// Folders bind-mounted into the tree (mount with MS_BIND) are followed:
+/// a path inside one names the folder it shows.
 pub fn rooted(text: &str) -> alloc::borrow::Cow<'_, str> {
-    match user::root() {
-        Some(root) if !text.is_empty() => alloc::borrow::Cow::Owned(resolve_under(&root, text)),
-        _ => alloc::borrow::Cow::Borrowed(text),
+    let root = user::root();
+    let binds = user::binds();
+    if text.is_empty() || (root.is_none() && binds.is_empty()) {
+        return alloc::borrow::Cow::Borrowed(text);
     }
+    let path = resolve_under(root.as_deref().unwrap_or(""), &binds, text);
+    alloc::borrow::Cow::Owned(through_binds(&binds, path))
+}
+
+/// `path` (of the whole tree) with the longest bind mount it is in followed.
+fn through_binds(binds: &[(String, String)], path: String) -> String {
+    let best = binds.iter().filter_map(|(at, what)| strip_root(&path, at).map(|rest| (at.len(), what, rest))).max_by_key(|b| b.0);
+    match best {
+        Some((_, what, rest)) => alloc::format!("{what}{rest}"),
+        None => path,
+    }
+}
+
+/// A path of the whole tree as the process sees it: back through the bind
+/// mount it is shown by, then from inside the root (None: out of reach).
+fn as_seen(binds: &[(String, String)], root: &str, path: &str) -> Option<String> {
+    let best = binds.iter().filter_map(|(at, what)| strip_root(path, what).map(|rest| (what.len(), at, rest))).max_by_key(|b| b.0);
+    let path = match best {
+        Some((_, at, rest)) => alloc::format!("{at}{rest}"),
+        None => String::from(path),
+    };
+    strip_root(&path, root).map(String::from)
 }
 
 /// `text` as an absolute Linux path under `root` ("" for the whole tree),
 /// with "." and ".." resolved.
-fn resolve_under(root: &str, text: &str) -> String {
+fn resolve_under(root: &str, binds: &[(String, String)], text: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut add = |part: &str| match part {
         "" | "." => {}
@@ -349,7 +378,7 @@ fn resolve_under(root: &str, text: &str) -> String {
     if !text.starts_with('/') {
         let cwd = user::cwd().map(|c| show_path(&c)).unwrap_or_default();
         // A current folder outside the root counts as the root.
-        if let Some(inside) = strip_root(&cwd, root) {
+        if let Some(inside) = as_seen(binds, root, &cwd) {
             inside.split('/').for_each(&mut add);
         }
     }
@@ -1033,6 +1062,9 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         32 => fd::sys_dup(fd0),
         33 => fd::sys_dup3(fd0, a[1] as i32, u32::MAX),
         35 => sys_nanosleep(a[0]),
+        // alarm: no timer signal is delivered; Wine's server only sets one
+        // as a watchdog around wait4, which never blocks on a ptrace stop.
+        37 => 0,
         39 => ns::local(task::current_pid()) as i64,
         41 => sock::sys_socket(a[0], a[1], a[2]),
         42 => sock::sys_connect(fd0, a[1], a[2]),
@@ -1052,7 +1084,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         51 => sock::sys_getsockname(fd0, a[1], a[2]),
         52 => sock::sys_getpeername(fd0, a[1], a[2]),
         53 => sock::sys_socketpair(a[0], a[1], a[3]),
-        54 => 0, // setsockopt
+        54 => sock::sys_setsockopt(fd0, a[1], a[2], a[3], a[4]),
         55 => sock::sys_getsockopt(fd0, a[1], a[2], a[3], a[4]),
         59 => sys_execve(a[0], a[1], a[2]),
         60 => thread::sys_exit(a[0] as i64),
@@ -1092,6 +1124,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         98 => zero_out(a[1], 144), // getrusage
         99 => sys_sysinfo(a[0]),
         100 => zero_out(a[0], 32), // times
+        101 => ptrace::sys_ptrace(a[0], a[1], a[2], a[3]),
         102 | 107 => ns::uid() as i64, // getuid, geteuid
         104 | 108 => ns::gid() as i64, // getgid, getegid
         112 => {
@@ -1124,6 +1157,8 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         205 => thread::sys_set_thread_area(a[0]),
         160 => 0, // setrlimit
         161 => sys_chroot(a[0]),
+        165 => sys_mount(a[0], a[1], a[2], a[3]),
+        166 => sys_umount(a[0]),
         170 => ns::set_name(false, a[0], a[1]),
         171 => ns::set_name(true, a[0], a[1]),
         186 => thread::sys_gettid(),
@@ -1196,8 +1231,10 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
 fn sys_prctl(option: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> i64 {
     const PR_SET_NAME: u64 = 15;
     const PR_GET_NAME: u64 = 16;
+    const PR_SET_PTRACER: u64 = 0x5961_6d61;
     match option {
         21 | 22 | 38 | 39 => seccomp::prctl(option, a2, a3, a4, a5),
+        PR_SET_PTRACER => ptrace::set_ptracer(a2),
         PR_SET_NAME => match user::user_cstr(a2, 15) {
             Ok(name) => {
                 task::set_name(task::current_tid(), &name);
@@ -1379,6 +1416,15 @@ fn sys_wait4(pid: i64, status: u64, options: u64) -> i64 {
         },
         _ => None,
     };
+    // A thread the caller attached to with ptrace: stopped by SIGSTOP.
+    if let Some(id) = ptrace::take_stop(pid) {
+        if status != 0 {
+            if let Ok(b) = user_bytes(status, 4) {
+                b.copy_from_slice(&0x137fu32.to_le_bytes());
+            }
+        }
+        return id;
+    }
     match user::wait_child(want, options & WNOHANG != 0, signal::pending_here) {
         Ok(Some((child, code))) => {
             if status != 0 {
@@ -1532,10 +1578,12 @@ fn sys_getcwd(ptr: u64, cap: u64) -> i64 {
     let mut text = show_path(&cwd);
     // Inside a chroot, the folder as seen from the root; Linux marks one
     // outside it.
-    if let Some(root) = user::root() {
-        text = match strip_root(&text, &root) {
-            Some("") => String::from("/"),
-            Some(inside) => String::from(inside),
+    let binds = user::binds();
+    let root = user::root();
+    if root.is_some() || !binds.is_empty() {
+        text = match as_seen(&binds, root.as_deref().unwrap_or(""), &text) {
+            Some(inside) if inside.is_empty() => String::from("/"),
+            Some(inside) => inside,
             None => alloc::format!("(unreachable){text}"),
         };
     }
@@ -1566,6 +1614,79 @@ fn sys_chdir(path_ptr: u64) -> i64 {
     }
     user::set_cwd(path);
     0
+}
+
+/// A path a program names for mount, without following bind mounts: the
+/// place itself.
+fn mount_point(ptr: u64) -> Result<String, i64> {
+    let text = user::user_cstr(ptr, 4096).map_err(|e| -errno(e))?;
+    let binds = user::binds();
+    let path = resolve_under(user::root().as_deref().unwrap_or(""), &binds, &text);
+    let p = linux_path(&path)?;
+    if !crate::fs::exists(&p) {
+        return Err(-err::ENOENT);
+    }
+    Ok(String::from(show_path(&p).trim_end_matches('/')))
+}
+
+/// mount: bind mounts (MS_BIND, also of a single file), which is what
+/// sandboxes and containers build their tree with (bubblewrap, the Android
+/// Translation Layer's launcher). The kernel's own folders mount as binds of
+/// themselves (proc, sysfs, devtmpfs, devpts); a tmpfs leaves the folder as
+/// it is. Propagation and read-only remounts change nothing: no mount is
+/// shared, and nothing else is mounted.
+fn sys_mount(src: u64, target: u64, fstype: u64, flags: u64) -> i64 {
+    const MS_REMOUNT: u64 = 0x20;
+    const MS_BIND: u64 = 0x1000;
+    const MS_MOVE: u64 = 0x2000;
+    const PROPAGATION: u64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20);
+    if !ns::capable(ns::CAP_SYS_ADMIN) {
+        return -err::EPERM;
+    }
+    if flags & (MS_REMOUNT | PROPAGATION) != 0 {
+        return 0;
+    }
+    if flags & MS_MOVE != 0 {
+        return -err::EINVAL;
+    }
+    let at = match mount_point(target) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let what = if flags & MS_BIND != 0 {
+        match path_text(src).and_then(|t| linux_path(&t)) {
+            Ok(p) if crate::fs::exists(&p) => String::from(show_path(&p).trim_end_matches('/')),
+            Ok(_) => return -err::ENOENT,
+            Err(e) => return e,
+        }
+    } else {
+        let ty = user::user_cstr(fstype, 64).unwrap_or_default();
+        match ty.as_str() {
+            "proc" => String::from("/proc"),
+            "sysfs" => String::from("/sys"),
+            "devtmpfs" => String::from("/dev"),
+            "devpts" => String::from("/dev/pts"),
+            "tmpfs" | "mqueue" | "cgroup2" => return 0,
+            _ => return -err::ENODEV,
+        }
+    };
+    crate::debug!("linux", "{}: bind {what} at {at}", user::current_name());
+    if at != what {
+        user::add_bind(at, what);
+    }
+    0
+}
+
+/// umount2: takes a bind mount away.
+fn sys_umount(target: u64) -> i64 {
+    if !ns::capable(ns::CAP_SYS_ADMIN) {
+        return -err::EPERM;
+    }
+    match mount_point(target) {
+        Ok(at) if user::remove_bind(&at) => 0,
+        Ok(_) => -err::EINVAL,
+        Err(e) => e,
+    }
 }
 
 /// chroot: the process (and those sharing its folders, CLONE_FS) sees
