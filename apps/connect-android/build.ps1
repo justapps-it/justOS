@@ -2,7 +2,9 @@
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 # Env: ANDROID_HOME (default %LOCALAPPDATA%\Android\Sdk), JAVA_HOME (default ~\.jdks\jbr-21.0.11),
 #      BUILD_TOOLS (default 36.0.0), PLATFORM (default android-36),
-#      CONNECT_KEYSTORE (default ~\.justos-connect.keystore), CONNECT_KEYSTORE_PASS (default justos-connect).
+#      CONNECT_KEYSTORE (default ~\.justos-connect.keystore), CONNECT_KEYSTORE_PASS (default justos-connect),
+#      VARIANT: 'full' keeps the notification listener (justos-connect-completa.apk, to install with
+#      adb: Android blocks such an app from the browser); otherwise justos-connect.apk without it.
 $ErrorActionPreference = 'Stop'
 
 $Root = $PSScriptRoot
@@ -49,7 +51,15 @@ $Dex = Join-Path $Out 'dex'
 $ResZip = Join-Path $Out 'res.zip'
 $Unsigned = Join-Path $Out 'unsigned.apk'
 $Aligned = Join-Path $Out 'aligned.apk'
-$Apk = Join-Path $Out 'justos-connect.apk'
+$Full = $env:VARIANT -eq 'full'
+$ApkName = if ($Full) { 'justos-connect-completa.apk' } else { 'justos-connect.apk' }
+$Apk = Join-Path $Out $ApkName
+$Manifest = Join-Path $Out 'AndroidManifest.xml'
+$Text = [IO.File]::ReadAllText((Join-Path $Src 'AndroidManifest.xml'))
+if (-not $Full) {
+    $Text = [regex]::Replace($Text, '(?s)\s*<!-- Left out of the build.*?</service>', '')
+}
+[IO.File]::WriteAllText($Manifest, $Text)
 
 foreach ($d in @($Gen, $Classes, $Dex)) {
     if (Test-Path $d) { Remove-Item -Recurse -Force $d }
@@ -64,9 +74,9 @@ Invoke-Step 'aapt2 compile' {
 }
 Invoke-Step 'aapt2 link' {
     & (Join-Path $Bt 'aapt2.exe') link -o $Unsigned -I $AndroidJar `
-        --manifest (Join-Path $Src 'AndroidManifest.xml') `
+        --manifest $Manifest `
         --java $Gen --min-sdk-version 26 --target-sdk-version 36 `
-        --version-code 1 --version-name 1.0 $ResZip
+        --version-code 2 --version-name 1.1 $ResZip
 }
 
 $Sources = @(Get-ChildItem -Recurse -Filter *.java (Join-Path $Src 'src'), $Gen | ForEach-Object { $_.FullName })
@@ -109,7 +119,7 @@ Invoke-Step 'apksigner verify' { & (Join-Path $Bt 'apksigner.bat') verify --verb
 Remove-Item -Force $Unsigned, $Aligned
 if ($Out -ne $Final) {
     Copy-Item -Force $Apk $Final
-    $Apk = Join-Path $Final 'justos-connect.apk'
+    $Apk = Join-Path $Final $ApkName
 }
 $Size = (Get-Item $Apk).Length
 Write-Host ("BUILD OK: {0} ({1:N0} bytes, {2:N1} KiB)" -f $Apk, $Size, ($Size / 1KB))

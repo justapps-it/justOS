@@ -108,6 +108,7 @@
     <!-- Settings -->
     <string name="settings_device_name">Nome del dispositivo</string>
     <string name="settings_device_name_hint">Mostrato sul computer. Lascialo vuoto per usare il modello del telefono.</string>
+    <string name="settings_notif_lite">Questa versione di JustOS Connect non mostra le notifiche del telefono sul computer: Android blocca le app installate dal browser che leggono le notifiche. La versione completa (justos-connect-completa.apk) si installa da un computer via USB, con adb install.</string>
     <string name="settings_notifications">Notifiche</string>
     <string name="settings_mirror">Mostra le notifiche del telefono sul computer</string>
     <string name="settings_open_access">Impostazioni di accesso alle notifiche</string>

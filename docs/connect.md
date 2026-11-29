@@ -15,6 +15,22 @@ Due parti:
 * sul telefono l'app Android in [`apps/connect-android`](../apps/connect-android),
   scaricabile da [justos.dev/connect](https://justos.dev/connect).
 
+L'app esiste in due versioni, uguali in tutto tranne le notifiche:
+
+* **`justos-connect.apk`**, quella da scaricare con il browser del
+  telefono. Non legge le notifiche: Android (la protezione dalle frodi di
+  Play Protect) blocca l'installazione dal browser di un'app che dichiara
+  un servizio di ascolto delle notifiche, con «App bloccata per proteggere
+  il dispositivo». Nelle impostazioni dell'app la scheda delle notifiche lo
+  spiega.
+* **`justos-connect-completa.apk`**, con le notifiche, da installare da un
+  computer con il telefono collegato via USB: `adb install
+  justos-connect-completa.apk` (Android non blocca le app installate così).
+
+Entrambe sono tra i file di ogni release; `VARIANT=full` in `build.sh` o
+`build.ps1` fa la completa, altrimenti si ottiene quella senza il servizio
+(il manifest viene copiato senza la sua dichiarazione).
+
 ## Abbinare un telefono
 
 1. Telefono e computer sulla stessa rete (Wi-Fi o cavo, purché si vedano).
@@ -37,7 +53,7 @@ lo toglie; per riaverlo serve di nuovo il codice.
 | File verso il telefono | Nella finestra, «Invia file» sotto il telefono, oppure `connect send <file>`. Finiscono nei Download del telefono. |
 | Schermo | Dal telefono, «Schermo»: la scrivania in JPEG, una nuova immagine solo dopo che il telefono ha mostrato la precedente (quindi su una rete lenta scende il ritmo, non si accumula ritardo). Un tocco sull'immagine porta lì il puntatore. |
 | Trackpad e tastiera | Un dito muove il puntatore, un tocco è un clic, due dita scorrono; la tastiera del telefono scrive sul computer, con Invio, frecce, Esc, F1–F12, volume e la vista d'insieme. |
-| Notifiche | Con il permesso di accesso alle notifiche, quelle del telefono compaiono sulla scrivania. |
+| Notifiche | Solo con la versione completa: con il permesso di accesso alle notifiche, quelle del telefono compaiono sulla scrivania. |
 | Batteria | Il livello e se è in carica, nella finestra e in `connect`. |
 | Appunti | Quello che si copia su uno si incolla sull'altro (testo). |
 | Squillo | «Squilla» nella finestra, o `connect ring`: il telefono suona anche in silenzioso. |

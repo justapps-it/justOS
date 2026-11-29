@@ -20,18 +20,26 @@ done
 OUT="$ROOT/build"
 GEN="$OUT/gen"; CLASSES="$OUT/classes"; DEX="$OUT/dex"
 RES_ZIP="$OUT/res.zip"; UNSIGNED="$OUT/unsigned.apk"; ALIGNED="$OUT/aligned.apk"
-APK="$OUT/justos-connect.apk"
+# VARIANT=full keeps the notification listener (justos-connect-completa.apk,
+# installed with adb: Android blocks such an app from the browser).
+if [ "${VARIANT:-}" = full ]; then APK="$OUT/justos-connect-completa.apk"; else APK="$OUT/justos-connect.apk"; fi
+MANIFEST="$OUT/AndroidManifest.xml"
 
 rm -rf "$GEN" "$CLASSES" "$DEX" "$RES_ZIP" "$UNSIGNED" "$ALIGNED" "$APK" "$APK.idsig" "$OUT/classes.jar"
 mkdir -p "$GEN" "$CLASSES" "$DEX"
+if [ "${VARIANT:-}" = full ]; then
+  cp "$ROOT/AndroidManifest.xml" "$MANIFEST"
+else
+  perl -0pe 's/\s*<!-- Left out of the build.*?<\/service>//s' "$ROOT/AndroidManifest.xml" > "$MANIFEST"
+fi
 
 echo "==> aapt2 compile"
 "$BT/aapt2" compile --dir "$ROOT/res" -o "$RES_ZIP"
 echo "==> aapt2 link"
 "$BT/aapt2" link -o "$UNSIGNED" -I "$ANDROID_JAR" \
-  --manifest "$ROOT/AndroidManifest.xml" \
+  --manifest "$MANIFEST" \
   --java "$GEN" --min-sdk-version 26 --target-sdk-version 36 \
-  --version-code 1 --version-name 1.0 "$RES_ZIP"
+  --version-code 2 --version-name 1.1 "$RES_ZIP"
 
 echo "==> javac"
 find "$ROOT/src" "$GEN" -name '*.java' > "$OUT/sources.txt"

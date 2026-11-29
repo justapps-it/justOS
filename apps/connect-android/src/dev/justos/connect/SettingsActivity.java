@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Build;
@@ -51,9 +52,14 @@ public final class SettingsActivity extends Activity {
         nameCard.addView(nameHint);
         root.addView(nameCard);
 
-        // Notification mirroring.
+        // Notification mirroring (only in the full build: see build.sh).
         root.addView(Ui.heading(this, R.string.settings_notifications));
         LinearLayout notifCard = Ui.card(this);
+        if (!hasListener()) {
+            TextView lite = Ui.text(this, getString(R.string.settings_notif_lite), 14, Ui.TEXT_DIM, false);
+            notifCard.addView(lite, Ui.matchWrap());
+            root.addView(notifCard);
+        } else {
         mirror = new Switch(this);
         mirror.setText(R.string.settings_mirror);
         mirror.setTextColor(Ui.TEXT);
@@ -73,6 +79,7 @@ public final class SettingsActivity extends Activity {
         access.setOnClickListener(v -> openNotificationAccess());
         notifCard.addView(access, Ui.matchWrap());
         root.addView(notifCard);
+        }
 
         // Paired computers.
         root.addView(Ui.heading(this, R.string.settings_paired));
@@ -110,8 +117,10 @@ public final class SettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        boolean ok = hasNotificationAccess();
-        accessState.setText(ok ? R.string.settings_access_on : R.string.settings_access_off);
+        if (accessState != null) {
+            boolean ok = hasNotificationAccess();
+            accessState.setText(ok ? R.string.settings_access_on : R.string.settings_access_off);
+        }
         renderPaired();
     }
 
@@ -119,6 +128,20 @@ public final class SettingsActivity extends Activity {
     protected void onPause() {
         prefs.setDeviceName(name.getText().toString());
         super.onPause();
+    }
+
+    /**
+     * Whether this build declares the notification listener. The one for
+     * downloading leaves it out: Android blocks an app from the browser
+     * that declares one (Play Protect's fraud protection).
+     */
+    private boolean hasListener() {
+        try {
+            getPackageManager().getServiceInfo(new ComponentName(this, NotifyListener.class), PackageManager.MATCH_DISABLED_COMPONENTS);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     private boolean hasNotificationAccess() {
