@@ -1,0 +1,75 @@
+#!/bin/sh
+# Wine's ntdll.dll (the 64-bit one, of Windows's side) built from Wine's
+# own sources with justOS's changes (tools/linux/wine/*.patch), in place of
+# Debian's in the tree. Today there is one: ntdll-privatepath.patch, so that
+# programs find the assemblies their <exe>.config puts in a folder of their
+# own (AutoCAD's installer, Setup.exe.config: privatePath="ODIS").
+#
+# Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
+# winebuild lays out delay imports (without it the build's ntdll.dll
+# crashes in LdrResolveDelayLoadedAPI with DLLs built so, as Debian's are):
+# it is here as debian-binutils2.44.patch, from Debian's wine 10.0~repack-6
+# (LGPL, like Wine). The others change only ntdll's Unix side (ntdll.so,
+# which stays Debian's), so Wine's 10.0 release with these patches builds
+# the same Windows side as Debian's plus the changes. It is built only when
+# the tree has Wine 10.0, and needs a MinGW compiler for x86_64 (Debian and
+# Ubuntu: gcc-mingw-w64-x86-64), flex and bison; without them the tree
+# keeps Debian's ntdll.dll and a warning says so.
+#
+# The source comes from dl.winehq.org, checked against its SHA-256, and is
+# kept in the cache folder with the build (a second run only copies).
+#
+# Usage: tools/linux/winentdll.sh <tree> [cache]   (default build/winentdll)
+set -eu
+OUT=${1:?usage: winentdll.sh <tree> [cache]}
+CACHE=${2:-build/winentdll}
+HERE=$(cd "$(dirname "$0")" && pwd)
+VERSION=10.0
+SUM=c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601
+DLL=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows/ntdll.dll
+
+[ -f "$DLL" ] || exit 0
+if ! grep -q "^wine $VERSION~" "$OUT/usr/PACKAGES" 2>/dev/null; then
+    echo "winentdll: the tree's Wine is not $VERSION, its ntdll.dll stays Debian's" >&2
+    exit 0
+fi
+for tool in x86_64-w64-mingw32-gcc flex bison; do
+    if ! command -v $tool > /dev/null; then
+        echo "winentdll: warning: no $tool, ntdll.dll stays Debian's (programs that keep their assemblies in a folder of their own will not start)" >&2
+        exit 0
+    fi
+done
+
+mkdir -p "$CACHE"
+CACHE=$(cd "$CACHE" && pwd)
+# The build is kept for these patches: any change to them builds again.
+STAMP=$(cat "$HERE"/wine/*.patch | sha256sum | cut -c1-16)
+BUILT=$CACHE/ntdll-$STAMP.dll
+if [ ! -f "$BUILT" ]; then
+    TAR=$CACHE/wine-$VERSION.tar.xz
+    if [ ! -f "$TAR" ] || ! echo "$SUM  $TAR" | sha256sum -c --status; then
+        echo "winentdll: downloading wine-$VERSION.tar.xz"
+        curl -sSfL -o "$TAR.part" "https://dl.winehq.org/wine/source/$VERSION/wine-$VERSION.tar.xz"
+        echo "$SUM  $TAR.part" | sha256sum -c --status || { echo "winentdll: wine-$VERSION.tar.xz: wrong SHA-256" >&2; rm -f "$TAR.part"; exit 1; }
+        mv "$TAR.part" "$TAR"
+    fi
+    rm -rf "$CACHE/src" "$CACHE/build"
+    mkdir -p "$CACHE/src" "$CACHE/build"
+    tar -xJf "$TAR" -C "$CACHE/src"
+    for p in "$HERE"/wine/*.patch; do
+        patch -d "$CACHE/src/wine-$VERSION" -p1 -s < "$p"
+    done
+    echo "winentdll: building ntdll.dll (log: $CACHE/build/build.log)"
+    # Only what ntdll.dll needs: no Unix libraries, one architecture.
+    (cd "$CACHE/build" && "$CACHE/src/wine-$VERSION/configure" --enable-win64 --enable-archs=x86_64 \
+        --without-x --without-freetype --without-gstreamer --without-cups --without-sane --without-krb5 \
+        --without-gphoto --without-pulse --without-alsa --without-vulkan --without-opengl --without-wayland \
+        --without-dbus --without-netapi --without-unwind --without-gnutls --without-pcap --without-usb \
+        --without-v4l2 --without-udev --without-capi --without-sdl --without-osmesa --without-ffmpeg \
+        > build.log 2>&1 && make -j"$(nproc)" dlls/ntdll/x86_64-windows/ntdll.dll >> build.log 2>&1) \
+        || { echo "winentdll: the build failed, see $CACHE/build/build.log" >&2; exit 1; }
+    cp "$CACHE/build/dlls/ntdll/x86_64-windows/ntdll.dll" "$BUILT"
+    rm -rf "$CACHE/src" "$CACHE/build"
+fi
+cp "$BUILT" "$DLL"
+echo "winentdll: ntdll.dll of Wine $VERSION with $(ls "$HERE"/wine/*.patch | wc -l) patches"
