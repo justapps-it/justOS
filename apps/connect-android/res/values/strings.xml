@@ -108,6 +108,7 @@
     <!-- Settings -->
     <string name="settings_device_name">Device name</string>
     <string name="settings_device_name_hint">Shown on the computer. Leave it empty to use the phone\'s model.</string>
+    <string name="settings_notif_lite">This version of JustOS Connect does not show the phone\'s notifications on the computer: Android blocks apps installed from the browser that read notifications. The full version (justos-connect-completa.apk) installs from a computer over USB, with adb install.</string>
     <string name="settings_notifications">Notifications</string>
     <string name="settings_mirror">Show this phone\'s notifications on the computer</string>
     <string name="settings_open_access">Notification access settings</string>
