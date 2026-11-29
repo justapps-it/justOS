@@ -26,7 +26,9 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm
+          # MinGW, flex and bison build Wine's ntdll.dll with justOS's
+          # changes (tools/linux/winentdll.sh).
+          sudo apt-get install -y nasm gcc-mingw-w64-x86-64 flex bison
           # rust-toolchain.toml picks the toolchain, targets and rust-src.
           rustup show
 

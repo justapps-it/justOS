@@ -1,0 +1,149 @@
+ntdll: Look for assemblies in the folders of <probing privatePath> too.
+
+An application's <exe>.config may name, in
+<configuration><windows><assemblyBinding><probing privatePath="a;b"/>,
+folders below its own where its private assemblies are; Windows looks
+there after the application's folder. Autodesk's installers keep theirs
+so (Setup.exe.config: privatePath="ODIS").
+
+--- a/dlls/ntdll/actctx.c	2026-11-28 18:10:08.297643987 +0100
++++ b/dlls/ntdll/actctx.c	2026-11-28 18:10:08.299534701 +0100
+@@ -3311,6 +3311,129 @@
+     return io.Status;
+ }
+ 
++/* Looks for the assembly in the folders an application's <exe>.config names
++ * in <probing privatePath="a;b\c"/>, below the application's folder, as
++ * Windows does (Autodesk's installers keep their assemblies in one). */
++static NTSTATUS lookup_private_path( struct actctx_loader *acl, struct assembly_identity *ai,
++                                     const WCHAR *directory )
++{
++    const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++    const WCHAR *appdir = acl->actctx->appdir.info;
++    UNICODE_STRING nameW;
++    IO_STATUS_BLOCK io;
++    HANDLE file;
++    WCHAR *config, *buffer;
++    char *text, *at, *end;
++    NTSTATUS status = STATUS_SXS_ASSEMBLY_NOT_FOUND;
++    ULONG size = 65536;
++
++    if (!appdir || !image->Buffer) return status;
++    if (!(config = RtlAllocateHeap( GetProcessHeap(), 0, image->Length + sizeof(L".config") ))) return STATUS_NO_MEMORY;
++    memcpy( config, image->Buffer, image->Length );
++    config[image->Length / sizeof(WCHAR)] = 0;
++    wcscat( config, L".config" );
++    if (!RtlDosPathNameToNtPathName_U( config, &nameW, NULL, NULL ))
++    {
++        RtlFreeHeap( GetProcessHeap(), 0, config );
++        return status;
++    }
++    RtlFreeHeap( GetProcessHeap(), 0, config );
++    if (open_nt_file( &file, &nameW ))
++    {
++        RtlFreeUnicodeString( &nameW );
++        return status;
++    }
++    RtlFreeUnicodeString( &nameW );
++    if (!(text = RtlAllocateHeap( GetProcessHeap(), 0, size + 1 )))
++    {
++        NtClose( file );
++        return STATUS_NO_MEMORY;
++    }
++    if (NtReadFile( file, 0, NULL, NULL, &io, text, size, NULL, NULL )) io.Information = 0;
++    NtClose( file );
++    text[io.Information] = 0;
++
++    at = strstr( text, "privatePath" );
++    if (at) at = strchr( at, '=' );
++    if (at) at += strspn( at + 1, " \t\r\n" ) + 1;
++    if (!at || (*at != '"' && *at != '\''))
++    {
++        RtlFreeHeap( GetProcessHeap(), 0, text );
++        return status;
++    }
++    end = strchr( at + 1, *at );
++    if (!end) end = at + 1;
++    *end = 0;
++    at++;
++
++    buffer = RtlAllocateHeap( GetProcessHeap(), 0, (wcslen(appdir) + strlen(at) + 2 * wcslen(ai->name) + 4) * sizeof(WCHAR) + sizeof(L".manifest") );
++    if (!buffer)
++    {
++        RtlFreeHeap( GetProcessHeap(), 0, text );
++        return STATUS_NO_MEMORY;
++    }
++    while (*at && status != STATUS_SUCCESS)
++    {
++        char *next = strchr( at, ';' );
++        WCHAR *p, *q;
++        unsigned int i, k;
++        if (next) *next++ = 0;
++        else next = at + strlen( at );
++        while (*at == ' ') at++;
++        if (!*at || strstr( at, ".." ) || *at == '\\' || *at == '/' || strchr( at, ':' )) { at = next; continue; }
++
++        wcscpy( buffer, appdir );
++        p = buffer + wcslen( buffer );
++        if (p > buffer && p[-1] != '\\') *p++ = '\\';
++        for (k = 0; at[k]; k++) *p++ = at[k] == '/' ? '\\' : (unsigned char)at[k];
++        while (p > buffer && p[-1] == '\\') p--;
++        q = p;
++        for (i = 0; i < 2 && status != STATUS_SUCCESS; i++)
++        {
++            p = q;
++            *p++ = '\\';
++            if (i == 1)
++            {
++                wcscpy( p, ai->name );
++                p += wcslen( p );
++                *p++ = '\\';
++            }
++            wcscpy( p, ai->name );
++            p += wcslen( p );
++
++            wcscpy( p, L".dll" );
++            if (RtlDosPathNameToNtPathName_U( buffer, &nameW, NULL, NULL ))
++            {
++                if (!open_nt_file( &file, &nameW ))
++                {
++                    status = get_manifest_in_pe_file( acl, ai, nameW.Buffer, directory, FALSE, file, NULL, 0 );
++                    NtClose( file );
++                    if (status != STATUS_SUCCESS) status = STATUS_SXS_ASSEMBLY_NOT_FOUND;
++                }
++                RtlFreeUnicodeString( &nameW );
++                if (status == STATUS_SUCCESS) break;
++            }
++            wcscpy( p, L".manifest" );
++            if (RtlDosPathNameToNtPathName_U( buffer, &nameW, NULL, NULL ))
++            {
++                if (!open_nt_file( &file, &nameW ))
++                {
++                    status = get_manifest_in_manifest_file( acl, ai, nameW.Buffer, directory, FALSE, file );
++                    NtClose( file );
++                    if (status != STATUS_SUCCESS) status = STATUS_SXS_ASSEMBLY_NOT_FOUND;
++                }
++                RtlFreeUnicodeString( &nameW );
++            }
++        }
++        if (status == STATUS_SUCCESS)
++            TRACE( "found %s in privatePath %s\n", debugstr_w(ai->name), debugstr_a(at) );
++        at = next;
++    }
++    RtlFreeHeap( GetProcessHeap(), 0, buffer );
++    RtlFreeHeap( GetProcessHeap(), 0, text );
++    return status;
++}
++
+ static NTSTATUS lookup_assembly(struct actctx_loader* acl,
+                                 struct assembly_identity* ai)
+ {
+@@ -3393,6 +3516,8 @@
+         status = STATUS_SXS_ASSEMBLY_NOT_FOUND;
+     }
+     RtlFreeUnicodeString( &nameW );
++    if (status != STATUS_SUCCESS && status != STATUS_NO_MEMORY)
++        status = lookup_private_path( acl, ai, directory );
+     RtlFreeHeap( GetProcessHeap(), 0, directory );
+     RtlFreeHeap( GetProcessHeap(), 0, buffer );
+     return status;
