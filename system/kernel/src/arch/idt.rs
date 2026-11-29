@@ -163,7 +163,12 @@ pub fn init() {
     let base = core::ptr::addr_of!(isr_stubs) as u64;
     for v in 0..256u64 {
         let ist = if v == 8 { gdt::IST_DOUBLE_FAULT } else { 0 };
-        set_gate(v as u8, base + v * 16, ist, v == VEC_SYSCALL as u64);
+        // int3 and into may come from a program, as on Linux: otherwise
+        // the CPU makes them a general protection fault, and a program
+        // that catches its own breakpoints (Chromium, Wine's
+        // EXCEPTION_BREAKPOINT) sees an access violation instead.
+        let user = v == VEC_SYSCALL as u64 || v == 3 || v == 4;
+        set_gate(v as u8, base + v * 16, ist, user);
     }
     load();
 }

@@ -17,7 +17,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 pub const AF_UNIX: u64 = 1;
 const SOCK_STREAM: u64 = 1;
@@ -39,6 +39,7 @@ const MSG_TRUNC_FLAG: u32 = 0x20;
 
 const SOL_SOCKET: u32 = 1;
 const SCM_RIGHTS: u32 = 1;
+const SCM_CREDENTIALS: u32 = 2;
 
 /// What one direction holds before writers wait.
 const CAP: usize = 256 * 1024;
@@ -247,6 +248,10 @@ pub struct Queue {
     /// Told whenever messages come or go, or an end shuts: readers and
     /// writers of this direction wait on it.
     wq: Arc<WaitQueue>,
+    /// The process that wrote last, for SCM_CREDENTIALS: Linux gives the
+    /// sender's pid, not the one that made the socket (Wine's server makes
+    /// its socket, then forks into the background).
+    sender: AtomicU32,
 }
 
 impl Queue {
@@ -255,12 +260,14 @@ impl Queue {
             msgs: IrqLock::new(VecDeque::new()),
             bytes: AtomicUsize::new(0),
             shut_write: AtomicBool::new(false),
+            sender: AtomicU32::new(0),
             shut_read: AtomicBool::new(false),
             wq: Arc::default(),
         })
     }
 
     fn push(&self, m: Msg) {
+        self.sender.store(task::current_pid(), Ordering::Relaxed);
         self.bytes.fetch_add(m.data.len(), Ordering::Relaxed);
         self.msgs.lock().push_back(m);
         self.wq.notify_all();
@@ -436,6 +443,9 @@ pub struct Unix {
     id: u64,
     state: IrqLock<St>,
     name: IrqLock<Option<Name>>,
+    /// SO_PASSCRED: each read brings the sender's credentials
+    /// (SCM_CREDENTIALS), as Wine asks to learn its server's pid.
+    passcred: AtomicBool,
 }
 
 /// What a read took.
@@ -448,7 +458,7 @@ struct Got {
 }
 
 fn new_socket(ty: Ty, st: St) -> Unix {
-    Unix { ty, id: NEXT_ID.fetch_add(1, Ordering::Relaxed), state: IrqLock::new(st), name: IrqLock::new(None) }
+    Unix { ty, id: NEXT_ID.fetch_add(1, Ordering::Relaxed), state: IrqLock::new(st), name: IrqLock::new(None), passcred: AtomicBool::new(false) }
 }
 
 fn install(s: Unix, flags: u64) -> i64 {
@@ -933,6 +943,14 @@ impl Unix {
         q.front().map_or(0, |m| m.data.len())
     }
 
+    /// setsockopt at SOL_SOCKET: SO_PASSCRED is kept, the rest ignored.
+    pub fn set_option(&self, name: u64, value: u32) {
+        const SO_PASSCRED: u64 = 16;
+        if name == SO_PASSCRED {
+            self.passcred.store(value != 0, Ordering::Relaxed);
+        }
+    }
+
     /// getsockopt at SOL_SOCKET: the value, as the bytes to copy out.
     pub fn option(&self, name: u64) -> Option<Vec<u8>> {
         const SO_TYPE: u64 = 3;
@@ -947,7 +965,8 @@ impl Unix {
         let int = |v: u32| Some(Vec::from(v.to_le_bytes()));
         match name {
             SO_TYPE => int(self.ty.number()),
-            SO_ERROR | SO_PASSCRED | SO_PROTOCOL => int(0),
+            SO_PASSCRED => int(self.passcred.load(Ordering::Relaxed) as u32),
+            SO_ERROR | SO_PROTOCOL => int(0),
             SO_SNDBUF | SO_RCVBUF => int(CAP as u32),
             SO_DOMAIN => int(AF_UNIX as u32),
             SO_ACCEPTCONN => int(matches!(&*self.state.lock(), St::Listening(_)) as u32),
@@ -1073,17 +1092,39 @@ pub fn recvmsg(s: &Unix, d: &Desc, msg: u64, cap: usize, flags: u64) -> Result<(
             b.copy_from_slice(&0u32.to_le_bytes());
         }
     }
+    // The sender's credentials first, with SO_PASSCRED (as Linux): the
+    // peer's pid, and root as everything runs.
+    let mut c = Vec::new();
+    if s.passcred.load(Ordering::Relaxed) {
+        let pid = match &*s.state.lock() {
+            St::Connected(e) => super::ns::local(match e.rx.sender.load(Ordering::Relaxed) {
+                0 => e.peer_pid,
+                p => p,
+            }),
+            _ => 0,
+        };
+        if control != 0 && controllen >= 32 {
+            c.extend_from_slice(&28u64.to_le_bytes());
+            c.extend_from_slice(&SOL_SOCKET.to_le_bytes());
+            c.extend_from_slice(&SCM_CREDENTIALS.to_le_bytes());
+            c.extend_from_slice(&pid.to_le_bytes());
+            c.extend_from_slice(&super::ns::uid().to_le_bytes());
+            c.extend_from_slice(&super::ns::gid().to_le_bytes());
+            c.resize(32, 0);
+        } else {
+            mflags |= MSG_CTRUNC;
+        }
+    }
     // The descriptors that fit go in the control buffer; the others close.
-    let mut used = 0u64;
     if !g.fds.is_empty() {
-        let room = if control != 0 && controllen >= 16 { ((controllen - 16) / 4) as usize } else { 0 };
+        let left = if control != 0 { controllen.saturating_sub(c.len() as u64) } else { 0 };
+        let room = if left >= 16 { ((left - 16) / 4) as usize } else { 0 };
         let k = room.min(g.fds.len());
         if k < g.fds.len() {
             mflags |= MSG_CTRUNC;
         }
         if k > 0 {
             let cloexec = flags & MSG_CMSG_CLOEXEC != 0;
-            let mut c = Vec::with_capacity(16 + 4 * k);
             c.extend_from_slice(&((16 + 4 * k) as u64).to_le_bytes());
             c.extend_from_slice(&SOL_SOCKET.to_le_bytes());
             c.extend_from_slice(&SCM_RIGHTS.to_le_bytes());
@@ -1091,11 +1132,14 @@ pub fn recvmsg(s: &Unix, d: &Desc, msg: u64, cap: usize, flags: u64) -> Result<(
                 let n = fd::install(f.clone(), cloexec);
                 c.extend_from_slice(&(n as i32).to_le_bytes());
             }
-            if let Ok(b) = user_bytes(control, c.len() as u64) {
-                b.copy_from_slice(&c);
-            }
-            used = ((c.len() as u64 + 7) & !7).min(controllen);
         }
+    }
+    let mut used = 0u64;
+    if !c.is_empty() {
+        if let Ok(b) = user_bytes(control, c.len() as u64) {
+            b.copy_from_slice(&c);
+        }
+        used = ((c.len() as u64 + 7) & !7).min(controllen);
     }
     drop(g.fds);
     if let Ok(b) = user_bytes(msg + 40, 12) {

@@ -196,7 +196,11 @@ const FUTEX_WAKE: u64 = 1;
 const FUTEX_REQUEUE: u64 = 3;
 const FUTEX_CMP_REQUEUE: u64 = 4;
 const FUTEX_WAKE_OP: u64 = 5;
+const FUTEX_LOCK_PI: u64 = 6;
+const FUTEX_UNLOCK_PI: u64 = 7;
+const FUTEX_TRYLOCK_PI: u64 = 8;
 const FUTEX_WAIT_BITSET: u64 = 9;
+const FUTEX_LOCK_PI2: u64 = 13;
 const FUTEX_WAKE_BITSET: u64 = 10;
 const FUTEX_PRIVATE: u64 = 128;
 const FUTEX_CLOCK_REALTIME: u64 = 256;
@@ -294,6 +298,111 @@ fn futex_wait(addr: u64, shared: bool, val: u32, deadline: Option<u64>, bitset: 
     };
     WAITERS.lock().retain(|x| x.tid != me);
     result
+}
+
+// The word of a priority-inheritance lock (glibc's PTHREAD_PRIO_INHERIT
+// mutexes, which Chromium's and Steam's threads use): the owner's thread id,
+// with a bit for threads waiting and one for an owner that ended holding it.
+const PI_WAITERS: u32 = 0x8000_0000;
+const PI_OWNER_DIED: u32 = 0x4000_0000;
+const PI_TID: u32 = 0x3fff_ffff;
+
+/// Is the thread with this id (as the caller calls it) still there?
+fn thread_alive(tid: u32) -> bool {
+    match ns::global(tid) {
+        Some(g) if g >= 100_000 => task::pid_of(g - 100_000).is_some(),
+        Some(g) => crate::user::is_running(g),
+        None => false,
+    }
+}
+
+/// Compare-and-swap of a word of the program's memory.
+fn swap_u32(addr: u64, old: u32, new: u32) -> Result<bool, i64> {
+    super::mm::populate(addr, 4);
+    let b = user_bytes(addr, 4)?;
+    // SAFETY: four mapped, aligned bytes of the program's memory.
+    let word = unsafe { &*(b.as_ptr() as *const core::sync::atomic::AtomicU32) };
+    let order = core::sync::atomic::Ordering::SeqCst;
+    Ok(word.compare_exchange(old, new, order, order).is_ok())
+}
+
+/// One try at a PI lock for thread `me`: None when taken (also from an
+/// owner that ended, marked so), else the word as it is, held by another,
+/// with the waiters bit set if `mark`.
+fn pi_try(addr: u64, me: u32, mark: bool) -> Result<Option<u32>, i64> {
+    loop {
+        let v = read_u32(addr)?;
+        let owner = v & PI_TID;
+        let want = if owner == 0 {
+            me | (v & PI_WAITERS)
+        } else if owner == me {
+            return Err(-err::EDEADLK);
+        } else if !thread_alive(owner) {
+            me | PI_OWNER_DIED | (v & PI_WAITERS)
+        } else if mark && v & PI_WAITERS == 0 {
+            v | PI_WAITERS
+        } else {
+            return Ok(Some(v));
+        };
+        if swap_u32(addr, v, want)? {
+            if want & PI_TID == me {
+                return Ok(None);
+            }
+            return Ok(Some(want));
+        }
+    }
+}
+
+/// FUTEX_LOCK_PI: takes the lock, waiting while another thread holds it.
+/// Priorities are not lent (every thread has the same); the owner's
+/// unlock wakes all the waiters, which try again. A wait looks again every
+/// half second, so an owner that ends holding the lock frees it.
+fn futex_lock_pi(addr: u64, shared: bool, deadline: Option<u64>) -> i64 {
+    if addr % 4 != 0 {
+        return -err::EINVAL;
+    }
+    let me = sys_gettid() as u32;
+    loop {
+        let v = match pi_try(addr, me, true) {
+            Ok(None) => return 0,
+            Ok(Some(v)) => v,
+            Err(e) => return e,
+        };
+        let now = crate::time::uptime_ms();
+        let nap = now + 500;
+        let until = deadline.map_or(nap, |d| d.min(nap));
+        match futex_wait(addr, shared, v, Some(until), u32::MAX) {
+            r if r == -err::ETIMEDOUT => {
+                if deadline.is_some_and(|d| crate::time::uptime_ms() >= d) {
+                    return r;
+                }
+            }
+            0 => {}
+            r if r == -err::EAGAIN => {}
+            r => return r,
+        }
+    }
+}
+
+/// FUTEX_UNLOCK_PI: only by the owner; the waiters are woken to try again.
+fn futex_unlock_pi(addr: u64, shared: bool) -> i64 {
+    let me = sys_gettid() as u32;
+    loop {
+        let v = match read_u32(addr) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        if v & PI_TID != me {
+            return -err::EPERM;
+        }
+        match swap_u32(addr, v, 0) {
+            Ok(true) => break,
+            Ok(false) => continue,
+            Err(e) => return e,
+        }
+    }
+    futex_wake(futex_key(addr, shared), u32::MAX, u32::MAX);
+    0
 }
 
 fn timeout_deadline(ts: u64, absolute: bool, realtime: bool) -> Result<Option<u64>, i64> {
@@ -399,7 +508,22 @@ pub fn sys_futex(addr: u64, op: u64, val: u64, ts: u64, addr2: u64, val3: u64) -
             }
             n
         }
-        _ => -err::ENOSYS,
+        // LOCK_PI's timeout is on the realtime clock; LOCK_PI2's on the
+        // one the flag names.
+        op @ (FUTEX_LOCK_PI | FUTEX_LOCK_PI2) => match timeout_deadline(ts, true, realtime || op == FUTEX_LOCK_PI) {
+            Ok(d) => futex_lock_pi(addr, shared, d),
+            Err(e) => e,
+        },
+        FUTEX_TRYLOCK_PI => match pi_try(addr, sys_gettid() as u32, false) {
+            Ok(None) => 0,
+            Ok(Some(_)) => -err::EAGAIN,
+            Err(e) => e,
+        },
+        FUTEX_UNLOCK_PI => futex_unlock_pi(addr, shared),
+        other => {
+            crate::debug!("linux", "{}: futex operation {other} not handled", crate::user::current_name());
+            -err::ENOSYS
+        }
     }
 }
 

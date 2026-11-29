@@ -62,9 +62,11 @@ busybox ls -la             un programma installato (vedi "Installare programmi")
 | TLS | `arch_prctl(ARCH_SET_FS)` imposta la base del segmento FS del thread |
 | casualità | `getrandom` |
 | librerie condivise | il caricatore dinamico della glibc, `mmap` dei file (i byte di un file mappato più volte sono condivisi), `dlopen` |
-| thread | `clone` per i thread, `futex`, `set_tid_address` |
+| thread | `clone` per i thread, `futex` (anche i lock a eredità di priorità della glibc, `FUTEX_LOCK_PI`, `FUTEX_UNLOCK_PI`, `FUTEX_TRYLOCK_PI`, che i thread di Chromium e di Steam usano: senza prestito di priorità, perché tutti i thread ne hanno una sola, e un lock robusto il cui proprietario è finito torna con `EOWNERDEAD`), `set_tid_address` |
+| contenitori | `unshare`, `chroot` e i mount di tipo bind (`mount` con `MS_BIND`, anche di un file solo, e `umount2`): una cartella con dentro `/dev`, `/proc` e `/home` del sistema, come la costruiscono bubblewrap e il lanciatore delle app Android; `proc`, `sysfs`, `devtmpfs` e `devpts` si montano come bind di sé stessi, un `tmpfs` lascia la cartella com'è. I mount valgono per il processo, chi condivide le sue cartelle e i figli che fa (`scripts/linux/bindmount-test.c`) |
+| debug | `ptrace` quanto basta al server di Wine: `PTRACE_ATTACH` (al processo che l'ha chiesto con `prctl(PR_SET_PTRACER)`, o al proprio figlio, della stessa app), `wait4` che vede la fermata, `PEEKDATA` e `POKEDATA` sulla memoria dell'altro (anche sulle pagine in sola lettura, copiandole come Linux), `DETACH`; il processo non si ferma davvero |
 | rete | socket TCP e UDP, `poll`, `select`, `epoll` (anche edge-triggered: un descrittore pronto torna solo quando gli succede qualcosa di nuovo, come su Linux, non a ogni attesa) |
-| socket locali | `AF_UNIX` di tipo stream, datagram e seqpacket: `socketpair`, `bind`, `listen`, `connect`, `accept`, nomi su un percorso o astratti, descrittori passati con `SCM_RIGHTS`, `SO_PEERCRED`, `shutdown` (anche `SHUT_RD`, che sveglia chi aspetta in lettura sullo stesso socket); il nome su un percorso non è un file del volume, ma `stat`, `access` e `unlink` lo vedono |
+| socket locali | `AF_UNIX` di tipo stream, datagram e seqpacket: `socketpair`, `bind`, `listen`, `connect`, `accept`, nomi su un percorso o astratti, descrittori passati con `SCM_RIGHTS`, `SO_PEERCRED`, le credenziali di chi ha scritto con `SO_PASSCRED` (`SCM_CREDENTIALS`, come il server di Wine impara il pid dei suoi processi), `shutdown` (anche `SHUT_RD`, che sveglia chi aspetta in lettura sullo stesso socket); il nome su un percorso non è un file del volume, ma `stat`, `access` e `unlink` lo vedono |
 | collegamenti simbolici | `symlink`, `readlink`, `lstat`; i collegamenti fisici (`link`, `linkat`) sono copie del file, perché JustFS non li ha |
 | finestre | Wayland: `WAYLAND_DISPLAY=wayland-0` in `XDG_RUNTIME_DIR=/home/tmp`, servito dal kernel (vedi sotto) |
 | utenti | tutto gira come `root` |
@@ -658,9 +660,28 @@ con i selettori di Linux (0x23 codice a 32 bit, 0x2b dati, 0x33 codice a
 
 Provati: `cmd` e il Blocco note a 32 bit. Un programma con licenza chiede
 l'accesso con l'account di chi lo usa, come su Windows: justOS non aggira
-nessun controllo. L'installatore web di AutoCAD 2027 parte ma si ferma dopo
-pochi secondi, prima di mostrare una finestra (un suo programma a 64 bit
-cade dentro Wine); AutoCAD recente non funziona con Wine nemmeno su Linux.
+nessun controllo.
+
+**AutoCAD 2027.** L'installatore web arriva molto avanti: mostra la sua
+finestra con la barra, estrae ODIS (trova le sue librerie grazie al
+`privatePath` di `Setup.exe.config`, vedi `tools/linux/winentdll.sh`),
+controlla le firme di Autodesk e avvia l'installatore vero (`Installer.exe`,
+DDA). La sua interfaccia, un'app Electron, si chiude pochi secondi dopo aver
+cominciato a disegnarsi, e l'installazione si ferma lì. Per arrivarci il
+kernel ha imparato quello che il server di Wine usa per leggere e scrivere la
+memoria dei programmi Windows (ReadProcessMemory e WriteProcessMemory, che
+la sandbox di Chromium usa per preparare i suoi processi): `ptrace`,
+`SO_PASSCRED` e `prctl(PR_SET_PTRACER)`. In più `mmap` accetta le riserve
+enormi di Chromium (1,3 TiB di indirizzi, liberati saltando le tabelle
+vuote) e `int3` arriva come eccezione di breakpoint invece che come
+protezione generale. I giornali dell'installatore sono in
+`C:\users\root\AppData\Local\Autodesk\ODIS` (`Setup.log`, `DDA.log`,
+`DDA-UI.log`).
+
+**Steam.** L'installatore ufficiale (a 32 bit, `SteamSetup.exe /S`) si
+installa da solo; Steam si aggiorna dalla rete, si riavvia e avvia la sua
+interfaccia (`steamwebhelper`, anche lei Chromium), che però si chiude e
+riparte senza mostrare la finestra principale.
 
 ## Programmi Java e app Android
 

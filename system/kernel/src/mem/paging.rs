@@ -158,6 +158,30 @@ pub fn user_accessible(pml4: u64, virt: u64) -> bool {
     false
 }
 
+/// The first page in `[virt, end)` that a program can reach (as
+/// [`user_accessible`]), skipping whole tables that are not there: a
+/// program's reservation of a terabyte (V8's, Wine's) has almost none, and
+/// looking at each of its pages would take minutes.
+pub fn next_user_page(pml4: u64, mut virt: u64, end: u64) -> Option<u64> {
+    'next: while virt < end {
+        let mut t = pml4;
+        for level in (0..4).rev() {
+            let e = table(t)[index(virt, level)];
+            if e & PRESENT == 0 || e & USER == 0 {
+                // Past what this entry covers.
+                let span = PAGE_SIZE << (9 * level);
+                virt = (virt & !(span - 1)).checked_add(span)?;
+                continue 'next;
+            }
+            if level == 0 || e & HUGE != 0 {
+                return Some(virt);
+            }
+            t = e & ADDR_MASK;
+        }
+    }
+    None
+}
+
 pub fn translate_in(pml4: u64, virt: u64) -> Option<u64> {
     let (e, size) = walk(pml4, virt)?;
     Some((*e & ADDR_MASK & !(size - 1)) + (virt & (size - 1)))
