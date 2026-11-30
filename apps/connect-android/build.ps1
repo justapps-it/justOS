@@ -76,7 +76,7 @@ Invoke-Step 'aapt2 link' {
     & (Join-Path $Bt 'aapt2.exe') link -o $Unsigned -I $AndroidJar `
         --manifest $Manifest `
         --java $Gen --min-sdk-version 26 --target-sdk-version 36 `
-        --version-code 2 --version-name 1.1 $ResZip
+        --version-code 3 --version-name 1.2 $ResZip
 }
 
 $Sources = @(Get-ChildItem -Recurse -Filter *.java (Join-Path $Src 'src'), $Gen | ForEach-Object { $_.FullName })

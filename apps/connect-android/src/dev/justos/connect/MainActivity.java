@@ -2,7 +2,6 @@ package dev.justos.connect;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -17,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -31,11 +31,10 @@ public final class MainActivity extends Activity implements ConnectService.Liste
     private Prefs prefs;
     private LinearLayout statusBox;
     private LinearLayout foundList;
-    private TextView emptyText;
     private ProgressBar scanning;
-    private Button rescan;
+    private ImageView rescan;
     private final Map<String, Discovery.Found> found = new LinkedHashMap<>();
-    private AlertDialog pairDialog;
+    private Ui.M3Dialog pairDialog;
     private boolean autoTried;
     private boolean visible;
 
@@ -46,50 +45,60 @@ public final class MainActivity extends Activity implements ConnectService.Liste
         Ui.setupWindow(this);
 
         LinearLayout root = Ui.column(this);
-        int pad = Ui.dp(this, 20);
-        root.setPadding(pad, Ui.dp(this, 12), pad, pad);
+        int pad = Ui.dp(this, 16);
+        root.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 24));
 
-        // Header: title and settings.
-        LinearLayout header = Ui.row(this);
-        LinearLayout titles = Ui.column(this);
-        TextView title = Ui.text(this, getString(R.string.app_name), 28, Ui.TEXT, true);
-        TextView sub = Ui.text(this, getString(R.string.home_subtitle), 14, Ui.TEXT_DIM, false);
-        titles.addView(title);
-        titles.addView(sub);
-        header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button settings = Ui.button(this, R.string.settings, Ui.SECONDARY);
+        // Top bar: the mark and settings.
+        LinearLayout bar = Ui.row(this);
+        bar.setMinimumHeight(Ui.dp(this, 64));
+        ImageView logo = Ui.logo(this, 40);
+        LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) logo.getLayoutParams();
+        llp.leftMargin = Ui.dp(this, 4);
+        bar.addView(logo, llp);
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        ImageView settings = Ui.iconButton(this, R.drawable.ic_settings, R.string.settings, false);
         settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        header.addView(settings);
-        LinearLayout.LayoutParams hlp = Ui.matchWrap();
-        hlp.bottomMargin = Ui.dp(this, 16);
-        hlp.topMargin = Ui.dp(this, 8);
-        root.addView(header, hlp);
+        bar.addView(settings);
+        root.addView(bar, Ui.matchWrap());
+
+        // Large title.
+        TextView title = Ui.headline(this, getString(R.string.app_name));
+        title.setTextSize(32);
+        title.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 6));
+        root.addView(title);
+        TextView sub = Ui.body(this, getString(R.string.home_subtitle));
+        sub.setTextSize(15);
+        sub.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), Ui.dp(this, 8));
+        root.addView(sub);
 
         statusBox = Ui.column(this);
         root.addView(statusBox, Ui.matchWrap());
 
         // Computers on the network.
         LinearLayout foundHeader = Ui.row(this);
-        foundHeader.addView(Ui.heading(this, R.string.home_found), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        scanning = new ProgressBar(this);
-        scanning.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-        foundHeader.addView(scanning, new LinearLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20)));
+        TextView label = Ui.section(this, R.string.home_found);
+        foundHeader.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        scanning = Ui.spinner(this, 20);
+        LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) scanning.getLayoutParams();
+        slp.topMargin = Ui.dp(this, 10);
+        slp.rightMargin = Ui.dp(this, 14);
+        foundHeader.addView(scanning, slp);
+        rescan = Ui.iconButton(this, R.drawable.ic_refresh, R.string.home_rescan, false);
+        rescan.setOnClickListener(v -> scan());
+        LinearLayout.LayoutParams rlp = (LinearLayout.LayoutParams) rescan.getLayoutParams();
+        rlp.topMargin = Ui.dp(this, 10);
+        foundHeader.addView(rescan, rlp);
         root.addView(foundHeader, Ui.matchWrap());
 
         foundList = Ui.column(this);
         root.addView(foundList, Ui.matchWrap());
-        emptyText = Ui.text(this, getString(R.string.home_none_found), 14, Ui.TEXT_DIM, false);
-        emptyText.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), Ui.dp(this, 12));
-        root.addView(emptyText);
 
-        LinearLayout actions = Ui.row(this);
-        rescan = Ui.button(this, R.string.home_rescan, Ui.SECONDARY);
-        rescan.setOnClickListener(v -> scan());
-        actions.addView(rescan, Ui.weighted(this, 1, 8));
-        Button byIp = Ui.button(this, R.string.home_connect_ip, Ui.SECONDARY);
+        Button byIp = Ui.button(this, R.string.home_connect_ip, Ui.OUTLINED, R.drawable.ic_add);
         byIp.setOnClickListener(v -> askIp());
-        actions.addView(byIp, Ui.weighted(this, 1, 0));
-        root.addView(actions, Ui.matchWrap());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = Ui.dp(this, 12);
+        blp.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(byIp, blp);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -118,6 +127,7 @@ public final class MainActivity extends Activity implements ConnectService.Liste
         visible = true;
         ConnectService.addListener(this);
         render();
+        renderFound();
     }
 
     @Override
@@ -138,7 +148,7 @@ public final class MainActivity extends Activity implements ConnectService.Liste
 
     private void scan() {
         scanning.setVisibility(View.VISIBLE);
-        rescan.setEnabled(false);
+        rescan.setVisibility(View.GONE);
         found.clear();
         renderFound();
         Discovery.scan(this, 3000, new Discovery.Callback() {
@@ -152,8 +162,8 @@ public final class MainActivity extends Activity implements ConnectService.Liste
             @Override
             public void onDone() {
                 if (isDestroyed()) return;
-                scanning.setVisibility(View.INVISIBLE);
-                rescan.setEnabled(true);
+                scanning.setVisibility(View.GONE);
+                rescan.setVisibility(View.VISIBLE);
                 renderFound();
             }
         });
@@ -169,33 +179,39 @@ public final class MainActivity extends Activity implements ConnectService.Liste
 
     private void renderFound() {
         foundList.removeAllViews();
+        int n = found.size(), i = 0;
         for (Discovery.Found f : found.values()) {
-            LinearLayout card = Ui.card(this);
-            card.setBackground(Ui.pressable(this, Ui.CARD, 18));
-            LinearLayout line = Ui.row(this);
-            LinearLayout texts = Ui.column(this);
-            texts.addView(Ui.text(this, f.name, 17, Ui.TEXT, true));
-            texts.addView(Ui.text(this, f.host, 13, Ui.TEXT_DIM, false));
-            line.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            if (prefs.isPaired(f.id)) {
-                TextView badge = Ui.text(this, getString(R.string.badge_paired), 12, Ui.ACCENT, true);
-                line.addView(badge);
-            }
-            card.addView(line);
-            card.setOnClickListener(v -> ConnectService.connect(this, f.host, f.port, f.id, f.name));
-            foundList.addView(card);
+            LinearLayout trailing = Ui.row(this);
+            if (prefs.isPaired(f.id)) trailing.addView(Ui.chip(this, getString(R.string.badge_paired)));
+            trailing.addView(Ui.icon(this, R.drawable.ic_chevron, Ui.ON_VAR, 20));
+            trailing.setPadding(0, 0, Ui.dp(this, 8), 0);
+            foundList.addView(Ui.listItem(this, R.drawable.ic_computer, f.name, f.host, trailing, i++, n,
+                    v -> ConnectService.connect(this, f.host, f.port, f.id, f.name)));
         }
-        emptyText.setVisibility(found.isEmpty() && scanning.getVisibility() != View.VISIBLE ? View.VISIBLE : View.GONE);
+        if (found.isEmpty()) {
+            boolean busy = scanning.getVisibility() == View.VISIBLE;
+            LinearLayout empty = Ui.card(this, Ui.SURF_LOW);
+            empty.setGravity(Gravity.CENTER_HORIZONTAL);
+            empty.setPadding(Ui.dp(this, 24), Ui.dp(this, 28), Ui.dp(this, 24), Ui.dp(this, 28));
+            empty.addView(Ui.icon(this, R.drawable.ic_devices, Ui.ON_VAR, 32));
+            TextView t = Ui.body(this, getString(busy ? R.string.home_searching : R.string.home_none_found));
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Ui.dp(this, 12), 0, 0);
+            empty.addView(t, Ui.matchWrap());
+            foundList.addView(empty);
+        }
     }
 
     private void askIp() {
         EditText ip = Ui.input(this, getString(R.string.ip_hint), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         String last = prefs.lastHost();
         if (last != null) ip.setText(last);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.home_connect_ip)
-                .setView(padded(ip))
-                .setPositiveButton(R.string.connect, (d, w) -> {
+        Ui.dialog(this)
+                .icon(R.drawable.ic_computer)
+                .title(R.string.home_connect_ip)
+                .view(ip)
+                .negative(R.string.cancel, null)
+                .positive(R.string.connect, () -> {
                     String s = ip.getText().toString().trim();
                     int port = Protocol.PORT;
                     int colon = s.lastIndexOf(':');
@@ -208,16 +224,8 @@ public final class MainActivity extends Activity implements ConnectService.Liste
                     }
                     if (!s.isEmpty()) ConnectService.connect(this, s, port, null, null);
                 })
-                .setNegativeButton(R.string.cancel, null)
                 .show();
-    }
-
-    private View padded(View v) {
-        FrameLayout f = new FrameLayout(this);
-        int p = Ui.dp(this, 20);
-        f.setPadding(p, Ui.dp(this, 8), p, 0);
-        f.addView(v);
-        return f;
+        ip.requestFocus();
     }
 
     // ------------------------------------------------------------------
@@ -228,18 +236,23 @@ public final class MainActivity extends Activity implements ConnectService.Liste
         ConnectService.State s = ConnectService.state();
         updatePairDialog(s);
         if (s == ConnectService.State.IDLE) return;
+        boolean connected = s == ConnectService.State.CONNECTED;
 
-        LinearLayout card = Ui.card(this);
+        statusBox.addView(Ui.section(this, R.string.home_connected));
+
+        // The hero card: the computer and its state.
+        LinearLayout card = Ui.card(this, Ui.PRIM_C);
         LinearLayout line = Ui.row(this);
-        View dot = new View(this);
-        int dotColor = s == ConnectService.State.CONNECTED ? Ui.OK : Ui.ACCENT;
-        dot.setBackground(Ui.rounded(dotColor, Ui.dp(this, 5)));
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 10), Ui.dp(this, 10));
-        dlp.rightMargin = Ui.dp(this, 10);
-        line.addView(dot, dlp);
+        FrameLayout badge = Ui.badge(this, R.drawable.ic_computer, Ui.PRIM, Ui.ON_PRIM, 48);
+        LinearLayout.LayoutParams blp = (LinearLayout.LayoutParams) badge.getLayoutParams();
+        blp.rightMargin = Ui.dp(this, 16);
+        line.addView(badge, blp);
+        LinearLayout texts = Ui.column(this);
         String name = ConnectService.pcName();
-        line.addView(Ui.text(this, name == null ? "" : name, 20, Ui.TEXT, true));
-        card.addView(line);
+        TextView nameView = Ui.text(this, name == null ? "" : name, 22, Ui.ON_PRIM_C, false);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.addView(nameView);
 
         String status;
         switch (s) {
@@ -257,44 +270,72 @@ public final class MainActivity extends Activity implements ConnectService.Liste
                 status = getString(R.string.status_connecting);
                 break;
         }
-        String host = ConnectService.host();
-        TextView info = Ui.text(this, (host == null ? "" : host + " · ") + status, 14, Ui.TEXT_DIM, false);
-        info.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
-        card.addView(info);
-
-        if (s == ConnectService.State.CONNECTED) {
-            addPair(card,
-                    action(R.string.action_trackpad, Ui.PRIMARY, v -> startActivity(new Intent(this, TrackpadActivity.class))),
-                    action(R.string.action_screen, Ui.PRIMARY, v -> startActivity(new Intent(this, ScreenActivity.class))));
-            addPair(card,
-                    action(R.string.action_send_files, Ui.SECONDARY, v -> startActivity(new Intent(this, SendActivity.class))),
-                    action(R.string.action_keyboard, Ui.SECONDARY, v -> startActivity(
-                            new Intent(this, TrackpadActivity.class).putExtra(TrackpadActivity.EXTRA_KEYBOARD, true))));
-            addPair(card,
-                    action(R.string.action_send_clipboard, Ui.SECONDARY, v -> sendClipboard()),
-                    action(R.string.action_disconnect, Ui.SECONDARY, v -> ConnectService.disconnect(this)));
-            Button forget = action(R.string.action_forget, Ui.DESTRUCTIVE, v -> confirmForget());
-            card.addView(forget, Ui.matchWrap());
+        LinearLayout statusLine = Ui.row(this);
+        statusLine.setPadding(0, Ui.dp(this, 6), 0, 0);
+        if (connected) {
+            View dot = new View(this);
+            dot.setBackground(Ui.rounded(Ui.SUCCESS, Ui.dp(this, 4)));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8));
+            dlp.rightMargin = Ui.dp(this, 8);
+            statusLine.addView(dot, dlp);
         } else {
-            Button cancel = action(R.string.action_disconnect, Ui.SECONDARY, v -> ConnectService.disconnect(this));
-            card.addView(cancel, Ui.matchWrap());
+            ProgressBar p = Ui.spinner(this, 14);
+            p.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ON_PRIM_C));
+            LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) p.getLayoutParams();
+            plp.rightMargin = Ui.dp(this, 8);
+            statusLine.addView(p, plp);
         }
-        statusBox.addView(card);
-    }
+        statusLine.addView(Ui.text(this, status, 14, Ui.alpha(Ui.ON_PRIM_C, 0.8f), false));
+        texts.addView(statusLine);
+        String host = ConnectService.host();
+        if (host != null) {
+            TextView hv = Ui.text(this, host, 13, Ui.alpha(Ui.ON_PRIM_C, 0.65f), false);
+            hv.setPadding(0, Ui.dp(this, 4), 0, 0);
+            texts.addView(hv);
+        }
+        line.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        card.addView(line);
 
-    private Button action(int label, int style, View.OnClickListener l) {
-        Button b = Ui.button(this, label, style);
-        b.setOnClickListener(l);
-        return b;
-    }
+        if (!connected) {
+            Button cancel = Ui.button(this, R.string.cancel, Ui.TEXT_BTN);
+            cancel.setTextColor(Ui.ON_PRIM_C);
+            cancel.setOnClickListener(v -> ConnectService.disconnect(this));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.gravity = Gravity.END;
+            clp.topMargin = Ui.dp(this, 8);
+            card.addView(cancel, clp);
+        }
+        LinearLayout.LayoutParams cardLp = Ui.matchWrap();
+        cardLp.bottomMargin = Ui.dp(this, 8);
+        statusBox.addView(card, cardLp);
+        if (!connected) return;
 
-    private void addPair(LinearLayout card, Button a, Button b) {
-        LinearLayout r = Ui.row(this);
-        r.addView(a, Ui.weighted(this, 1, 8));
-        r.addView(b, Ui.weighted(this, 1, 0));
-        LinearLayout.LayoutParams lp = Ui.matchWrap();
-        lp.bottomMargin = Ui.dp(this, 8);
-        card.addView(r, lp);
+        // What to do with it.
+        statusBox.addView(Ui.grid(this,
+                Ui.tile(this, R.drawable.ic_touchpad, getString(R.string.action_trackpad), true,
+                        v -> startActivity(new Intent(this, TrackpadActivity.class))),
+                Ui.tile(this, R.drawable.ic_screen, getString(R.string.action_screen), false,
+                        v -> startActivity(new Intent(this, ScreenActivity.class))),
+                Ui.tile(this, R.drawable.ic_file_send, getString(R.string.action_send_files), false,
+                        v -> startActivity(new Intent(this, SendActivity.class))),
+                Ui.tile(this, R.drawable.ic_keyboard, getString(R.string.action_keyboard), false,
+                        v -> startActivity(new Intent(this, TrackpadActivity.class).putExtra(TrackpadActivity.EXTRA_KEYBOARD, true))),
+                Ui.tile(this, R.drawable.ic_clipboard, getString(R.string.action_send_clipboard), false,
+                        v -> sendClipboard())), Ui.matchWrap());
+
+        LinearLayout more = Ui.row(this);
+        more.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        Button forget = Ui.button(this, R.string.action_forget, Ui.TEXT_BTN, R.drawable.ic_delete);
+        forget.setTextColor(Ui.ERROR);
+        forget.getCompoundDrawablesRelative()[0].setTint(Ui.ERROR);
+        forget.setOnClickListener(v -> confirmForget());
+        more.addView(forget);
+        Button disc = Ui.button(this, R.string.action_disconnect, Ui.TONAL, R.drawable.ic_power);
+        disc.setOnClickListener(v -> ConnectService.disconnect(this));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.leftMargin = Ui.dp(this, 8);
+        more.addView(disc, dlp);
+        statusBox.addView(more, Ui.margins(this, 4, 0));
     }
 
     /** Sends the phone's clipboard (only readable while we are in the foreground). */
@@ -313,15 +354,16 @@ public final class MainActivity extends Activity implements ConnectService.Liste
     private void confirmForget() {
         String id = ConnectService.pcId();
         String name = ConnectService.pcName();
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.forget_title, name))
-                .setMessage(R.string.forget_message)
-                .setPositiveButton(R.string.action_forget, (d, w) -> {
+        Ui.dialog(this)
+                .icon(R.drawable.ic_delete)
+                .title(getString(R.string.forget_title, name))
+                .message(R.string.forget_message)
+                .negative(R.string.cancel, null)
+                .positive(R.string.action_forget, () -> {
                     ConnectService.disconnect(this);
                     if (id != null) prefs.forgetToken(id);
                     renderFound();
                 })
-                .setNegativeButton(R.string.cancel, null)
                 .show();
     }
 
@@ -344,26 +386,26 @@ public final class MainActivity extends Activity implements ConnectService.Liste
         code.setTextSize(28);
         code.setLetterSpacing(0.3f);
         String name = ConnectService.pcName();
-        pairDialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.pair_title)
-                .setMessage(getString(R.string.pair_message, name == null ? "" : name))
-                .setView(padded(code))
-                .setCancelable(false)
-                .setPositiveButton(R.string.pair, (d, w) -> {
+        pairDialog = Ui.dialog(this)
+                .icon(R.drawable.ic_devices)
+                .title(R.string.pair_title)
+                .message(getString(R.string.pair_message, name == null ? "" : name))
+                .view(code)
+                .cancelable(false)
+                .negative(R.string.cancel, () -> {
+                    ConnectService.cancelPairing();
+                    pairDialog = null;
+                })
+                .positive(R.string.pair, () -> {
                     String c = code.getText().toString().trim();
                     if (c.isEmpty()) ConnectService.cancelPairing();
                     else ConnectService.submitCode(c);
                     pairDialog = null;
                 })
-                .setNegativeButton(R.string.cancel, (d, w) -> {
-                    ConnectService.cancelPairing();
-                    pairDialog = null;
-                })
-                .create();
-        pairDialog.show();
+                .show();
         code.requestFocus();
-        if (pairDialog.getWindow() != null) {
-            pairDialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        if (pairDialog.d.getWindow() != null) {
+            pairDialog.d.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
         }
     }
 
@@ -385,11 +427,11 @@ public final class MainActivity extends Activity implements ConnectService.Liste
         if (isFinishing() || isDestroyed()) return;
         boolean code = "code".equals(reason);
         String name = pcName == null ? "" : pcName;
-        new AlertDialog.Builder(this)
-                .setTitle(code ? R.string.denied_code_title : R.string.denied_auth_title)
-                .setMessage(code ? getString(R.string.denied_code_message) : getString(R.string.denied_auth_message, name))
-                .setPositiveButton(code ? R.string.try_again : R.string.pair_again, (d, w) -> reconnectAfterDenied())
-                .setNegativeButton(R.string.cancel, null)
+        Ui.dialog(this)
+                .title(code ? R.string.denied_code_title : R.string.denied_auth_title)
+                .message(code ? getString(R.string.denied_code_message) : getString(R.string.denied_auth_message, name))
+                .negative(R.string.cancel, null)
+                .positive(code ? R.string.try_again : R.string.pair_again, this::reconnectAfterDenied)
                 .show();
     }
 

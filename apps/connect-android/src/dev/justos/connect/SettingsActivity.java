@@ -1,18 +1,18 @@
 package dev.justos.connect;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -35,66 +35,77 @@ public final class SettingsActivity extends Activity {
         Ui.setupWindow(this);
 
         LinearLayout root = Ui.column(this);
-        int pad = Ui.dp(this, 20);
-        root.setPadding(pad, Ui.dp(this, 12), pad, pad);
-        TextView title = Ui.text(this, getString(R.string.settings), 28, Ui.TEXT, true);
-        title.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
-        root.addView(title);
+        int pad = Ui.dp(this, 16);
+        root.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 24));
+        root.addView(Ui.topBar(this, getString(R.string.settings), true), Ui.matchWrap());
 
         // Device name.
-        root.addView(Ui.heading(this, R.string.settings_device_name));
+        root.addView(Ui.section(this, R.string.settings_device_name));
         LinearLayout nameCard = Ui.card(this);
         name = Ui.input(this, android.os.Build.MODEL, 0);
         name.setText(prefs.customName());
         nameCard.addView(name, Ui.matchWrap());
-        TextView nameHint = Ui.text(this, getString(R.string.settings_device_name_hint), 13, Ui.TEXT_DIM, false);
-        nameHint.setPadding(0, Ui.dp(this, 6), 0, 0);
+        TextView nameHint = Ui.text(this, getString(R.string.settings_device_name_hint), 12, Ui.ON_VAR, false);
+        nameHint.setPadding(Ui.dp(this, 16), Ui.dp(this, 6), Ui.dp(this, 16), 0);
         nameCard.addView(nameHint);
         root.addView(nameCard);
 
         // Notification mirroring (only in the full build: see build.sh).
-        root.addView(Ui.heading(this, R.string.settings_notifications));
-        LinearLayout notifCard = Ui.card(this);
+        root.addView(Ui.section(this, R.string.settings_notifications));
         if (!hasListener()) {
-            TextView lite = Ui.text(this, getString(R.string.settings_notif_lite), 14, Ui.TEXT_DIM, false);
-            notifCard.addView(lite, Ui.matchWrap());
-            root.addView(notifCard);
+            LinearLayout lite = Ui.card(this, Ui.SURF_LOW);
+            TextView liteText = Ui.body(this, getString(R.string.settings_notif_lite));
+            liteText.setLineSpacing(0, 1.3f);
+            lite.addView(liteText);
+            root.addView(lite);
         } else {
-        mirror = new Switch(this);
-        mirror.setText(R.string.settings_mirror);
-        mirror.setTextColor(Ui.TEXT);
-        mirror.setTextSize(16);
-        mirror.setThumbTintList(new ColorStateList(new int[][] {{android.R.attr.state_checked}, {}}, new int[] {Ui.ACCENT, 0xffc7c7cc}));
-        mirror.setTrackTintList(new ColorStateList(new int[][] {{android.R.attr.state_checked}, {}}, new int[] {0x88ff5a1f, 0xff48484a}));
+        mirror = Ui.toggle(this);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.leftMargin = Ui.dp(this, 12);
+        mlp.rightMargin = Ui.dp(this, 12);
+        mirror.setLayoutParams(mlp);
         mirror.setChecked(prefs.mirrorNotifications());
         mirror.setOnCheckedChangeListener((b, on) -> {
             prefs.setMirrorNotifications(on);
             if (on && !hasNotificationAccess()) openNotificationAccess();
         });
-        notifCard.addView(mirror, Ui.matchWrap());
-        accessState = Ui.text(this, "", 13, Ui.TEXT_DIM, false);
-        accessState.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 10));
-        notifCard.addView(accessState);
-        Button access = Ui.button(this, R.string.settings_open_access, Ui.SECONDARY);
-        access.setOnClickListener(v -> openNotificationAccess());
-        notifCard.addView(access, Ui.matchWrap());
-        root.addView(notifCard);
+        LinearLayout mirrorItem = Ui.listItem(this, R.drawable.ic_bell, getString(R.string.settings_mirror), "",
+                mirror, 0, 2, v -> mirror.toggle());
+        accessState = (TextView) ((LinearLayout) mirrorItem.getChildAt(1)).getChildAt(1);
+        root.addView(mirrorItem);
+        ImageView open = Ui.icon(this, R.drawable.ic_open, Ui.ON_VAR, 20);
+        LinearLayout.LayoutParams olp = (LinearLayout.LayoutParams) open.getLayoutParams();
+        olp.rightMargin = Ui.dp(this, 12);
+        open.setLayoutParams(olp);
+        root.addView(Ui.listItem(this, R.drawable.ic_check, getString(R.string.settings_open_access), null,
+                open, 1, 2, v -> openNotificationAccess()));
         }
 
         // Paired computers.
-        root.addView(Ui.heading(this, R.string.settings_paired));
+        root.addView(Ui.section(this, R.string.settings_paired));
         pairedList = Ui.column(this);
         root.addView(pairedList, Ui.matchWrap());
 
         // About.
-        root.addView(Ui.heading(this, R.string.settings_about));
+        root.addView(Ui.section(this, R.string.settings_about));
         LinearLayout about = Ui.card(this);
-        about.addView(Ui.text(this, getString(R.string.app_name), 17, Ui.TEXT, true));
-        TextView version = Ui.text(this, getString(R.string.about_version, "1.0"), 14, Ui.TEXT_DIM, false);
-        version.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
-        about.addView(version);
-        about.addView(Ui.text(this, getString(R.string.about_text), 14, Ui.TEXT_DIM, false));
-        Button site = Ui.button(this, R.string.about_site, Ui.SECONDARY);
+        LinearLayout head = Ui.row(this);
+        ImageView logo = Ui.logo(this, 56);
+        LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) logo.getLayoutParams();
+        llp.rightMargin = Ui.dp(this, 16);
+        head.addView(logo, llp);
+        LinearLayout texts = Ui.column(this);
+        texts.addView(Ui.titleLarge(this, getString(R.string.app_name)));
+        TextView version = Ui.body(this, getString(R.string.about_version, versionName()));
+        version.setPadding(0, Ui.dp(this, 4), 0, 0);
+        texts.addView(version);
+        head.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        about.addView(head);
+        TextView aboutText = Ui.body(this, getString(R.string.about_text));
+        aboutText.setLineSpacing(0, 1.3f);
+        aboutText.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 8));
+        about.addView(aboutText);
+        Button site = Ui.button(this, R.string.about_site, Ui.TONAL, R.drawable.ic_open);
         site.setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://justos.dev")));
@@ -102,8 +113,8 @@ public final class SettingsActivity extends Activity {
                 // No browser.
             }
         });
-        LinearLayout.LayoutParams slp = Ui.matchWrap();
-        slp.topMargin = Ui.dp(this, 12);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.gravity = Gravity.START;
         about.addView(site, slp);
         root.addView(about);
 
@@ -112,6 +123,14 @@ public final class SettingsActivity extends Activity {
         scroll.setClipToPadding(false);
         Ui.padForInsets(scroll);
         setContentView(scroll);
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     @Override
@@ -175,34 +194,29 @@ public final class SettingsActivity extends Activity {
         pairedList.removeAllViews();
         List<String[]> pcs = prefs.paired();
         if (pcs.isEmpty()) {
-            TextView none = Ui.text(this, getString(R.string.settings_paired_none), 14, Ui.TEXT_DIM, false);
-            none.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 12));
-            pairedList.addView(none);
+            LinearLayout empty = Ui.card(this, Ui.SURF_LOW);
+            empty.addView(Ui.body(this, getString(R.string.settings_paired_none)));
+            pairedList.addView(empty);
             return;
         }
+        int n = pcs.size(), i = 0;
         for (String[] pc : pcs) {
-            LinearLayout card = Ui.card(this);
-            LinearLayout line = Ui.row(this);
-            LinearLayout texts = Ui.column(this);
-            texts.addView(Ui.text(this, pc[1], 17, Ui.TEXT, true));
-            texts.addView(Ui.text(this, pc[0], 12, Ui.TEXT_DIM, false));
-            line.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            Button forget = Ui.button(this, R.string.action_forget, Ui.DESTRUCTIVE);
-            forget.setOnClickListener(v -> new AlertDialog.Builder(this)
-                    .setTitle(getString(R.string.forget_title, pc[1]))
-                    .setMessage(R.string.forget_message)
-                    .setPositiveButton(R.string.action_forget, (d, w) -> {
+            ImageView forget = Ui.iconButton(this, R.drawable.ic_delete, R.string.action_forget, false);
+            forget.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.ERROR));
+            forget.setOnClickListener(v -> Ui.dialog(this)
+                    .icon(R.drawable.ic_delete)
+                    .title(getString(R.string.forget_title, pc[1]))
+                    .message(R.string.forget_message)
+                    .negative(R.string.cancel, null)
+                    .positive(R.string.action_forget, () -> {
                         if (pc[0].equals(ConnectService.pcId()) && ConnectService.state() != ConnectService.State.IDLE) {
                             ConnectService.disconnect(this);
                         }
                         prefs.forgetToken(pc[0]);
                         renderPaired();
                     })
-                    .setNegativeButton(R.string.cancel, null)
                     .show());
-            line.addView(forget);
-            card.addView(line);
-            pairedList.addView(card);
+            pairedList.addView(Ui.listItem(this, R.drawable.ic_computer, pc[1], pc[0], forget, i++, n, null));
         }
     }
 }
