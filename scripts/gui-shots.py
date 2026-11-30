@@ -306,6 +306,17 @@ def main():
                         write_png(os.path.join(out, f"{a[0]}-h{head}.png"), *shots[-1])
                     write_png(os.path.join(out, a[0] + ".png"), *side_by_side(shots))
                 print("shot", a[0], flush=True)
+            elif op == "burst":
+                # burst NAME COUNT: COUNT screens as fast as QEMU gives them
+                # (an animation, frame by frame), NAME-00.png onwards, with
+                # the time each was taken.
+                times = []
+                for i in range(int(a[1])):
+                    times.append(time.time())
+                    q.cmd("screendump", filename=os.path.join(work, f"burst{i}.ppm"))
+                for i, t in enumerate(times):
+                    ppm_to_png(os.path.join(work, f"burst{i}.ppm"), os.path.join(out, f"{a[0]}-{i:02}.png"))
+                print("burst", a[0], " ".join(f"{(t - times[0]) * 1000:.0f}" for t in times), flush=True)
             elif op in ("click", "double", "right"):
                 x, y = int(a[0]), int(a[1])
                 button = "right" if op == "right" else "left"
