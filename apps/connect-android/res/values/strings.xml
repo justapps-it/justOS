@@ -120,4 +120,7 @@
     <string name="about_version">Version %1$s</string>
     <string name="about_text">A companion for justOS: trackpad, keyboard, screen, files, notifications and clipboard, encrypted end to end on your network.</string>
     <string name="about_site">justos.dev</string>
+    <string name="back">Back</string>
+    <string name="home_connected">Connected computer</string>
+    <string name="home_searching">Looking for justOS computers on this network…</string>
 </resources>

@@ -39,7 +39,7 @@ echo "==> aapt2 link"
 "$BT/aapt2" link -o "$UNSIGNED" -I "$ANDROID_JAR" \
   --manifest "$MANIFEST" \
   --java "$GEN" --min-sdk-version 26 --target-sdk-version 36 \
-  --version-code 2 --version-name 1.1 "$RES_ZIP"
+  --version-code 3 --version-name 1.2 "$RES_ZIP"
 
 echo "==> javac"
 find "$ROOT/src" "$GEN" -name '*.java' > "$OUT/sources.txt"

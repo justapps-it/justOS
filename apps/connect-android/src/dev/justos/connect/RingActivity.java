@@ -39,16 +39,22 @@ public final class RingActivity extends Activity {
         root.setGravity(Gravity.CENTER);
         int pad = Ui.dp(this, 32);
         root.setPadding(pad, pad, pad, pad);
-        TextView title = Ui.text(this, getString(R.string.ring_title), 26, Ui.TEXT, true);
+        android.widget.FrameLayout badge = Ui.badge(this, R.drawable.ic_phone, Ui.PRIM_C, Ui.ON_PRIM_C, 96);
+        LinearLayout.LayoutParams blp = (LinearLayout.LayoutParams) badge.getLayoutParams();
+        blp.bottomMargin = Ui.dp(this, 32);
+        root.addView(badge, blp);
+        TextView title = Ui.headline(this, getString(R.string.ring_title));
+        title.setTextSize(32);
         title.setGravity(Gravity.CENTER);
         root.addView(title);
         String name = ConnectService.pcName();
-        TextView text = Ui.text(this, getString(R.string.ring_text, name == null ? "" : name), 16, Ui.TEXT_DIM, false);
+        TextView text = Ui.text(this, getString(R.string.ring_text, name == null ? "" : name), 16, Ui.ON_VAR, false);
         text.setGravity(Gravity.CENTER);
         text.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 40));
         root.addView(text);
         Button stop = Ui.button(this, R.string.action_stop, Ui.PRIMARY);
-        stop.setTextSize(22);
+        stop.setTextSize(20);
+        stop.setBackground(Ui.pressable(Ui.PRIM, Ui.rounded(Ui.PRIM, Ui.dp(this, 40)), Ui.ON_PRIM));
         stop.setOnClickListener(v -> {
             ConnectService.stopRinging(this);
             finish();
