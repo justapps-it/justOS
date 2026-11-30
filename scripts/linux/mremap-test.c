@@ -28,6 +28,11 @@ int main(void) {
     errno = 0;
     r = mremap(p, pg, 2 * pg, 0);
     int unmapped = r == MAP_FAILED ? errno : 0;
-    printf("mr: taken=%d grown=%d unmapped=%d\n", taken, grown, unmapped);
+    /* MAP_32BIT: below 2 GiB (ART's Java objects, held in 32 bits). */
+    char *low = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+    int low32 = low != MAP_FAILED && (unsigned long)low + (1 << 20) <= 0x80000000UL;
+    if (low32)
+        low[12345] = 1;
+    printf("mr: taken=%d grown=%d unmapped=%d low32=%d\n", taken, grown, unmapped, low32);
     return 0;
 }

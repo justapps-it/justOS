@@ -36,6 +36,12 @@ const MAP_SHARED: u32 = 0x01;
 const MAP_FIXED: u32 = 0x10;
 const MAP_ANONYMOUS: u32 = 0x20;
 const MAP_FIXED_NOREPLACE: u32 = 0x10_0000;
+/// In the first 2 GiB: from 1 GiB to 2 GiB, as Linux places it. ART asks
+/// for its Java objects there, to hold their addresses in 32 bits; given
+/// one higher, it cut the address and wrote elsewhere.
+const MAP_32BIT: u32 = 0x40;
+const LOW_FROM: u64 = 0x4000_0000;
+const LOW_TO: u64 = 0x8000_0000;
 
 /// Where `mmap` looks for room when the program does not say.
 pub const MMAP_BASE: u64 = 0x2000_0000_0000;
@@ -136,6 +142,26 @@ fn find_gap(st: &LinuxState, from: u64, len: u64) -> Option<u64> {
         // The furthest end of the areas in the way, if any.
         let blocker = st.vmas.range(..at + len).filter(|(_, v)| v.end > at).map(|(_, v)| v.end).max();
         match blocker {
+            None => return Some(at),
+            Some(e) => at = mem::align_up(e, PAGE_SIZE),
+        }
+    }
+}
+
+/// A free gap of `len` bytes in `[from, to)`, past the areas, the program's
+/// segments and its heap (which low addresses may hold).
+fn find_low_gap(st: &LinuxState, from: u64, to: u64, len: u64) -> Option<u64> {
+    let mut at = mem::align_up(from, PAGE_SIZE);
+    let heap = (st.brk_start, mem::align_up(st.brk_cur, PAGE_SIZE));
+    loop {
+        let end = at.checked_add(len)?;
+        if end > to {
+            return None;
+        }
+        let areas = st.vmas.range(..end).filter(|(_, v)| v.end > at).map(|(_, v)| v.end);
+        let images = st.images.iter().filter(|i| i.start < end && i.end > at).map(|i| i.end);
+        let brk = (heap.1 > heap.0 && heap.0 < end && heap.1 > at).then_some(heap.1);
+        match areas.chain(images).chain(brk).max() {
             None => return Some(at),
             Some(e) => at = mem::align_up(e, PAGE_SIZE),
         }
@@ -608,6 +634,8 @@ fn map(addr: u64, len: u64, prot: u32, flags: u32, backing: Backing, off: u64) -
             addr
         } else if addr != 0 && addr % PAGE_SIZE == 0 && addr + len <= USER_TOP && free_range(st, addr, addr + len) {
             addr
+        } else if flags & MAP_32BIT != 0 {
+            find_low_gap(st, LOW_FROM, LOW_TO, len).ok_or(-err::ENOMEM)?
         } else {
             let at = find_gap(st, st.mmap_next, len).or_else(|| find_gap(st, MMAP_BASE, len)).ok_or(-err::ENOMEM)?;
             st.mmap_next = at + len;
