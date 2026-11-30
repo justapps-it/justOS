@@ -16,6 +16,7 @@
 use super::{err, ns, user_bytes};
 use crate::{task, user};
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 use crate::sync::IrqLock;
 
 const PTRACE_PEEKTEXT: u64 = 1;
@@ -71,6 +72,75 @@ fn may_trace(tracer: u32, pid: u32) -> bool {
     }
     let named = PTRACERS.lock().get(&pid).is_some_and(|&t| t == -1 || t == tracer as i64);
     (named || user::parent_of(pid) == Some(tracer)) && user::app_of(tracer) == user::app_of(pid)
+}
+
+/// The (address, length) pairs of an iovec array of the caller's.
+fn iovecs(iov: u64, count: u64) -> Result<Vec<(u64, u64)>, i64> {
+    if count > 1024 {
+        return Err(-err::EINVAL);
+    }
+    let bytes = user_bytes(iov, count * 16)?.to_vec();
+    Ok(bytes.chunks(16).map(|c| (u64::from_le_bytes(c[..8].try_into().unwrap()), u64::from_le_bytes(c[8..].try_into().unwrap()))).filter(|v| v.1 > 0).collect())
+}
+
+/// process_vm_readv / process_vm_writev: copies between the caller's
+/// buffers and another process's memory, or its own (ART's SafeCopy reads
+/// its own memory this way, to look at a fault without faulting again: a
+/// null pointer in compiled Java code is a NullPointerException only once
+/// the handler could read the method). The caller may when it is the
+/// process itself, its tracer, or may trace it. Returns the bytes copied,
+/// up to the first page that is not mapped (EFAULT if that is the first).
+pub fn sys_process_vm(id: u64, local: u64, lcount: u64, remote: u64, rcount: u64, flags: u64, write: bool) -> i64 {
+    if flags != 0 {
+        return -err::EINVAL;
+    }
+    let me = task::current_pid();
+    let Some((g, pid)) = target(id) else { return -err::ESRCH };
+    if pid != me && !may_trace(me, pid) && ATTACHED.lock().get(&g).map(|a| a.0) != Some(me) {
+        return -err::EPERM;
+    }
+    let (locals, remotes) = match (iovecs(local, lcount), iovecs(remote, rcount)) {
+        (Ok(l), Ok(r)) => (l, r),
+        (Err(e), _) | (_, Err(e)) => return e,
+    };
+    let (mut li, mut lo, mut ri, mut ro) = (0, 0u64, 0, 0u64);
+    let mut total = 0i64;
+    let mut buf = alloc::vec![0u8; 4096];
+    while li < locals.len() && ri < remotes.len() {
+        let (lb, ll) = locals[li];
+        let (rb, rl) = remotes[ri];
+        let n = (ll - lo).min(rl - ro).min(4096 - ((rb + ro) & 4095));
+        let at = rb + ro;
+        let mine = match user_bytes(lb + lo, n) {
+            Ok(b) => b,
+            Err(e) => return if total > 0 { total } else { e },
+        };
+        let ok = if write {
+            buf[..n as usize].copy_from_slice(mine);
+            super::mm::writable_in(pid, at, n) && super::mm::access_in(pid, at, &mut buf[..n as usize], true)
+        } else {
+            let ok = super::mm::access_in(pid, at, &mut buf[..n as usize], false);
+            if ok {
+                mine.copy_from_slice(&buf[..n as usize]);
+            }
+            ok
+        };
+        if !ok {
+            return if total > 0 { total } else { -err::EFAULT };
+        }
+        total += n as i64;
+        lo += n;
+        ro += n;
+        if lo == ll {
+            li += 1;
+            lo = 0;
+        }
+        if ro == rl {
+            ri += 1;
+            ro = 0;
+        }
+    }
+    total
 }
 
 pub fn sys_ptrace(req: u64, id: u64, addr: u64, data: u64) -> i64 {
