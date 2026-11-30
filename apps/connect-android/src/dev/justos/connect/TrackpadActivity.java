@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -30,17 +31,16 @@ public final class TrackpadActivity extends Activity implements ConnectService.L
 
         LinearLayout root = Ui.column(this);
         int pad = Ui.dp(this, 12);
-        root.setPadding(pad, pad, pad, pad);
+        root.setPadding(pad, Ui.dp(this, 4), pad, pad);
 
-        // Top: the PC's name and the keyboard.
-        LinearLayout top = Ui.row(this);
-        title = Ui.text(this, "", 18, Ui.TEXT, true);
-        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button kb = Ui.button(this, R.string.action_keyboard, Ui.PRIMARY);
+        // Top: back, the PC's name and the keyboard.
+        LinearLayout top = Ui.topBar(this, "", true);
+        title = (TextView) top.getTag();
+        ImageView kb = Ui.iconButton(this, R.drawable.ic_keyboard, R.string.action_keyboard, true);
         kb.setOnClickListener(v -> keyInput.showKeyboard());
         top.addView(kb);
         LinearLayout.LayoutParams tlp = Ui.matchWrap();
-        tlp.bottomMargin = Ui.dp(this, 10);
+        tlp.bottomMargin = Ui.dp(this, 8);
         root.addView(top, tlp);
 
         // Special keys.
@@ -114,16 +114,16 @@ public final class TrackpadActivity extends Activity implements ConnectService.L
         plp.bottomMargin = Ui.dp(this, 10);
         root.addView(pad1, plp);
 
-        // Mouse buttons.
+        // Mouse buttons: a connected pair, round on the outside.
         LinearLayout buttons = Ui.row(this);
-        Button left = Ui.button(this, R.string.button_left, Ui.SECONDARY);
+        Button left = mouseButton(R.string.button_left, true);
         holdButton(left, Protocol.BTN_LEFT);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, Ui.dp(this, 64), 1);
-        llp.rightMargin = Ui.dp(this, 8);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, Ui.dp(this, 72), 1);
+        llp.rightMargin = Ui.dp(this, 4);
         buttons.addView(left, llp);
-        Button right = Ui.button(this, R.string.button_right, Ui.SECONDARY);
+        Button right = mouseButton(R.string.button_right, false);
         holdButton(right, Protocol.BTN_RIGHT);
-        buttons.addView(right, new LinearLayout.LayoutParams(0, Ui.dp(this, 64), 1));
+        buttons.addView(right, new LinearLayout.LayoutParams(0, Ui.dp(this, 72), 1));
         root.addView(buttons, Ui.matchWrap());
 
         // The invisible keyboard target.
@@ -146,6 +146,16 @@ public final class TrackpadActivity extends Activity implements ConnectService.L
         if (getIntent().getBooleanExtra(EXTRA_KEYBOARD, false)) {
             keyInput.post(keyInput::showKeyboard);
         }
+    }
+
+    private Button mouseButton(int label, boolean leftSide) {
+        Button b = Ui.button(this, label, Ui.TONAL);
+        float big = Ui.dp(this, 28), small = Ui.dp(this, 8);
+        float l = leftSide ? big : small, r = leftSide ? small : big;
+        android.graphics.drawable.GradientDrawable shape = Ui.rounded(Ui.SEC_C, new float[] {l, l, r, r, r, r, l, l});
+        b.setBackground(Ui.pressable(Ui.SEC_C, shape, Ui.ON_SEC_C));
+        b.setTextSize(15);
+        return b;
     }
 
     private HorizontalScrollView scroller(View content) {

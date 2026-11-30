@@ -120,4 +120,7 @@
     <string name="about_version">Versione %1$s</string>
     <string name="about_text">Un compagno per justOS: trackpad, tastiera, schermo, file, notifiche e appunti, cifrati da un capo all\'altro sulla tua rete.</string>
     <string name="about_site">justos.dev</string>
+    <string name="back">Indietro</string>
+    <string name="home_connected">Computer connesso</string>
+    <string name="home_searching">Cerco computer justOS su questa rete…</string>
 </resources>
