@@ -1038,6 +1038,11 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         18 => fd::sys_pwrite(fd0, a[1], a[2], a[3]),
         19 => sys_readv(fd0, a[1], a[2]),
         20 => sys_writev(fd0, a[1], a[2]),
+        // preadv, pwritev and their v2 (dex2oat writes with pwritev2): at
+        // an offset, or at the file position when a v2 call gives -1. The
+        // RWF_* hints change nothing here.
+        295 | 327 => sys_preadv(fd0, a[1], a[2], a[3], n == 327, false),
+        296 | 328 => sys_preadv(fd0, a[1], a[2], a[3], n == 328, true),
         21 => fd::sys_faccessat(fd::AT_FDCWD, a[0], a[1]),
         22 => fd::sys_pipe2(a[0], 0),
         23 => poll::sys_select_tv(a[0], a[1], a[2], a[3], a[4]),
@@ -1539,6 +1544,23 @@ fn sys_arch_prctl(code: u64, addr: u64) -> i64 {
 
 // ----------------------------------------------------------------------------
 // Vectored I/O
+
+fn sys_preadv(fd: i32, iov: u64, count: u64, off: u64, v2: bool, write: bool) -> i64 {
+    if v2 && off as i64 == -1 {
+        return if write { sys_writev(fd, iov, count) } else { sys_readv(fd, iov, count) };
+    }
+    if (off as i64) < 0 {
+        return -err::EINVAL;
+    }
+    let mut at = off;
+    iov_each(iov, count, |ptr, len| {
+        let r = if write { fd::sys_pwrite(fd, ptr, len, at) } else { fd::sys_pread(fd, ptr, len, at) };
+        if r > 0 {
+            at += r as u64;
+        }
+        r
+    })
+}
 
 fn sys_readv(fd: i32, iov: u64, count: u64) -> i64 {
     iov_each(iov, count, |ptr, len| fd::sys_read(fd, ptr, len))

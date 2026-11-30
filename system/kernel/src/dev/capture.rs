@@ -147,6 +147,10 @@ struct RecState {
     corked: bool,
     /// Volume, in 1/65536.
     gain: u32,
+    /// Silence until the user answers whether the program may record (the
+    /// question is asked meanwhile; programs open the microphone just to
+    /// list the devices, and would wait for an answer nobody gives).
+    held: bool,
     /// Frames waiting to be taken.
     queue: VecDeque<[i16; 2]>,
     /// The conversion: frames of the source not used up yet (the last one
@@ -171,6 +175,7 @@ pub fn open_recording(source: Source, rate: u32, corked: bool) -> Arc<Recording>
         rate: rate.clamp(1000, 384_000),
         corked,
         gain: 65536,
+        held: false,
         queue: VecDeque::new(),
         from: Vec::new(),
         pos: 0,
@@ -240,6 +245,11 @@ impl Recording {
         self.st.lock().gain = gain;
     }
 
+    /// Silence (`true`) until the user lets the program record.
+    pub fn set_held(&self, held: bool) {
+        self.st.lock().held = held;
+    }
+
     pub fn set_rate(&self, rate: u32) {
         self.st.lock().rate = rate.clamp(1000, 384_000);
     }
@@ -275,11 +285,12 @@ impl RecState {
         let step = ((rate as u64) << 32) / self.rate as u64;
         self.from.extend_from_slice(frames);
         let mut made = 0;
+        let gain = if self.held { 0 } else { self.gain };
         while ((self.pos >> 32) as usize) + 1 < self.from.len() {
             let j = (self.pos >> 32) as usize;
             let frac = (self.pos >> 16) & 0xFFFF;
             let (a, b) = (self.from[j], self.from[j + 1]);
-            self.queue.push_back([scale(lerp(a[0], b[0], frac), self.gain), scale(lerp(a[1], b[1], frac), self.gain)]);
+            self.queue.push_back([scale(lerp(a[0], b[0], frac), gain), scale(lerp(a[1], b[1], frac), gain)]);
             self.pos += step;
             made += 1;
         }
