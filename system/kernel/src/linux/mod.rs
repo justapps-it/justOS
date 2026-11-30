@@ -1235,8 +1235,14 @@ fn sys_prctl(option: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> i64 {
     match option {
         21 | 22 | 38 | 39 => seccomp::prctl(option, a2, a3, a4, a5),
         PR_SET_PTRACER => ptrace::set_ptracer(a2),
-        PR_SET_NAME => match user::user_cstr(a2, 15) {
+        // Linux takes up to 16 bytes and keeps 15: a name of 15 or more
+        // characters (ART's "dex2oat watch dog") is cut, not refused.
+        PR_SET_NAME => match user::user_cstr(a2, 16).or_else(|e| match e {
+            justdk::syscall::Error::BadAddress => Err(e),
+            _ => user_bytes(a2, 15).map(|b| String::from_utf8_lossy(b).into_owned()).map_err(|_| e),
+        }) {
             Ok(name) => {
+                let name: String = name.chars().take(15).collect();
                 task::set_name(task::current_tid(), &name);
                 // The first thread's name is the process's, as in Linux:
                 // Wine names its processes after the Windows program.

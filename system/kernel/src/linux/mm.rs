@@ -674,6 +674,16 @@ pub fn sys_mremap(old: u64, old_len: u64, new_len: u64, flags: u32) -> i64 {
     const MREMAP_MAYMOVE: u32 = 1;
     let old_len = mem::align_up(old_len, PAGE_SIZE);
     let new_len = mem::align_up(new_len, PAGE_SIZE);
+    // Nothing mapped at `old` is EFAULT, as on Linux, not ENOMEM: programs
+    // ask with mremap(addr, page, 2 pages, 0) whether a page is mapped (ART
+    // looks so for free room below 4 GiB, and took ENOMEM for "taken"
+    // everywhere, so dex2oat searched until its watchdog ended it).
+    if old % PAGE_SIZE != 0 {
+        return -err::EINVAL;
+    }
+    if with_state(|st| free_range(st, old, old + PAGE_SIZE)) {
+        return -err::EFAULT;
+    }
     if new_len <= old_len {
         sys_munmap(old + new_len, old_len - new_len);
         return old as i64;

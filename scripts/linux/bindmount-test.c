@@ -57,6 +57,12 @@ int main(void) {
         int null = stat("/dev/null", &st) == 0 && S_ISCHR(st.st_mode);
         int self = access("/proc/self/status", R_OK) == 0;
         printf("bm: etc=%s devnull=%d proc=%d\n", buf, null, self);
+        /* New folders inside a bound one (ATL makes ~/.local/share/...). */
+        int m1 = mkdir("/home/.l", 0755) == 0 ? 0 : errno;
+        int m2 = mkdir("/home/.l/s", 0755) == 0 ? 0 : errno;
+        int m3 = mkdir("s2", 0755) == 0 ? 0 : errno;
+        int isdir = stat("/home/.l/s", &st) == 0 && S_ISDIR(st.st_mode);
+        printf("bm: mkdir %d %d %d dir=%d\n", m1, m2, m3, isdir);
         int um = (umount2("/home", 0)) == 0 ? 0 : errno;
         int gone = access("/home/x", F_OK) == -1 ? errno : 0;
         int again = umount2("/home", 0) == -1 ? errno : 0;
