@@ -51,7 +51,7 @@ public final class ScreenActivity extends Activity implements ConnectService.Fra
         screen = new ScreenView(this);
         root.addView(screen, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        waiting = Ui.text(this, getString(R.string.screen_waiting), 15, Ui.TEXT_DIM, false);
+        waiting = Ui.text(this, getString(R.string.screen_waiting), 15, 0xffb8b2aa, false);
         root.addView(waiting, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         // Quality buttons, top right, over the picture.

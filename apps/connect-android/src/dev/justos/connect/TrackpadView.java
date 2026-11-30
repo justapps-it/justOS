@@ -69,13 +69,13 @@ final class TrackpadView extends View {
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTextSize(14 * c.getResources().getDisplayMetrics().scaledDensity);
         paint.setColor(Ui.TEXT_DIM);
-        bg.setColor(Ui.CARD);
+        bg.setColor(Ui.SURF_HIGH);
     }
 
     @Override
     protected void onDraw(Canvas c) {
         rect.set(0, 0, getWidth(), getHeight());
-        float r = 22 * density;
+        float r = 28 * density;
         c.drawRoundRect(rect, r, r, bg);
         c.drawText(hint, getWidth() / 2f, getHeight() / 2f, paint);
     }
