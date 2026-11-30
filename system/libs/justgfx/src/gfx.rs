@@ -1038,59 +1038,81 @@ impl Canvas {
     }
 }
 
-fn box_blur_h(c: &mut Canvas, rad: i32) {
-    let w = c.pw as usize;
-    let n = (2 * rad + 1) as u32;
-    let mut line = vec![0u32; w];
-    for y in 0..c.ph as usize {
-        let row = &mut c.px[y * w..y * w + w];
-        line.copy_from_slice(row);
-        let at = |i: i32| line[i.clamp(0, w as i32 - 1) as usize];
-        let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
-        for i in -rad..=rad {
-            let p = at(i);
-            r += (p >> 16) & 0xFF;
-            g += (p >> 8) & 0xFF;
-            b += p & 0xFF;
+/// One box pass over `px` (`n` pixels, `step` apart), `rad` pixels each
+/// side. An opaque canvas averages the colours; a layer averages them
+/// weighted by alpha, and alpha too, so that what is transparent stays so
+/// (a view of the bar blurred as it fades kept a black box round it).
+fn box_line(px: &mut [u32], start: usize, n: usize, step: usize, rad: i32, line: &mut Vec<u32>, layer: bool) {
+    line.clear();
+    line.extend((0..n).map(|i| px[start + i * step]));
+    let at = |i: i32| line[i.clamp(0, n as i32 - 1) as usize];
+    let k = (2 * rad + 1) as u32;
+    // Premultiplied channels of a layer (colour * alpha / 255) and alpha.
+    let parts = |p: u32| -> [u32; 4] {
+        let (r, g, b) = ((p >> 16) & 0xFF, (p >> 8) & 0xFF, p & 0xFF);
+        if layer {
+            let a = p >> 24;
+            [r * a / 255, g * a / 255, b * a / 255, a]
+        } else {
+            [r, g, b, 255]
         }
-        for (x, out) in row.iter_mut().enumerate() {
-            *out = 0xFF00_0000 | ((r / n) << 16) | ((g / n) << 8) | (b / n);
-            let (add, sub) = (at(x as i32 + rad + 1), at(x as i32 - rad));
-            r = r + ((add >> 16) & 0xFF) - ((sub >> 16) & 0xFF);
-            g = g + ((add >> 8) & 0xFF) - ((sub >> 8) & 0xFF);
-            b = b + (add & 0xFF) - (sub & 0xFF);
+    };
+    let mut sum = [0u32; 4];
+    for i in -rad..=rad {
+        let q = parts(at(i));
+        for j in 0..4 {
+            sum[j] += q[j];
+        }
+    }
+    for i in 0..n {
+        let a = sum[3] / k;
+        px[start + i * step] = if !layer {
+            0xFF00_0000 | ((sum[0] / k) << 16) | ((sum[1] / k) << 8) | (sum[2] / k)
+        } else if sum[3] == 0 {
+            0
+        } else {
+            let un = |c: u32| (c * 255 / sum[3]).min(255);
+            (a << 24) | (un(sum[0]) << 16) | (un(sum[1]) << 8) | un(sum[2])
+        };
+        let (add, sub) = (parts(at(i as i32 + rad + 1)), parts(at(i as i32 - rad)));
+        for j in 0..4 {
+            sum[j] = sum[j] + add[j] - sub[j];
         }
     }
 }
 
+fn box_blur_h(c: &mut Canvas, rad: i32) {
+    let (w, h, layer) = (c.pw as usize, c.ph as usize, c.layer);
+    let mut line = Vec::with_capacity(w);
+    for y in 0..h {
+        box_line(&mut c.px, y * w, w, 1, rad, &mut line, layer);
+    }
+}
+
 fn box_blur_v(c: &mut Canvas, rad: i32) {
-    let (w, h) = (c.pw as usize, c.ph as usize);
-    let n = (2 * rad + 1) as u32;
-    let mut col = vec![0u32; h];
+    let (w, h, layer) = (c.pw as usize, c.ph as usize, c.layer);
+    let mut line = Vec::with_capacity(h);
     for x in 0..w {
-        for (y, v) in col.iter_mut().enumerate() {
-            *v = c.px[y * w + x];
-        }
-        let at = |i: i32| col[i.clamp(0, h as i32 - 1) as usize];
-        let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
-        for i in -rad..=rad {
-            let p = at(i);
-            r += (p >> 16) & 0xFF;
-            g += (p >> 8) & 0xFF;
-            b += p & 0xFF;
-        }
-        for y in 0..h {
-            c.px[y * w + x] = 0xFF00_0000 | ((r / n) << 16) | ((g / n) << 8) | (b / n);
-            let (add, sub) = (at(y as i32 + rad + 1), at(y as i32 - rad));
-            r = r + ((add >> 16) & 0xFF) - ((sub >> 16) & 0xFF);
-            g = g + ((add >> 8) & 0xFF) - ((sub >> 8) & 0xFF);
-            b = b + (add & 0xFF) - (sub & 0xFF);
-        }
+        box_line(&mut c.px, x, h, w, rad, &mut line, layer);
     }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_blurred_layer_stays_transparent() {
+        let mut c = Canvas::new_layer(40, 20);
+        c.fill(Rect::new(18, 8, 4, 4), 0x80FF_FFFF);
+        c.blur(2);
+        assert_eq!(c.get(1, 1) >> 24, 0, "far away: transparent, not black");
+        let mid = c.get(20, 10);
+        assert!(mid >> 24 > 0 && mid >> 24 < 0x80, "the middle: spread out, {mid:08x}");
+        assert_eq!(mid & 0xFF_FFFF, 0xFF_FFFF, "white stays white, not darkened by the clear pixels");
+        let mut o = Canvas::new(10, 10, 0xFF20_4060);
+        o.blur(2);
+        assert_eq!(o.get(5, 5), 0xFF20_4060, "an opaque canvas as before");
+    }
 
     #[test]
     fn corners_have_their_own_radius() {
