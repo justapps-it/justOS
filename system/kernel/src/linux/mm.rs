@@ -898,6 +898,43 @@ fn copy_on_write_in(cr3: u64, addr: u64) -> bool {
     true
 }
 
+/// May process `pid` write `[addr, addr + len)` itself (every page in an
+/// area mapped writable)? For process_vm_writev, which, unlike ptrace,
+/// does not write through read-only mappings.
+pub fn writable_in(pid: u32, addr: u64, len: u64) -> bool {
+    let Some(end) = addr.checked_add(len) else { return false };
+    if pid == crate::task::current_pid() {
+        // Its own memory: as a write there would go (the stack, the heap
+        // and the program's data are no areas of `vmas`).
+        let cr3 = cpu::read_cr3();
+        let mut at = addr & !(PAGE_SIZE - 1);
+        while at < end {
+            let area = with_state(|st| st.vmas.range(..=at).next_back().filter(|(_, v)| at < v.end).map(|(_, v)| v.prot & PROT_WRITE != 0));
+            let writable = |cr3| paging::entry_in(cr3, at).is_some_and(|e| e & paging::WRITE != 0);
+            let ok = match area {
+                Some(w) => w,
+                None => writable(cr3) || (fault(at, true) && writable(cr3)),
+            };
+            if !ok {
+                return false;
+            }
+            at += PAGE_SIZE;
+        }
+        return true;
+    }
+    super::with_state_of(pid, |st| {
+        let mut at = addr & !(PAGE_SIZE - 1);
+        while at < end {
+            match st.vmas.range(..=at).next_back() {
+                Some((_, v)) if at < v.end && v.prot & PROT_WRITE != 0 => at = v.end,
+                _ => return false,
+            }
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+
 /// Reads another process's memory at `addr` into `buf`, or writes `buf`
 /// there, for ptrace (PEEKDATA, POKEDATA). Pages it never touched are made
 /// as a fault there would make them; a write reaches a read-only page too,

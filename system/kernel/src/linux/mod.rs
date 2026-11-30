@@ -1213,6 +1213,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         294 => inotify::sys_inotify_init1(a[0] as u32),
         302 => sys_prlimit(a[1], a[3]),
         309 => sys_getcpu(a[0], a[1]),
+        310 | 311 => ptrace::sys_process_vm(a[0], a[1], a[2], a[3], a[4], a[5], n == 311),
         317 => seccomp::sys_seccomp(a[0], a[1], a[2]),
         318 => sys_getrandom(a[0], a[1]),
         322 if a[0] as i32 == fd::AT_FDCWD || a[4] == 0 => sys_execve(a[1], a[2], a[3]), // execveat
