@@ -232,6 +232,30 @@ fn update_props(props: &mut Props, mode: u32, new: Props) {
 /// `windows.<program>`, with the name and icon of its .desktop file, so that
 /// Impostazioni lists it with the apps. Linux programs read the user's files
 /// freely, but the microphone is only theirs through this server.
+///
+/// Without an answer yet (None), the stream records silence at once and
+/// [`ask_soon`] asks on a thread of its own: Wine opens the microphone just
+/// to list the devices, and a program that waits (Electron's audio service)
+/// gives up and ends itself before anyone answers.
+fn record_answer(pid: u32) -> Option<bool> {
+    let answer = crate::sandbox::device_settled(pid, "microphone");
+    if answer == Some(false) {
+        crate::debug!("pulse", "client {pid}: may not use the microphone");
+    }
+    answer
+}
+
+/// Silence on `rec` until the user answers for `pid`, asked meanwhile.
+fn ask_soon(pid: u32, rec: &Arc<capture::Recording>) {
+    rec.set_held(true);
+    let rec = rec.clone();
+    let _ = crate::task::spawn("pulse-ask", move || {
+        let ok = crate::sandbox::device_allowed(pid, "microphone");
+        crate::debug!("pulse", "client {pid}: microphone {}", if ok { "allowed" } else { "denied, silence" });
+        rec.set_held(!ok);
+    });
+}
+
 fn may_record(pid: u32) -> bool {
     let allowed = crate::sandbox::device_allowed(pid, "microphone");
     if !allowed {
@@ -844,7 +868,8 @@ impl Client {
         } else {
             info::source(source_index, source_name.as_deref()).ok_or(ERR_NOENTITY)?
         };
-        if source == Source::Mic && !may_record(self.pid) {
+        let answer = if source == Source::Mic { record_answer(self.pid) } else { Some(true) };
+        if answer == Some(false) {
             return Err(ERR_ACCESS);
         }
         let channels = spec.channels as usize;
@@ -853,6 +878,9 @@ impl Client {
         let index = NEXT_OUTPUT.fetch_add(1, Ordering::Relaxed);
         let req = RecAttr { maxlength, fragsize };
         let rec = Record::new(index, source, spec, map.clone(), (req, timing), corked);
+        if answer.is_none() {
+            ask_soon(self.pid, &rec.rec);
+        }
         let output = Output { index, client: self.index, source, spec, map, volumes, muted, corked, props, rec: rec.rec.clone() };
         output.apply_volume();
         OUTPUTS.lock().push(output);

@@ -2950,7 +2950,9 @@ impl Desktop {
                 // A program may say later which window a dialog belongs to,
                 // or change it.
                 self.restack(l);
-                // Windows programs that waited for Wine's preparation.
+                // Wine's prefix, made ahead of time once the desktop has
+                // been up a while; then the programs that waited for it.
+                super::apps::winprep::warm_up();
                 for path in super::apps::winprep::take_ready() {
                     self.open_file(l, &path);
                 }

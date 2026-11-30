@@ -34,7 +34,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 mkdir www && echo "hello from the host" > www/hello.txt
 (cd www && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) & PID=$!
 
-C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0
+C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0
 if command -v musl-gcc >/dev/null 2>&1 && musl-gcc -static -O2 -o ct "$HERE/linux/threads-net.c" -lpthread 2>/dev/null; then
     strip ct; put ct ct && C=1
 fi
@@ -58,6 +58,9 @@ if command -v gcc >/dev/null 2>&1 && gcc -O2 -o mr "$HERE/linux/mremap-test.c" 2
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o pv "$HERE/linux/pvm-test.c" 2>/dev/null; then
     strip pv; put pv pv && PV=1
+fi
+if command -v gcc >/dev/null 2>&1 && gcc -O2 -o p2 "$HERE/linux/preadv-test.c" 2>/dev/null; then
+    strip p2; put p2 p2 && P2=1
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o ms "$HERE/linux/mapshared-test.c" 2>/dev/null; then
     strip ms; put ms ms && M=1
@@ -98,6 +101,7 @@ fi
     [ $PI = 1 ] && { echo "./pm"; echo '@sleep 4'; }
     [ $MR = 1 ] && { echo "./mr"; echo '@sleep 1'; }
     [ $PV = 1 ] && { echo "./pv"; echo '@sleep 1'; }
+    [ $P2 = 1 ] && { echo "./p2"; echo '@sleep 1'; }
     [ $M = 1 ] && { echo "./ms"; echo '@sleep 2'; }
     [ $T = 1 ] && { echo "./ft"; echo '@sleep 3'; }
     [ $L = 1 ] && { echo "./lc"; echo '@sleep 2'; }
@@ -149,6 +153,7 @@ fi
     [ $PI = 1 ] && printf '%s\n' 'pi: counter=400000' 'pi: trylock busy=1' 'pi: robust ownerdead=1 consistent=0'
     [ $MR = 1 ] && printf '%s\n' 'mr: taken=12 grown=1 unmapped=14'
     [ $PV = 1 ] && printf '%s\n' 'pvm: read=1 unmapped=14 write=1 readonly=14'
+    [ $P2 = 1 ] && printf '%s\n' 'pv2: wrote=11 pos=0 v2=4 read=15 head=[v2] tail=hello world'
     [ $BM = 1 ] && printf '%s\n' 'bm: mounts 0 0 0 0 0 missing=2' \
         'bm: chroot 0 0 cwd=/home read=from outside n=12' 'bm: etc=inside devnull=1 proc=1' 'bm: mkdir 0 0 0 dir=1' \
         'bm: umount 0 gone=2 again=22' 'bm: done exit=7 parent=2'

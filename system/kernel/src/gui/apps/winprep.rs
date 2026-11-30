@@ -18,6 +18,12 @@
 //! [`needed`], by Wine's own rule: no prefix, or the date of `wine.inf`
 //! differs from the one in the prefix's `.update-timestamp`.
 //!
+//! It also runs ahead of time, unseen: a while after the desktop starts
+//! ([`warm_up`]), when Wine is there, its prefix is not and the memory is
+//! enough, so the first Windows program opens at once instead of after
+//! the minute wineboot takes. A program opened meanwhile joins it, and the
+//! bar shows the rest.
+//!
 //! The bar measures what is written to the system volume since the
 //! preparation began, against what the last one wrote for this build of
 //! Wine (kept in a file), or else against an estimate from the size of
@@ -71,6 +77,9 @@ struct State {
     /// Wine's server is settling after `wineboot` ended.
     settling: bool,
     cancel: bool,
+    /// Started ahead of time ([`warm_up`]): nothing shows it until a
+    /// program waits for it.
+    quiet: bool,
 }
 
 static STATE: IrqLock<State> = IrqLock::new(State {
@@ -84,7 +93,47 @@ static STATE: IrqLock<State> = IrqLock::new(State {
     began: 0,
     settling: false,
     cancel: false,
+    quiet: false,
 });
+
+/// [`warm_up`] has looked already (once per start).
+static WARMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// How long after start the desktop is left alone before warming up.
+const WARM_UP_AFTER_MS: u64 = 45_000;
+/// The free memory wineboot is given room in (it and Wine's server take
+/// some 300 MiB; with less, the owner's own programs come first).
+const WARM_UP_MEMORY: u64 = 1536 << 20;
+
+/// Makes Wine's prefix ahead of time, once, a while after start: called
+/// by the desktop as it goes round. Nothing shows it; a Windows program
+/// opened meanwhile waits for it with the bar, as if it had started it.
+pub fn warm_up() {
+    use core::sync::atomic::Ordering::Relaxed;
+    if WARMED.load(Relaxed) || crate::time::uptime_ms() < WARM_UP_AFTER_MS {
+        return;
+    }
+    WARMED.store(true, Relaxed);
+    if needed() != Some(true) || !exists(WINE) || crate::mem::frame::stats().0 < WARM_UP_MEMORY || wine_running() {
+        return;
+    }
+    let mut st = STATE.lock();
+    if st.phase != Phase::Idle {
+        return;
+    }
+    st.update = false;
+    st.phase = Phase::Running;
+    st.target = 0;
+    st.settling = false;
+    st.cancel = false;
+    st.quiet = true;
+    st.why.clear();
+    st.began = crate::time::uptime_ms();
+    drop(st);
+    crate::println!("winprep: making Wine's prefix ahead of time");
+    if crate::task::spawn("winprep", prepare).is_none() {
+        fail("memoria insufficiente");
+    }
+}
 
 fn var(name: &str) -> Option<String> {
     crate::linux::extra_env().iter().find_map(|v| v.strip_prefix(name).and_then(|v| v.strip_prefix('=')).map(String::from))
@@ -160,6 +209,7 @@ pub fn request(program: &str) -> bool {
     if !st.queue.iter().any(|q| q == program) {
         st.queue.push(String::from(program));
     }
+    st.quiet = false;
     let start = matches!(st.phase, Phase::Idle | Phase::Failed);
     let open = !st.window;
     st.window = true;
@@ -191,6 +241,12 @@ pub fn take_ready() -> Vec<String> {
 fn fail(why: &str) {
     crate::println!("winprep: preparation failed: {why}");
     let mut st = STATE.lock();
+    if st.quiet && st.queue.is_empty() {
+        st.quiet = false;
+        st.phase = Phase::Idle;
+        return;
+    }
+    st.quiet = false;
     st.phase = Phase::Failed;
     st.why = String::from(why);
 }
@@ -315,6 +371,7 @@ fn prepare() {
     st.ready = core::mem::take(&mut st.queue);
     st.phase = Phase::Idle;
     st.window = false;
+    st.quiet = false;
     drop(st);
     crate::dev::input::wake_gui_soon();
 }
@@ -394,7 +451,7 @@ pub struct View {
 /// None when nothing is being prepared.
 pub fn view() -> Option<View> {
     let st = STATE.lock();
-    if st.phase == Phase::Idle {
+    if st.phase == Phase::Idle || st.quiet {
         return None;
     }
     let name = st.queue.first().map(|p| String::from(p.rsplit('/').next().unwrap_or(p))).unwrap_or_default();

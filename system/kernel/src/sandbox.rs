@@ -252,6 +252,16 @@ pub fn device_allowed(pid: u32, perm: &str) -> bool {
     }
 }
 
+/// What holds for device `perm` of process `pid` without asking: None
+/// while the user has not answered (nor been asked) yet. The system's own
+/// programs may.
+pub fn device_settled(pid: u32, perm: &str) -> Option<bool> {
+    match who(pid) {
+        Some(app) => settled(&app, pid, perm),
+        None => Some(true),
+    }
+}
+
 /// How the settings name a permission: "Fotocamera", "Cartella Immagini",
 /// "Disco ram:".
 pub fn title(perm: &str) -> String {
