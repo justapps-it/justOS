@@ -151,7 +151,7 @@ fi
     [ $A = 1 ] && printf '%s
 ' 'am: open chr=1 same=1' 'am: region name=justos-region size=10000 early=1 e=0'         'am: map got=from the parent toobig=1 resize=1 pin=0/0/1' 'am: private zero=1'         'am: shared child=0 back=from the child' 'am: mask=1 back=1 denied=1 ro=from the parent e=0'         'am: done bootid=1'
     [ $PI = 1 ] && printf '%s\n' 'pi: counter=400000' 'pi: trylock busy=1' 'pi: robust ownerdead=1 consistent=0'
-    [ $MR = 1 ] && printf '%s\n' 'mr: taken=12 grown=1 unmapped=14'
+    [ $MR = 1 ] && printf '%s\n' 'mr: taken=12 grown=1 unmapped=14 low32=1'
     [ $PV = 1 ] && printf '%s\n' 'pvm: read=1 unmapped=14 write=1 readonly=14'
     [ $P2 = 1 ] && printf '%s\n' 'pv2: wrote=11 pos=0 v2=4 read=15 head=[v2] tail=hello world'
     [ $BM = 1 ] && printf '%s\n' 'bm: mounts 0 0 0 0 0 missing=2' \
