@@ -195,6 +195,10 @@ fn is_android(name: &str) -> bool {
 
 const WINDOWS_RUNNER: &str = "sys:/apps/winrun.app";
 const ANDROID_RUNNER: &str = "sys:/apps/dalvik.app";
+/// The Android Translation Layer, once the store has installed it: real
+/// Android apps (layouts, resources, native code) open with it in place of
+/// `dalvik` (tools/linux/atl.sh, tools/linux/atl/atl-run.c).
+const ATL_RUNNER: &str = "sys:/opt/android/atl-run";
 
 struct Start {
     image: Vec<u8>,
@@ -250,6 +254,16 @@ fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>) -> Result<u3
     let (app, cwd) = app_for(path, cwd);
     let mut magic = [0u8; 4];
     fs::read_at(path, 0, &mut magic).map_err(fs_error)?;
+    if name.to_ascii_lowercase().ends_with(".apk") {
+        if let Some(atl) = fs::abs(ATL_RUNNER).ok().filter(|p| fs::exists(p)) {
+            // `atl-run <app.apk> <args>`, a Linux program, under the app's name.
+            let image = fs::read_file(&atl).map_err(fs_error)?;
+            let shown = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+            let file = crate::linux::show_path(path);
+            let file = if file.contains(char::is_whitespace) { alloc::format!("\"{file}\"") } else { file };
+            return start(image, String::from(shown), &alloc::format!("{file} {args}"), cwd, Kind::Linux, &atl, app, env);
+        }
+    }
     let runner = if magic[..2] == *b"MZ" {
         Some(WINDOWS_RUNNER)
     } else if magic == *b"dex\n" || is_android(name) {
