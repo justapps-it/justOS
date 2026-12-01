@@ -746,6 +746,34 @@ lettura e aspettano i cambi con un futex nelle stesse pagine
 (`scripts/linux/mapshared-test.c`). Sono i primi pezzi per eseguire
 un'immagine di sistema Android sopra lo strato Linux, come fa Waydroid.
 
+### App Android vere: Android Translation Layer
+
+Per le app che `dalvik` non regge (layout XML, risorse, codice nativo)
+c'è l'**Android Translation Layer** (ATL): il runtime di Android (ART)
+con il framework riscritto sopra GTK 4, così ogni app è una finestra
+Wayland come le altre. È il pacchetto di Alpine Linux con tutto quello che
+gli serve (musl, GTK 4, Mesa *llvmpipe*), circa 200 MB compressi:
+`tools/linux/atl.sh` costruisce l'archivio e controlla le firme di Alpine,
+che si scompatta in `/opt/android`. Da lì un doppio clic su un `.apk` lo
+apre con `atl-run` (`tools/linux/atl/atl-run.c`), che entra nella cartella
+come un contenitore (`unshare`, mount bind e `chroot`); senza ATL l'`.apk`
+va a `dalvik` come prima.
+
+Perché ART giri, il kernel fa quello che fa Linux in alcuni punti delicati:
+`MAP_32BIT` mette la memoria tra 1 e 2 GiB (ART ci tiene gli oggetti
+Java, con indirizzi a 32 bit), `mremap` su un indirizzo libero risponde
+`EFAULT` (ART lo usa per cercare spazio), `process_vm_readv` legge la
+memoria del processo stesso (il gestore di `SIGSEGV` di ART trasforma
+così un puntatore nullo in `NullPointerException`) e `pwritev2` scrive i
+file compilati da `dex2oat`. Il primo avvio compila il runtime in
+`~/.cache/art`: circa un minuto, poi le app partono subito.
+
+L'app di prova `tools/linux/atl/hello` (un testo e un pulsante che conta)
+si apre nella sua finestra e risponde ai clic. Le app che usano parti del
+framework che ATL non ha ancora si fermano con `NoSuchMethodError`:
+justOS Connect, per esempio, ne usa una ventina (interruttori, appunti,
+notifiche, multicast).
+
 ## Installare programmi
 
 Il Negozio (`sys:/store`) ha, nella categoria *Sviluppatori*, due programmi
@@ -957,8 +985,10 @@ Wine e Firefox vedono solo i file del volume di sistema (`sys:`).
   sistema di Apple (Cocoa, Metal…), che non si possono ridistribuire: un
   `.pkg` si scompatta, ma il programma non parte. Lo stesso vale per i `.dmg`
   e per le cartelle `.app`: un doppio clic lo dice con un messaggio.
-- **Gran parte delle app Android del Play Store**: girano le app che
-  costruiscono l'interfaccia nel codice. Mancano i layout XML e le risorse
+- **Gran parte delle app Android del Play Store**: con ATL girano le app
+  che usano le parti del framework che ATL ha già (vedi sopra); con
+  `dalvik`, quelle che costruiscono l'interfaccia nel codice. A `dalvik`
+  mancano i layout XML e le risorse
   (`R.layout`, `R.string`: `setContentView(R.layout.x)` si ferma con un
   messaggio chiaro), le viste personalizzate con `Canvas`, i `Fragment`, la
   rete, i servizi di Google Play, il codice nativo (`.so`) e le lambda
