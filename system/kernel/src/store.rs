@@ -319,6 +319,10 @@ pub struct CatalogApp {
     pub bytes: u64,
     pub tree: String,
     pub version: String,
+    /// Something other programs run with, not a program of its own (the
+    /// Android Translation Layer, which opens .apk files): no `.desktop`
+    /// file, so the launcher does not list it.
+    pub runtime: bool,
 }
 
 static CATALOG: IrqLock<Option<Vec<CatalogApp>>> = IrqLock::new(None);
@@ -355,6 +359,7 @@ fn parse_catalog(v: &Value) -> Vec<CatalogApp> {
                 bytes: a.get("bytes").as_f64().unwrap_or(0.0) as u64,
                 tree: a.get("tree").str().to_string(),
                 version: a.get("version").str().to_string(),
+                runtime: a.get("runtime").as_bool().unwrap_or(false),
                 command,
                 id,
             })
@@ -808,21 +813,31 @@ fn install_tarball(app: &CatalogApp) -> Result<(), String> {
     // How the launcher and a double click find it.
     report_permille(id, "Installo", 980);
     let program = if app.file.is_empty() { app.command.as_str() } else { app.file.as_str() };
-    let desktop = if app.desktop.is_empty() { format!("{id}.desktop") } else { app.desktop.clone() };
-    let entry = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={tree}/{program} %f\nIcon={id}\nTerminal=false\n",
-        app.name, app.about
-    );
-    fs::write_file(&path(&format!("sys:/usr/share/applications/{desktop}")).map_err(|e| e.to_string())?, entry.as_bytes()).map_err(|e| e.to_string())?;
-    let (program, icon) = debinst::desktop_program(&desktop).ok_or_else(|| format!("{} non si è installato in {tree}", app.name))?;
-    let icon = if icon.starts_with('@') { icon } else { String::new() };
+    let (program, icon, desktop) = if app.runtime {
+        // Found by what uses it (user.rs looks for its program), not listed.
+        let program = format!("{tree}/{program}");
+        let found = path(&format!("sys:{program}")).ok().filter(|p| fs::exists(p));
+        found.ok_or_else(|| format!("{} non si è installato in {tree}", app.name))?;
+        (program, String::new(), String::new())
+    } else {
+        let desktop = if app.desktop.is_empty() { format!("{id}.desktop") } else { app.desktop.clone() };
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={tree}/{program} %f\nIcon={id}\nTerminal=false\n",
+            app.name, app.about
+        );
+        fs::write_file(&path(&format!("sys:/usr/share/applications/{desktop}")).map_err(|e| e.to_string())?, entry.as_bytes()).map_err(|e| e.to_string())?;
+        let (program, icon) = debinst::desktop_program(&desktop).ok_or_else(|| format!("{} non si è installato in {tree}", app.name))?;
+        let icon = if icon.starts_with('@') { icon } else { String::new() };
+        (program, icon, desktop)
+    };
     let info = format!(
-        "name={}\ncategory={}\nabout={}\nversion={}\ndeveloper={}\ntype=linux\ngui=yes\nprogram={program}\ncolor={:06x}\nsource={}\nextra={}\nicon={icon}\ntree={tree}\ndesktop={desktop}\n",
+        "name={}\ncategory={}\nabout={}\nversion={}\ndeveloper={}\ntype=linux\ngui={}\nprogram={program}\ncolor={:06x}\nsource={}\nextra={}\nicon={icon}\ntree={tree}\ndesktop={desktop}\n",
         app.name,
         app.category,
         app.about,
         app.version,
         app.developer,
+        if app.runtime { "no" } else { "yes" },
         app.color & 0xFF_FFFF,
         app.tarball,
         brought.join(" "),
