@@ -151,6 +151,10 @@ int main(int argc, char **argv) {
     }
     folders(data);
 
+    /* justOS draws the window's frame: without this ATL adds a GTK header
+     * bar of its own inside it (GTK 4 ignores server-side decorations). */
+    setenv("ATL_DISABLE_WINDOW_DECORATIONS", "1", 0);
+
     /* ATL's own options come after the app. */
     char **args = calloc(argc + 2, sizeof *args);
     int n = 0;
