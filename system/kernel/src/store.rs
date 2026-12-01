@@ -556,11 +556,39 @@ fn set_phase(id: &str, phase: &'static str) {
 }
 
 /// Starts installing a catalog program in the background.
+/// The store's jobs, one at a time and in the order asked: dpkg runs one
+/// installation at once, so a second "Installa" pressed meanwhile waits
+/// its turn ("In attesa") instead of failing.
+static NEXT_TICKET: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static SERVING: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Its turn in the queue: held until dropped.
+struct Turn;
+
+impl Turn {
+    fn wait() -> Turn {
+        use core::sync::atomic::Ordering;
+        let mine = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
+        while SERVING.load(Ordering::SeqCst) != mine {
+            crate::task::sleep_ms(200);
+        }
+        Turn
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        SERVING.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub fn start_install(app: CatalogApp) {
     JOBS.lock().insert(app.id.clone(), Job { phase: "In attesa", ..Default::default() });
     let id = app.id.clone();
     let spawned = crate::task::spawn("store", move || {
+        let turn = Turn::wait();
         let r = install_remote(&app);
+        drop(turn);
         if let Err(e) = &r {
             crate::warn!("store", "{}: {e}", app.id);
         }
@@ -850,11 +878,13 @@ fn install_tarball(app: &CatalogApp) -> Result<(), String> {
 /// packages that came with it and that nothing else needs any more.
 pub fn start_remove(id: &str) {
     let Some(p) = read_info(&format!("{APPS}/{id}.info"), id) else { return };
-    JOBS.lock().insert(id.to_string(), Job { phase: "Rimuovo", removing: true, total: Some(1000), permille: true, ..Default::default() });
+    JOBS.lock().insert(id.to_string(), Job { phase: "In attesa", removing: true, total: Some(1000), permille: true, ..Default::default() });
     let id = id.to_string();
     let id_copy = id.clone();
     let spawned = crate::task::spawn("store", move || {
+        let turn = Turn::wait();
         let r = remove_deb(&id, &p);
+        drop(turn);
         if let Err(e) = &r {
             crate::warn!("store", "{id}: {e}");
         }
