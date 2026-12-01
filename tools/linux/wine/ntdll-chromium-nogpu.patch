@@ -1,0 +1,84 @@
+ntdll: --disable-gpu for the browser process of programs built on Chromium.
+
+With no graphics card, Chromium's GPU process composites through ANGLE,
+wined3d and Mesa's llvmpipe, and Skia gets no usable surface format there:
+the GPU process stops on a FATAL check (skia_output_surface_impl.cc:1280,
+backend_format.isValid()=0) and Electron windows stay black, as AutoCAD
+2027's installer did. A program counts as built on Chromium when Chromium's
+V8 snapshot (v8_context_snapshot.bin or snapshot_blob.bin) is next to it;
+only its browser process (no --type= on its command line) gets the switch,
+which it passes on, and Chromium then draws and composites with the
+processor (--disable-gpu alone still composites through the GPU process).
+
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4318,6 +4318,61 @@
+ #endif
+ }
+ 
++/* justOS: there is no graphics card to draw with, so Chromium's GPU
++ * process composites through ANGLE, Direct3D (wined3d) and Mesa's llvmpipe,
++ * and Skia does not get a usable surface format there: the GPU process stops
++ * on a FATAL check (skia_output_surface_impl.cc) and Electron windows stay
++ * black, as AutoCAD 2027's installer did. The browser process of a program
++ * that comes with Chromium's V8 snapshot gets --disable-gpu, so Chromium
++ * draws with the processor itself (its children, started with --type=, get
++ * it from the browser). */
++static void chromium_no_gpu(void)
++{
++    static const WCHAR flag[] = L" --disable-gpu --disable-gpu-compositing";
++    static const WCHAR *files[] = { L"v8_context_snapshot.bin", L"snapshot_blob.bin" };
++    RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
++    UNICODE_STRING *cmd = &params->CommandLine, *image = &params->ImagePathName, name;
++    OBJECT_ATTRIBUTES attr;
++    FILE_BASIC_INFORMATION info;
++    WCHAR *line, *path, *slash;
++    SIZE_T dir, len = cmd->Length / sizeof(WCHAR);
++    BOOL chromium = FALSE;
++    unsigned int i;
++
++    if (!cmd->Buffer || !image->Buffer || !image->Length) return;
++    if (!(line = RtlAllocateHeap( GetProcessHeap(), 0, (len + ARRAY_SIZE(flag)) * sizeof(WCHAR) ))) return;
++    memcpy( line, cmd->Buffer, len * sizeof(WCHAR) );
++    line[len] = 0;
++    if (wcsstr( line, L"--type=" ) || wcsstr( line, L"--disable-gpu" )) goto done;
++
++    for (slash = NULL, i = 0; i < image->Length / sizeof(WCHAR); i++)
++        if (image->Buffer[i] == '\\') slash = image->Buffer + i;
++    if (!slash) goto done;
++    dir = slash + 1 - image->Buffer;
++    if (!(path = RtlAllocateHeap( GetProcessHeap(), 0, (4 + dir + 32) * sizeof(WCHAR) ))) goto done;
++    for (i = 0; i < ARRAY_SIZE(files) && !chromium; i++)
++    {
++        memcpy( path, L"\\??\\", 4 * sizeof(WCHAR) );
++        memcpy( path + 4, image->Buffer, dir * sizeof(WCHAR) );
++        wcscpy( path + 4 + dir, files[i] );
++        RtlInitUnicodeString( &name, path );
++        InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, 0, NULL );
++        chromium = !NtQueryAttributesFile( &attr, &info );
++    }
++    RtlFreeHeap( GetProcessHeap(), 0, path );
++    if (!chromium) goto done;
++
++    wcscpy( line + len, flag );
++    cmd->Buffer = line;
++    cmd->Length = (len + ARRAY_SIZE(flag) - 1) * sizeof(WCHAR);
++    cmd->MaximumLength = cmd->Length + sizeof(WCHAR);
++    TRACE( "Chromium program, command line now %s\n", debugstr_w(line) );
++    return;
++done:
++    RtlFreeHeap( GetProcessHeap(), 0, line );
++}
++
++
+ /******************************************************************
+  *		loader_init
+  *
+@@ -4363,6 +4418,7 @@
+             InitializeListHead( &hash_table[i] );
+ 
+         init_user_process_params();
++        chromium_no_gpu();
+         load_global_options();
+         version_init();
+ 
