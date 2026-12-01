@@ -8,7 +8,9 @@ chiede a partire da `0x1000_0000_0000`.
 
 Se il programma fa un accesso non valido, il kernel lo ferma e lo segnala.
 Il resto del sistema continua normalmente. Ctrl+C ferma il programma in
-primo piano.
+primo piano. Ctrl+Z sospende un programma Linux e ridà il prompt: `jobs`
+elenca quelli sospesi, `fg` ne riprende uno in primo piano, `bg` lo fa
+ripartire senza aspettarlo.
 
 ## Avviarli
 

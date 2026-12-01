@@ -1029,25 +1029,48 @@ pub fn wait(pid: u32) -> Option<i64> {
     code
 }
 
-/// Runs a program in the foreground: Ctrl+C stops it.
-pub fn run_foreground(path: &Path, args: &str, cwd: Path) -> Result<i64, Error> {
-    let pid = spawn(path, args, cwd)?;
+/// How a program run in the foreground gave the terminal back.
+pub enum Ran {
+    /// It ended with this code.
+    Ended(i64),
+    /// Ctrl+Z (or a stop signal) stopped it: `fg` brings it back.
+    Stopped(u32),
+}
+
+/// Waits for program `pid` in the foreground (it reads the keyboard, Ctrl+C
+/// and Ctrl+Z reach it) until it ends or stops.
+pub fn wait_foreground(pid: u32) -> Ran {
     *FOREGROUND.lock() = Some(pid);
-    let code = wait(pid);
+    let ran = EXITED.wait_for(|| match PROCS.lock().get(&pid) {
+        Some(p) => match p.state {
+            State::Exited(c) => Some(Ran::Ended(c)),
+            State::Running if crate::linux::signal::is_stopped(pid) => Some(Ran::Stopped(pid)),
+            State::Running => None,
+        },
+        None => Some(Ran::Ended(-1)),
+    });
     *FOREGROUND.lock() = None;
-    Ok(code.unwrap_or(-1))
+    if let Ran::Ended(_) = ran {
+        PROCS.lock().remove(&pid);
+        crate::linux::released(pid);
+    }
+    ran
+}
+
+/// Runs a program in the foreground: Ctrl+C stops it, Ctrl+Z (Linux
+/// programs) suspends it.
+pub fn run_foreground(path: &Path, args: &str, cwd: Path) -> Result<Ran, Error> {
+    let pid = spawn(path, args, cwd)?;
+    Ok(wait_foreground(pid))
 }
 
 /// Runs a Linux program in the foreground under a chosen `argv0`. Multi-call
 /// programs such as BusyBox pick which tool to be from `argv[0]`, so this is
 /// how the shell runs `ls` out of a single `busybox` image.
-pub fn run_applet_foreground(path: &Path, argv0: &str, args: &str, cwd: Path) -> Result<i64, Error> {
+pub fn run_applet_foreground(path: &Path, argv0: &str, args: &str, cwd: Path) -> Result<Ran, Error> {
     let image = fs::read_file(path).map_err(fs_error)?;
     let pid = start(image, String::from(argv0), args, cwd, Kind::Linux, path, current_app(), Vec::new())?;
-    *FOREGROUND.lock() = Some(pid);
-    let code = wait(pid);
-    *FOREGROUND.lock() = None;
-    Ok(code.unwrap_or(-1))
+    Ok(wait_foreground(pid))
 }
 
 /// Whether a process is in the foreground job: the program the shell runs
@@ -1065,6 +1088,32 @@ pub fn leave_job() {
     if let Some(p) = PROCS.lock().get_mut(&task::current_pid()) {
         p.job = 0;
     }
+}
+
+/// Ctrl+Z: SIGTSTP for the foreground program and the processes it made,
+/// if it is a Linux program (justOS's own cannot be suspended: the key goes
+/// to them). Returns whether it was sent.
+pub fn suspend_foreground() -> bool {
+    let Some(pid) = *FOREGROUND.lock() else { return false };
+    let tree = {
+        let procs = PROCS.lock();
+        let mut tree = Vec::new();
+        let mut todo = alloc::vec![pid];
+        while let Some(id) = todo.pop() {
+            if procs.get(&id).is_some_and(|p| p.state == State::Running) {
+                tree.push(id);
+            }
+            todo.extend(procs.iter().filter(|(_, c)| c.parent == Some(id)).map(|(&c, _)| c));
+        }
+        tree
+    };
+    if !crate::linux::signal::terminal_stop(pid) {
+        return false;
+    }
+    for id in tree.into_iter().filter(|&id| id != pid) {
+        crate::linux::signal::terminal_stop(id);
+    }
+    true
 }
 
 /// Ctrl+C: the foreground program and the processes it made stop, except
@@ -1171,6 +1220,8 @@ fn kill_with(pid: u32, code: Option<i64>) {
             }
         }
     }
+    // A stopped Linux program goes on, to end.
+    crate::linux::signal::forget_stopped(pid);
     task::wake_process(pid);
     EXITED.notify_all();
 }

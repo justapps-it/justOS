@@ -24,7 +24,22 @@ static int fail(const char *what) {
     return 1;
 }
 
-int main(void) {
+static void on_cont(int sig) {
+    (void)sig;
+    static const char m[] = "jz: back after fg\n";
+    write(1, m, sizeof m - 1);
+    _exit(0);
+}
+
+int main(int argc, char **argv) {
+    // `jc tty`: waits to be suspended with Ctrl+Z in the shell and
+    // brought back with fg.
+    if (argc > 1 && strcmp(argv[1], "tty") == 0) {
+        signal(SIGCONT, on_cont);
+        printf("jz: waiting for Ctrl+Z\n");
+        fflush(stdout);
+        for (;;) pause();
+    }
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_chld;

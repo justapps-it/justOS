@@ -9,6 +9,10 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+/// Programs suspended with Ctrl+Z (or sent on with `bg`): pid and name,
+/// the latest last.
+static JOBS: crate::sync::IrqLock<Vec<(u32, String)>> = crate::sync::IrqLock::new(Vec::new());
+
 const ACCENT: &str = "\x1b[95m";
 const DIM: &str = "\x1b[90m";
 const OK: &str = "\x1b[92m";
@@ -64,6 +68,9 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("mem", "", "quanta memoria è in uso"),
     ("ps", "", "programmi e thread in esecuzione"),
     ("kill", "<pid>", "termina un programma"),
+    ("jobs", "", "i programmi sospesi con Ctrl+Z o mandati avanti con bg"),
+    ("fg", "[pid]", "riprende in primo piano un programma sospeso"),
+    ("bg", "[pid]", "fa ripartire un programma sospeso senza aspettarlo"),
     ("cpus", "", "cosa esegue ogni processore, e gli svuotamenti della TLB causati dai programmi"),
     ("locks", "[reset]", "dove il kernel ha aspettato i lock, e dove ha tenuto più a lungo i suoi mutex"),
     ("where", "<tid>|busy [campioni]", "dove si trova un thread di un programma Linux (libreria+offset), a campione; busy: i quattro più occupati"),
@@ -648,6 +655,42 @@ impl Shell {
             "where" => {
                 if need(1, "<tid> [samples]") {
                     self.where_thread(rest[0], rest.get(1).and_then(|n| n.parse().ok()).unwrap_or(1));
+                }
+            }
+            "jobs" => {
+                let mut jobs = JOBS.lock();
+                // The ones that ended meanwhile are reported once, and go.
+                let mut gone = Vec::new();
+                jobs.retain(|(pid, name)| {
+                    if crate::user::exit_code(*pid).is_some() || !crate::user::is_running(*pid) {
+                        gone.push((*pid, name.clone()));
+                        return false;
+                    }
+                    true
+                });
+                let list = jobs.clone();
+                drop(jobs);
+                for (pid, name) in list {
+                    let state = if crate::linux::signal::is_stopped(pid) { "stopped" } else { "running" };
+                    println!("[{pid}] {state:8} {name}");
+                }
+                for (pid, name) in gone {
+                    let code = crate::user::wait(pid).unwrap_or(-1);
+                    println!("[{pid}] {DIM}done ({code}){RESET} {name}");
+                }
+            }
+            "fg" | "bg" => {
+                let Some((pid, name)) = take_job(rest.first().copied()) else {
+                    println!("{ERR}{cmd}: no suspended program{RESET}");
+                    return;
+                };
+                crate::linux::signal::resume(pid);
+                if cmd == "bg" {
+                    println!("{DIM}[{pid}]{RESET} {name} &");
+                    JOBS.lock().push((pid, name));
+                } else {
+                    println!("{name}");
+                    self.report(&name, Ok(crate::user::wait_foreground(pid)));
                 }
             }
             "kill" => {
@@ -1397,11 +1440,16 @@ impl Shell {
         self.report(applet, crate::user::run_applet_foreground(&busybox, applet, args, self.cwd.clone()));
     }
 
-    fn report(&self, name: &str, result: Result<i64, justdk::syscall::Error>) {
+    fn report(&self, name: &str, result: Result<crate::user::Ran, justdk::syscall::Error>) {
+        use crate::user::Ran;
         match result {
-            Ok(0) => {}
-            Ok(-130) => println!("{DIM}^C{RESET}"),
-            Ok(code) => println!("{DIM}{name} ended with code {code}{RESET}"),
+            Ok(Ran::Ended(0)) => {}
+            Ok(Ran::Ended(-130)) => println!("{DIM}^C{RESET}"),
+            Ok(Ran::Ended(code)) => println!("{DIM}{name} ended with code {code}{RESET}"),
+            Ok(Ran::Stopped(pid)) => {
+                println!("{DIM}^Z [{pid}] {name} suspended (fg brings it back, bg lets it go on){RESET}");
+                JOBS.lock().push((pid, String::from(name)));
+            }
             Err(e) => println!("{ERR}{name}: {}{RESET}", e.as_str()),
         }
     }
@@ -2505,4 +2553,17 @@ fn wifi_command(rest: &[&str]) {
         }
         _ => println!("usage: wifi [status | scan | connect <network> [password] | disconnect | auto | forget <network> | saved | sim net<N>]"),
     }
+}
+
+/// The job `fg` or `bg` means: the one with that pid, or the latest.
+fn take_job(arg: Option<&str>) -> Option<(u32, String)> {
+    let mut jobs = JOBS.lock();
+    let i = match arg {
+        Some(a) => {
+            let pid: u32 = a.trim_start_matches('%').parse().ok()?;
+            jobs.iter().position(|(p, _)| *p == pid)?
+        }
+        None => jobs.len().checked_sub(1)?,
+    };
+    Some(jobs.remove(i))
 }
