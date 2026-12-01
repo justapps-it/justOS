@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- justOS Link status bar icon: the launcher shapes, white, with the dot cut out of the screen. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="13" android:viewportHeight="13">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M1,3h3v1h-3zM1,4h1v1h-1zM3,4h1v1h-1zM1,5h1v1h-1zM3,5h1v1h-1zM5,5h1v1h-1zM1,6h1v1h-1zM3,6h1v1h-1zM1,7h1v1h-1zM3,7h1v1h-1zM1,8h3v1h-3zM7,3h5v1h-5zM7,4h1v1h-1zM11,4h1v1h-1zM7,5h1v1h-1zM11,5h1v1h-1zM7,6h1v1h-1zM11,6h1v1h-1zM5,7h1v1h-1zM7,7h5v1h-5zM9,8h1v1h-1zM8,9h3v1h-3z"/>
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#ffffffff"
+        android:fillType="evenOdd"
+        android:pathData="M6.74 5.16H13.58A1.05 1.05 0 0 1 14.63 6.21V13.58A1.05 1.05 0 0 1 13.58 14.63H3.05A1.05 1.05 0 0 1 2 13.58V9.89A4.74 4.74 0 0 1 6.74 5.16ZM7.53 15.42H9.11A0.53 0.53 0 0 1 9.63 15.95V18.32A0.53 0.53 0 0 1 9.11 18.84H7.53A0.53 0.53 0 0 1 7 18.32V15.95A0.53 0.53 0 0 1 7.53 15.42ZM17 8.32H20.95A1.05 1.05 0 0 1 22 9.37V15.16A3.68 3.68 0 0 1 18.32 18.84H17A1.05 1.05 0 0 1 15.95 17.79V9.37A1.05 1.05 0 0 1 17 8.32ZM6.47 9.89A1.84 1.84 0 1 0 10.16 9.89A1.84 1.84 0 1 0 6.47 9.89Z" />
 </vector>
