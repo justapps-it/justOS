@@ -9,8 +9,8 @@
 //! (in the image, `/usr/share/keyrings/debian-archive-keyring.pgp`, and
 //! those added to `/etc/apt/trusted.gpg.d`): an `InRelease` that no
 //! trusted key signed, or whose `Valid-Until` has passed, is refused. The
-//! index of packages (`main/binary-amd64/Packages.gz`, or the plain one
-//! where there is no gzip one) must then have the size and SHA-256 that
+//! index of packages (`main/binary-amd64/Packages.gz`, else the xz one
+//! or the plain one) must then have the size and SHA-256 that
 //! the signed `InRelease` gives, and each downloaded `.deb` those of the
 //! index: the chain apt follows, from the keys to every file.
 //!
@@ -151,7 +151,7 @@ fn release_of(s: &Source, keys: &[pgp::Key]) -> Result<Release, String> {
 fn packages_of(s: &Source, r: &Release, step: &mut dyn FnMut(Step<'_>)) -> Result<String, String> {
     let comp = &s.components[0];
     let Some(listed) = r.packages_index(comp) else {
-        // Not every archive has every component (or a plain/gzip index).
+        // Not every archive has every component (or a gzip/xz/plain index).
         crate::println!("apt: {} has no {comp} index justOS can read", label(s));
         return Ok(String::new());
     };
@@ -176,13 +176,13 @@ fn packages_of(s: &Source, r: &Release, step: &mut dyn FnMut(Step<'_>)) -> Resul
         }
     }
     let data = match got {
-        // Listed but not there: trixie-updates and trixie-security list
-        // their plain `Packages` (for its hash) and serve only the .xz,
-        // which justOS cannot open. As an archive without the component:
-        // nothing from it, and the empty index is cached for the day, so
-        // it is not asked again at every installation.
+        // Listed but not there (as the plain `Packages` of trixie-updates
+        // and trixie-security, whose .xz is the one taken). As an archive
+        // without the component: nothing from it, and the empty index is
+        // cached for the day, so it is not asked again at every
+        // installation.
         Err(e) if e.ends_with(": 404") => {
-            crate::println!("apt: {name} serves its {comp} index only in a form justOS cannot read (.xz); going on without it");
+            crate::println!("apt: {name} lists its {comp} index but does not serve it; going on without it");
             return Ok(String::new());
         }
         r => r?,
@@ -261,10 +261,8 @@ pub fn load(fresh: bool, step: &mut dyn FnMut(Step<'_>)) -> Result<(Index, Vec<S
                             crate::println!("apt: {e}; using the cached index");
                             text
                         }
-                        // One archive less is not the end: trixie-updates
-                        // and trixie-security serve their index only as
-                        // .xz, which justOS cannot open, and then main
-                        // alone still has almost everything. Only when no
+                        // One archive less is not the end: main alone
+                        // still has almost everything. Only when no
                         // archive at all can be read is it an error.
                         None => {
                             crate::println!("apt: {e}; going on without {}", label(s));
