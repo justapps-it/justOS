@@ -108,7 +108,7 @@ fi
     [ $MR = 1 ] && { echo "./mr"; echo '@sleep 1'; }
     [ $PV = 1 ] && { echo "./pv"; echo '@sleep 1'; }
     [ $MX = 1 ] && { echo "./mx"; echo '@sleep 3'; }
-    [ $JC = 1 ] && { echo "./jc"; echo '@sleep 3'; }
+    [ $JC = 1 ] && { echo "./jc"; echo '@sleep 3'; echo "./jc tty"; echo '@sleep 2'; echo '@raw \032'; echo 'jobs'; echo 'fg'; echo '@sleep 2'; }
     [ $P2 = 1 ] && { echo "./p2"; echo '@sleep 1'; }
     [ $M = 1 ] && { echo "./ms"; echo '@sleep 2'; }
     [ $T = 1 ] && { echo "./ft"; echo '@sleep 3'; }
@@ -161,7 +161,8 @@ fi
     [ $PI = 1 ] && printf '%s\n' 'pi: counter=400000' 'pi: trylock busy=1' 'pi: robust ownerdead=1 consistent=0'
     [ $MR = 1 ] && printf '%s\n' 'mr: taken=12 grown=1 unmapped=14 low32=1'
     [ $MX = 1 ] && printf '%s\n' 'mx: from a thread argc=3 tid=pid 1 kept=kept' 'mx: from main tid=pid 1'
-    [ $JC = 1 ] && echo 'jc: stop, continue, tstp, kill ok'
+    [ $JC = 1 ] && printf '%s\n' 'jc: stop, continue, tstp, kill ok' 'jz: waiting for Ctrl+Z' \
+        'jc suspended (fg brings it back' ' stopped  ./jc' 'jz: back after fg'
     [ $PV = 1 ] && printf '%s\n' 'pvm: read=1 unmapped=14 write=1 readonly=14'
     [ $P2 = 1 ] && printf '%s\n' 'pv2: wrote=11 pos=0 v2=4 read=15 head=[v2] tail=hello world'
     [ $BM = 1 ] && printf '%s\n' 'bm: mounts 0 0 0 0 0 missing=2' \

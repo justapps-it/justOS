@@ -133,7 +133,7 @@ static STOPS: crate::task::WaitQueue = crate::task::WaitQueue::new();
 
 const STOP_SIGNALS: u64 = bit(SIGSTOP) | bit(SIGTSTP) | bit(SIGTTIN) | bit(SIGTTOU);
 
-fn is_stopped(pid: u32) -> bool {
+pub fn is_stopped(pid: u32) -> bool {
     ANY_STOPPED.load(Ordering::Relaxed) != 0 && STOPPED.lock().contains(&pid)
 }
 
@@ -331,6 +331,17 @@ fn send(pid: u32, tid: Option<Tid>, sig: u32, info: [u8; 32]) -> bool {
         None => task::wake_process(pid),
     }
     true
+}
+
+/// Ctrl+Z for a Linux program: SIGTSTP (it stops, unless it handles or
+/// ignores it). False if `pid` is not a Linux program.
+pub fn terminal_stop(pid: u32) -> bool {
+    with_state_of(pid, |_| ()).is_some() && send(pid, None, SIGTSTP, info(SIGTSTP, SI_KERNEL, 0))
+}
+
+/// `fg` and `bg`: a stopped program goes on (SIGCONT).
+pub fn resume(pid: u32) {
+    send(pid, None, SIGCONT, info(SIGCONT, SI_KERNEL, 0));
 }
 
 /// Ends process `pid` (SIGKILL from the kernel).
