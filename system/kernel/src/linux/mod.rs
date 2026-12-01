@@ -1443,15 +1443,22 @@ fn sys_wait4(pid: i64, status: u64, options: u64) -> i64 {
         }
         return id;
     }
-    match user::wait_child(want, options & WNOHANG != 0, signal::pending_here) {
-        Ok(Some((child, code))) => {
+    // WUNTRACED (2) and WCONTINUED (8).
+    match user::wait_child(want, options & WNOHANG != 0, options as u32 & 10, signal::pending_here) {
+        Ok(Some((child, got))) => {
+            let (word, gone) = match got {
+                user::Waited::Exited(code) => (wait_status(code), true),
+                user::Waited::Job(s) => (s, false),
+            };
             if status != 0 {
                 if let Ok(b) = user_bytes(status, 4) {
-                    b.copy_from_slice(&wait_status(code).to_le_bytes());
+                    b.copy_from_slice(&word.to_le_bytes());
                 }
             }
             let seen = ns::local(child);
-            ns::released(child);
+            if gone {
+                ns::released(child);
+            }
             seen as i64
         }
         Ok(None) => 0,
@@ -1471,25 +1478,33 @@ fn sys_waitid(idtype: u64, id: u64, info: u64, options: u64) -> i64 {
         },
         _ => None,
     };
-    let got = match user::wait_child(want, options & WNOHANG != 0, signal::pending_here) {
+    // WSTOPPED (2) and WCONTINUED (8).
+    let got = match user::wait_child(want, options & WNOHANG != 0, options as u32 & 10, signal::pending_here) {
         Ok(g) => g,
         Err(JustError::Cancelled) => return signal::interrupted().unwrap_or(-err::EINTR),
         Err(_) => return -err::ECHILD,
     };
-    let got = got.map(|(child, code)| {
+    let got = got.map(|(child, w)| {
         let seen = ns::local(child);
-        ns::released(child);
-        (seen, code)
+        if matches!(w, user::Waited::Exited(_)) {
+            ns::released(child);
+        }
+        (seen, w)
     });
     if info != 0 {
         let Ok(b) = user_bytes(info, 128) else { return -err::EFAULT };
         b.fill(0);
-        if let Some((child, code)) = got {
-            let killed = code < -128;
+        if let Some((child, w)) = got {
+            // si_code: CLD_EXITED, CLD_KILLED, CLD_STOPPED, CLD_CONTINUED.
+            let (code, status) = match w {
+                user::Waited::Exited(c) if c < -128 => (2u32, (-c - 128) as u32),
+                user::Waited::Exited(c) => (1, (c as u32) & 0xff),
+                user::Waited::Job(0xffff) => (6, 18),
+                user::Waited::Job(s) => (5, s >> 8),
+            };
             b[0..4].copy_from_slice(&17u32.to_le_bytes()); // si_signo: SIGCHLD
-            b[8..12].copy_from_slice(&(if killed { 2u32 } else { 1u32 }).to_le_bytes()); // CLD_KILLED / CLD_EXITED
+            b[8..12].copy_from_slice(&code.to_le_bytes());
             b[16..20].copy_from_slice(&child.to_le_bytes());
-            let status = if killed { (-code - 128) as u32 } else { (code as u32) & 0xff };
             b[24..28].copy_from_slice(&status.to_le_bytes());
         }
     }

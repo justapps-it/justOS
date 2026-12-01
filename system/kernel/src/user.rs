@@ -86,6 +86,9 @@ struct Process {
     /// A thread of it is in execve: the others leave (as if stopped, but
     /// the process goes on), and it waits until it is the only one.
     exec_by: Option<Tid>,
+    /// A stop or a continue its parent has not collected with wait4 yet
+    /// (the wait status: 0x7f | sig << 8, or 0xffff).
+    wait_event: Option<u32>,
     /// The app it runs as, in its sandbox (None: a system program).
     app: Option<crate::sandbox::App>,
     /// Files the user chose for it in the file picker (and may it write).
@@ -339,6 +342,7 @@ fn start(image: Vec<u8>, name: String, args: &str, cwd: Path, kind: Kind, exe: &
             state: State::Running,
             kill: false,
             exec_by: None,
+            wait_event: None,
             app,
             picked: Vec::new(),
             exe: exe.clone(),
@@ -414,6 +418,7 @@ pub(crate) fn fork(child: TrapFrame, fs: u64, share_vm: bool, share_fs: bool) ->
             state: State::Running,
             kill: false,
             exec_by: None,
+            wait_event: None,
             app,
             picked,
             exe,
@@ -605,13 +610,33 @@ pub(crate) fn proc_info(pid: u32) -> Option<(String, u32, usize)> {
 /// or any), removed from the table with its exit code. Ok(None) with
 /// `nohang` when children are still running; Err(NotFound) if there are
 /// none; Err(Cancelled) if the caller is being stopped.
-pub(crate) fn wait_child(want: Option<u32>, nohang: bool, stop: impl Fn() -> bool) -> Result<Option<(u32, i64)>, Error> {
+/// What wait_child found.
+pub(crate) enum Waited {
+    /// The child ended with this code (and is gone).
+    Exited(i64),
+    /// It stopped or went on: this wait status.
+    Job(u32),
+}
+
+/// A Linux child stopped or went on (`status` as wait4 reports it): its
+/// parent, which can now collect it.
+pub(crate) fn job_event(pid: u32, status: u32) -> Option<u32> {
+    let parent = {
+        let mut procs = PROCS.lock();
+        let p = procs.get_mut(&pid)?;
+        p.wait_event = Some(status);
+        p.parent
+    };
+    EXITED.notify_all();
+    parent
+}
+
+/// Waits for a child of the calling process to end, or (with `jobs`: 2
+/// for stops, 8 for continues, as wait4's WUNTRACED and WCONTINUED) to
+/// stop or go on.
+pub(crate) fn wait_child(want: Option<u32>, nohang: bool, jobs: u32, stop: impl Fn() -> bool) -> Result<Option<(u32, Waited)>, Error> {
     let me = task::current_pid();
     EXITED.wait_for(|| {
-        // A signal for the caller (it was woken by `wake_waiters`).
-        if stop() {
-            return Some(Err(Error::Cancelled));
-        }
         let mut procs = PROCS.lock();
         let tid = task::current_tid();
         if procs.get(&me).is_some_and(|p| p.kill || leaving_for_exec(p, tid)) {
@@ -625,18 +650,35 @@ pub(crate) fn wait_child(want: Option<u32>, nohang: bool, stop: impl Fn() -> boo
             }
             any = true;
             if let State::Exited(code) = p.state {
-                ended = Some((id, code));
+                ended = Some((id, Waited::Exited(code)));
+                break;
+            }
+            let wanted = |s: u32| if s == 0xffff { jobs & 8 != 0 } else { jobs & 2 != 0 };
+            if let Some(s) = p.wait_event.filter(|&s| wanted(s)) {
+                ended = Some((id, Waited::Job(s)));
                 break;
             }
         }
         match ended {
-            Some((id, code)) => {
+            Some((id, Waited::Exited(code))) => {
                 procs.remove(&id);
-                Some(Ok(Some((id, code))))
+                Some(Ok(Some((id, Waited::Exited(code)))))
+            }
+            Some((id, Waited::Job(s))) => {
+                if let Some(p) = procs.get_mut(&id) {
+                    p.wait_event = None;
+                }
+                Some(Ok(Some((id, Waited::Job(s)))))
             }
             None if !any => Some(Err(Error::NotFound)),
             None if nohang => Some(Ok(None)),
-            None => None,
+            None => {
+                // A signal for the caller (it was woken by `wake_waiters`):
+                // as on Linux, only once no child is ready (the SIGCHLD of
+                // the child it then finds must not hide it).
+                drop(procs);
+                stop().then_some(Err(Error::Cancelled))
+            }
         }
     })
 }
@@ -858,6 +900,7 @@ fn teardown(pid: u32, cr3: u64) -> ! {
     // Descriptors (sockets, pipes) are closed before the memory goes.
     cpu::enable_irq();
     crate::linux::forget(pid);
+    crate::linux::signal::forget_stopped(pid);
     cpu::disable_irq();
     if cr3 != 0 {
         task::leave_address_space();
@@ -1110,9 +1153,22 @@ pub(crate) fn exit_code(pid: u32) -> Option<i64> {
 
 /// Stops one process (SIGKILL), not the ones it made.
 pub(crate) fn kill_one(pid: u32) {
+    kill_with(pid, None);
+}
+
+/// Stops process `pid` as signal `sig` does: its parent sees it ended by
+/// that signal (SIGKILL, not the SIGINT a plain stop reports).
+pub(crate) fn kill_by_signal(pid: u32, sig: u32) {
+    kill_with(pid, Some(-(128 + sig as i64)));
+}
+
+fn kill_with(pid: u32, code: Option<i64>) {
     if let Some(p) = PROCS.lock().get_mut(&pid) {
         if p.state == State::Running {
             p.kill = true;
+            if p.exit_code.is_none() {
+                p.exit_code = code;
+            }
         }
     }
     task::wake_process(pid);

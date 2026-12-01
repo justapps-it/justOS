@@ -15,8 +15,10 @@
 //! a SIGSYS, a child's end sends SIGCHLD to its parent, and a write to a
 //! pipe nobody reads sends SIGPIPE. Signals that nobody handles do what
 //! Linux does by default: end
-//! the process, or nothing. There is no job control: SIGSTOP and SIGTSTP
-//! do nothing.
+//! the process, stop it (SIGSTOP, and SIGTSTP, SIGTTIN, SIGTTOU unless
+//! handled: every thread waits until SIGCONT or SIGKILL, and the parent
+//! hears of it with SIGCHLD and wait4's WUNTRACED/WCONTINUED), or
+//! nothing.
 
 use super::{err, try_state, user_bytes, with_state, with_state_of, LinuxState};
 use crate::arch::{cpu, idt::TrapFrame};
@@ -49,6 +51,7 @@ pub const SIGSYS: u32 = 31;
 
 const SIG_DFL: u64 = 0;
 const SIG_IGN: u64 = 1;
+const SA_NOCLDSTOP: u64 = 1;
 const SA_NOCLDWAIT: u64 = 2;
 const SA_ONSTACK: u64 = 0x0800_0000;
 const SA_RESTART: u64 = 0x1000_0000;
@@ -63,6 +66,8 @@ const SI_KERNEL: i32 = 0x80;
 const SI_TKILL: i32 = -6;
 const CLD_EXITED: i32 = 1;
 const CLD_KILLED: i32 = 2;
+const CLD_STOPPED: i32 = 5;
+const CLD_CONTINUED: i32 = 6;
 
 /// rt_sigsuspend, whose temporary mask goes back after the handler.
 pub const SYS_RT_SIGSUSPEND: u64 = 130;
@@ -120,6 +125,79 @@ pub struct Pending {
 /// user mode does not look.
 static QUEUED: AtomicUsize = AtomicUsize::new(0);
 
+/// The processes stopped by a stop signal (their threads wait on STOPS).
+static STOPPED: crate::sync::IrqLock<alloc::collections::BTreeSet<u32>> = crate::sync::IrqLock::new(alloc::collections::BTreeSet::new());
+/// How many there are: the fast path of every return to user mode.
+static ANY_STOPPED: AtomicUsize = AtomicUsize::new(0);
+static STOPS: crate::task::WaitQueue = crate::task::WaitQueue::new();
+
+const STOP_SIGNALS: u64 = bit(SIGSTOP) | bit(SIGTSTP) | bit(SIGTTIN) | bit(SIGTTOU);
+
+fn is_stopped(pid: u32) -> bool {
+    ANY_STOPPED.load(Ordering::Relaxed) != 0 && STOPPED.lock().contains(&pid)
+}
+
+/// The calling thread's process is stopped: it waits until it goes on
+/// (SIGCONT) or is ended.
+fn park() {
+    let pid = task::current_pid();
+    if !is_stopped(pid) {
+        return;
+    }
+    STOPS.wait_for(|| (!is_stopped(pid) || user::kill_requested()).then_some(()));
+}
+
+/// Process `pid` stops (true) or goes on: false if it already was so.
+fn set_stopped(pid: u32, stop: bool) -> bool {
+    let mut set = STOPPED.lock();
+    let changed = if stop { set.insert(pid) } else { set.remove(&pid) };
+    ANY_STOPPED.store(set.len(), Ordering::Relaxed);
+    drop(set);
+    if !stop && changed {
+        STOPS.notify_all();
+    }
+    changed
+}
+
+/// A process is gone: it is no longer stopped.
+pub fn forget_stopped(pid: u32) {
+    set_stopped(pid, false);
+}
+
+/// The calling process stopped (`Some(sig)`) or went on (None): the wait
+/// status its parent's wait4 sees, and SIGCHLD unless the parent said
+/// SA_NOCLDSTOP.
+fn tell_parent(pid: u32, stopped_by: Option<u32>) {
+    let status = match stopped_by {
+        Some(sig) => 0x7f | sig << 8,
+        None => 0xffff,
+    };
+    let Some(parent) = user::job_event(pid, status) else { return };
+    let seen = super::ns::local_in(parent, pid);
+    let mut i = info(SIGCHLD, if stopped_by.is_some() { CLD_STOPPED } else { CLD_CONTINUED }, seen);
+    i[24..28].copy_from_slice(&stopped_by.unwrap_or(SIGCONT).to_le_bytes());
+    with_state_of(parent, |st| {
+        if act(st, SIGCHLD).flags & SA_NOCLDSTOP == 0 {
+            queue(st, SIGCHLD, None, i);
+        }
+    });
+    SIGNALS.notify_all();
+    user::wake_waiters();
+    task::wake_process(parent);
+}
+
+/// The calling thread takes stop signal `sig` (its default action): the
+/// process stops, the parent is told once, and the thread waits.
+fn stop_here(sig: u32) {
+    let pid = task::current_pid();
+    if set_stopped(pid, true) {
+        tell_parent(pid, Some(sig));
+        // The other threads stop as they next come by (a tick, a call).
+        task::wake_process(pid);
+    }
+    park();
+}
+
 fn info(sig: u32, code: i32, pid: u32) -> [u8; 32] {
     let mut b = [0; 32];
     b[0..4].copy_from_slice(&sig.to_le_bytes());
@@ -148,17 +226,19 @@ enum Action {
     Ignore,
     Terminate,
     Handle,
+    Stop,
 }
 
 fn action(st: &LinuxState, sig: u32) -> Action {
     match sig {
         SIGKILL => return Action::Terminate,
-        SIGSTOP => return Action::Ignore,
+        SIGSTOP => return Action::Stop,
         _ => {}
     }
     match act(st, sig).handler {
         SIG_IGN => Action::Ignore,
-        SIG_DFL if matches!(sig, SIGCHLD | SIGCONT | SIGURG | SIGWINCH | SIGTSTP | SIGTTIN | SIGTTOU) => Action::Ignore,
+        SIG_DFL if matches!(sig, SIGTSTP | SIGTTIN | SIGTTOU) => Action::Stop,
+        SIG_DFL if matches!(sig, SIGCHLD | SIGCONT | SIGURG | SIGWINCH) => Action::Ignore,
         SIG_DFL => Action::Terminate,
         _ => Action::Handle,
     }
@@ -199,6 +279,12 @@ fn queue(st: &mut LinuxState, sig: u32, tid: Option<Tid>, info: [u8; 32]) {
     if action(st, sig) == Action::Ignore && !blocked {
         return;
     }
+    // A stop and a SIGCONT cancel the one waiting before them.
+    if sig == SIGCONT {
+        remove_where(st, |p| STOP_SIGNALS & bit(p.sig) != 0);
+    } else if STOP_SIGNALS & bit(sig) != 0 {
+        remove_where(st, |p| p.sig == SIGCONT);
+    }
     // Standard signals do not queue up; real-time ones (32 and up) do.
     if sig < 32 && st.pending.iter().any(|p| p.sig == sig && p.tid == tid) || st.pending.len() >= 1024 {
         return;
@@ -217,8 +303,15 @@ fn send(pid: u32, tid: Option<Tid>, sig: u32, info: [u8; 32]) -> bool {
         return true;
     }
     if sig == SIGKILL {
-        user::kill_one(pid);
+        user::kill_by_signal(pid, SIGKILL);
+        set_stopped(pid, false);
         return true;
+    }
+    // SIGCONT goes on at once, whatever the process does with it (a
+    // handler still runs after).
+    if sig == SIGCONT && set_stopped(pid, false) {
+        with_state_of(pid, |st| remove_where(st, |p| STOP_SIGNALS & bit(p.sig) != 0));
+        tell_parent(pid, None);
     }
     if with_state_of(pid, |st| queue(st, sig, tid, info)).is_none() {
         // A justOS program: only the signals that end a process mean
@@ -295,29 +388,42 @@ enum Check {
     Run,
     /// The process ends, with this code.
     End(i64),
+    /// The process stops (the signal is taken).
+    Stop(u32),
 }
 
 /// What waits for the calling thread. Ignored signals in the way go.
 fn check() -> Check {
-    if user::kill_requested() {
-        return Check::End(-130);
-    }
-    if QUEUED.load(Ordering::Relaxed) == 0 {
-        return Check::Clear;
-    }
-    let me = task::current_tid();
-    try_state(|st| loop {
-        let Some(i) = st.pending.iter().position(|p| takes(st, me, p)) else { return Check::Clear };
-        let sig = st.pending[i].sig;
-        match action(st, sig) {
-            Action::Ignore => {
-                remove(st, i);
-            }
-            Action::Terminate => return Check::End(-(128 + sig as i64)),
-            Action::Handle => return Check::Run,
+    loop {
+        if user::kill_requested() {
+            return Check::End(-130);
         }
-    })
-    .unwrap_or(Check::Clear)
+        park();
+        if QUEUED.load(Ordering::Relaxed) == 0 {
+            return Check::Clear;
+        }
+        let me = task::current_tid();
+        let c = try_state(|st| loop {
+            let Some(i) = st.pending.iter().position(|p| takes(st, me, p)) else { return Check::Clear };
+            let sig = st.pending[i].sig;
+            match action(st, sig) {
+                Action::Ignore => {
+                    remove(st, i);
+                }
+                Action::Stop => {
+                    remove(st, i);
+                    return Check::Stop(sig);
+                }
+                Action::Terminate => return Check::End(-(128 + sig as i64)),
+                Action::Handle => return Check::Run,
+            }
+        })
+        .unwrap_or(Check::Clear);
+        match c {
+            Check::Stop(sig) => stop_here(sig),
+            c => return c,
+        }
+    }
 }
 
 fn end(code: i64) -> ! {
@@ -332,7 +438,7 @@ fn end(code: i64) -> ! {
 /// the call should fail with when a handler is to run.
 pub fn interrupted_then(before_end: impl FnOnce()) -> Option<i64> {
     match check() {
-        Check::Clear => None,
+        Check::Clear | Check::Stop(_) => None,
         Check::Run => Some(-ERESTART),
         Check::End(code) => {
             before_end();
@@ -357,12 +463,16 @@ pub fn pending_here() -> bool {
 /// after an interrupt or rt_sigreturn.
 pub fn deliver(frame: &mut TrapFrame, syscall: Option<u64>) {
     let restarting = syscall.is_some() && frame.rax as i64 == -ERESTART;
+    if ANY_STOPPED.load(Ordering::Relaxed) != 0 {
+        park();
+    }
     if QUEUED.load(Ordering::Relaxed) == 0 && !restarting && syscall != Some(SYS_RT_SIGSUSPEND) {
         return;
     }
     enum Step {
         Nothing,
         End(i64),
+        Stop(u32),
         Run(Pending, Act, u64, AltStack),
     }
     let me = task::current_tid();
@@ -380,6 +490,10 @@ pub fn deliver(frame: &mut TrapFrame, syscall: Option<u64>) {
         match action(st, sig) {
             Action::Ignore => {
                 remove(st, i);
+            }
+            Action::Stop => {
+                remove(st, i);
+                return Step::Stop(sig);
             }
             Action::Terminate => return Step::End(-(128 + sig as i64)),
             Action::Handle => {
@@ -413,6 +527,14 @@ pub fn deliver(frame: &mut TrapFrame, syscall: Option<u64>) {
             }
         }
         Step::End(code) => end(code),
+        Step::Stop(sig) => {
+            stop_here(sig);
+            if restarting {
+                restart(frame);
+            }
+            // Signals that came while it was stopped (SIGCONT's handler).
+            deliver(frame, None);
+        }
         Step::Run(p, a, restore, alt) => {
             if restarting {
                 if a.flags & SA_RESTART != 0 {
@@ -432,7 +554,7 @@ pub fn deliver(frame: &mut TrapFrame, syscall: Option<u64>) {
 /// A timer interrupt hit user mode: a signal waiting for this thread runs
 /// now (a program in a loop that makes no system calls gets it too).
 pub fn at_interrupt(frame: &mut TrapFrame) {
-    if QUEUED.load(Ordering::Relaxed) == 0 {
+    if QUEUED.load(Ordering::Relaxed) == 0 && ANY_STOPPED.load(Ordering::Relaxed) == 0 {
         return;
     }
     cpu::enable_irq();

@@ -72,7 +72,7 @@ busybox ls -la             un programma installato (vedi "Installare programmi")
 | utenti | tutto gira come `root` |
 | nome del computer | `uname -n`, `gethostname`, `/etc/hostname`, `/proc/sys/kernel/hostname` e `/etc/hosts` danno il nome del dispositivo scelto al primo avvio o in Impostazioni (in minuscolo, "justos-pc" finché non ne scegli uno); un processo in un nuovo spazio UTS parte con lo stesso nome e `sethostname` lo cambia solo per quello spazio |
 | processi nuovi | `fork` (il figlio vede la memoria del padre com'era; le pagine restano in comune finché uno dei due non ci scrive, e solo allora quella pagina si copia: un processo grande si sdoppia anche quando la memoria non basterebbe per due), `vfork` e `posix_spawn` (il figlio usa la memoria del padre finché non chiama `execve`), `execve` (anche degli script che iniziano con `#!`, di `/proc/self/exe` e da un programma con più thread: gli altri thread finiscono, come su Linux), `wait4`, `waitid`, `getppid`; i descrittori aperti passano al figlio, quelli con `O_CLOEXEC` si chiudono con `execve` |
-| segnali | gestori con `sigaction` (`SA_SIGINFO`, `SA_RESTART`, `SA_ONSTACK`, `SA_RESETHAND`, `SA_NODEFER`) e `sigaltstack`, maschere per thread, `kill`, `tgkill`, `sigpending`, `sigtimedwait`, `sigsuspend`, `pause`, `SIGCHLD` quando un figlio finisce; `signalfd`, che legge i segnali bloccati (anche `SIGCHLD` con lo stato del figlio) come fanno l'init di Android e systemd; un'attesa interrotta da un gestore risponde `EINTR` o riparte da sola con `SA_RESTART`; un accesso non valido diventa `SIGSEGV` (e `SIGBUS`, `SIGILL`, `SIGFPE`) per chi ha un gestore; Ctrl+C manda `SIGINT` ai programmi che lo gestiscono; scrivere su una pipe o un socket che nessuno legge manda `SIGPIPE`; niente controllo dei job (`SIGSTOP`, `SIGTSTP`) |
+| segnali | gestori con `sigaction` (`SA_SIGINFO`, `SA_RESTART`, `SA_ONSTACK`, `SA_RESETHAND`, `SA_NODEFER`) e `sigaltstack`, maschere per thread, `kill`, `tgkill`, `sigpending`, `sigtimedwait`, `sigsuspend`, `pause`, `SIGCHLD` quando un figlio finisce; `signalfd`, che legge i segnali bloccati (anche `SIGCHLD` con lo stato del figlio) come fanno l'init di Android e systemd; un'attesa interrotta da un gestore risponde `EINTR` o riparte da sola con `SA_RESTART`; un accesso non valido diventa `SIGSEGV` (e `SIGBUS`, `SIGILL`, `SIGFPE`) per chi ha un gestore; Ctrl+C manda `SIGINT` ai programmi che lo gestiscono; scrivere su una pipe o un socket che nessuno legge manda `SIGPIPE`; `SIGSTOP` (e `SIGTSTP`, `SIGTTIN`, `SIGTTOU` se non gestiti) ferma tutti i thread del processo fino a `SIGCONT` o `SIGKILL`, e il genitore lo vede con `SIGCHLD` (`CLD_STOPPED`, `CLD_CONTINUED`), `wait4` con `WUNTRACED`/`WCONTINUED` e `waitid` con `WSTOPPED`; non ci sono ancora i gruppi di processi del terminale (Ctrl+Z, `fg`, `bg`) |
 
 Le chiamate implementate bastano ai programmi da riga di comando: lettura e
 scrittura di file, elenco di cartelle (`getdents64`), `stat`, `ioctl` per sapere
@@ -1000,8 +1000,8 @@ Wine e Firefox vedono solo i file del volume di sistema (`sys:`).
   rete, i servizi di Google Play, il codice nativo (`.so`) e le lambda
   compilate con `invokedynamic` (quelle trasformate da `d8` vanno bene). I
   thread girano uno dopo l'altro.
-- **Linux**: il controllo dei job
-  (`SIGSTOP`, `SIGTSTP`) non ci sono ancora. OpenGL e Vulkan ci sono, ma
+- **Linux**: i processi si fermano e ripartono (`SIGSTOP`, `SIGCONT`), ma
+  Ctrl+Z, `fg` e `bg` nel terminale non ci sono ancora. OpenGL e Vulkan ci sono, ma
   con il processore (Mesa, *llvmpipe* e *lavapipe*: niente scheda video,
   niente `linux-dmabuf`), e non c'è un server X11: servono programmi che
   parlano Wayland.
