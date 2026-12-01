@@ -8,7 +8,7 @@
 //!   refreshed from the justOS repository) lists real Linux and Windows
 //!   programs by their GitHub project; installing one asks GitHub for its
 //!   latest release, downloads the right file over HTTPS, unpacks it (tar.gz,
-//!   zip, gz) and checks that justOS can run it (a static x86-64 Linux ELF,
+//!   tar.xz, zip, gz) and checks that justOS can run it (a static x86-64 Linux ELF,
 //!   or a 64-bit Windows PE). Any GitHub project can also be searched and
 //!   installed the same way.
 //!
@@ -462,7 +462,7 @@ pub struct Asset {
 pub fn asset_platform(name: &str) -> Option<Platform> {
     let n = name.to_ascii_lowercase();
     let x64 = n.contains("x86_64") || n.contains("amd64") || n.contains("x64") || n.contains("linux64") || n.contains("win64");
-    let packed = n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".zip") || n.ends_with(".gz");
+    let packed = n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") || n.ends_with(".txz") || n.ends_with(".zip") || n.ends_with(".gz");
     let skip = [".sha256", ".sig", ".asc", ".deb", ".rpm", ".msi", ".pem", ".sbom", ".txt", ".json", ".tar.xz", ".tar.bz2", ".7z", ".apk", ".appimage", ".dmg", ".pkg"];
     if skip.iter().any(|s| n.ends_with(s)) || n.contains("darwin") || n.contains("macos") || n.contains("android") || n.contains("freebsd") {
         return None;
@@ -978,12 +978,12 @@ fn color_for(name: &str) -> u32 {
 /// Whether a file is a package `install_file` understands (by its name).
 pub fn is_package(name: &str) -> bool {
     let l = name.to_ascii_lowercase();
-    [".deb", ".pkg", ".mpkg", ".zip", ".tar.gz", ".tgz", ".tar", ".gz"].iter().any(|e| l.ends_with(e))
+    [".deb", ".pkg", ".mpkg", ".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar", ".gz"].iter().any(|e| l.ends_with(e))
 }
 
 /// Installs a package file from this computer (double-clicked in Files):
 ///
-/// - a Debian `.deb` or a `.tar.gz`/`.tgz`/`.tar`/`.zip`/`.gz` with a static
+/// - a Debian `.deb` or a `.tar.gz`/`.tgz`/`.tar.xz`/`.tar`/`.zip`/`.gz` with a static
 ///   x86-64 Linux program or a 64-bit Windows program in it: installed into
 ///   `sys:/apps` like a store program;
 /// - a macOS installer `.pkg`: its payload is unpacked into
@@ -1014,7 +1014,7 @@ pub fn install_file(file: &str) -> Result<String, String> {
 /// "ripgrep_14.1.0-1_amd64.deb" → "ripgrep"; "tool-1.2-x86_64.tar.gz" → "tool-1.2-x86_64".
 fn package_stem(name: &str) -> String {
     let mut s = name;
-    for ext in [".deb", ".pkg", ".mpkg", ".zip", ".tgz", ".gz", ".tar"] {
+    for ext in [".deb", ".pkg", ".mpkg", ".zip", ".tgz", ".txz", ".gz", ".xz", ".tar"] {
         if s.to_ascii_lowercase().ends_with(ext) {
             s = &s[..s.len() - ext.len()];
         }
@@ -1054,7 +1054,7 @@ fn install_mac(data: &[u8], name: &str) -> Result<String, String> {
         let cpio = if payload.data.starts_with(b"\x1f\x8b") {
             justzip::gunzip(&payload.data).ok_or("il pacchetto macOS è danneggiato")?
         } else if payload.data.starts_with(b"pbzx") {
-            return Err("questo pacchetto macOS usa la compressione LZMA (pbzx), non ancora supportata".to_string());
+            justzip::unpbzx(&payload.data).ok_or("il pacchetto macOS è danneggiato (o usa una compressione che justOS non legge)")?
         } else {
             payload.data.clone()
         };
@@ -1116,6 +1116,9 @@ fn entries(data: &[u8], name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         let tar = justzip::gunzip(data).ok_or("l'archivio è danneggiato")?;
         files(justzip::untar(&tar).ok_or("l'archivio è danneggiato")?)
+    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+        let tar = justzip::unxz(data).ok_or("l'archivio è danneggiato (o usa un filtro xz che justOS non legge)")?;
+        files(justzip::untar(&tar).ok_or("l'archivio è danneggiato")?)
     } else if lower.ends_with(".tar") {
         files(justzip::untar(data).ok_or("l'archivio è danneggiato")?)
     } else if lower.ends_with(".deb") {
@@ -1124,7 +1127,8 @@ fn entries(data: &[u8], name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         let tar = match member.name.as_str() {
             "data.tar" => member.data.clone(),
             "data.tar.gz" => justzip::gunzip(&member.data).ok_or("il pacchetto è danneggiato")?,
-            other => return Err(format!("{other}: questa compressione non è ancora supportata (solo gzip)")),
+            "data.tar.xz" => justzip::unxz(&member.data).ok_or("il pacchetto è danneggiato")?,
+            other => return Err(format!("{other}: questa compressione non è ancora supportata (solo gzip e xz)")),
         };
         files(justzip::untar(&tar).ok_or("il pacchetto è danneggiato")?)
     } else if lower.ends_with(".zip") {

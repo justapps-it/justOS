@@ -68,3 +68,40 @@ fn xar() {
     assert!(x[2].dir);
     assert_eq!(uncpio(&x[0].data).unwrap()[1].data.len(), 999);
 }
+
+#[test]
+fn xz_streams() {
+    assert_eq!(unxz(include_bytes!("../tests/data/text.xz")).unwrap(), TEXT);
+    // Several LZMA2 chunks (and stored ones, for the random part) with
+    // lc=1 lp=2 pb=0 and CRC32, padding, then a second stream without check.
+    let big = unxz(include_bytes!("../tests/data/big.xz")).unwrap();
+    let n = TEXT.len();
+    assert_eq!(big.len(), n * 46 + 70000);
+    for i in 0..40 {
+        assert_eq!(&big[i * n..(i + 1) * n], TEXT);
+    }
+    assert_eq!(&big[big.len() - 6 * n..], &TEXT.repeat(6)[..]);
+    let mut bad = include_bytes!("../tests/data/text.xz").to_vec();
+    bad[200] ^= 0x10;
+    assert!(unxz(&bad).is_none());
+    assert!(unxz(TEXT).is_none());
+}
+
+#[test]
+fn pbzx_payload() {
+    let p = unpbzx(include_bytes!("../tests/data/payload.pbzx")).unwrap();
+    assert_eq!(&p[..TEXT.len()], TEXT);
+    assert_eq!(&p[TEXT.len()..TEXT.len() + 7], b"stored!");
+    assert_eq!(p.len(), TEXT.len() + 7 + 1000);
+}
+
+#[test]
+fn real_file() {
+    for f in std::env::var("XZ_FILES").unwrap().split(':') {
+        let data = std::fs::read(f).unwrap();
+        let t = std::time::Instant::now();
+        let out = if data.starts_with(b"pbzx") { unpbzx(&data) } else { unxz(&data) }.expect(f);
+        std::fs::write(std::format!("{f}.out"), &out).unwrap();
+        std::println!("{f}: {} -> {} in {:?}", data.len(), out.len(), t.elapsed());
+    }
+}

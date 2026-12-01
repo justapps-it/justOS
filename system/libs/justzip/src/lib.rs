@@ -1,5 +1,6 @@
 //! Reading archives: DEFLATE (RFC 1951) with its gzip (RFC 1952) and zlib
-//! (RFC 1950) wrappers, tar (ustar and GNU long names) and zip.
+//! (RFC 1950) wrappers, tar (ustar and GNU long names) and zip; xz (LZMA2)
+//! and pbzx in [xz].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -7,6 +8,9 @@
 extern crate alloc;
 #[cfg(test)]
 extern crate std;
+
+mod xz;
+pub use xz::{unpbzx, unxz};
 
 use alloc::string::String;
 use alloc::vec;
