@@ -345,7 +345,7 @@ final class Ui {
         return f;
     }
 
-    /** The app's mark: the justapps pixel tile. */
+    /** The app's mark: the Link symbol on its ink tile. */
     static ImageView logo(Context c, int sizeDp) {
         ImageView v = new ImageView(c);
         v.setImageResource(R.drawable.logo);
