@@ -278,6 +278,14 @@ fn proc_of(text: &str) -> Option<(u32, &str)> {
     Some((pid, rest))
 }
 
+/// /proc/<pid>/exe as a program to run (a program starting itself again:
+/// Chromium's helpers, Wine): the Linux path of that process's program.
+/// None if `text` is not such a link.
+pub(super) fn proc_exe(text: &str) -> Option<Result<String, i64>> {
+    let (pid, "exe") = proc_of(text.trim_end_matches('/'))? else { return None };
+    Some(super::with_state_of(pid, |st| st.exe.clone()).filter(|e| !e.is_empty()).ok_or(-err::ENOENT))
+}
+
 /// The folders under /proc/<pid>/: the process's own and its fd, fdinfo,
 /// ns and task folders, with what is in them.
 fn virtual_dir(text: &str) -> Option<Vec<(String, bool)>> {

@@ -83,6 +83,9 @@ struct Process {
     fs: SharedFs,
     state: State,
     kill: bool,
+    /// A thread of it is in execve: the others leave (as if stopped, but
+    /// the process goes on), and it waits until it is the only one.
+    exec_by: Option<Tid>,
     /// The app it runs as, in its sandbox (None: a system program).
     app: Option<crate::sandbox::App>,
     /// Files the user chose for it in the file picker (and may it write).
@@ -335,6 +338,7 @@ fn start(image: Vec<u8>, name: String, args: &str, cwd: Path, kind: Kind, exe: &
             fs: new_fs(cwd, None),
             state: State::Running,
             kill: false,
+            exec_by: None,
             app,
             picked: Vec::new(),
             exe: exe.clone(),
@@ -409,6 +413,7 @@ pub(crate) fn fork(child: TrapFrame, fs: u64, share_vm: bool, share_fs: bool) ->
             fs: view,
             state: State::Running,
             kill: false,
+            exec_by: None,
             app,
             picked,
             exe,
@@ -476,6 +481,55 @@ pub(crate) fn write_in(pid: u32, addr: u64, data: &[u8]) {
 pub(crate) fn only_thread() -> bool {
     let pid = task::current_pid();
     PROCS.lock().get(&pid).is_some_and(|p| p.threads.len() <= 1)
+}
+
+/// execve from a process with several threads: the others end, wherever
+/// they are (in user mode at the next timer tick, in a blocking call as
+/// they leave it, as when the process is stopped, see [`kill_requested`]),
+/// and the caller, once alone, becomes the process's main thread, as on
+/// Linux. Err if the process is being stopped meanwhile, or another thread
+/// got to execve first: the caller then ends as its syscall returns.
+pub(crate) fn end_other_threads() -> Result<(), Error> {
+    let pid = task::current_pid();
+    let me = task::current_tid();
+    {
+        let mut procs = PROCS.lock();
+        let p = procs.get_mut(&pid).ok_or(Error::Unknown)?;
+        if p.kill || p.exec_by.is_some_and(|t| t != me) {
+            return Err(Error::Cancelled);
+        }
+        p.exec_by = Some(me);
+    }
+    task::wake_process(pid);
+    EXITED.notify_all();
+    let r = EXITED.wait_for(|| {
+        let procs = PROCS.lock();
+        let p = procs.get(&pid)?;
+        if p.kill {
+            return Some(Err(Error::Cancelled));
+        }
+        (p.threads.iter().all(|&t| t == me)).then_some(Ok(()))
+    });
+    let was_main = {
+        let mut procs = PROCS.lock();
+        let p = procs.get_mut(&pid).ok_or(Error::Unknown)?;
+        p.exec_by = None;
+        let was_main = p.tid == me;
+        if r.is_ok() {
+            p.tid = me;
+        }
+        was_main
+    };
+    if r.is_ok() && !was_main {
+        crate::linux::thread::became_main(me);
+    }
+    r
+}
+
+/// Is the calling thread one that has to leave because another one of its
+/// process is in execve?
+fn leaving_for_exec(p: &Process, me: Tid) -> bool {
+    p.exec_by.is_some_and(|t| t != me)
 }
 
 /// The threads of the calling process.
@@ -559,7 +613,8 @@ pub(crate) fn wait_child(want: Option<u32>, nohang: bool, stop: impl Fn() -> boo
             return Some(Err(Error::Cancelled));
         }
         let mut procs = PROCS.lock();
-        if procs.get(&me).is_some_and(|p| p.kill) {
+        let tid = task::current_tid();
+        if procs.get(&me).is_some_and(|p| p.kill || leaving_for_exec(p, tid)) {
             return Some(Err(Error::Cancelled));
         }
         let mut any = false;
@@ -726,6 +781,23 @@ pub(crate) fn terminate(code: i64) -> ! {
     let pid = task::current_pid();
     let me = task::current_tid();
     let mut handles = Vec::new();
+    // Another thread is in execve: only this one ends.
+    let for_exec = {
+        let mut procs = PROCS.lock();
+        match procs.get_mut(&pid) {
+            Some(p) if !p.kill && leaving_for_exec(p, me) => {
+                let was_main = p.tid == me;
+                p.threads.retain(|&t| t != me);
+                Some(was_main)
+            }
+            _ => None,
+        }
+    };
+    if let Some(was_main) = for_exec {
+        crate::linux::thread::left_for_exec(me, was_main);
+        EXITED.notify_all();
+        task::exit();
+    }
     let last = {
         let mut procs = PROCS.lock();
         match procs.get_mut(&pid) {
@@ -776,6 +848,8 @@ pub(crate) fn exit_thread(code: i64) -> ! {
     if let Some(p) = PROCS.lock().get_mut(&pid) {
         p.threads.retain(|&t| t != me);
     }
+    // A thread in execve may be waiting for this one.
+    EXITED.notify_all();
     task::exit()
 }
 
@@ -830,7 +904,7 @@ pub(crate) fn spawn_thread(frame: TrapFrame, fs: u64) -> Result<Tid, Error> {
     let (cr3, name) = {
         let procs = PROCS.lock();
         let p = procs.get(&pid).ok_or(Error::Unknown)?;
-        if p.kill {
+        if p.kill || p.exec_by.is_some() {
             return Err(Error::Unknown);
         }
         (p.cr3, p.name.clone())
@@ -1013,9 +1087,12 @@ pub fn kill(pid: u32) -> bool {
     found
 }
 
+/// Is the calling thread to stop: its process is being stopped, or
+/// another thread of it is in execve (then [`terminate`] ends only it).
 pub(crate) fn kill_requested() -> bool {
     let pid = task::current_pid();
-    PROCS.lock().get(&pid).is_some_and(|p| p.kill)
+    let me = task::current_tid();
+    PROCS.lock().get(&pid).is_some_and(|p| p.kill || leaving_for_exec(p, me))
 }
 
 /// Is `pid` a running process?
