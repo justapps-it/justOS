@@ -1,0 +1,146 @@
+--- a/dlls/advapi32/advapi32.spec	2026-12-01 18:19:11.878658295 +0100
++++ b/dlls/advapi32/advapi32.spec	2026-12-01 18:19:11.884242005 +0100
+@@ -25,7 +25,7 @@
+ @ stdcall -import AddAuditAccessAce(ptr long long ptr long long)
+ @ stdcall -import AddAuditAccessAceEx(ptr long long long ptr long long)
+ @ stdcall -import AddAuditAccessObjectAce(ptr long long long ptr ptr ptr long long)
+-# @ stub AddConditionalAce
++@ stdcall AddConditionalAce(ptr long long long long ptr ptr ptr)
+ @ stdcall -import AddMandatoryAce(ptr long long long ptr)
+ # @ stub AddUsersToEncryptedFile
+ # @ stub AddUsersToEncryptedFileEx
+--- a/dlls/advapi32/security.c	2026-12-01 18:19:11.878703504 +0100
++++ b/dlls/advapi32/security.c	2026-12-01 18:19:11.886046253 +0100
+@@ -3183,3 +3183,15 @@
+           access_list, audit_count, audit_list, descriptor);
+     return ERROR_CALL_NOT_IMPLEMENTED;
+ }
++
++/******************************************************************************
++ * AddConditionalAce [ADVAPI32.@]
++ */
++BOOL WINAPI AddConditionalAce( PACL acl, DWORD revision, DWORD flags, UCHAR type, DWORD mask,
++                               PSID sid, PWCHAR condition, DWORD *ret_len )
++{
++    FIXME( "%p %lu %#lx %u %#lx %p %s %p stub!\n", acl, revision, flags, type, mask, sid,
++           debugstr_w(condition), ret_len );
++    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
++    return FALSE;
++}
+--- a/dlls/uiautomationcore/uia_main.c	2026-12-01 18:19:11.878765813 +0100
++++ b/dlls/uiautomationcore/uia_main.c	2026-12-01 18:19:11.893135920 +0100
+@@ -525,3 +525,12 @@
+ 
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
++
++/***********************************************************************
++ *          UiaDisconnectAllProviders (uiautomationcore.@)
++ */
++HRESULT WINAPI UiaDisconnectAllProviders(void)
++{
++    FIXME( "stub!\n" );
++    return S_OK;
++}
+--- a/dlls/uiautomationcore/uiautomationcore.spec	2026-12-01 18:19:11.878871617 +0100
++++ b/dlls/uiautomationcore/uiautomationcore.spec	2026-12-01 18:19:11.886046253 +0100
+@@ -55,7 +55,7 @@
+ @ stub TransformPattern_Rotate
+ @ stdcall UiaAddEvent(ptr long ptr long ptr long ptr ptr)
+ @ stdcall UiaClientsAreListening()
+-#@ stub UiaDisconnectAllProviders
++@ stdcall UiaDisconnectAllProviders()
+ @ stdcall UiaDisconnectProvider(ptr)
+ @ stdcall UiaEventAddWindow(ptr long)
+ @ stdcall UiaEventRemoveWindow(ptr long)
+--- a/dlls/user32/input.c	2026-12-01 18:19:11.878980995 +0100
++++ b/dlls/user32/input.c	2026-12-01 18:19:11.886046253 +0100
+@@ -887,3 +887,36 @@
+     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+     return NULL;
+ }
++
++/***********************************************************************
++ *              GetPointerDevice (USER32.@)
++ *
++ * No pen or touch device is known, as on a PC without one.
++ */
++BOOL WINAPI GetPointerDevice( HANDLE device, POINTER_DEVICE_INFO *info )
++{
++    FIXME( "device %p, info %p stub!\n", device, info );
++    SetLastError( ERROR_INVALID_PARAMETER );
++    return FALSE;
++}
++
++/***********************************************************************
++ *              GetPointerPenInfo (USER32.@)
++ */
++BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )
++{
++    FIXME( "id %u, info %p stub!\n", id, info );
++    SetLastError( ERROR_INVALID_PARAMETER );
++    return FALSE;
++}
++
++/***********************************************************************
++ *              IsWindowArranged (USER32.@)
++ *
++ * Whether a window is snapped to a side of the screen: never here.
++ */
++BOOL WINAPI IsWindowArranged( HWND hwnd )
++{
++    TRACE( "hwnd %p\n", hwnd );
++    return FALSE;
++}
+--- a/dlls/user32/user32.spec	2026-12-01 18:19:11.879028964 +0100
++++ b/dlls/user32/user32.spec	2026-12-01 18:19:11.882300087 +0100
+@@ -625,7 +625,7 @@
+ @ stdcall GetParent(long)
+ @ stdcall GetPhysicalCursorPos(ptr)
+ # @ stub GetPointerCursorId
+-# @ stub GetPointerDevice
++@ stdcall GetPointerDevice(ptr ptr)
+ # @ stub GetPointerDeviceCursors
+ # @ stub GetPointerDeviceInputSpace
+ # @ stub GetPointerDeviceOrientation
+@@ -642,7 +642,7 @@
+ @ stdcall GetPointerInfo(long ptr)
+ # @ stub GetPointerInfoHistory
+ # @ stub GetPointerInputTransform
+-# @ stub GetPointerPenInfo
++@ stdcall GetPointerPenInfo(long ptr)
+ # @ stub GetPointerPenInfoHistory
+ @ stdcall GetPointerTouchInfo(long ptr)
+ @ stdcall GetPointerTouchInfoHistory(long ptr ptr)
+@@ -802,7 +802,7 @@
+ @ stdcall IsValidDpiAwarenessContext(long)
+ @ stdcall IsWinEventHookInstalled(long)
+ @ stdcall IsWindow(long)
+-# @ stub IsWindowArranged
++@ stdcall IsWindowArranged(long)
+ @ stdcall IsWindowEnabled(long)
+ # @ stub IsWindowInDestroy
+ @ stdcall IsWindowRedirectedForPrint(long)
+--- a/dlls/userenv/userenv.spec	2026-12-01 18:19:11.879070684 +0100
++++ b/dlls/userenv/userenv.spec	2026-12-01 18:19:11.886046253 +0100
+@@ -22,3 +22,4 @@
+ @ stdcall RegisterGPNotification(long long)
+ @ stdcall UnloadUserProfile(ptr ptr)
+ @ stdcall UnregisterGPNotification(long)
++@ stdcall DeriveAppContainerSidFromAppContainerName(wstr ptr)
+--- a/dlls/userenv/userenv_main.c	2026-12-01 18:19:11.879130953 +0100
++++ b/dlls/userenv/userenv_main.c	2026-12-01 18:19:11.889135921 +0100
+@@ -697,3 +697,13 @@
+ 
+     return E_NOTIMPL;
+ }
++
++/******************************************************************************
++ * DeriveAppContainerSidFromAppContainerName [USERENV.@]
++ */
++HRESULT WINAPI DeriveAppContainerSidFromAppContainerName( const WCHAR *name, PSID *sid )
++{
++    FIXME( "%s %p stub!\n", debugstr_w(name), sid );
++    if (sid) *sid = NULL;
++    return E_NOTIMPL;
++}
