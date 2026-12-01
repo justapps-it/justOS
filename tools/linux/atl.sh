@@ -60,7 +60,9 @@ done
 
 musl-gcc -static -O2 -o "$TREE/atl-run" "$HERE/atl/atl-run.c"
 strip "$TREE/atl-run"
-tar -C "$TREE" -cJf "$OUT/android-atl.tar.xz" .
+# Under a top folder of its own, which the store leaves out as it unpacks
+# into /opt/android.
+tar -C "$TREE" --transform 's,^\.,android,' -cJf "$OUT/android-atl.tar.xz" .
 echo "sha256 $(sha256sum "$OUT/android-atl.tar.xz" | cut -d' ' -f1)"
 echo "bytes $(stat -c %s "$OUT/android-atl.tar.xz")"
 "$OUT/apk.static" --root "$TREE" info -v 2>/dev/null | grep -E '^(android-translation-layer|art_standalone)-' || true
