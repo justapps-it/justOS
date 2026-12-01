@@ -2,6 +2,24 @@ justOS: un sistema operativo per PC x86-64 scritto da zero in Rust, su cui giran
 
 ![La scrivania di justOS](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/scrivania.png)
 
+## Novità della 0.14.0
+
+- **App Android**: nel Negozio, categoria *Android*, c'è **App Android**. Installa l'Android Translation Layer (il runtime di Android con il framework sopra GTK 4, circa 200 MB da scaricare): dopo, un doppio clic su un file `.apk` apre l'app in una finestra di justOS come le altre, con il mouse e la tastiera. Il primo avvio prepara il runtime, circa un minuto. Molte app usano parti di Android che non ci sono ancora e si chiudono subito: è l'inizio.
+- **Blender 5.2** nel Negozio, la versione ufficiale di blender.org: modella, anima e fa il rendering in 3D anche senza scheda grafica, disegnando con il processore (Mesa llvmpipe, con AVX).
+- **Programmi Windows con il 3D**: Direct3D e OpenGL disegnano con il processore su tutti i core; Wine Mono e Wine Gecko sono preinstallati (programmi .NET e pagine HTML nei programmi), e i caratteri hanno le misure di quelli di Windows.
+- **I programmi Windows partono prima**: l'ambiente di Wine si prepara da solo, in silenzio, poco dopo l'accensione, così il primo doppio clic su un `.exe` non aspetta più.
+- **Più programmi Windows moderni**: le funzioni di Windows che Wine 10 non ha e che Chromium/Electron chiama (penna e touch, finestre affiancate, ACL condizionali, AppContainer, UI Automation) ora rispondono come su un PC senza quei dispositivi, invece di far chiudere il programma.
+- **Aggiornamenti di sicurezza di Debian**: justOS legge gli indici `.xz`, quindi i programmi Linux installati prendono anche le versioni corrette di `trixie-security` e `trixie-updates`. Si installano anche gli archivi `.tar.xz` e i `.deb` compressi con xz.
+- **Pacchetti macOS recenti**: i `.pkg` con il contenuto compresso LZMA (`pbzx`) si aprono e i file vengono estratti.
+- **Il Negozio mette in coda**: se premi «Installa» su un'app mentre un'altra si sta installando, aspetta il suo turno invece di dare errore.
+- **Animazioni della barra più pulite**: quando la barra cambia forma (ricerca delle app, centro di controllo) non compaiono più il rettangolo nero e i blocchi grigi, né lo scatto alla fine.
+- **JustOS Connect 1.2**: nuovo aspetto Material 3 e un logo nuovo; c'è anche una versione da scaricare dal browser, senza l'accesso alle notifiche.
+- **Nuovo logo** di justOS.
+- **Programmi Linux più compatibili**: `execve` da un programma con più thread, `ptrace` (il server di Wine lo usa), mount di tipo bind e contenitori, futex con eredità di priorità, `process_vm_readv` e `process_vm_writev`, `preadv2` e `pwritev2`, `mremap` e `MAP_32BIT` come su Linux, le richieste netlink sulle interfacce di rete. Un programma che apre il microfono non resta più bloccato in attesa della risposta al permesso.
+- **AutoCAD**: l'installer web arriva alla sua finestra (Electron), che ora si apre, ma il contenuto resta ancora nero: ci sto lavorando.
+
+![Un'app Android su justOS](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/android.png)
+
 ## Novità della 0.13.0
 
 - **Il Negozio ha programmi veri**: LibreOffice Writer, GIMP, Inkscape, Thunderbird, il Visualizzatore di documenti, Gnumeric, Xournal++, Mousepad, Geany, FileZilla, Remmina, Ristretto e il Solitario arrivano dall'archivio firmato di Debian, con tutto quello che serve. Il Negozio mostra quanto pesano e l'avanzamento in percentuale; finita l'installazione il programma è nel launcher con il suo nome e la sua icona. **Rimuovi** toglie il programma e i pacchetti che erano arrivati con lui. LibreOffice e Thunderbird sono in italiano.
