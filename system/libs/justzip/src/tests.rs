@@ -94,14 +94,3 @@ fn pbzx_payload() {
     assert_eq!(&p[TEXT.len()..TEXT.len() + 7], b"stored!");
     assert_eq!(p.len(), TEXT.len() + 7 + 1000);
 }
-
-#[test]
-fn real_file() {
-    for f in std::env::var("XZ_FILES").unwrap().split(':') {
-        let data = std::fs::read(f).unwrap();
-        let t = std::time::Instant::now();
-        let out = if data.starts_with(b"pbzx") { unpbzx(&data) } else { unxz(&data) }.expect(f);
-        std::fs::write(std::format!("{f}.out"), &out).unwrap();
-        std::println!("{f}: {} -> {} in {:?}", data.len(), out.len(), t.elapsed());
-    }
-}
