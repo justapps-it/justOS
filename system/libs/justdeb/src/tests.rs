@@ -325,6 +325,8 @@ fn release_and_sources() {
     assert_eq!(r.packages_index("main").unwrap().size, 13_332_733);
     let plain = release::Release::parse("SHA256:\n 7f1dd99bbd1a0416d39499892ec12ff38d80637029114d234c38972bba8ae041     2351 main/binary-amd64/Packages\n");
     assert_eq!(plain.packages_index("main").unwrap().path, "main/binary-amd64/Packages");
+    let xz = release::Release::parse(&text.replace(" main/binary-amd64/Packages.gz\n", " main/binary-amd64/Other\n"));
+    assert_eq!(xz.packages_index("main").unwrap().path, "main/binary-amd64/Packages.xz");
     assert!(plain.packages_index("contrib").is_none());
     assert_eq!(release::parse_date("Thu, 01 Jan 1970 00:00:00 UTC"), Some(0));
     assert_eq!(release::parse_date("Sun, 29 Feb 2032 12:00:00 UTC"), Some(1_961_668_800));

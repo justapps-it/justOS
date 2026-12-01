@@ -845,8 +845,15 @@ sottofondo, con una notifica alla fine (`system/kernel/src/store.rs`,
 | Pacchetto | Cosa succede |
 |---|---|
 | `.deb` (Debian, Ubuntu) | lo installa `dpkg`, in una finestra di justOS: vedi "Pacchetti Debian" qui sotto |
-| `.tar.gz`, `.tgz`, `.tar`, `.zip`, `.gz` | il primo programma Linux statico o Windows x64 dentro si installa |
-| `.pkg` (macOS) | si apre l'archivio `xar`, poi il `Payload` (cpio, anche compresso gzip); i file vanno in `sys:/home/Applicazioni macOS/<nome>`. I `Payload` compressi con LZMA (`pbzx`, i più recenti) non sono ancora supportati |
+| `.tar.gz`, `.tgz`, `.tar.xz`, `.txz`, `.tar`, `.zip`, `.gz` | il primo programma Linux statico o Windows x64 dentro si installa |
+| `.pkg` (macOS) | si apre l'archivio `xar`, poi il `Payload` (cpio, compresso gzip o, nei pacchetti recenti, `pbzx`: blocchi xz/LZMA2); i file vanno in `sys:/home/Applicazioni macOS/<nome>` |
+
+Il decompressore xz è di justOS (`justzip::unxz`, `system/libs/justzip/src/xz.rs`):
+legge il formato `.xz` con il filtro LZMA2 (quello che `xz` usa di serie) e
+controlla CRC32 e CRC64; i filtri BCJ e delta non li legge. Provato con i
+test di `make check` e, confrontandolo con `xz -dc`, con gli indici di
+`trixie-security` e `trixie-updates` e con l'archivio di 735 MB delle app
+Android (30 blocchi).
 
 Dal Terminale fa lo stesso `install <file>`, per esempio
 `install sys:/home/Scaricati/ripgrep-14.1.0-x86_64-unknown-linux-musl.tar.gz`.
@@ -903,19 +910,18 @@ cache) e nella libreria `system/libs/justdeb` (con i test: `make check`):
   le chiavi si prendono come sono nel file, senza guardarne le
   autofirme, la scadenza o le revoche (il portachiavi è quello di Debian,
   nell'immagine, e lo si aggiorna con l'immagine).
-- **L'indice.** `Packages.gz` (o `Packages`, non compresso) si scarica per
-  hash (`by-hash/SHA256`, se no per nome), se ne controllano dimensione e
-  SHA-256 con quelli di `InRelease`, e se ne tengono solo i campi che
-  servono, in `/var/cache/justos-apt`, per un giorno. Senza rete si usa
-  la cache vecchia. Leggerlo, su `trixie` (quasi 69.000 pacchetti, 13 MB
-  compressi), prende qualche secondo nell'emulatore. **Limite:**
-  `trixie-updates` e `trixie-security` sui server di Debian hanno l'indice
-  solo in `.xz` (il `Packages` non compresso è elencato in `InRelease` ma
-  non c'è), e justOS lo `.xz` non lo apre ancora: quei due archivi si
-  saltano (una riga nel giornale) e si usa solo `trixie`. I pacchetti
-  vengono quindi dalla versione del rilascio, senza gli aggiornamenti di
-  sicurezza usciti dopo; un archivio che non si può leggere è un errore
-  solo se non se ne legge nessuno.
+- **L'indice.** `Packages.gz` (o `Packages.xz`, o `Packages` non
+  compresso) si scarica per hash (`by-hash/SHA256`, se no per nome), se ne
+  controllano dimensione e SHA-256 con quelli di `InRelease`, e se ne
+  tengono solo i campi che servono, in `/var/cache/justos-apt`, per un
+  giorno. Senza rete si usa la cache vecchia. Leggerlo, su `trixie` (quasi
+  69.000 pacchetti, 13 MB compressi), prende qualche secondo
+  nell'emulatore. `trixie-updates` e `trixie-security` hanno l'indice solo
+  in `.xz` (il `Packages` non compresso è elencato in `InRelease` ma non
+  c'è): justOS lo apre con il suo decompressore xz, quindi gli
+  aggiornamenti di sicurezza ci sono. Un archivio che non si può leggere
+  si salta (una riga nel giornale) ed è un errore solo se non se ne legge
+  nessuno.
 - **La scelta dei pacchetti** (`justdeb::resolve`): `Depends` e
   `Pre-Depends`, le alternative (`a | b`), le versioni (`>=`, `<<`, `=`…,
   con il confronto di dpkg: epoca, `~`, revisione), i pacchetti virtuali

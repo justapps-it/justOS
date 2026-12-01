@@ -191,7 +191,13 @@ fn packages_of(s: &Source, r: &Release, step: &mut dyn FnMut(Step<'_>)) -> Resul
         return Err(format!("l'indice dei pacchetti di {name} non corrisponde a quello firmato"));
     }
     step(Step::Reading);
-    let data = if listed.path.ends_with(".gz") { justzip::gunzip(&data).ok_or_else(|| format!("l'indice di {name} è danneggiato"))? } else { data };
+    let data = if listed.path.ends_with(".gz") {
+        justzip::gunzip(&data).ok_or_else(|| format!("l'indice di {name} è danneggiato"))?
+    } else if listed.path.ends_with(".xz") {
+        justzip::unxz(&data).ok_or_else(|| format!("l'indice di {name} è danneggiato"))?
+    } else {
+        data
+    };
     Ok(index::compact(&String::from_utf8_lossy(&data)))
 }
 

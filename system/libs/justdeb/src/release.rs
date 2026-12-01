@@ -57,12 +57,14 @@ impl Release {
     }
 
     /// The index of a component's amd64 packages to fetch: the gzip one if
-    /// the archive has it (the main archive's), else the plain one (the
-    /// small indexes of trixie-updates and trixie-security come only plain
-    /// and xz). The xz one is never taken: justOS has no xz decoder.
+    /// the archive has it (the main archive's), else the xz one (the small
+    /// indexes of trixie-updates and trixie-security come only as xz: their
+    /// plain one is listed but not there), else the plain one.
     pub fn packages_index(&self, component: &str) -> Option<&Listed> {
         let base = alloc::format!("{component}/binary-amd64/Packages");
-        self.file(&alloc::format!("{base}.gz")).or_else(|| self.file(&base))
+        self.file(&alloc::format!("{base}.gz"))
+            .or_else(|| self.file(&alloc::format!("{base}.xz")))
+            .or_else(|| self.file(&base))
     }
 }
 
