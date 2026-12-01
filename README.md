@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/brand/banner.png" alt="Logo di justOS" width="100%">
+<img src="docs/brand/justos-banner.png" alt="Logo di justOS" width="100%">
 
 ### Un sistema operativo per PC x86-64, scritto da zero in Rust.
 
