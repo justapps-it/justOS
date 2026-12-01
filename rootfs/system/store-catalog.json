@@ -97,6 +97,31 @@
       "platform": "linux"
     },
     {
+      "id": "android",
+      "name": "App Android",
+      "category": "Android",
+      "developer": "Android Translation Layer",
+      "license": "GPL-3.0",
+      "about": "Apre le app Android (.apk) con un doppio clic.",
+      "details": "Installa l'Android Translation Layer: il runtime di Android (ART) con il framework riscritto sopra GTK 4, così ogni app Android si apre in una finestra di justOS come le altre. Dopo l'installazione un doppio clic su un file .apk lo apre. Viene dai pacchetti di Alpine Linux, controllati con le loro firme. Molte app usano parti di Android che non ci sono ancora: quelle si chiudono con un messaggio.",
+      "color": "#3DDC84",
+      "tags": [
+        "android",
+        "apk",
+        "app",
+        "telefono"
+      ],
+      "tarball": "https://github.com/justapps-it/justOS/releases/download/v0.14.0/android-atl.tar.xz",
+      "sha256": "a5272ff52886dc39ad0fafa1469a752efefe3b6d527c13d89e6890209af29edf",
+      "bytes": 207381612,
+      "version": "2026.10.19",
+      "file": "atl-run",
+      "tree": "/opt/android",
+      "runtime": true,
+      "size": "circa 700 MB",
+      "platform": "linux"
+    },
+    {
       "id": "thunderbird",
       "name": "Thunderbird",
       "category": "Internet",
