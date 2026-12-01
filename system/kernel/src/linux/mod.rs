@@ -38,7 +38,7 @@ mod seccomp;
 mod shm;
 pub mod signal;
 mod sock;
-mod thread;
+pub(crate) mod thread;
 mod timerfd;
 mod tty;
 mod unix;
@@ -1316,6 +1316,11 @@ fn sys_execve(path_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> i64 {
         Ok(t) => t,
         Err(e) => return -errno(e),
     };
+    let text = match fd::proc_exe(&text) {
+        Some(Ok(exe)) => exe,
+        Some(Err(e)) => return e,
+        None => text,
+    };
     let (mut argv, envp) = match (user_strings(argv_ptr), user_strings(envp_ptr)) {
         (Ok(a), Ok(e)) => (a, e),
         (Err(e), _) | (_, Err(e)) => return e,
@@ -1362,8 +1367,9 @@ fn sys_execve(path_ptr: u64, argv_ptr: u64, envp_ptr: u64) -> i64 {
             return -err::ENOENT;
         }
     }
-    if !user::only_thread() {
-        return -err::EAGAIN; // exec from a program with several threads: not yet
+    // The other threads end first (from here on execve cannot fail back).
+    if !user::only_thread() && user::end_other_threads().is_err() {
+        return -err::EAGAIN;
     }
     let name = text.rsplit('/').next().unwrap_or(&text).to_string();
     if argv.is_empty() {

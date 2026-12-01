@@ -34,7 +34,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 mkdir www && echo "hello from the host" > www/hello.txt
 (cd www && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) & PID=$!
 
-C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0
+C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0; MX=0
 if command -v musl-gcc >/dev/null 2>&1 && musl-gcc -static -O2 -o ct "$HERE/linux/threads-net.c" -lpthread 2>/dev/null; then
     strip ct; put ct ct && C=1
 fi
@@ -55,6 +55,9 @@ if command -v gcc >/dev/null 2>&1 && gcc -O2 -o pm "$HERE/linux/pimutex-test.c" 
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o mr "$HERE/linux/mremap-test.c" 2>/dev/null; then
     strip mr; put mr mr && MR=1
+fi
+if command -v gcc >/dev/null 2>&1 && gcc -O2 -o mx "$HERE/linux/mtexec-test.c" -lpthread 2>/dev/null; then
+    strip mx; put mx mx && MX=1
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o pv "$HERE/linux/pvm-test.c" 2>/dev/null; then
     strip pv; put pv pv && PV=1
@@ -101,6 +104,7 @@ fi
     [ $PI = 1 ] && { echo "./pm"; echo '@sleep 4'; }
     [ $MR = 1 ] && { echo "./mr"; echo '@sleep 1'; }
     [ $PV = 1 ] && { echo "./pv"; echo '@sleep 1'; }
+    [ $MX = 1 ] && { echo "./mx"; echo '@sleep 3'; }
     [ $P2 = 1 ] && { echo "./p2"; echo '@sleep 1'; }
     [ $M = 1 ] && { echo "./ms"; echo '@sleep 2'; }
     [ $T = 1 ] && { echo "./ft"; echo '@sleep 3'; }
@@ -152,6 +156,7 @@ fi
 ' 'am: open chr=1 same=1' 'am: region name=justos-region size=10000 early=1 e=0'         'am: map got=from the parent toobig=1 resize=1 pin=0/0/1' 'am: private zero=1'         'am: shared child=0 back=from the child' 'am: mask=1 back=1 denied=1 ro=from the parent e=0'         'am: done bootid=1'
     [ $PI = 1 ] && printf '%s\n' 'pi: counter=400000' 'pi: trylock busy=1' 'pi: robust ownerdead=1 consistent=0'
     [ $MR = 1 ] && printf '%s\n' 'mr: taken=12 grown=1 unmapped=14 low32=1'
+    [ $MX = 1 ] && printf '%s\n' 'mx: from a thread argc=3 tid=pid 1 kept=kept' 'mx: from main tid=pid 1'
     [ $PV = 1 ] && printf '%s\n' 'pvm: read=1 unmapped=14 write=1 readonly=14'
     [ $P2 = 1 ] && printf '%s\n' 'pv2: wrote=11 pos=0 v2=4 read=15 head=[v2] tail=hello world'
     [ $BM = 1 ] && printf '%s\n' 'bm: mounts 0 0 0 0 0 missing=2' \

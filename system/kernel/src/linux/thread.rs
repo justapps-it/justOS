@@ -156,6 +156,24 @@ pub fn sys_set_tid_address(ptr: u64) -> i64 {
     ns::local(linux_tid(me)) as i64
 }
 
+/// A thread ended because another one of its process is in execve: what
+/// the process kept for it goes (its memory goes with the exec).
+pub fn left_for_exec(me: Tid, was_main: bool) {
+    let _ = super::try_state(|st| {
+        super::signal::thread_ended(st, me);
+        st.clear_tid.remove(&me);
+    });
+    super::seccomp::thread_ended(me);
+    if !was_main {
+        ns::thread_ended(me + 100_000);
+    }
+}
+
+/// The thread in execve is now the main one (its id is the process's).
+pub fn became_main(me: Tid) {
+    ns::thread_ended(me + 100_000);
+}
+
 /// The calling thread ends (exit); the process goes on unless it was the
 /// last one.
 pub fn sys_exit(code: i64) -> ! {
