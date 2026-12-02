@@ -15,3 +15,9 @@ wait 360
 shot ui0
 wait 120
 shot ui1
+# First page: "This installation includes the following update" -> Next.
+click 1275 671
+wait 30
+shot ui2
+wait 60
+shot ui3
