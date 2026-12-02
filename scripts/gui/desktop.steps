@@ -1,0 +1,8 @@
+# The desktop and the launcher (Ctrl+Space), after setup.steps: a quick
+# check that the GUI test itself works.
+wait 3
+key ctrl-spc
+wait 2
+shot launcher
+key esc
+wait 1

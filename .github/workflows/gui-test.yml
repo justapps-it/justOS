@@ -1,0 +1,85 @@
+# A graphical test run, started by hand: builds a disk image, starts it in
+# QEMU (KVM) at 1600x900, goes through the setup assistant and then through
+# a script of steps (scripts/gui/<name>.steps, see scripts/gui-shots.py),
+# and keeps the screenshots and the serial log as the run's artifact.
+#
+# Programs that cannot be in this public repository (AutoCAD's installer)
+# come from the releases of a private repository: with `testdata` set to a
+# release tag, its files are put in /home of the image. That needs the
+# secret TESTDATA_TOKEN, a token that can read that repository.
+name: GUI test
+
+on:
+  workflow_dispatch:
+    inputs:
+      steps:
+        description: "Script in scripts/gui (without .steps), after setup.steps"
+        default: "autocad"
+      size:
+        description: "Image size"
+        default: "24G"
+      testdata:
+        description: "Release tag in the private test data repository (empty: none)"
+        default: ""
+      testdata_repo:
+        description: "Private test data repository"
+        default: "justapps-it/justos-testdata"
+
+jobs:
+  gui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # The runner comes with about 14 GiB free; the image is sparse but
+      # Wine's prefix and the programs' downloads fill it, so the toolsets
+      # this job does not use go.
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm qemu-system-x86 musl-tools gcc-mingw-w64-x86-64 ovmf flex bison
+          rustup show
+
+      - name: Build
+        run: make image IMAGE=build/justos-gui.img SIZE=${{ inputs.size }}
+
+      - name: Test data
+        if: inputs.testdata != ''
+        env:
+          GH_TOKEN: ${{ secrets.TESTDATA_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::error::the secret TESTDATA_TOKEN is not set"; exit 1; fi
+          mkdir -p build/testdata
+          gh release download "${{ inputs.testdata }}" -R "${{ inputs.testdata_repo }}" -D build/testdata
+          for f in build/testdata/*; do
+            tools/target/release/justtool fs build/justos-gui.img put "$f" "/home/$(basename "$f")"
+            echo "put /home/$(basename "$f")"
+          done
+
+      - name: Run
+        run: |
+          cat scripts/gui/setup.steps "scripts/gui/${{ inputs.steps }}.steps" > build/gui.steps
+          mkdir -p build/gui-shots
+          UEFI=1 SCREEN=1600x900 timeout 6000 python3 scripts/gui-shots.py build/justos-gui.img build/gui.steps build/gui-shots \
+            -m 8G -smp 4 -enable-kvm -cpu host -vga none -device VGA,xres=1600,yres=900 | tee build/gui-shots/shots.txt
+          grep -a -E 'FATAL|breakpoint at|Check failed' build/gui-shots/serial.log | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-300 | head -20 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gui-${{ inputs.steps }}
+          path: build/gui-shots
+          retention-days: 14
