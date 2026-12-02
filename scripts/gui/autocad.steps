@@ -1,0 +1,17 @@
+# AutoCAD 2027's web installer (the file /home/AutoCAD_setup.exe, which
+# gui-test.yml takes from the private test data) under Wine. Runs after
+# setup.steps. Chromium's and Wine's errors go to the serial log.
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial ./wine64 /home/AutoCAD_setup.exe &
+wait 360
+shot ui0
+wait 120
+shot ui1
