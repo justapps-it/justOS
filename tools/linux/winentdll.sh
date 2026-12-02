@@ -6,8 +6,8 @@
 #    <exe>.config puts in a folder of their own (AutoCAD's installer,
 #    Setup.exe.config: privatePath="ODIS");
 #  - ntdll-chromium-nogpu.patch: programs built on Chromium (Electron,
-#    CEF) draw without the GPU process, whose Skia surface fails on
-#    llvmpipe and leaves their windows black;
+#    CEF) draw in software inside the process that owns their window:
+#    Skia on llvmpipe fails and leaves their windows black;
 #  - stubs-electron.patch: functions Wine 10.0 leaves out (pen and touch
 #    devices, snapped windows, conditional ACEs, AppContainer SIDs, UI
 #    Automation) answer "not here", as Windows does without them. Chromium
