@@ -1949,7 +1949,7 @@ fn sys_uname(buf: u64) -> i64 {
 fn rlimit(resource: u64) -> (u64, u64) {
     match resource {
         3 => (8 * 1024 * 1024, u64::MAX), // RLIMIT_STACK
-        7 => (4096, 4096),                // RLIMIT_NOFILE
+        7 => (fd::MAX_OPEN as u64, fd::MAX_OPEN as u64), // RLIMIT_NOFILE
         _ => (u64::MAX, u64::MAX),
     }
 }

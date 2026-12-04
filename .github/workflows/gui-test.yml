@@ -90,6 +90,7 @@ jobs:
       - name: Collect
         if: always() && inputs.collect != ''
         run: |
+          tools/target/release/justtool fs build/justos-gui.img ls /home || true
           for d in ${{ inputs.collect }}; do
             tools/target/release/justtool fs build/justos-gui.img pull "$d" build/gui-shots/files .log .txt || true
           done
