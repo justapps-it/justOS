@@ -141,6 +141,15 @@ pub fn boot_entries() -> Vec<(u16, String)> {
         .collect()
 }
 
+/// The boot entry of Windows (its boot manager), if the firmware has one:
+/// for "Riavvia in Windows" on a computer where justOS sits next to it.
+pub fn windows_entry() -> Option<u16> {
+    if !available() {
+        return None;
+    }
+    boot_entries().into_iter().find(|(_, d)| d.to_ascii_lowercase().contains("windows")).map(|e| e.0)
+}
+
 /// The entry the next start uses, once (BootNext), then the order again.
 pub fn set_boot_next(number: u16) -> Result<(), String> {
     if get(&alloc::format!("Boot{number:04X}"), &GLOBAL).is_none() {

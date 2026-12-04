@@ -371,10 +371,16 @@ in `scripts/test-install.sh`, fase 7.
    aggiornamenti) in byte del codice di avvio, che un firmware UEFI non
    esegue mai: il kernel riconosce il disco e monta `sys:` come sempre.
 
-Restano: la scelta nell'installatore grafico (per ora solo dalla shell),
-«Riavvia in Windows» nel menu di spegnimento (con `BootNext`), e
-installare justOS da un sistema già installato accanto a Windows (oggi
-copia il caricatore BIOS dall'MBR, che lì non c'è).
+6. *Installatore grafico.* Sui dischi GPT con abbastanza spazio libero
+   (avviato in UEFI), dopo il disco compare «Come installare justOS?»:
+   accanto a quello che c'è (consigliato) o su tutto il disco. Accanto,
+   la conferma non chiede la casella perché non si cancella niente;
+   finita l'installazione  fa partire justOS al riavvio.
+7. *Tornare a Windows.* Se il firmware ha una voce «Windows», il menu del
+   logo ha «Riavvia in Windows» (con , una volta sola).
+
+Resta: installare justOS da un sistema già installato accanto a Windows
+(oggi copia il caricatore BIOS dall'MBR, che lì non c'è).
 
 **Permessi.** Fatto (vedi «Identità delle app e sandbox»): quando un'app
 apre una cartella fuori dalla sua, il kernel sospende la chiamata e mostra

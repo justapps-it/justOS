@@ -131,6 +131,8 @@ enum MenuAct {
     Settings,
     Store,
     Restart,
+    /// Restart into Windows, once (the firmware's BootNext).
+    RestartWindows,
     PowerOff,
     Sleep,
     NextWallpaper,
@@ -1562,6 +1564,19 @@ impl Desktop {
     fn menu_act(&mut self, l: &mut Looper, act: MenuAct) {
         match act {
             MenuAct::Restart => self.start_ending(l, Ending::Restart),
+            MenuAct::RestartWindows => {
+                let set = crate::efi::windows_entry().ok_or_else(|| String::from("non trovo la voce di avvio di Windows")).and_then(crate::efi::set_boot_next);
+                match set {
+                    Ok(()) => {
+                        crate::info!("desktop", "restarting into Windows");
+                        self.start_ending(l, Ending::Restart);
+                    }
+                    Err(e) => {
+                        crate::warn!("desktop", "restart into Windows: {e}");
+                        self.shell_notify(l, String::from("Non riesco a riavviare in Windows"), e, String::from("restart"));
+                    }
+                }
+            }
             MenuAct::PowerOff => self.go(l, BarState::Power),
             MenuAct::Sleep => crate::sleep::request("sleep chosen from the menu"),
             MenuAct::About => self.open_id(l, "about"),
