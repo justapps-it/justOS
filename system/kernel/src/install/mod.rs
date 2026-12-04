@@ -38,7 +38,9 @@
 //! no longer matches once the disk changed. The disk the system runs from
 //! is never a target.
 
+mod alongside;
 mod fat;
+mod fat32;
 
 use crate::dev::block::{self, Disk, DiskBlocks};
 use crate::fs::{self, Path};
@@ -53,6 +55,8 @@ use justfs::{Block, BlockDevice, Fs, Kind, BLOCK_SIZE};
 use justtls::sha2::Sha256;
 
 const SECTOR: usize = 512;
+/// The sector size the installer writes, in bytes.
+pub const SECTOR_BYTES: u64 = SECTOR as u64;
 /// The boot partition starts at 1 MiB, as on a disk image.
 const ESP_LBA: u64 = 2048;
 /// The size of a slot when there is none to take it from (a live CD).
@@ -203,6 +207,9 @@ pub struct Target {
     pub problem: Option<String>,
     /// Something to know before going on (a disk bigger than 2 TB).
     pub note: Option<String>,
+    /// A GPT disk's largest free space, 1 MiB aligned (first sector,
+    /// sectors): where justOS can go next to what is there.
+    pub free: Option<(u64, u64)>,
 }
 
 impl Target {
@@ -468,6 +475,7 @@ pub fn targets() -> Vec<Target> {
             parts,
             problem,
             note,
+            free: block::gpt_free(d),
             disk: d.clone(),
         });
     }
@@ -806,6 +814,20 @@ pub fn install(disk: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Res
     run(disk, code, report)
 }
 
+/// Installs justOS next to what the GPT disk `disk` holds (Windows), in
+/// its free space, erasing nothing (see [`alongside`]). Returns the version
+/// installed and the firmware boot entry's number.
+pub fn install_alongside(disk: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<(String, u16), Failure> {
+    let _one = Busy::take()?;
+    alongside::run(disk, code, report)
+}
+
+/// Whether justOS can go next to what is on the disk: the free space
+/// (first sector, sectors), or why not.
+pub fn alongside_check(t: &Target) -> Result<(u64, u64), String> {
+    alongside::check(t)
+}
+
 fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<String, Failure> {
     let early = |e: String| Failure::new(e, false);
     let t = targets()
@@ -898,126 +920,7 @@ fn write(disk: &Arc<Disk>, boot: &BootFiles, mut items: Vec<Item>, m: &mut Meter
     let base = (ESP_LBA + 34) * SECTOR as u64;
     m.update(base, true);
     let part = block::view(disk, part_lba, part_sectors).ok_or("il disco è troppo piccolo")?;
-    m.item("volume di sistema");
-    zero(&part, nodes_from * (BLOCK_SIZE / SECTOR) as u64, table_sectors, &mut |done| m.update(base + done * SECTOR as u64, false))?;
-    flush(disk)?;
-    let dev = NewVolume { blocks: DiskBlocks::new(part.clone()), zeroed: nodes_from..nodes_to, formatting: true };
-    let mut tfs = Fs::format(dev, "System", &CLOCK).map_err(fs_err("formattazione"))?;
-    tfs.device().formatting = false;
-
-    // 2. The files.
-    let mut buf = vec![0u8; CHUNK];
-    let mut since = 0u64;
-    let mut done = 0u64;
-    let mut phase = 0;
-    for item in items.iter_mut() {
-        let want = if item.apps { 2 } else { 1 };
-        if want != phase {
-            phase = want;
-            done = 0;
-            m.phase(phase);
-        }
-        m.item(&item.path);
-        let err = fs_err(&item.path);
-        let (dir, name) = tfs.lookup_parent(&item.path).map_err(&err)?;
-        let id = match item.kind {
-            Kind::Dir => tfs.create(dir, name, Kind::Dir).map_err(&err)?,
-            Kind::Link => tfs.symlink(&item.path, &item.link).map_err(&err)?,
-            Kind::File => {
-                let id = tfs.create(dir, name, Kind::File).map_err(&err)?;
-                let src = sys(&item.path);
-                let mut sha = Sha256::new();
-                let mut off = 0u64;
-                loop {
-                    let n = fs::read_at(&src, off, &mut buf).map_err(&err)?;
-                    if n == 0 {
-                        break;
-                    }
-                    tfs.write(id, off, &buf[..n]).map_err(&err)?;
-                    sha.update(&buf[..n]);
-                    off += n as u64;
-                    done += n as u64;
-                    since += n as u64;
-                    if since >= WRITE_BACK {
-                        tfs.write_back().map_err(&err)?;
-                        since = 0;
-                    }
-                    m.update(done, false);
-                }
-                item.size = off;
-                item.sha = sha.finish();
-                id
-            }
-            Kind::Free => continue,
-        };
-        if item.flags != 0 {
-            tfs.set_flags(id, item.flags).map_err(&err)?;
-        }
-        if item.mode & justfs::MODE_SET != 0 {
-            tfs.set_mode(id, item.mode).map_err(&err)?;
-        }
-    }
-    let marker = format!(
-        "justOS {} installed {} from {}\n",
-        boot.info.version,
-        crate::time::unix_now(),
-        fs::volume("sys").map_or(String::new(), |v| v.source.clone())
-    );
-    tfs.write_file(MARKER, marker.as_bytes()).map_err(fs_err(MARKER))?;
-    tfs.sync().map_err(fs_err("volume di sistema"))?;
-    drop(tfs);
-
-    // 3. Read back from the disk (a cache of its own, empty) and compared.
-    m.totals[3] = items.iter().filter(|i| i.kind == Kind::File).map(|i| i.size).sum();
-    m.phase(3);
-    let mut vfs = Fs::mount(DiskBlocks::new(part.clone()), &CLOCK).map_err(fs_err("il volume scritto non si rilegge"))?;
-    let mut checked = 0u64;
-    for item in &items {
-        m.item(&item.path);
-        let err = fs_err(&item.path);
-        match item.kind {
-            Kind::Dir => {
-                let id = vfs.lookup(&item.path).map_err(&err)?;
-                if !vfs.node(id).map_err(&err)?.is_dir() {
-                    return Err(format!("{}: riletto non è una cartella", item.path));
-                }
-            }
-            Kind::Link => {
-                let id = vfs.lookup_link(&item.path).map_err(&err)?;
-                if vfs.read_link(id).map_err(&err)? != item.link {
-                    return Err(format!("{}: il collegamento riletto non corrisponde", item.path));
-                }
-            }
-            Kind::File => {
-                let id = vfs.lookup(&item.path).map_err(&err)?;
-                if vfs.node(id).map_err(&err)?.size != item.size {
-                    return Err(format!("{}: la dimensione riletta non corrisponde", item.path));
-                }
-                let mut sha = Sha256::new();
-                let mut off = 0u64;
-                while off < item.size {
-                    let n = vfs.read(id, off, &mut buf).map_err(&err)?;
-                    if n == 0 {
-                        break;
-                    }
-                    sha.update(&buf[..n]);
-                    off += n as u64;
-                    checked += n as u64;
-                    m.update(checked, false);
-                }
-                if sha.finish() != item.sha {
-                    return Err(format!("{}: il file riletto dal disco non corrisponde: il disco ha problemi", item.path));
-                }
-            }
-            Kind::Free => {}
-        }
-    }
-    m.item("controllo del volume");
-    let problems = vfs.check().map_err(fs_err("controllo del volume"))?;
-    if problems != 0 {
-        return Err(format!("il controllo del volume scritto ha trovato {problems} problemi"));
-    }
-    drop(vfs);
+    fill_volume(disk, &part, &mut items, boot, m, base)?;
 
     // 4. The boot partition, stage 2, and the MBR last.
     m.phase(4);
@@ -1146,6 +1049,136 @@ fn write(disk: &Arc<Disk>, boot: &BootFiles, mut items: Vec<Item>, m: &mut Meter
         crate::util::Size(sys_bytes + app_bytes),
         crate::util::Size(blocks * BLOCK_SIZE as u64)
     );
+    Ok(())
+}
+
+/// Phases 1 to 3 of an installation: the system volume on `part` (a view
+/// of `disk`) formatted, filled with `items`, read back and checked.
+/// `base`: the bytes of phase 0 already counted.
+fn fill_volume(disk: &Arc<Disk>, part: &Arc<Disk>, items: &mut [Item], boot: &BootFiles, m: &mut Meter<'_>, base: u64) -> Result<(), String> {
+    let blocks = part.sectors * SECTOR as u64 / BLOCK_SIZE as u64;
+    let (nodes_from, nodes_to) = node_table(blocks);
+    let table_sectors = (nodes_to - nodes_from) * (BLOCK_SIZE / SECTOR) as u64;
+    m.item("volume di sistema");
+    zero(&part, nodes_from * (BLOCK_SIZE / SECTOR) as u64, table_sectors, &mut |done| m.update(base + done * SECTOR as u64, false))?;
+    flush(disk)?;
+    let dev = NewVolume { blocks: DiskBlocks::new(part.clone()), zeroed: nodes_from..nodes_to, formatting: true };
+    let mut tfs = Fs::format(dev, "System", &CLOCK).map_err(fs_err("formattazione"))?;
+    tfs.device().formatting = false;
+
+    // 2. The files.
+    let mut buf = vec![0u8; CHUNK];
+    let mut since = 0u64;
+    let mut done = 0u64;
+    let mut phase = 0;
+    for item in items.iter_mut() {
+        let want = if item.apps { 2 } else { 1 };
+        if want != phase {
+            phase = want;
+            done = 0;
+            m.phase(phase);
+        }
+        m.item(&item.path);
+        let err = fs_err(&item.path);
+        let (dir, name) = tfs.lookup_parent(&item.path).map_err(&err)?;
+        let id = match item.kind {
+            Kind::Dir => tfs.create(dir, name, Kind::Dir).map_err(&err)?,
+            Kind::Link => tfs.symlink(&item.path, &item.link).map_err(&err)?,
+            Kind::File => {
+                let id = tfs.create(dir, name, Kind::File).map_err(&err)?;
+                let src = sys(&item.path);
+                let mut sha = Sha256::new();
+                let mut off = 0u64;
+                loop {
+                    let n = fs::read_at(&src, off, &mut buf).map_err(&err)?;
+                    if n == 0 {
+                        break;
+                    }
+                    tfs.write(id, off, &buf[..n]).map_err(&err)?;
+                    sha.update(&buf[..n]);
+                    off += n as u64;
+                    done += n as u64;
+                    since += n as u64;
+                    if since >= WRITE_BACK {
+                        tfs.write_back().map_err(&err)?;
+                        since = 0;
+                    }
+                    m.update(done, false);
+                }
+                item.size = off;
+                item.sha = sha.finish();
+                id
+            }
+            Kind::Free => continue,
+        };
+        if item.flags != 0 {
+            tfs.set_flags(id, item.flags).map_err(&err)?;
+        }
+        if item.mode & justfs::MODE_SET != 0 {
+            tfs.set_mode(id, item.mode).map_err(&err)?;
+        }
+    }
+    let marker = format!(
+        "justOS {} installed {} from {}\n",
+        boot.info.version,
+        crate::time::unix_now(),
+        fs::volume("sys").map_or(String::new(), |v| v.source.clone())
+    );
+    tfs.write_file(MARKER, marker.as_bytes()).map_err(fs_err(MARKER))?;
+    tfs.sync().map_err(fs_err("volume di sistema"))?;
+    drop(tfs);
+
+    // 3. Read back from the disk (a cache of its own, empty) and compared.
+    m.totals[3] = items.iter().filter(|i| i.kind == Kind::File).map(|i| i.size).sum();
+    m.phase(3);
+    let mut vfs = Fs::mount(DiskBlocks::new(part.clone()), &CLOCK).map_err(fs_err("il volume scritto non si rilegge"))?;
+    let mut checked = 0u64;
+    for item in items.iter() {
+        m.item(&item.path);
+        let err = fs_err(&item.path);
+        match item.kind {
+            Kind::Dir => {
+                let id = vfs.lookup(&item.path).map_err(&err)?;
+                if !vfs.node(id).map_err(&err)?.is_dir() {
+                    return Err(format!("{}: riletto non è una cartella", item.path));
+                }
+            }
+            Kind::Link => {
+                let id = vfs.lookup_link(&item.path).map_err(&err)?;
+                if vfs.read_link(id).map_err(&err)? != item.link {
+                    return Err(format!("{}: il collegamento riletto non corrisponde", item.path));
+                }
+            }
+            Kind::File => {
+                let id = vfs.lookup(&item.path).map_err(&err)?;
+                if vfs.node(id).map_err(&err)?.size != item.size {
+                    return Err(format!("{}: la dimensione riletta non corrisponde", item.path));
+                }
+                let mut sha = Sha256::new();
+                let mut off = 0u64;
+                while off < item.size {
+                    let n = vfs.read(id, off, &mut buf).map_err(&err)?;
+                    if n == 0 {
+                        break;
+                    }
+                    sha.update(&buf[..n]);
+                    off += n as u64;
+                    checked += n as u64;
+                    m.update(checked, false);
+                }
+                if sha.finish() != item.sha {
+                    return Err(format!("{}: il file riletto dal disco non corrisponde: il disco ha problemi", item.path));
+                }
+            }
+            Kind::Free => {}
+        }
+    }
+    m.item("controllo del volume");
+    let problems = vfs.check().map_err(fs_err("controllo del volume"))?;
+    if problems != 0 {
+        return Err(format!("il controllo del volume scritto ha trovato {problems} problemi"));
+    }
+    drop(vfs);
     Ok(())
 }
 

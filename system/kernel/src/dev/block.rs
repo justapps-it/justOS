@@ -377,6 +377,50 @@ fn scan_gpt(disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
     out
 }
 
+/// The largest free run of a GPT disk, 1 MiB aligned: (first sector,
+/// sectors). None: not GPT, or no free run of at least 1 MiB.
+pub fn gpt_free(disk: &Arc<Disk>) -> Option<(u64, u64)> {
+    let ss = disk.sector_size as usize;
+    let mut hdr = vec![0u8; ss];
+    if disk.read(1, &mut hdr) != OK || &hdr[..8] != b"EFI PART" {
+        return None;
+    }
+    let le64 = |b: &[u8], o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap());
+    let le32 = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    let (first_usable, last_usable) = (le64(&hdr, 40), le64(&hdr, 48));
+    let entries_lba = le64(&hdr, 72);
+    let count = le32(&hdr, 80).min(256) as usize;
+    let esize = le32(&hdr, 84) as usize;
+    if !(128..=1024).contains(&esize) || last_usable <= first_usable || last_usable >= disk.sectors {
+        return None;
+    }
+    let mut table = vec![0u8; (count * esize).div_ceil(ss) * ss];
+    if disk.read(entries_lba, &mut table) != OK {
+        return None;
+    }
+    let mut used: Vec<(u64, u64)> = (0..count)
+        .map(|i| &table[i * esize..(i + 1) * esize])
+        .filter(|e| e[..16].iter().any(|&b| b != 0))
+        .map(|e| (le64(e, 32), le64(e, 40)))
+        .filter(|(a, b)| b >= a)
+        .collect();
+    used.sort();
+    let align = (1u64 << 20) / ss as u64;
+    let mut best: Option<(u64, u64)> = None;
+    let mut at = first_usable;
+    for (a, b) in used.iter().copied().chain([(last_usable + 1, last_usable + 1)]) {
+        let start = at.div_ceil(align) * align;
+        if a > start {
+            let len = (a - start) / align * align;
+            if len >= align && best.is_none_or(|(_, l)| len > l) {
+                best = Some((start, len));
+            }
+        }
+        at = at.max(b + 1);
+    }
+    best
+}
+
 /// JustFS on top of a disk or partition: 4 KiB blocks over its sectors,
 /// with the blocks used last kept in memory and writes held back until a
 /// flush.

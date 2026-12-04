@@ -79,6 +79,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("perms", "[allow|deny|ask <app> <permesso> | who <programma>]", "cosa possono usare le app fuori dalla loro sandbox"),
     ("updates", "[check|install <app>|all|auto on|off]", "gli aggiornamenti delle app installate"),
     ("sysupdate", "[check|install [file]|rollback|cancel]", "gli aggiornamenti di justOS: i due slot di sistema"),
+    ("efi", "[next <voce>]", "le voci di avvio del firmware UEFI; next: quella del prossimo avvio, una volta"),
     ("install-system", "[list | <disco> [--yes-erase <codice>]]", "installa justOS su un disco di questo computer, cancellandolo"),
     ("dnd", "test", "prova a spostare e copiare file come quando li trascini"),
     ("run", "<programma> [argomenti]", "avvia un programma (basta anche: <programma>)"),
@@ -1136,6 +1137,23 @@ impl Shell {
                 }
             }
             "install-system" => self.install_system(&rest),
+            "efi" => {
+                if !crate::efi::available() {
+                    println!("{DIM}no UEFI runtime services (started by BIOS, or by an older loader){RESET}");
+                } else if let ["next", n] = rest[..] {
+                    match u16::from_str_radix(n.trim_start_matches("Boot"), 16) {
+                        Ok(n) => match crate::efi::set_boot_next(n) {
+                            Ok(()) => println!("the next start uses Boot{n:04X}, once"),
+                            Err(e) => println!("{ERR}efi: {e}{RESET}"),
+                        },
+                        Err(_) => println!("usage: efi next <entry number, hex>"),
+                    }
+                } else {
+                    for (n, d) in crate::efi::boot_entries() {
+                        println!("  Boot{n:04X}  {d}");
+                    }
+                }
+            }
             "dnd" => match rest.first().copied() {
                 Some("test") => {
                     crate::gui::dnd::self_test();
@@ -2031,6 +2049,11 @@ impl Shell {
             let tag = if t.usable() { OK } else { DIM };
             println!("  {tag}{:<8}{RESET} code {BOLD}{}{RESET} · {} · {} · {} · {}", t.disk.name, t.code, install::size_text(t.size), t.bus, t.name, t.contents);
             println!("           {DIM}{}{RESET}", t.parts_text());
+            if let Some((_, sectors)) = t.free {
+                let bytes = sectors * crate::install::SECTOR_BYTES;
+                let enough = if bytes >= install::needed() { "" } else { " (not enough to install next to it)" };
+                println!("           {DIM}free space: {}{enough}{RESET}", install::size_text(bytes));
+            }
             if let Some(p) = &t.problem {
                 println!("           {WARN}cannot be used: {p}{RESET}");
             }
@@ -2058,6 +2081,16 @@ impl Shell {
                         println!("{WARN}installing justOS on {} erases everything on it: {} ({}).{RESET}", t.disk.name, t.contents, t.parts_text());
                         println!("to go ahead: install-system {} --yes-erase {}", t.disk.name, t.code);
                     }
+                    match install::alongside_check(&t) {
+                        Ok((_, sectors)) => println!(
+                            "{OK}or next to what is there, erasing nothing, in its {} of free space:{RESET} install-system {} --alongside {}",
+                            install::size_text(sectors * install::SECTOR_BYTES),
+                            t.disk.name,
+                            t.code
+                        ),
+                        Err(e) if !t.parts.is_empty() => println!("{DIM}not next to what is there: {e}{RESET}"),
+                        Err(_) => {}
+                    }
                 }
                 None => println!("{ERR}install-system: {name} is not a disk justOS can be installed on (see install-system list){RESET}"),
             },
@@ -2080,7 +2113,23 @@ impl Shell {
                     }
                 }
             }
-            _ => println!("usage: install-system [list] | install-system <disk> | install-system <disk> --yes-erase <code>"),
+            [name, "--alongside", code] => {
+                let mut last = (usize::MAX, u32::MAX);
+                let result = install::install_alongside(name, code, &mut |p| {
+                    let pct = p.permille / 10;
+                    if (p.phase, pct) != last {
+                        last = (p.phase, pct);
+                        println!("install: {pct}% {} ({} of {})", install::PHASES[p.phase], Size(p.done), Size(p.total));
+                    }
+                });
+                match result {
+                    Ok((v, n)) => println!(
+                        "{OK}justOS {v} is installed on {name} next to what was there (boot entry Boot{n:04X}): the computer still starts what it started; justOS is in its boot menu{RESET}"
+                    ),
+                    Err(f) => println!("{ERR}install-system: {}{RESET}", f.message),
+                }
+            }
+            _ => println!("usage: install-system [list] | install-system <disk> | install-system <disk> --yes-erase <code> | install-system <disk> --alongside <code>"),
         }
     }
 

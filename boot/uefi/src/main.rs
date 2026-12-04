@@ -93,6 +93,9 @@ struct BootInfo {
     /// The disk's MBR signature, as BOOT.CTL repeats it (0: not known).
     disk_id: u32,
     _pad2: u32,
+    /// The firmware's system table, for the kernel's calls to the runtime
+    /// services (the boot entries). Version 2.
+    efi_system_table: u64,
 }
 
 const _: () = {
@@ -105,6 +108,7 @@ const _: () = {
     assert!(offset_of!(BootInfo, slot) == 0x84);
     assert!(offset_of!(BootInfo, system_phys) == 0x88);
     assert!(offset_of!(BootInfo, disk_id) == 0x98);
+    assert!(offset_of!(BootInfo, efi_system_table) == 0xA0);
 };
 
 const FB_RGB: u32 = 1;
@@ -679,7 +683,8 @@ extern "efiapi" fn efi_main(image: Handle, st: *mut SystemTable) -> Status {
     let info = unsafe { &mut *(info_phys as *mut BootInfo) };
     *info = BootInfo::default();
     info.magic = u64::from_le_bytes(*BOOT_MAGIC);
-    info.version = 1;
+    info.version = 2;
+    info.efi_system_table = SYSTEM.load(Ordering::Relaxed) as u64;
     info.kernel_phys = kernel_phys;
     info.kernel_size = kernel_size;
     info.pack_phys = pack_phys;

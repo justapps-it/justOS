@@ -23,6 +23,12 @@
 # 5. With a live CD: BIOS, the CD and an empty virtio disk; installed from
 #    what the CD carries (sys:/system/install).
 # 6. BIOS: that disk alone.
+# 7. UEFI, next to Windows: the medium as a USB stick, a GPT disk with a
+#    real EFI partition (FAT32, Windows's boot manager in it) and free
+#    space after Windows, installed with --alongside: Windows's partitions
+#    and files untouched, a new JustFS partition, the firmware's boot entry
+#    (kept in the machine's own variables file); then that disk alone,
+#    started through the entry.
 #
 # Exits non-zero if a check failed; KEEP=<folder> keeps the sessions' logs.
 set -u
@@ -346,6 +352,126 @@ run "check sys" "sys: (no problems found|[0-9]+ problems)" 120
 expect "sys: no problems found" "check sys finds no problems"
 stop
 rm -f "$T/nvme.img"
+
+echo "== 7. UEFI: next to Windows, in the free space of a GPT disk"
+cp --sparse=always "$IMAGE" "$T/medium.img"
+disk "$T/win.img" "$TARGET_SIZE" gpt-free
+python3 - "$T/win.img" > "$T/win-before.txt" <<'EOF'
+import sys
+d = open(sys.argv[1], 'rb')
+def at(lba, n=1):
+    d.seek(lba * 512)
+    return d.read(n * 512)
+# The GPT's first two entries, the NTFS boot sector, the boot manager's
+# clusters and the EFI partition's tables, as they must stay.
+import hashlib, struct
+h = at(1)
+entries = at(struct.unpack_from('<Q', h, 72)[0], 1)[:256]
+esp = 2048
+bs = at(esp)
+reserved, fatsz = struct.unpack_from('<H', bs, 14)[0], struct.unpack_from('<I', bs, 36)[0]
+data = esp + reserved + 2 * fatsz
+print(hashlib.sha256(entries).hexdigest(), hashlib.sha256(at(esp + 204800)).hexdigest(), hashlib.sha256(at(data + 4, 4)).hexdigest())
+EOF
+cp "$OVMF_VARS" "$T/vars-dual.fd"
+DUAL="-drive if=pflash,format=raw,readonly=on,file=$OVMF_CODE -drive if=pflash,format=raw,file=$T/vars-dual.fd"
+start dual-install $DUAL \
+    -device qemu-xhci,id=x -drive file="$T/medium.img",format=raw,if=none,id=m -device usb-storage,bus=x.0,drive=m,bootindex=0 \
+    -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001
+booted 150
+run "install-system list" "disks justOS can be installed on|no disk to install"
+WIN=$(line_for NVMe)
+echo "      $WIN"
+if answer | grep -qaE "free space: [0-9,]+ GB$"; then ok "the free space is listed"; else fail "the free space"; fi
+WN=$(name_of "$WIN")
+WC=$(code_of "$WIN")
+run "install-system $WN" "to go ahead|install-system: "
+if answer | grep -qa "or next to what is there, erasing nothing"; then ok "it offers to install next to Windows"; else fail "no offer to install next to Windows: $(answer | tail -3 | tr '\n' ' ')"; fi
+t0=$(date +%s)
+run "install-system $WN --alongside $WC" "is installed on $WN next to|install-system: " 900
+if answer | grep -qa "justOS $VERSION is installed on $WN next to what was there"; then
+    ok "installed next to Windows in $(($(date +%s) - t0)) s"
+else
+    fail "installing next to Windows: $(answer | grep -a 'install-system:' | head -1)"
+fi
+for phase in "Preparo il disco" "Copio il sistema" "Verifico la copia" "Ultimi ritocchi"; do
+    if answer | grep -qaE "^install: [0-9]+% $phase"; then ok "phase: $phase"; else fail "phase: $phase"; fi
+done
+ENTRY=$(answer | grep -aoE "boot entry Boot[0-9A-F]{4}" | head -1 | grep -oE "[0-9A-F]{4}$")
+run "efi" "Boot[0-9A-F]{4}"
+if answer | grep -qaE "^  Boot$ENTRY  justOS$"; then ok "the firmware has the boot entry Boot$ENTRY justOS"; else fail "no boot entry justOS"; fi
+if answer | grep -aE "^  Boot[0-9A-F]{4}" | tail -1 | grep -qa "justOS"; then ok "it is the last of the boot order"; else fail "the boot entry is not last"; fi
+# Started through the entry, once (the firmware would start the others
+# first, as it starts Windows on a real computer).
+run "efi next $ENTRY" "the next start uses|efi: "
+expect "the next start uses Boot$ENTRY, once" "BootNext set"
+refuse "justOS stopped|kernel panic" "no panic"
+stop
+python3 - "$T/win.img" "$(cat "$T/win-before.txt")" > "$T/host.txt" 2>&1 <<'EOF'
+import hashlib, struct, sys, zlib
+path, before = sys.argv[1:3]
+d = open(path, 'rb')
+def at(lba, n=1):
+    d.seek(lba * 512)
+    return d.read(n * 512)
+def check(cond, what):
+    print(('ok ' if cond else 'FAIL ') + what)
+d.seek(0, 2)
+sectors = d.tell() // 512
+mbr = at(0)
+check(mbr[0x1BE + 4] == 0xEE and mbr[510:512] == b'\x55\xaa', 'the protective MBR is still one')
+check(mbr[0x190:0x194] == b'ARCB', 'with the boot table of justOS (for updates)')
+sig = struct.unpack_from('<I', mbr, 0x1B8)[0]
+check(sig != 0, f'and a disk signature ({sig:08x})')
+for name, lba in (('main', 1), ('backup', sectors - 1)):
+    h = bytearray(at(lba))
+    size = struct.unpack_from('<I', h, 12)[0]
+    crc = struct.unpack_from('<I', h, 16)[0]
+    h[16:20] = bytes(4)
+    count, esize = struct.unpack_from('<II', h, 80)
+    table = at(struct.unpack_from('<Q', h, 72)[0], count * esize // 512)
+    check(h[:8] == b'EFI PART' and zlib.crc32(bytes(h[:size])) == crc and zlib.crc32(table) == struct.unpack_from('<I', h, 88)[0], f'the {name} GPT is whole (both CRCs)')
+    parts = [table[i * esize:(i + 1) * esize] for i in range(count) if any(table[i * esize:i * esize + 16])]
+    check(len(parts) == 3 and parts[2][:16] == b'justOS-JustFS-1\0', f'the {name} GPT has a third partition, JustFS')
+    first, last = struct.unpack_from('<QQ', parts[2], 32)
+    win_last = struct.unpack_from('<Q', parts[1], 40)[0]
+    check(first > win_last and first % 2048 == 0 and last <= sectors - 34, f'in the free space after Windows ({first}..{last})')
+esp = 2048
+bs = at(esp)
+reserved, fatsz = struct.unpack_from('<H', bs, 14)[0], struct.unpack_from('<I', bs, 36)[0]
+data = esp + reserved + 2 * fatsz
+h = at(1)
+entries = at(struct.unpack_from('<Q', h, 72)[0], 1)[:256]
+now = ' '.join([hashlib.sha256(entries).hexdigest(), hashlib.sha256(at(esp + 204800)).hexdigest(), hashlib.sha256(at(data + 4, 4)).hexdigest()])
+check(now.split()[0] == before.split()[0], 'the EFI and Windows partitions are as they were')
+check(now.split()[1] == before.split()[1], 'the NTFS boot sector is untouched')
+check(now.split()[2] == before.split()[2], "Windows's boot manager is untouched")
+fat = at(esp + reserved, 1)
+check(struct.unpack_from('<4I', fat, 24) == (7, 8, 9, 0x0FFFFFFF), "and its clusters too, in the FAT")
+check(at(esp + reserved, fatsz) == at(esp + reserved + fatsz, fatsz), 'both FATs the same')
+ctl = struct.unpack_from('<I', mbr, 0x18C)[0]
+c = at(ctl)
+check(c[:8] == b'ARCCTL01' and sum(struct.unpack('<128I', c)) & 0xFFFFFFFF == 0 and struct.unpack_from('<I', c, 0x1C)[0] == sig, 'BOOT.CTL sealed, in the EFI partition, naming the signature')
+for slot in struct.unpack_from('<II', c, 8):
+    s = at(slot)
+    check(esp < slot < esp + 204800 and s[:8] == b'ARCSLOT1', f'slot at {slot}, in the EFI partition')
+EOF
+while read -r l; do
+    case "$l" in
+        "ok "*) ok "${l#ok }" ;;
+        "FAIL "*) fail "${l#FAIL }" ;;
+        *) fail "reading the disk: $l" ;;
+    esac
+done < "$T/host.txt"
+rm -f "$T/medium.img"
+start dual-installed $DUAL -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001
+booted 150
+expect "loader: UEFI" "started through the boot entry (\\EFI\\JUSTOS\\BOOTX64.EFI)"
+installed_checks
+run "efi" "Boot[0-9A-F]{4}"
+if answer | grep -qaE "^  Boot$ENTRY  justOS$"; then ok "the boot entry is still there"; else fail "the boot entry is gone"; fi
+stop
+rm -f "$T/win.img"
 
 if [ -n "$ISO" ]; then
     echo "== 5. BIOS: the live CD, an empty virtio disk"

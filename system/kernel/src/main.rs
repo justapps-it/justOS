@@ -20,6 +20,7 @@ mod connect;
 mod console;
 mod dev;
 mod driver;
+mod efi;
 mod fs;
 mod gui;
 mod host;
@@ -108,6 +109,9 @@ extern "C" fn kmain(boot_phys: u64) -> ! {
     }
     sysupdate::init(boot.slot);
     BOOT_DISK.store(boot.disk_id, core::sync::atomic::Ordering::Relaxed);
+    if boot.loader == boot::LOADER_UEFI && boot.version >= 2 {
+        efi::init(boot.efi_system_table);
+    }
 
     cpu::enable_sse();
     cpu::detect_emulation();
