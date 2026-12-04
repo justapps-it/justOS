@@ -53,12 +53,35 @@ pub fn write_byte(b: u8) {
     outb(COM1, b);
 }
 
+/// Held while one write goes out, so that writes from several CPUs (two
+/// programs logging at once) come out whole, not with their bytes mixed.
+/// Not a lock that disables interrupts: a long line takes milliseconds at
+/// 115200 baud. Whoever cannot get it in about that long (an interrupt
+/// handler or a panic on the CPU that holds it) writes anyway.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
 pub fn write(bytes: &[u8]) {
+    if !present() {
+        return;
+    }
+    let mut spins = 0u32;
+    let mut own = false;
+    while spins < 20_000_000 {
+        if BUSY.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+            own = true;
+            break;
+        }
+        spins += 1;
+        core::hint::spin_loop();
+    }
     for &b in bytes {
         if b == b'\n' {
             write_byte(b'\r');
         }
         write_byte(b);
+    }
+    if own {
+        BUSY.store(false, Ordering::Release);
     }
 }
 
