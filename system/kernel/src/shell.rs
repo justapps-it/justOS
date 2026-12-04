@@ -83,7 +83,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("dnd", "test", "prova a spostare e copiare file come quando li trascini"),
     ("run", "<programma> [argomenti]", "avvia un programma (basta anche: <programma>)"),
     ("irq", "", "le linee di interrupt e gli interrupt a messaggio"),
-    ("net", "", "interfacce di rete e indirizzi"),
+    ("net", "[manual <indirizzo>/<prefisso> <router> [dns] | auto | test]", "interfacce di rete e indirizzi; l'indirizzo a mano o da DHCP"),
     ("ping", "<host> [numero]", "manda richieste ICMP echo"),
     ("wifi", "[scan | connect <rete> [password] | disconnect | forget <rete> | saved | sim <netN>]", "reti Wi-Fi: cerca, connetti, dimentica"),
     ("host", "<nome>", "cerca l'indirizzo di un nome di host"),
@@ -729,6 +729,23 @@ impl Shell {
                 }
             }
             "bt" | "bluetooth" => self.bluetooth(&rest),
+            "net" if !rest.is_empty() => match (rest[0], rest.get(1).copied(), rest.get(2).copied(), rest.get(3).copied()) {
+                ("manual", Some(addr), Some(gw), dns) => {
+                    let (a, g, d) = (String::from(addr), String::from(gw), String::from(dns.unwrap_or("")));
+                    let mut s = crate::gui::settings::get();
+                    (s.ip_manual, s.ip_gateway, s.ip_dns) = (a, g, d);
+                    if crate::gui::settings::manual_config(&s).is_none() {
+                        println!("{ERR}net: not a usable address (e.g. net manual 192.168.1.50/24 192.168.1.1 [dns]){RESET}");
+                    } else {
+                        crate::gui::settings::update(|x| (x.ip_manual, x.ip_gateway, x.ip_dns) = (s.ip_manual, s.ip_gateway, s.ip_dns));
+                    }
+                }
+                ("auto", _, _, _) => crate::gui::settings::update(|x| x.ip_manual.clear()),
+                ("test", _, _, _) => {
+                    println!("{}", if crate::net::manual_self_test() { "net: ok" } else { "\x1b[91mnet: manual address parser wrong\x1b[0m" })
+                }
+                _ => println!("usage: net | net manual <address>/<prefix> <router> [dns] | net auto | net test"),
+            },
             "net" => {
                 let list = dev::net::list();
                 if list.is_empty() {
@@ -745,7 +762,11 @@ impl Shell {
                     match crate::net::config(i.index) {
                         Some((c, true)) => {
                             println!("      address {} mask {} gateway {} DNS {}", c.ip, c.mask, c.gateway, c.dns);
-                            println!("      {DIM}lease {} min (DHCP){RESET}", c.lease_s / 60);
+                            if crate::net::manual().is_some() {
+                                println!("      {DIM}by hand (net auto: back to DHCP){RESET}");
+                            } else {
+                                println!("      {DIM}lease {} min (DHCP){RESET}", c.lease_s / 60);
+                            }
                         }
                         _ => println!("      {DIM}waiting for an address (DHCP){RESET}"),
                     }

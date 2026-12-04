@@ -527,7 +527,22 @@ pub fn start() {
                 }
                 }
             };
-            if start_dhcp {
+            // An address written by hand: no DHCP, the interface has it at
+            // once (and says so to the network with an ARP announcement).
+            let manual = if start_dhcp { *MANUAL.lock() } else { None };
+            if let Some(m) = manual {
+                {
+                    let mut s = STACK.lock();
+                    let i = s.ifaces.get_mut(&info.index).unwrap();
+                    i.config = m;
+                    i.dhcp = Dhcp::Bound;
+                    i.server = Ip::ANY;
+                    i.attempts = 0;
+                }
+                crate::info!("net", "net{}: {} by hand, router {}", info.index, m.ip, m.gateway);
+                send_arp(info.index, 1, [0; 6], m.ip);
+                EVENTS.notify_all();
+            } else if start_dhcp {
                 let xid = (time::uptime_ms() as u32).wrapping_mul(2654435761) ^ info.index;
                 {
                     let mut s = STACK.lock();
@@ -638,6 +653,79 @@ pub fn internet() -> Result<(), &'static str> {
 
 /// The host [`internet`] tries: the one the signed index of updates is on.
 pub const CHECK_HOST: &str = "raw.githubusercontent.com";
+
+/// The address written by hand in the settings (None: DHCP).
+static MANUAL: IrqLock<Option<Config>> = IrqLock::new(None);
+
+/// An address by hand for every interface (None: back to DHCP). Each one
+/// starts again with it.
+pub fn set_manual(c: Option<Config>) {
+    {
+        let mut m = MANUAL.lock();
+        if *m == c {
+            return;
+        }
+        *m = c;
+    }
+    let mut s = STACK.lock();
+    for i in s.ifaces.values_mut() {
+        i.config = Config::default();
+        i.dhcp = Dhcp::Idle;
+        i.attempts = 0;
+        i.server = Ip::ANY;
+        i.renewing = None;
+    }
+    s.arp.clear();
+    drop(s);
+    EVENTS.notify_all();
+    kick();
+}
+
+/// The address by hand, if there is one.
+pub fn manual() -> Option<Config> {
+    *MANUAL.lock()
+}
+
+/// "192.168.1.50/24" or "192.168.1.50/255.255.255.0": the address and the
+/// mask. The address must be one a host can have on that network.
+pub fn parse_cidr(text: &str) -> Option<(Ip, Ip)> {
+    let (a, m) = text.trim().split_once('/')?;
+    let ip = Ip::parse(a.trim())?;
+    let mask = match m.trim().parse::<u32>() {
+        Ok(bits @ 1..=30) => Ip((u32::MAX << (32 - bits)).to_be_bytes()),
+        Ok(_) => return None,
+        Err(_) => {
+            let mask = Ip::parse(m.trim())?;
+            // Ones then zeros, and room for hosts.
+            let v = mask.u32();
+            if v == 0 || v.leading_ones() + v.trailing_zeros() != 32 || v.trailing_zeros() < 2 {
+                return None;
+            }
+            mask
+        }
+    };
+    let host = ip.u32() & !mask.u32();
+    (host != 0 && host != !mask.u32() && ip.0[0] != 0 && ip.0[0] < 224 && ip.0[0] != 127).then_some((ip, mask))
+}
+
+/// The prefix length of a mask (24 for 255.255.255.0).
+pub fn prefix_len(mask: Ip) -> u32 {
+    mask.u32().leading_ones()
+}
+
+/// The manual-address parser (for `ipconfig test`).
+pub fn manual_self_test() -> bool {
+    let ok = |t: &str, ip: [u8; 4], m: [u8; 4]| parse_cidr(t) == Some((Ip(ip), Ip(m)));
+    ok("192.168.1.50/24", [192, 168, 1, 50], [255, 255, 255, 0])
+        && ok("10.0.0.7/255.0.0.0", [10, 0, 0, 7], [255, 0, 0, 0])
+        && ok(" 172.16.4.1 / 20 ", [172, 16, 4, 1], [255, 255, 240, 0])
+        && parse_cidr("192.168.1.0/24").is_none()
+        && parse_cidr("192.168.1.255/24").is_none()
+        && parse_cidr("192.168.1.5/255.0.255.0").is_none()
+        && parse_cidr("192.168.1.5").is_none()
+        && parse_cidr("127.0.0.2/8").is_none()
+        && prefix_len(Ip([255, 255, 252, 0])) == 22
+}
 
 /// DHCP gives up after this many discovers without an answer.
 const DHCP_ATTEMPTS: u32 = 10;

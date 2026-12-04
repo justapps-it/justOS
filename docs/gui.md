@@ -303,6 +303,15 @@ a `/usr/share/zoneinfo/<fuso>`, dove ICU legge il nome. Dalla shell:
 date vere di tzdata: ora legale di Roma, New York e Sydney, India, Cairo,
 l'ora saltata).
 
+La sezione *Rete e Wi-Fi* finisce con la scheda dell'**indirizzo IP**:
+«Indirizzo automatico» acceso lo chiede al router (DHCP); spento, compaiono
+tre campi, già riempiti con l'indirizzo in uso: indirizzo con il prefisso
+(`192.168.1.50/24`), router e DNS (vuoto: il router). «Salva» controlla che
+l'indirizzo sia di un computer e che il router stia nella stessa rete, poi
+ogni scheda di rete, a filo o Wi-Fi, ricomincia con quell'indirizzo
+(`net::set_manual`). Dalla shell: `net manual 192.168.1.50/24 192.168.1.1
+[dns]`, `net auto`, `net test`.
+
 La **ricerca** si apre scrivendo (Esc la chiude): ignora maiuscole e
 accenti (`fold`), cerca nelle etichette delle righe e nei nomi delle
 sezioni e mostra i risultati raggruppati per sezione. Le frecce scelgono un

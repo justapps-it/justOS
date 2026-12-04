@@ -171,6 +171,23 @@ const L_DEVICE: &str = "Nome del dispositivo";
 const L_SETUP: &str = "Configurazione iniziale";
 const L_MODES: &str = "Risoluzione";
 const L_ZONE: &str = "Fuso orario";
+const L_IP: &str = "Indirizzo automatico";
+const L_IP_ADDR: &str = "Indirizzo IP";
+const L_IP_GW: &str = "Router";
+const L_IP_DNS: &str = "DNS";
+
+/// The fields of the address by hand: the one saved, else the one the
+/// router gave (a start to change), else empty.
+fn ip_fields_now() -> [String; 3] {
+    let s = settings::get();
+    if !s.ip_manual.is_empty() {
+        return [s.ip_manual, s.ip_gateway, s.ip_dns];
+    }
+    match crate::net::interfaces().into_iter().find_map(|(_, c)| c) {
+        Some(c) => [format!("{}/{}", c.ip, crate::net::prefix_len(c.mask)), format!("{}", c.gateway), format!("{}", c.dns)],
+        None => [String::new(), String::new(), String::new()],
+    }
+}
 const L_MONITORS: &str = "Monitor";
 const L_SWAP: &str = "Disposizione";
 const L_MIRROR: &str = "Duplica";
@@ -213,7 +230,7 @@ impl Section {
     fn name(self) -> &'static str {
         match self {
             Section::General => "Generale",
-            Section::Wifi => "Wi-Fi",
+            Section::Wifi => "Rete e Wi-Fi",
             Section::Look => "Aspetto",
             Section::Screen => "Schermo",
             Section::Sound => "Suono",
@@ -326,6 +343,10 @@ enum Ctl {
     Password,
     /// When the screen locks by itself.
     LockAfter,
+    /// The address from DHCP (on) or by hand.
+    IpAuto,
+    /// Field `i` of the address by hand and "Salva".
+    IpField(usize),
     /// The time from the network, on or off.
     AutoTime,
     /// The time zones, a grid of buttons.
@@ -464,6 +485,10 @@ pub struct Prefs {
     /// A new password being typed.
     password: String,
     editing_password: bool,
+    /// The address by hand being written: address/prefix, router, DNS;
+    /// and the field being typed in.
+    ip_fields: [String; 3],
+    editing_ip: Option<usize>,
     /// A word in place of a row's line after a change: the row's label and
     /// the word.
     note: (&'static str, &'static str),
@@ -722,6 +747,8 @@ impl Prefs {
             editing_device: false,
             password: String::new(),
             editing_password: false,
+            ip_fields: ip_fields_now(),
+            editing_ip: None,
             note: ("", ""),
             thumbs: Vec::new(),
             backdrop: None,
@@ -834,6 +861,44 @@ impl Prefs {
         self.refresh_wifi();
     }
 
+    /// The address: from DHCP, or written by hand.
+    fn ip_card(&self) -> Card {
+        let s = settings::get();
+        let now = crate::net::interfaces().into_iter().find_map(|(_, c)| c);
+        let desc = match (now, s.ip_manual.is_empty()) {
+            (Some(c), true) => format!("Dal router: {}/{}", c.ip, crate::net::prefix_len(c.mask)),
+            (None, true) => String::from("Lo chiede al router appena c'è la rete"),
+            (_, false) => String::from("Scritto a mano qui sotto"),
+        };
+        let mut rows = vec![row(L_IP, &desc, Ctl::IpAuto)];
+        if !s.ip_manual.is_empty() || self.editing_ip.is_some() {
+            rows.push(row(L_IP_ADDR, "Con il prefisso: 192.168.1.50/24", Ctl::IpField(0)));
+            rows.push(row(L_IP_GW, "Il router della rete", Ctl::IpField(1)));
+            rows.push(row(L_IP_DNS, "Vuoto: il router", Ctl::IpField(2)));
+        }
+        card(rows)
+    }
+
+    /// Saves the address by hand, if it is right.
+    fn save_ip(&mut self) {
+        let mut cand = settings::get();
+        cand.ip_manual = String::from(self.ip_fields[0].trim());
+        cand.ip_gateway = String::from(self.ip_fields[1].trim());
+        cand.ip_dns = String::from(self.ip_fields[2].trim());
+        let label = [L_IP_ADDR, L_IP_GW, L_IP_DNS][self.editing_ip.unwrap_or(0).min(2)];
+        if crate::net::parse_cidr(&cand.ip_manual).is_none() {
+            self.note = (L_IP_ADDR, "Indirizzo non valido: per esempio 192.168.1.50/24");
+            return;
+        }
+        if settings::manual_config(&cand).is_none() {
+            self.note = (if crate::net::Ip::parse(&cand.ip_gateway).is_none() { L_IP_GW } else { label }, "Non va con l'indirizzo scritto");
+            return;
+        }
+        settings::update(|s| (s.ip_manual, s.ip_gateway, s.ip_dns) = (cand.ip_manual, cand.ip_gateway, cand.ip_dns));
+        self.editing_ip = None;
+        self.note = (L_IP, "Indirizzo salvato");
+    }
+
     // ------------------------------------------------------------------
     // What the sections hold
 
@@ -921,7 +986,11 @@ impl Prefs {
                 Some(perm) => self.perm_cards(perm),
                 None => self.privacy_cards(),
             },
-            Section::Wifi => self.wifi_cards(),
+            Section::Wifi => {
+                let mut cards = self.wifi_cards();
+                cards.push(self.ip_card());
+                cards
+            }
         }
     }
 
@@ -1097,13 +1166,13 @@ impl Prefs {
         match ctl {
             Ctl::Info(s) => (text::width(Font::Body, s).min(inner), bh),
             Ctl::Text => (0, 0),
-            Ctl::Name | Ctl::Device | Ctl::Password => (inner.min(320), 38),
+            Ctl::Name | Ctl::Device | Ctl::Password | Ctl::IpField(_) => (inner.min(320), 38),
             Ctl::Setup => (button_w("Ripeti"), 34),
             Ctl::Test => (button_w("Prova"), 34),
             Ctl::Forget(_) => (button_w("Chiedi di nuovo"), 34),
             Ctl::Back => (button_w("Indietro"), 34),
             Ctl::PermView(_) => (text::width(Font::Heading, "›"), bh),
-            Ctl::Chime | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc => (52, 30),
+            Ctl::Chime | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => (52, 30),
             Ctl::Swap => (button_w("Scambia"), 34),
             Ctl::BtPower => (52, 30),
             Ctl::BtScan => (button_w("Cerca"), 34),
@@ -1230,7 +1299,7 @@ impl Prefs {
     fn parts(&self, p: &Placed) -> Vec<Rect> {
         let r = p.ctl_r;
         match &p.row.ctl {
-            Ctl::Name | Ctl::Device => {
+            Ctl::Name | Ctl::Device | Ctl::IpField(_) => {
                 let (f, b) = field_and_button(r, "Salva");
                 vec![f, b]
             }
@@ -1241,7 +1310,7 @@ impl Prefs {
             Ctl::Setup | Ctl::Test | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
             // The whole row opens the permission's page.
             Ctl::PermView(_) => vec![p.r],
-            Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan | Ctl::AutoTime | Ctl::RtcUtc => vec![r],
+            Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => vec![r],
             Ctl::BtDevice(_, paired, connected) => bt_button_rects(r, bt_buttons(*paired, *connected)),
             // Mirrored, no monitor is the primary: nothing to click.
             Ctl::Monitors if crate::gui::monitor_choice().2 => Vec::new(),
@@ -1481,6 +1550,13 @@ impl Prefs {
             Ctl::Swap => ui::button(c, r, "Scambia", false, hot(0)),
             Ctl::Mirror => ui::toggle(c, r, crate::gui::monitor_choice().2),
             Ctl::AutoTime => ui::toggle(c, r, settings::get().auto_time),
+            Ctl::IpAuto => ui::toggle(c, r, settings::get().ip_manual.is_empty() && self.editing_ip.is_none()),
+            Ctl::IpField(n) => {
+                let (f, b) = field_and_button(r, "Salva");
+                let hint = ["192.168.1.50/24", "192.168.1.1", "1.1.1.1"][*n];
+                ui::text_field(c, f, &self.ip_fields[*n], hint, self.editing_ip == Some(*n));
+                ui::button(c, b, "Salva", true, hot(1));
+            }
             Ctl::RtcUtc => ui::toggle(c, r, settings::get().rtc_utc),
             Ctl::Zones => {
                 let current = settings::get().timezone;
@@ -1703,6 +1779,25 @@ impl Prefs {
             }
             Ctl::Chime => settings::update(|s| s.startup_sound = !s.startup_sound),
             Ctl::AutoTime => settings::update(|s| s.auto_time = !s.auto_time),
+            Ctl::IpAuto => {
+                if settings::get().ip_manual.is_empty() && self.editing_ip.is_none() {
+                    // By hand: the fields start from the address in use.
+                    self.ip_fields = ip_fields_now();
+                    self.editing_ip = Some(0);
+                } else {
+                    settings::update(|s| s.ip_manual.clear());
+                    self.editing_ip = None;
+                    self.note = (L_IP, "Di nuovo dal router");
+                }
+            }
+            Ctl::IpField(n) => {
+                if k == 0 {
+                    self.editing_ip = Some(*n);
+                } else {
+                    self.editing_ip = Some(*n);
+                    self.save_ip();
+                }
+            }
             Ctl::RtcUtc => settings::update(|s| s.rtc_utc = !s.rtc_utc),
             Ctl::Zones => {
                 let Some(&(name, _, _)) = crate::tz::ZONES.get(k) else { return Action::None };
@@ -1927,6 +2022,7 @@ impl App for Prefs {
         self.editing_device = false;
         self.editing_password = false;
         self.editing_net = false;
+        self.editing_ip = None;
         self.searching = false;
         match target {
             None => Action::Redraw,
@@ -1971,7 +2067,7 @@ impl App for Prefs {
             let lights = match t {
                 Target::Side(_) | Target::Result(_) => true,
                 Target::Ctl(i, k) => match page.rows[i].row.ctl {
-                    Ctl::Name | Ctl::Device | Ctl::Password | Ctl::NetPassword => k == 1,
+                    Ctl::Name | Ctl::Device | Ctl::Password | Ctl::NetPassword | Ctl::IpField(_) => k == 1,
                     Ctl::WifiState | Ctl::Net(_) | Ctl::Known(_) => true,
                     Ctl::Setup | Ctl::Test | Ctl::Forget(_) | Ctl::Modes | Ctl::Zones | Ctl::Swap | Ctl::Monitors | Ctl::Back | Ctl::PermView(_) => true,
                     Ctl::BtScan | Ctl::BtDevice(..) => true,
@@ -2032,6 +2128,21 @@ impl App for Prefs {
                 }
                 _ => {
                     ui::edit_text(&mut self.net_password, &ev, 63);
+                }
+            }
+            return Action::Redraw;
+        }
+        if let Some(n) = self.editing_ip {
+            match ev.key {
+                Key::Enter => self.save_ip(),
+                Key::Escape => {
+                    self.ip_fields = ip_fields_now();
+                    self.editing_ip = None;
+                }
+                Key::Tab => self.editing_ip = Some((n + 1) % 3),
+                Key::Char(ch) if !ev.ctrl && !(ch.is_ascii_digit() || ch == '.' || ch == '/') => {}
+                _ => {
+                    ui::edit_text(&mut self.ip_fields[n], &ev, 31);
                 }
             }
             return Action::Redraw;
