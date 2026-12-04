@@ -171,6 +171,18 @@ pub fn file_path(fd: i32) -> Option<Path> {
     }
 }
 
+/// The volume a path (`statfs`) or a file descriptor (`fstatfs`, a file or
+/// a folder) is on.
+pub fn volume_of(path_ptr: Option<u64>, fd: i32) -> Option<String> {
+    match path_ptr {
+        Some(ptr) => path_arg(AT_FDCWD, ptr).ok().map(|(p, _)| p.volume),
+        None => match &get(fd)?.kind {
+            Kind::File { path, .. } | Kind::Dir { path, .. } => Some(path.volume.clone()),
+            _ => None,
+        },
+    }
+}
+
 pub fn sys_close(fd: i32) -> i64 {
     // Dropped outside the state lock: closing a socket talks to the network.
     let d = with_state(|st| st.fds.remove(&fd));
