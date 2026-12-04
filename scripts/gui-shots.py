@@ -412,7 +412,9 @@ def main():
         proc.kill()
         proc.wait()
         if os.environ.get("KEEP"):
-            subprocess.run(["cp", "--sparse=always", disk, os.environ["KEEP"]], check=True)
+            # Moved, not copied: the work folder goes anyway, and a copy
+            # of a big disk would need its room twice.
+            subprocess.run(["mv", disk, os.environ["KEEP"]], check=True)
         shutil.rmtree(work, ignore_errors=True)
 
 

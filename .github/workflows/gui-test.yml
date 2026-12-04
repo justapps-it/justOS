@@ -83,6 +83,8 @@ jobs:
           cat "scripts/gui/${{ inputs.setup }}.steps" "scripts/gui/${{ inputs.steps }}.steps" > build/gui.steps
           mkdir -p build/gui-shots
           SCREEN="${{ inputs.screen }}"
+          # The session's disk, kept for collect (gui-shots works on a copy).
+          if [ -n "${{ inputs.collect }}" ]; then export KEEP=build/kept.img; fi
           UEFI=1 SCREEN="$SCREEN" timeout 6000 python3 scripts/gui-shots.py build/justos-gui.img build/gui.steps build/gui-shots \
             -m 8G -smp 4 -enable-kvm -cpu host -vga none -device "VGA,xres=${SCREEN%x*},yres=${SCREEN#*x}" | tee build/gui-shots/shots.txt
           grep -a -E 'FATAL|breakpoint at|Check failed' build/gui-shots/serial.log | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-300 | head -20 || true
@@ -90,9 +92,9 @@ jobs:
       - name: Collect
         if: always() && inputs.collect != ''
         run: |
-          tools/target/release/justtool fs build/justos-gui.img ls /home || true
+          tools/target/release/justtool fs build/kept.img ls /home || true
           for d in ${{ inputs.collect }}; do
-            tools/target/release/justtool fs build/justos-gui.img pull "$d" build/gui-shots/files .log .txt || true
+            tools/target/release/justtool fs build/kept.img pull "$d" build/gui-shots/files .log .txt || true
           done
 
       - uses: actions/upload-artifact@v4
