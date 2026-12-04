@@ -22,8 +22,11 @@ on:
         description: "Screen size"
         default: "1600x900"
       collect:
-        description: "Folders of the image whose .log and .txt files go in the artifact after the run (spaces between)"
+        description: "Folders of the image whose files (see collect_ext) go in the artifact after the run (; between)"
         default: ""
+      collect_ext:
+        description: "Extensions of the files collected (spaces between)"
+        default: ".log .txt"
       setup:
         description: "Setup script in scripts/gui (setup, setup-light)"
         default: "setup"
@@ -93,9 +96,13 @@ jobs:
         if: always() && inputs.collect != ''
         run: |
           tools/target/release/justtool fs build/kept.img ls /home || true
-          for d in ${{ inputs.collect }}; do
-            tools/target/release/justtool fs build/kept.img pull "$d" build/gui-shots/files .log .txt || true
+          echo "$COLLECT" | tr ';' '\n' | while IFS= read -r d; do
+            [ -n "$d" ] || continue
+            tools/target/release/justtool fs build/kept.img pull "$d" build/gui-shots/files $EXT || true
           done
+        env:
+          COLLECT: ${{ inputs.collect }}
+          EXT: ${{ inputs.collect_ext }}
 
       - uses: actions/upload-artifact@v4
         if: always()
