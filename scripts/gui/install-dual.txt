@@ -1,0 +1,26 @@
+# The installer next to Windows, for scripts/gui-shots.py
+# (scripts/shots-install.sh), at 1024x768: one GPT disk with Windows and
+# free space after it. The two buttons are at 384 597 and 640 597; on the
+# screen "Come installare?" the two ways at y = 300 and 426.
+until 150 installer shown
+move 960 40
+click 640 597
+wait 1.5
+move 960 40
+wait 0.5
+shot 11-dischi-spazio-libero
+click 640 597
+until 5 mode offered
+wait 1
+shot 12-come-installare
+click 512 426
+wait 0.5
+move 960 40
+wait 0.3
+shot 13-tutto-il-disco
+click 512 300
+wait 0.3
+click 640 597
+until 5 mode chosen
+wait 1
+shot 14-conferma-accanto
