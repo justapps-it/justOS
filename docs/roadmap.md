@@ -375,9 +375,9 @@ in `scripts/test-install.sh`, fase 7.
    (avviato in UEFI), dopo il disco compare «Come installare justOS?»:
    accanto a quello che c'è (consigliato) o su tutto il disco. Accanto,
    la conferma non chiede la casella perché non si cancella niente;
-   finita l'installazione  fa partire justOS al riavvio.
+   finita l'installazione `BootNext` fa partire justOS al riavvio.
 7. *Tornare a Windows.* Se il firmware ha una voce «Windows», il menu del
-   logo ha «Riavvia in Windows» (con , una volta sola).
+   logo ha «Riavvia in Windows» (con `BootNext`, una volta sola).
 
 Resta: installare justOS da un sistema già installato accanto a Windows
 (oggi copia il caricatore BIOS dall'MBR, che lì non c'è).
