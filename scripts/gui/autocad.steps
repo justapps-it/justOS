@@ -9,7 +9,7 @@ serial ./wine64 wineboot --init
 wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
-serial export WINEDEBUG=err+all,fixme-all,trace+chain,warn+crypt,trace+wintrust
+serial export WINEDEBUG=err+all,fixme-all,trace+chain,trace+crypt,trace+wintrust,warn+bcrypt
 serial ./wine64 /home/AutoCAD_setup.exe &
 wait 360
 shot ui0
