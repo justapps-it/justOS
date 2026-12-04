@@ -58,8 +58,9 @@ onestà cosa funziona e cosa no.
 | **Hardware** | Driver a pacchetti (`.jdp`) che il kernel carica in base all'hardware trovato: dischi IDE, SATA, NVMe e virtio, USB, schede di rete Intel, Realtek, AMD e virtio, audio HD Audio e AC'97, lettori SD, ACPI con interprete AML per batteria, temperature e sospensione (in RAM, o s2idle sui portatili senza S3). |
 | **Telefono** | JustOS Connect: l'app Android abbina il telefono con un codice di sei cifre e poi manda e riceve file, mostra lo schermo del computer e lo comanda col tocco, fa da trackpad e da tastiera, porta sul desktop notifiche, batteria e appunti; dal computer si fa squillare il telefono. Tutto cifrato, sulla rete di casa. |
 | **Aggiornamenti** | A/B come su un telefono: la versione nuova va nell'altro slot di sistema e parte in prova; se non va, si torna a quella di prima. Le app del Negozio si aggiornano da un indice firmato. |
-| **Installazione** | Dalla chiavetta o dal CD justOS si installa sul disco del computer, con scelta del disco, conferma e barra di avanzamento. |
+| **Installazione** | Dalla chiavetta o dal CD justOS si installa sul disco del computer, con scelta del disco, conferma e barra di avanzamento: **accanto a Windows**, nello spazio libero del disco senza cancellare niente (UEFI), oppure su tutto il disco. Dal menu del logo «Riavvia in Windows» torna a Windows con un clic. |
 | **Primo avvio** | Configurazione guidata in 10 passi: aspetto, tastiera, rete, account, nome del dispositivo, privacy e sfondo. |
+| **Ora e rete** | Fuso orario con l'ora legale (in Impostazioni → Data e ora, con le città), ora presa dalla rete, e indirizzo IP statico (indirizzo, gateway e DNS) oltre al DHCP. |
 | **Sicurezza** | Permessi come su un telefono: nessuna app ne riceve di base, e la prima volta che una ne vuole uno (una cartella, la rete, la fotocamera, il microfono, le notifiche) compare un popup con *Consenti*, *Solo questa volta* e *Non consentire*; in Impostazioni → Privacy si cambia idea. Vale anche per Firefox e i programmi Linux e Windows che usano il microfono. Password con sale (o un PIN di 4-8 cifre) e blocco automatico dello schermo. |
 
 ## Com'è
@@ -152,9 +153,19 @@ cancellato, una barra mostra l'avanzamento, poi si toglie la chiavetta e si
 riavvia. Il disco da cui justOS sta girando non è mai fra quelli proposti; di
 ogni disco si vede cosa contiene ("contiene Windows (NTFS)"), e "Cancella e
 installa" funziona solo dopo aver spuntato "Ho capito, cancella questo disco".
-**Tutto quello che c'è sul disco scelto viene cancellato**: justOS non si
-installa accanto a Windows. Dal CD si installa il sistema del CD, senza Firefox
-e Wine. I dettagli sono in
+Su tutto il disco, **tutto quello che c'è viene cancellato**.
+
+**Accanto a Windows.** Se il disco ha spazio libero (almeno 8 GB non
+partizionati: in Windows si fanno con *Gestione disco → Riduci volume*) e il PC
+parte in UEFI, l'installatore propone «Accanto a quello che c'è»: justOS va in
+una partizione sua, Windows e i suoi file non si toccano, e il loader di
+justOS si aggiunge al menu di avvio del firmware. Al primo riavvio si apre
+justOS; le volte dopo il PC parte come sempre e justOS si sceglie dal menu di
+avvio (F12, F11 o Esc all'accensione). Da justOS, *logo → Riavvia in Windows*
+torna a Windows per una volta. Dalla shell: `install-system <disco>
+--alongside <codice>`.
+
+Dal CD si installa il sistema del CD, senza Firefox e Wine. I dettagli sono in
 [docs/architettura.md](docs/architettura.md#installazione-su-un-disco-del-computer).
 
 **Scorciatoie.**
@@ -169,7 +180,8 @@ e Wine. I dettagli sono in
 | **Ctrl+Maiusc+L** · **Stamp** | blocca lo schermo · salva una schermata in Immagini |
 
 Il Terminale (nel dock) ha una shell: `help` elenca i comandi; `dev` e `drv`
-mostrano dispositivi e driver, `install <nome>` installa un programma dal
+mostrano dispositivi e driver, Ctrl+Z sospende un programma Linux (`jobs`,
+`fg`, `bg`), `install <nome>` installa un programma dal
 Negozio, `sysupdate` gestisce i due slot di sistema, `install-system list` elenca i
 dischi su cui installare justOS.
 
@@ -180,7 +192,7 @@ dischi su cui installare justOS.
 | Avvio BIOS e UEFI, kernel multiprocessore, JustFS | Funziona | Provato in QEMU; fino a 16 processori. |
 | Desktop e app di base | Funziona | Dock, ricerca, desktop virtuali, tema scuro e chiaro, HiDPI. |
 | Firefox ESR e programmi Linux | Funziona | Glibc di Debian, GTK 3, Wayland, in italiano, con l'audio e il microfono. Niente X11, niente DRM Widevine. Niente accelerazione 3D: WebGL c'è, ma disegnato dal processore (Mesa llvmpipe). |
-| Programmi Windows | In parte | Wine 10 a 64 e 32 bit, console e finestre, con l'audio, anche dal microfono. OpenGL, Direct3D 9-12 e Vulkan funzionano ma disegnati dal processore (niente accelerazione: i giochi 3D recenti vanno lenti). .NET con Wine Mono, HTML con Wine Gecko, caratteri con le misure di quelli di Windows. Provati 7-Zip, PuTTY e Notepad++, con i loro installatori. Non si garantisce che un dato programma funzioni. |
+| Programmi Windows | In parte | Wine 10 a 64 e 32 bit, console e finestre, con l'audio, anche dal microfono. OpenGL, Direct3D 9-12 e Vulkan funzionano ma disegnati dal processore (niente accelerazione: i giochi 3D recenti vanno lenti). .NET con Wine Mono, HTML con Wine Gecko, caratteri con le misure di quelli di Windows. Provati 7-Zip, PuTTY e Notepad++, con i loro installatori. AutoCAD 2027: l'installer arriva ai pacchetti ma non li installa ancora (Wine non controlla le firme MSIX alla data della marca temporale). Non si garantisce che un dato programma funzioni. |
 | Aggiornamenti A/B del sistema | Funziona | Provati in QEMU (`make test-update`), con ritorno indietro. |
 | Hardware reale | In parte | Molti driver sono provati solo in QEMU; dettagli in [docs/driver.md](docs/driver.md#hardware-supportato). |
 | App Android | In corso | Interprete Dalvik per programmi semplici e driver binder; le app vere non girano. |
@@ -189,9 +201,9 @@ dischi su cui installare justOS.
 | Telefono (JustOS Connect) | Funziona | Provato in QEMU contro un telefono simulato (`scripts/test-connect.py`); l'app Android per ora non è stata provata su un telefono vero. |
 | Più monitor | In parte | Con virtio-gpu (macchine virtuali), alla stessa risoluzione e in fila; sulle schede video vere un solo monitor. |
 | Accelerazione grafica | Non ancora | Il desktop è disegnato dal processore. |
-| Fusi orari, indirizzo IP statico | Non ancora | |
+| Fusi orari, indirizzo IP statico | Funziona | Fuso orario con l'ora legale, ora dalla rete, IP statico in Impostazioni → Rete. |
 | App macOS | No | I `.pkg` si aprono, ma i programmi Mach-O non si eseguono. |
-| Installazione sul disco interno del PC | Funziona | Provata in QEMU (`make test-install`) con BIOS e UEFI, non ancora su hardware reale. Cancella tutto il disco scelto. |
+| Installazione sul disco interno del PC | Funziona | Provata in QEMU (`make test-install`) con BIOS e UEFI, non ancora su hardware reale. Su tutto il disco, o accanto a Windows nello spazio libero (solo UEFI). |
 
 I programmi Linux e Windows girano come programmi di sistema, fuori dalla
 sandbox delle app di justOS. Cosa manca e in che ordine arriverà è nella
