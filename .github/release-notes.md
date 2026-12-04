@@ -2,6 +2,18 @@ justOS: un sistema operativo per PC x86-64 scritto da zero in Rust, su cui giran
 
 ![La scrivania di justOS](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/scrivania.png)
 
+## Novità della 0.15.0
+
+- **Installazione accanto a Windows**: se il disco del PC ha spazio libero, l'installatore propone «Accanto a quello che c'è» (consigliato) oltre a «Su tutto il disco». justOS va in una partizione sua, Windows non si tocca, e il suo loader entra nel menu di avvio UEFI. Al primo riavvio parte justOS; poi si sceglie dal menu di avvio del PC (F12, F11 o Esc).
+- **«Riavvia in Windows»** nel menu del logo, quando c'è Windows sullo stesso computer: riavvia direttamente in Windows, una volta.
+- **Fuso orario e ora legale**: in Impostazioni → Data e ora si sceglie la città; l'ora si prende dalla rete.
+- **Indirizzo IP statico**: in Impostazioni → Rete, oltre al DHCP, si scrivono a mano indirizzo, gateway e DNS.
+- **Aggiornamenti con il popup**: a ogni versione si pubblica l'indice firmato con il sistema nuovo, così justOS avvisa da solo che è disponibile un aggiornamento.
+- **Terminale**: Ctrl+Z sospende un programma Linux e ridà il prompt; `jobs`, `fg` e `bg` lo riprendono.
+- **Programmi Linux più compatibili**: SIGSTOP, SIGTSTP e SIGCONT, fino a 65536 file aperti per processo, `statfs` con lo spazio vero del volume.
+- **Il nuovo logo** (le quattro forme) nella barra e in Informazioni sul sistema.
+- **AutoCAD 2027**: l'installer mostra le sue pagine e scarica i pacchetti; l'installazione si ferma ancora sui pacchetti MSIX, perché Wine non verifica le firme alla data della marca temporale come fa Windows. È il prossimo passo.
+
 ## Novità della 0.14.0
 
 - **App Android**: nel Negozio, categoria *Android*, c'è **App Android**. Installa l'Android Translation Layer (il runtime di Android con il framework sopra GTK 4, circa 200 MB da scaricare): dopo, un doppio clic su un file `.apk` apre l'app in una finestra di justOS come le altre, con il mouse e la tastiera. Il primo avvio prepara il runtime, circa un minuto. Molte app usano parti di Android che non ci sono ancora e si chiudono subito: è l'inizio.
