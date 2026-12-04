@@ -1201,6 +1201,25 @@ pub fn state() -> State {
 }
 
 /// Starts [`install`] in a thread of its own; [`state`] follows it.
+/// As [`start`], next to what the disk holds ([`install_alongside`]).
+pub fn start_alongside(disk: String, code: String) -> Result<(), String> {
+    let one = Busy::take().map_err(|f| f.message)?;
+    *STATE.lock() = State::Working(Progress::default());
+    let spawned = crate::task::spawn_big("just.install", 256 << 10, move || {
+        let _one = one;
+        let result = alongside::run(&disk, &code, &mut |p| *STATE.lock() = State::Working(p.clone()));
+        *STATE.lock() = match result {
+            Ok((v, _)) => State::Done(v),
+            Err(f) => State::Failed(f),
+        };
+    });
+    if spawned.is_none() {
+        *STATE.lock() = State::Idle;
+        return Err("non riesco ad avviare l'installazione".to_string());
+    }
+    Ok(())
+}
+
 pub fn start(disk: String, code: String) -> Result<(), String> {
     let one = Busy::take().map_err(|f| f.message)?;
     *STATE.lock() = State::Working(Progress::default());

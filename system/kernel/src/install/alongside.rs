@@ -342,6 +342,11 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
     })();
     match result {
         Ok(n) => {
+            // The next start (the restart the installer offers) opens
+            // justOS; the ones after start what started before.
+            if let Err(e) = efi::set_boot_next(n) {
+                crate::warn!("install", "BootNext not set: {e}");
+            }
             m.finish();
             crate::info!("install", "justOS {} installed on {} next to what was there: boot entry Boot{n:04X}", boot.info.version, disk.name);
             Ok((boot.info.version.clone(), n))
