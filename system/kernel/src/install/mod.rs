@@ -552,26 +552,36 @@ fn boot_files() -> Result<BootFiles, String> {
         let mut mbr = vec![0u8; SECTOR];
         rd(&disk, 0, &mut mbr)?;
         let n = get16(&mbr, 0x194) as usize;
-        if &mbr[0x190..0x194] != b"ARCB" || n == 0 || n > STAGE2_MAX {
-            return Err("il disco di avvio non ha il caricatore BIOS di justOS".to_string());
+        if &mbr[0x190..0x194] == b"ARCB" && n == 0 {
+            // Installed next to Windows: the loaders are in its EFI
+            // partition.
+            let (stage1, stage2, efi) = alongside::boot_files_of(&disk)?;
+            if stage2.len() > STAGE2_MAX * SECTOR {
+                return Err("i caricatori del disco di avvio non sono validi".to_string());
+            }
+            (stage1, stage2, efi, slot, slot_sectors.max(SLOT_SIZE / SECTOR as u64))
+        } else {
+            if &mbr[0x190..0x194] != b"ARCB" || n == 0 || n > STAGE2_MAX {
+                return Err("il disco di avvio non ha il caricatore BIOS di justOS".to_string());
+            }
+            let mut stage2 = vec![0u8; n * SECTOR];
+            rd(&disk, 1, &mut stage2)?;
+            let esp = (0..4)
+                .map(|i| &mbr[0x1BE + i * 16..0x1CE + i * 16])
+                .find(|e| e[4] == 0xEF)
+                .map(|e| (get32(e, 8) as u64, get32(e, 12) as u64))
+                .ok_or("il disco di avvio non ha la partizione EFI")?;
+            let efi = fat::read_file(
+                &mut |lba, buf: &mut [u8]| {
+                    if lba + (buf.len() / SECTOR) as u64 > esp.1 {
+                        return Err("la partizione di avvio finisce prima".to_string());
+                    }
+                    rd(&disk, esp.0 + lba, buf)
+                },
+                "EFI/BOOT/BOOTX64.EFI",
+            )?;
+            (mbr, stage2, efi, slot, slot_sectors.max(SLOT_SIZE / SECTOR as u64))
         }
-        let mut stage2 = vec![0u8; n * SECTOR];
-        rd(&disk, 1, &mut stage2)?;
-        let esp = (0..4)
-            .map(|i| &mbr[0x1BE + i * 16..0x1CE + i * 16])
-            .find(|e| e[4] == 0xEF)
-            .map(|e| (get32(e, 8) as u64, get32(e, 12) as u64))
-            .ok_or("il disco di avvio non ha la partizione EFI")?;
-        let efi = fat::read_file(
-            &mut |lba, buf: &mut [u8]| {
-                if lba + (buf.len() / SECTOR) as u64 > esp.1 {
-                    return Err("la partizione di avvio finisce prima".to_string());
-                }
-                rd(&disk, esp.0 + lba, buf)
-            },
-            "EFI/BOOT/BOOTX64.EFI",
-        )?;
-        (mbr, stage2, efi, slot, slot_sectors.max(SLOT_SIZE / SECTOR as u64))
     } else {
         // A live CD: what justtool iso put on the system volume.
         let read = |name: &str| {

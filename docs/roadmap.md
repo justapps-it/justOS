@@ -379,8 +379,10 @@ in `scripts/test-install.sh`, fase 7.
 7. *Tornare a Windows.* Se il firmware ha una voce «Windows», il menu del
    logo ha «Riavvia in Windows» (con `BootNext`, una volta sola).
 
-Resta: installare justOS da un sistema già installato accanto a Windows
-(oggi copia il caricatore BIOS dall'MBR, che lì non c'è).
+8. *Da lì su un altro disco.* Un disco accanto a Windows non parte dal
+   caricatore BIOS di justOS: l'MBR e lo stage 2 vanno in
+   `\JUSTOS\LOADERS.BIN` della partizione EFI, da dove l'installatore li
+   prende per installare justOS altrove (provato nella fase 7).
 
 **Permessi.** Fatto (vedi «Identità delle app e sandbox»): quando un'app
 apre una cartella fuori dalla sua, il kernel sospende la chiamata e mostra

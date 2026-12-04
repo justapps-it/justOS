@@ -24,6 +24,32 @@ use crate::efi;
 const ESP_TYPE: [u8; 16] = [0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B];
 const JUSTFS_TYPE: [u8; 16] = *b"justOS-JustFS-1\0";
 const LOADER_PATH: &str = "\\EFI\\JUSTOS\\BOOTX64.EFI";
+/// In `\JUSTOS`: the MBR's code and stage 2 (whole sectors), which a disk
+/// next to Windows does not start with.
+const LOADERS: &str = "LOADERS.BIN";
+
+/// From a disk justOS was installed on next to Windows (the one it started
+/// from): the MBR's code, stage 2 and the UEFI loader, out of its EFI
+/// partition.
+pub fn boot_files_of(disk: &Arc<Disk>) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
+    let gpt = Gpt::read(disk)?;
+    let (_, lba, sectors, _) = gpt.esp().ok_or("il disco di avvio non ha la partizione EFI")?;
+    let esp = block::view(disk, lba, sectors).ok_or("la partizione EFI esce dal disco")?;
+    let mut fat = Fat32::open(EspIo(esp.clone()), sectors, fat_stamp())?;
+    let mut read = |path: &str| -> Result<Vec<u8>, String> {
+        let e = fat.lookup(path)?.ok_or_else(|| format!("nella partizione EFI manca {path}"))?;
+        let mut b = vec![0u8; (e.size as usize).next_multiple_of(SECTOR)];
+        rd(&esp, fat.lba(e.cluster), &mut b)?;
+        b.truncate(e.size as usize);
+        Ok(b)
+    };
+    let loaders = read(&format!("JUSTOS/{LOADERS}"))?;
+    let efi = read("EFI/JUSTOS/BOOTX64.EFI")?;
+    if loaders.len() < 2 * SECTOR || loaders.len() % SECTOR != 0 {
+        return Err(format!("{LOADERS} non è valido"));
+    }
+    Ok((loaders[..SECTOR].to_vec(), loaders[SECTOR..].to_vec(), efi))
+}
 /// The boot entry's name in the firmware's menu.
 pub const ENTRY: &str = "justOS";
 
@@ -186,6 +212,10 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
     let part_sectors = part_sectors / 8 * 8;
     crate::info!("install", "installing justOS {} on {} next to what is there, in {} of free space", crate::VERSION, t.disk.name, size_text(part_sectors * SECTOR as u64));
     let boot = boot_files().map_err(early)?;
+    // The BIOS loaders, which this disk does not start with: kept for
+    // installing justOS from here onto another disk.
+    let mut loaders = boot.stage1.clone();
+    loaders.extend_from_slice(&boot.stage2);
     let mut items = walk().map_err(early)?;
     let disk = t.disk.clone();
 
@@ -205,11 +235,12 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
         let a = fat.create(j, "SLOTA.BIN", slot_bytes as u32)?;
         let b = fat.create(j, "SLOTB.BIN", slot_bytes as u32)?;
         let ctl = fat.create(j, "BOOT.CTL", SECTOR as u32)?;
+        let loaders = fat.create(j, LOADERS, loaders.len() as u32)?;
         let ej = fat.mkdir(efi_dir, "JUSTOS")?;
         let loader = fat.create(ej, "BOOTX64.EFI", boot.efi.len() as u32)?;
-        Ok((a, b, ctl, loader))
+        Ok((a, b, ctl, loaders, loader))
     })();
-    let (a_at, b_at, ctl_at, efi_at) = plan.map_err(|e| {
+    let (a_at, b_at, ctl_at, loaders_at, efi_at) = plan.map_err(|e| {
         early(format!("{e}: la partizione EFI ha {} liberi, ne servono circa {}", size_text(fat.free_clusters() as u64 * fat.cluster_bytes()), size_text(2 * slot_bytes + boot.efi.len() as u64)))
     })?;
     let part_slot = gpt.free_entry().ok_or_else(|| early(String::from("la GPT del disco non ha più posti per una partizione")))?;
@@ -257,6 +288,7 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
         }
         wr(&esp, efi_at, &efi_bin)?;
         written += efi_bin.len() as u64;
+        wr(&esp, loaders_at, &loaders)?;
         let mut ctl = vec![0u8; SECTOR];
         ctl[..8].copy_from_slice(b"ARCCTL01");
         put32(&mut ctl, 0x08, (esp_lba + a_at) as u32);
@@ -288,6 +320,9 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
         };
         if back_of("EFI/JUSTOS/BOOTX64.EFI", boot.efi.len())? != boot.efi {
             return Err(String::from("il caricatore UEFI riletto non corrisponde: il disco ha problemi"));
+        }
+        if back_of(&format!("JUSTOS/{LOADERS}"), loaders.len())? != loaders {
+            return Err(String::from("i caricatori BIOS riletti non corrispondono"));
         }
         if back_of("JUSTOS/BOOT.CTL", SECTOR)? != ctl {
             return Err(String::from("BOOT.CTL riletto non corrisponde"));
