@@ -54,6 +54,12 @@ pub struct Settings {
     pub primary: Option<u32>,
     /// Every monitor shows the same picture ("Duplica").
     pub mirror: bool,
+    /// The time zone, an IANA name of [`crate::tz::ZONES`].
+    pub timezone: String,
+    /// Take the time from the network (SNTP) when there is one.
+    pub auto_time: bool,
+    /// The CMOS clock keeps UTC (off: local time, as Windows keeps it).
+    pub rtc_utc: bool,
 }
 
 impl Default for Settings {
@@ -78,6 +84,9 @@ impl Default for Settings {
             monitors: None,
             primary: None,
             mirror: false,
+            timezone: String::from(crate::tz::DEFAULT),
+            auto_time: true,
+            rtc_utc: false,
         }
     }
 }
@@ -97,6 +106,8 @@ pub fn changes() -> u32 {
 fn apply(s: &Settings) {
     super::pace::set_choice(s.fluidity);
     crate::host::set(&s.device_name);
+    crate::time::set_zone(&s.timezone, s.rtc_utc);
+    crate::net::sntp::set_auto(s.auto_time);
     CHANGES.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -128,6 +139,9 @@ fn load() -> Settings {
             "monitors" => s.monitors = Some(v.split(',').filter_map(|o| o.trim().parse().ok()).collect()),
             "primary" => s.primary = v.parse().ok(),
             "mirror" => s.mirror = v == "on",
+            "timezone" if crate::tz::rule_of(v).is_some() => s.timezone = String::from(v),
+            "auto-time" => s.auto_time = v != "off",
+            "rtc" => s.rtc_utc = v == "utc",
             _ => {}
         }
     }
@@ -198,6 +212,13 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     }
     if s.mirror {
         text.push_str("mirror=on\n");
+    }
+    text.push_str(&format!("timezone={}\n", s.timezone));
+    if !s.auto_time {
+        text.push_str("auto-time=off\n");
+    }
+    if s.rtc_utc {
+        text.push_str("rtc=utc\n");
     }
     if let Ok(p) = fs::abs(FILE) {
         if let Err(e) = fs::write_file(&p, text.as_bytes()) {

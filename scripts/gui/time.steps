@@ -1,0 +1,13 @@
+# Data e ora in Settings (after setup.steps): found with the search, then
+# another zone chosen and back.
+move 512 394
+key ctrl-spc
+wait 1
+type Impostazioni
+key ret
+wait 3
+type fuso
+wait 1
+key ret
+wait 2
+shot data-e-ora

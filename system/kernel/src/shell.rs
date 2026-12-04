@@ -92,6 +92,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("sysinfo", "", "informazioni su questo computer"),
     ("acpi", "[tree [percorso] | eval <percorso> [n...]]", "batteria, temperature e firmware (ACPI)"),
     ("date", "", "data e ora"),
+    ("tz", "[list | set <zona> | sync | test]", "il fuso orario e l'ora dalla rete"),
     ("uptime", "", "da quanto tempo il computer è acceso"),
     ("log", "[righe]", "il giornale di sistema"),
     ("verbose", "[on|off]", "mostra sullo schermo i messaggi di debug"),
@@ -247,7 +248,7 @@ fn split(line: &str) -> Vec<String> {
 }
 
 fn fmt_time(secs: u64) -> String {
-    let t = time::from_epoch(secs);
+    let t = time::from_epoch(time::local(secs));
     alloc::format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.min)
 }
 
@@ -871,17 +872,66 @@ impl Shell {
             "acpi" => self.acpi(&rest),
             "date" => {
                 let t = time::from_epoch(time::now());
+                let off = time::offset_at(time::utc());
                 println!(
-                    "{} {:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                    "{} {:04}-{:02}-{:02} {:02}:{:02}:{:02} {} (UTC{}{:02}:{:02})",
                     time::WEEKDAYS[t.weekday as usize],
                     t.year,
                     t.month,
                     t.day,
                     t.hour,
                     t.min,
-                    t.sec
+                    t.sec,
+                    time::zone_name(),
+                    if off < 0 { '-' } else { '+' },
+                    off.abs() / 3600,
+                    off.abs() % 3600 / 60
                 );
             }
+            "tz" => match (rest.first().copied(), rest.get(1).copied()) {
+                (None, _) => {
+                    let s = crate::gui::settings::get();
+                    println!("zone {} ({})", time::zone_name(), time::tz_rule());
+                    println!("CMOS clock in {}", if s.rtc_utc { "UTC" } else { "local time" });
+                    match crate::net::sntp::since_last() {
+                        Some(t) => println!("time from the network {t} s ago"),
+                        None => println!("time from the CMOS clock{}", if s.auto_time { " (network: not yet)" } else { "" }),
+                    }
+                }
+                (Some("list"), _) => {
+                    for (name, label, rule) in crate::tz::ZONES {
+                        println!("{name:<22} {label:<16} {rule}");
+                    }
+                }
+                (Some("set"), Some(z)) if crate::tz::rule_of(z).is_some() => {
+                    let z = String::from(z);
+                    crate::gui::settings::update(|s| s.timezone = z);
+                }
+                (Some("set"), _) => println!("{ERR}tz: unknown zone (tz list){RESET}"),
+                (Some("sync"), _) => {
+                    let mut ok = false;
+                    for server in ["pool.ntp.org", "time.cloudflare.com"] {
+                        match crate::net::sntp::query(server) {
+                            Ok(unix) => {
+                                let off = unix as i64 - time::unix_now() as i64;
+                                time::set_utc(unix);
+                                println!("{server}: the clock moved {off} s");
+                                ok = true;
+                                break;
+                            }
+                            Err(e) => println!("{ERR}{server}: {e}{RESET}"),
+                        }
+                    }
+                    if !ok {
+                        println!("{ERR}tz: no time from the network{RESET}");
+                    }
+                }
+                (Some("test"), _) => match crate::tz::self_test().and_then(|_| crate::net::sntp::self_test()) {
+                    Ok(()) => println!("tz: ok"),
+                    Err(e) => println!("{ERR}tz: {e}{RESET}"),
+                },
+                _ => println!("usage: tz | tz list | tz set <zone> | tz sync | tz test"),
+            },
             "ports" => {
                 println!("{DIM}  owner  queued  name{RESET}");
                 for (name, owner, queued) in crate::ipc::list() {

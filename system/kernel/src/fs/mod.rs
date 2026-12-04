@@ -31,7 +31,7 @@ struct KernelClock;
 
 impl justfs::Clock for KernelClock {
     fn now(&self) -> u64 {
-        crate::time::now()
+        crate::time::utc()
     }
 }
 

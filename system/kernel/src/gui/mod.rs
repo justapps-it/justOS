@@ -38,7 +38,7 @@ mod icons;
 mod installer;
 pub mod pace;
 pub(crate) mod res;
-mod settings;
+pub mod settings;
 mod setup;
 pub use setup::{device_name as set_device_name, done as setup_done, skip as setup_skip};
 mod splash;

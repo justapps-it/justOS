@@ -47,7 +47,7 @@ fn summary(text: &str) -> (String, String) {
 
 /// "oggi 14:05", "ieri", "12/03/26".
 pub fn when(secs: u64) -> String {
-    let d = time::from_epoch(secs);
+    let d = time::from_epoch(time::local(secs));
     let now = time::from_epoch(time::now());
     let days = |x: &time::DateTime| time::to_epoch(x.year, x.month, x.day, 12, 0, 0) / 86_400;
     match days(&now).saturating_sub(days(&d)) {
@@ -127,7 +127,7 @@ impl Notes {
         let n = &mut self.list[i];
         n.title = title;
         n.preview = preview;
-        n.modified = time::now();
+        n.modified = time::utc();
     }
 
     fn select(&mut self, i: usize) {
@@ -150,7 +150,7 @@ impl Notes {
         if let Ok(p) = fs::abs(&path) {
             let _ = fs::write_file(&p, b"");
         }
-        self.list.insert(0, NoteFile { path, title: String::from("Nuova nota"), preview: String::from("Nessun altro testo"), modified: time::now() });
+        self.list.insert(0, NoteFile { path, title: String::from("Nuova nota"), preview: String::from("Nessun altro testo"), modified: time::utc() });
         self.current = Some(0);
         self.area.set_text("");
         self.search.clear();
@@ -254,7 +254,7 @@ impl App for Notes {
         ui::icon_button(c, plus, "g-plus", false);
         ui::icon_button(c, bin, "g-trash", false);
         if let Some(i) = self.current {
-            let d = time::from_epoch(self.list[i].modified);
+            let d = time::from_epoch(time::local(self.list[i].modified));
             let date = format!("{} {} {}, {:02}:{:02}", d.day, super::super::desktop::MONTHS[(d.month as usize + 11) % 12], d.year, d.hour, d.min);
             text::draw_centered(c, Font::Small, area.x + SIDEBAR + (area.w - SIDEBAR) / 2 - 40, area.y + 20, &date, ui::text_faint());
             let tr = Self::text_rect(area);
