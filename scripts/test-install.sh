@@ -205,7 +205,7 @@ installed_checks() {
     expect "[0-9a-f]{64}" "the interface's pictures are there"
     run "install-system list" "disks justOS can be installed on|no disk to install"
     # installed_checks <bus>: other disks are there, but not the one of that bus.
-    if [ -n "$1" ]; then
+    if [ -n "${1:-}" ]; then
         if [ -z "$(line_for "$1")" ]; then ok "its own disk is not a target"; else fail "its own disk is a target: $(line_for "$1")"; fi
     else
         expect "no disk to install justOS on" "its own disk is not a target"
