@@ -103,3 +103,5 @@ jobs:
           name: gui-${{ inputs.steps }}
           path: build/gui-shots
           retention-days: 14
+          # The collected files come from folders like .wine.
+          include-hidden-files: true
