@@ -362,8 +362,16 @@ impl Window {
             let t = self.title_rect();
             let (lh, _) = text::metrics(Font::Title15);
             let pill = self.controls();
-            self.drawn_title = self.app.title();
-            let name = text::fit(Font::Title15, &self.drawn_title, pill.x - t.x - 34);
+            // The title counts as drawn only when all of the title bar (on
+            // the screen) was: a repaint of a small part (the pointer
+            // passing over it) would otherwise put only a piece of a new
+            // title on the screen, and never repaint the bar for the rest.
+            let title = self.app.title();
+            let shown = t.intersect(&c.bounds());
+            if clip.intersect(&shown) == shown {
+                self.drawn_title = title.clone();
+            }
+            let name = text::fit(Font::Title15, &title, pill.x - t.x - 34);
             let fg = if focused { TITLE_INK } else { TITLE_INK_DIM };
             text::draw(c, Font::Title15, t.x + 17, t.y + (TITLE_H - lh) / 2, &name, fg);
             c.fill_round(pill, pill.h / 2, CTL_PILL);
