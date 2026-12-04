@@ -258,8 +258,41 @@ def app_svg(name):
 
 
 def info_icon():
-    size, bg, layers = svg("justos-j-tondo")
-    return tile(None, None, layers, size, bg[2], flat=bg[1])
+    """Info sistema: the justOS symbol (the logo, four shapes; see
+    splash::draw_mark) on the dark tile of justos-j-tondo. The symbol is not
+    on the pixel grid: it is drawn smooth, as large on the tile as on the logo."""
+    size, bg, _ = svg("justos-j-tondo")
+    img = tile(None, None, [], size, bg[2], flat=bg[1])
+    # As on the logo: the symbol is 98/192 of the tile's side.
+    tile_side = 57 * 20 if size == 20 else 1140 // size * size
+    side = tile_side * 98 // 192
+    x0 = (BIG - side) // 2
+    y0 = x0 - 8
+    k = side / 98
+    cream, orange = rgba("#f2efe6"), rgba("#ff5a1f")
+    # Drawn at 4x and reduced, for smooth edges.
+    S = side * 4
+    def cell(x, y, rads, colour):
+        c = round(46 * k * 4)
+        m = Image.new("L", (c, c), 255)
+        for i, r in enumerate(rads):
+            r = round(r * k * 4)
+            box = [(0, 0), (c - r, 0), (c - r, c - r), (0, c - r)][i]
+            q = Image.new("L", (2 * r, 2 * r), 0)
+            ImageDraw.Draw(q).ellipse([0, 0, 2 * r - 1, 2 * r - 1], fill=255)
+            # The quarter of the circle that belongs in this corner.
+            qx = 0 if i in (0, 3) else r
+            qy = 0 if i in (0, 1) else r
+            m.paste(q.crop((qx, qy, qx + r, qy + r)), box)
+        layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        layer.paste(Image.new("RGBA", (c, c), colour), (round(x * k * 4), round(y * k * 4)), m)
+        return layer
+    big = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    for layer in (cell(0, 0, [40, 5, 5, 5], cream), cell(52, 0, [5] * 4, cream),
+                  cell(52, 52, [5, 5, 40, 5], cream), cell(0, 52, [23] * 4, orange)):
+        big.alpha_composite(layer)
+    img.alpha_composite(big.resize((side, side), Image.LANCZOS), (x0, y0))
+    return img
 
 
 # ----------------------------------------------------------------------------
