@@ -389,6 +389,14 @@ make updates                    # build/updates: index.json, la firma, le app
 scripts/publish-updates.sh      # le mette sul ramo updates del repository
 ```
 
+A ogni release il workflow Release costruisce su Actions lo slot del
+sistema e lo store (l'artefatto `updates-input`, non firmato); la firma si
+fa dove c'è la chiave, senza ricompilare niente:
+
+```sh
+scripts/sign-updates.sh <id della run Release>   # scarica, firma, pubblica
+```
+
 La chiave privata sta fuori dal repository (`~/.justos-keys/updates.key`,
 32 byte in esadecimale; `UPDATES_KEY=` per un'altra) e la pubblica è in
 `appupdate.rs` (`justtool pubkey <chiave>` la stampa). Ogni indice ha un
