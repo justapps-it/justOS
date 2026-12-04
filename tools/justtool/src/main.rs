@@ -616,7 +616,7 @@ fn fs_err(path: &str) -> impl Fn(justfs::Error) -> String + '_ {
 
 fn cmd_fs(args: &[String]) -> Result<()> {
     let (Some(image), Some(cmd)) = (args.first(), args.get(1)) else {
-        return Err("usage: justtool fs <image> <ls|cat|put|get|mkdir|rm|check> ...".into());
+        return Err("usage: justtool fs <image> <ls|cat|put|get|pull|mkdir|rm|check> ...".into());
     };
     let mut fs = open_volume(image)?;
     let a = |i: usize| args.get(i).map(String::as_str).ok_or_else(|| format!("fs {cmd}: missing argument"));
@@ -653,6 +653,37 @@ fn cmd_fs(args: &[String]) -> Result<()> {
             let (path, local) = (a(2)?, a(3)?);
             let data = fs.read_file(path).map_err(fs_err(path))?;
             fs::write(local, data).map_err(|e| format!("{local}: {e}"))?;
+        }
+        "pull" => {
+            // pull <path> <local folder> [ext...]: the files under a folder
+            // (only those ending in one of the extensions, if given; none
+            // over 64 MiB), with their folders, for logs left in an image.
+            let (path, local) = (a(2)?, a(3)?);
+            let exts: Vec<String> = args[4..].iter().map(|e| e.to_ascii_lowercase()).collect();
+            let mut todo = vec![(fs.lookup(path).map_err(fs_err(path))?, path.trim_end_matches('/').to_string())];
+            let mut n = 0;
+            while let Some((id, dir)) = todo.pop() {
+                for e in fs.read_dir(id).map_err(fs_err(&dir))? {
+                    let child = format!("{dir}/{}", e.name);
+                    if e.kind == Kind::Dir {
+                        todo.push((e.node, child));
+                        continue;
+                    }
+                    let lower = e.name.to_ascii_lowercase();
+                    let size = fs.node(e.node).map_err(fs_err(&child))?.size;
+                    if size > 64 << 20 || !(exts.is_empty() || exts.iter().any(|x| lower.ends_with(x.as_str()))) {
+                        continue;
+                    }
+                    let out = Path::new(local).join(child.trim_start_matches('/'));
+                    if let Some(parent) = out.parent() {
+                        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                    }
+                    let data = fs.read_file(&child).map_err(fs_err(&child))?;
+                    fs::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
+                    n += 1;
+                }
+            }
+            println!("{n} files from {path} in {local}");
         }
         "mkdir" => {
             let path = a(2)?;

@@ -31,9 +31,7 @@ wait 600
 shot inst1
 wait 600
 shot inst2
-wait 600
-shot inst3
-wait 600
-shot inst4
-wait 600
-shot inst5
+# Off, so that what the installer wrote is on the disk (its logs, for the
+# workflow's collect input).
+serial shutdown
+wait 20

@@ -21,6 +21,9 @@ on:
       screen:
         description: "Screen size"
         default: "1600x900"
+      collect:
+        description: "Folders of the image whose .log and .txt files go in the artifact after the run (spaces between)"
+        default: ""
       setup:
         description: "Setup script in scripts/gui (setup, setup-light)"
         default: "setup"
@@ -83,6 +86,13 @@ jobs:
           UEFI=1 SCREEN="$SCREEN" timeout 6000 python3 scripts/gui-shots.py build/justos-gui.img build/gui.steps build/gui-shots \
             -m 8G -smp 4 -enable-kvm -cpu host -vga none -device "VGA,xres=${SCREEN%x*},yres=${SCREEN#*x}" | tee build/gui-shots/shots.txt
           grep -a -E 'FATAL|breakpoint at|Check failed' build/gui-shots/serial.log | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-300 | head -20 || true
+
+      - name: Collect
+        if: always() && inputs.collect != ''
+        run: |
+          for d in ${{ inputs.collect }}; do
+            tools/target/release/justtool fs build/justos-gui.img pull "$d" build/gui-shots/files .log .txt || true
+          done
 
       - uses: actions/upload-artifact@v4
         if: always()
