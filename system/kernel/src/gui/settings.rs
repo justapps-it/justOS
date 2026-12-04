@@ -60,6 +60,11 @@ pub struct Settings {
     pub auto_time: bool,
     /// The CMOS clock keeps UTC (off: local time, as Windows keeps it).
     pub rtc_utc: bool,
+    /// The address by hand, "192.168.1.50/24" (empty: from DHCP), its
+    /// router and DNS server.
+    pub ip_manual: String,
+    pub ip_gateway: String,
+    pub ip_dns: String,
 }
 
 impl Default for Settings {
@@ -87,6 +92,9 @@ impl Default for Settings {
             timezone: String::from(crate::tz::DEFAULT),
             auto_time: true,
             rtc_utc: false,
+            ip_manual: String::new(),
+            ip_gateway: String::new(),
+            ip_dns: String::new(),
         }
     }
 }
@@ -108,7 +116,24 @@ fn apply(s: &Settings) {
     crate::host::set(&s.device_name);
     crate::time::set_zone(&s.timezone, s.rtc_utc);
     crate::net::sntp::set_auto(s.auto_time);
+    crate::net::set_manual(manual_config(s));
     CHANGES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The address by hand of the settings, when it is complete and right.
+pub fn manual_config(s: &Settings) -> Option<crate::net::Config> {
+    use crate::net::Ip;
+    if s.ip_manual.is_empty() {
+        return None;
+    }
+    let (ip, mask) = crate::net::parse_cidr(&s.ip_manual)?;
+    let gateway = Ip::parse(s.ip_gateway.trim())?;
+    // The router must be on the same network.
+    if gateway.0.iter().zip(mask.0).map(|(g, m)| g & m).ne(ip.0.iter().zip(mask.0).map(|(a, m)| a & m)) || gateway == ip {
+        return None;
+    }
+    let dns = if s.ip_dns.trim().is_empty() { gateway } else { Ip::parse(s.ip_dns.trim())? };
+    Some(crate::net::Config { ip, mask, gateway, dns, lease_s: 0 })
 }
 
 fn load() -> Settings {
@@ -142,6 +167,9 @@ fn load() -> Settings {
             "timezone" if crate::tz::rule_of(v).is_some() => s.timezone = String::from(v),
             "auto-time" => s.auto_time = v != "off",
             "rtc" => s.rtc_utc = v == "utc",
+            "ip" => s.ip_manual = String::from(v),
+            "ip-gateway" => s.ip_gateway = String::from(v),
+            "ip-dns" => s.ip_dns = String::from(v),
             _ => {}
         }
     }
@@ -219,6 +247,11 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     }
     if s.rtc_utc {
         text.push_str("rtc=utc\n");
+    }
+    for (k, v) in [("ip", &s.ip_manual), ("ip-gateway", &s.ip_gateway), ("ip-dns", &s.ip_dns)] {
+        if !v.is_empty() {
+            text.push_str(&format!("{k}={v}\n"));
+        }
     }
     if let Ok(p) = fs::abs(FILE) {
         if let Err(e) = fs::write_file(&p, text.as_bytes()) {

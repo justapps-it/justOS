@@ -43,6 +43,14 @@ updates test
 dnd test
 # time zones: summer time, the skipped hour, the network time parser
 tz test
+net test
+# an address by hand (QEMU's network), then back to DHCP
+net manual 10.0.2.15/24 10.0.2.2 10.0.2.3
+@sleep 2
+net
+host justos.dev
+net auto
+@sleep 3
 date
 updates
 mem
