@@ -1,0 +1,41 @@
+# The screenshots of justos.dev (public/shots), after setup.steps, at
+# 1024x768 (the workflow's screen input): apps are opened from the launcher
+# by name (Ctrl+Space, the name, Enter), so the bar's layout does not matter.
+# The control centre is the bar's status pill, right of the apps.
+move 512 394
+wait 2
+shot scrivania
+key ctrl-spc
+wait 2
+shot lanciatore
+key esc
+wait 1
+key ctrl-spc
+wait 1
+type Negozio
+key ret
+wait 5
+shot negozio
+key ctrl-q
+wait 1.5
+key ctrl-spc
+wait 1
+type Impostazioni
+key ret
+wait 3
+shot impostazioni
+key ctrl-q
+wait 1.5
+click 792 706
+wait 1.5
+shot centro-controllo
+key esc
+wait 1
+right 199 706
+wait 1
+shot menu-logo
+key esc
+wait 1
+key ctrl-shift-l
+wait 3
+shot blocco

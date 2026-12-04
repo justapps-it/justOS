@@ -18,6 +18,9 @@ on:
       size:
         description: "Image size"
         default: "24G"
+      screen:
+        description: "Screen size"
+        default: "1600x900"
       testdata:
         description: "Release tag in the private test data repository (empty: none)"
         default: ""
@@ -73,8 +76,9 @@ jobs:
         run: |
           cat scripts/gui/setup.steps "scripts/gui/${{ inputs.steps }}.steps" > build/gui.steps
           mkdir -p build/gui-shots
-          UEFI=1 SCREEN=1600x900 timeout 6000 python3 scripts/gui-shots.py build/justos-gui.img build/gui.steps build/gui-shots \
-            -m 8G -smp 4 -enable-kvm -cpu host -vga none -device VGA,xres=1600,yres=900 | tee build/gui-shots/shots.txt
+          SCREEN="${{ inputs.screen }}"
+          UEFI=1 SCREEN="$SCREEN" timeout 6000 python3 scripts/gui-shots.py build/justos-gui.img build/gui.steps build/gui-shots \
+            -m 8G -smp 4 -enable-kvm -cpu host -vga none -device "VGA,xres=${SCREEN%x*},yres=${SCREEN#*x}" | tee build/gui-shots/shots.txt
           grep -a -E 'FATAL|breakpoint at|Check failed' build/gui-shots/serial.log | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-300 | head -20 || true
 
       - uses: actions/upload-artifact@v4
