@@ -49,11 +49,12 @@ const DIM: u32 = 0x3800_0000;
 /// The launchpad's veil over the blurred wallpaper.
 const LP_VEIL: u32 = 0x4D0C_0C10;
 const VOLUME_STEP: u32 = 6;
-/// The justOS mark on the bar's first button (the "J" and the orange
-/// cursor of the wordmark, 9 x 7 cells of 3 units) and the wordmark at
-/// boot: justOS keeps its own logo where the design has another one.
-const MARK_H: i32 = 21;
-const MARK_W: i32 = 27;
+/// The justOS symbol (the logo: four shapes, see splash::draw_mark) on the
+/// bar's first button, a round button as tall as the bar's items, and the
+/// wordmark at boot: justOS keeps its own logo where the design has
+/// another one.
+const MARK_H: i32 = 22;
+const MARK_W: i32 = 22;
 const WORDMARK_H: i32 = 21;
 /// The volume before muting, to unmute to.
 static UNMUTE: AtomicU32 = AtomicU32::new(50);
@@ -382,7 +383,7 @@ impl Desktop {
 
     pub(super) fn idle_layout(&self) -> IdleLayout {
         let items = self.bar_items();
-        let logo_w = 16 + MARK_W + 16;
+        let logo_w = 10 + MARK_W + 10;
         let icons = self.status_icons();
         let status_w = 42 + icons.iter().map(|i| i.1).sum::<i32>() + 12 * (icons.len() as i32 - 1);
         let music = self.sh.song.is_some();
