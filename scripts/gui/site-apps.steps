@@ -1,0 +1,46 @@
+# More screenshots of justos.dev (public/shots), after setup.steps at
+# 1024x768, like site.steps: apps opened from the launcher by name.
+move 512 394
+wait 2
+key ctrl-spc
+wait 1
+type File
+key ret
+wait 3
+move 800 600
+shot isola
+key ctrl-q
+wait 1.5
+key ctrl-spc
+wait 1
+type Note
+key ret
+wait 3
+move 860 590
+shot note
+key ctrl-q
+wait 1.5
+key ctrl-spc
+wait 1
+type JustOS Connect
+key ret
+wait 3
+move 1000 600
+shot connect
+key ctrl-q
+wait 1.5
+key ctrl-spc
+wait 1
+type Info sistema
+key ret
+wait 3
+shot info
+key ctrl-q
+wait 1.5
+key ctrl-spc
+wait 1
+type Firefox
+key ret
+wait 60
+move 256 290
+shot firefox
