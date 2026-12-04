@@ -58,7 +58,7 @@ keep fail dark
 
 echo "== dark: next to Windows"
 python3 scripts/fake-disk.py "/win.img" 16G gpt-free
-UEFI=1 USB=1 scripts/gui-shots.py "" scripts/gui/install-dual.txt "/dual"     -drive "file=/win.img,format=raw,if=none,id=n" -device nvme,drive=n,serial=shots0002
+UEFI=1 USB=1 scripts/gui-shots.py "" scripts/gui/install-dual.steps "/dual"     -drive "file=/win.img,format=raw,if=none,id=n" -device nvme,drive=n,serial=shots0002
 keep dual dark
 rm -f "/win.img"
 
