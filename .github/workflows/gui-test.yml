@@ -21,6 +21,9 @@ on:
       screen:
         description: "Screen size"
         default: "1600x900"
+      setup:
+        description: "Setup script in scripts/gui (setup, setup-light)"
+        default: "setup"
       testdata:
         description: "Release tag in the private test data repository (empty: none)"
         default: ""
@@ -74,7 +77,7 @@ jobs:
 
       - name: Run
         run: |
-          cat scripts/gui/setup.steps "scripts/gui/${{ inputs.steps }}.steps" > build/gui.steps
+          cat "scripts/gui/${{ inputs.setup }}.steps" "scripts/gui/${{ inputs.steps }}.steps" > build/gui.steps
           mkdir -p build/gui-shots
           SCREEN="${{ inputs.screen }}"
           UEFI=1 SCREEN="$SCREEN" timeout 6000 python3 scripts/gui-shots.py build/justos-gui.img build/gui.steps build/gui-shots \

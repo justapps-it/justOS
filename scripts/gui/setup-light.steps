@@ -1,0 +1,26 @@
+# setup.steps with the light theme (Right on the Appearance page).
+wait 22
+key ret
+wait 1
+key right
+wait 1
+key ret
+wait 1
+key ret
+wait 3
+key ret
+wait 1
+type Arc
+key ret
+wait 1
+key ret
+wait 1
+key ret
+wait 1
+key ret
+wait 1
+key ret
+wait 1.5
+key ret
+wait 6
+shot desk

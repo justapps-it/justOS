@@ -1,0 +1,9 @@
+# Settings in the light theme, for justos.dev (after setup-light.steps, at
+# 1024x768).
+move 512 394
+key ctrl-spc
+wait 1
+type Impostazioni
+key ret
+wait 3
+shot impostazioni-chiaro
