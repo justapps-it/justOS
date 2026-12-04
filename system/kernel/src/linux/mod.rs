@@ -1149,7 +1149,8 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         128 => signal::sys_rt_sigtimedwait(a[0], a[1], a[2]),
         130 => signal::sys_rt_sigsuspend(a[0]),
         131 => signal::sys_sigaltstack(a[0], a[1]),
-        137 | 138 => sys_statfs(a[1]),
+        137 => sys_statfs(fd::volume_of(Some(a[0]), -1), a[1]),
+        138 => sys_statfs(fd::volume_of(None, a[0] as i32), a[1]),
         140 => 20, // getpriority: 20 - nice, nice 0
         141 => 0,  // setpriority
         142 | 144 => 0, // sched_setparam, sched_setscheduler: accepted, changes nothing
@@ -2030,17 +2031,27 @@ fn sys_sysinfo(ptr: u64) -> i64 {
     0
 }
 
-fn sys_statfs(ptr: u64) -> i64 {
+/// `statfs` and `fstatfs`: the size and free space of `volume` (the one
+/// the path or the file is on; the system volume if it is none, as for
+/// /proc). Installers (Wine's GetDiskFreeSpaceEx) read the free space here.
+fn sys_statfs(volume: Option<String>, ptr: u64) -> i64 {
+    const BLOCK: u64 = 4096;
+    let (total, free) = volume
+        .and_then(|v| crate::fs::volume(&v))
+        .or_else(|| crate::fs::volume("sys"))
+        .map_or((4 << 30, 4 << 30), |v| v.space());
     let out = match user_bytes(ptr, 120) {
         Ok(b) => b,
         Err(e) => return e,
     };
     out.fill(0);
     out[0..8].copy_from_slice(&0xA2C0u64.to_le_bytes()); // f_type
-    out[8..16].copy_from_slice(&4096u64.to_le_bytes()); // f_bsize
-    for off in [16, 24, 32] {
-        out[off..off + 8].copy_from_slice(&(1u64 << 20).to_le_bytes()); // blocks, free, avail
+    out[8..16].copy_from_slice(&BLOCK.to_le_bytes()); // f_bsize
+    out[16..24].copy_from_slice(&(total / BLOCK).to_le_bytes()); // f_blocks
+    for off in [24, 32] {
+        out[off..off + 8].copy_from_slice(&(free / BLOCK).to_le_bytes()); // f_bfree, f_bavail
     }
+    out[72..80].copy_from_slice(&BLOCK.to_le_bytes()); // f_frsize
     out[64..72].copy_from_slice(&255u64.to_le_bytes()); // f_namelen
     0
 }
