@@ -682,6 +682,9 @@ impl Desktop {
             items.push(("Sospendi", Some(MenuAct::Sleep)));
         }
         items.push(("Riavvia…", Some(MenuAct::Restart)));
+        if crate::efi::windows_entry().is_some() {
+            items.push(("Riavvia in Windows", Some(MenuAct::RestartWindows)));
+        }
         items.push(("Spegni…", Some(MenuAct::PowerOff)));
         let logo = self.part_rect(Part::Logo).unwrap_or(self.bar_rest());
         let p = Popup::menu(logo.x, 0, items, self.main_mon()).above(self.bar_rest().y, 12);
