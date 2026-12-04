@@ -69,8 +69,8 @@ Presa a modello da macOS:
   centro dello schermo principale, che prende il posto del dock, dell'isola,
   del centro di controllo, di Applicazioni, della schermata di blocco e dei
   banner delle notifiche (vedi [La barra dinamica](#la-barra-dinamica)). A
-  riposo è il dock: a sinistra il marchio **J▮** di justOS su una pillola
-  scura (un clic apre il launchpad, il tasto destro il menu di sistema:
+  riposo è il dock: a sinistra il logo di justOS (le quattro forme) su un bottone
+  scuro e tondo (un clic apre il launchpad, il tasto destro il menu di sistema:
   *Info su justOS*, *Impostazioni di sistema*, *Negozio*, *Monitor
   attività*, *Desktop e finestre*, *Schermata*, *Blocca schermo*,
   *Sospendi* quando il computer può, *Riavvia*, *Spegni*), poi le app tenute
@@ -94,7 +94,7 @@ Presa a modello da macOS:
   passo.
 - **Widget** (tasto destro → *Mostra i widget*): saluto, calendario del
   mese, stato del sistema.
-- **Launchpad** (il marchio J▮ o Ctrl+Spazio): la barra diventa un campo di
+- **Launchpad** (il logo o Ctrl+Spazio): la barra diventa un campo di
   ricerca e sopra compare la griglia di tutte le app, comprese quelle
   installate dal Negozio, a pagine (pallini, frecce, rotella); si scrive e
   Invio apre la prima, Esc chiude. La ricerca è anche quella di **Spotlight**: sopra le app
@@ -148,7 +148,7 @@ Presa a modello da macOS:
   **Ctrl+Alt+↓** ripristina. Trascinata via, la finestra torna alla sua
   misura di prima.
 - **Desktop virtuali e vista d'insieme**: **F3** (o **logo+Tab**, o
-  *Desktop e finestre* nel menu J▮) mostra in alto i desktop e sotto
+  *Desktop e finestre* nel menu del logo) mostra in alto i desktop e sotto
   le finestre di quello attuale affiancate; un clic su una finestra la porta
   davanti, trascinata su un desktop ci si sposta, trascinata sul **+** ne
   crea uno nuovo (fino a sei); la × su un desktop lo toglie e le sue
@@ -166,10 +166,10 @@ Presa a modello da macOS:
   un'app (Editor, Foto, Musica, File) si aprono lì; sul
   Terminale ne scrivono il percorso; nell'Editor si aprono. Le app del
   Negozio che lo chiedono (Disegno) ricevono i file, solo in lettura.
-- **Schermata**: il tasto **Stamp** (o *Schermata* nel menu J▮) salva
+- **Schermata**: il tasto **Stamp** (o *Schermata* nel menu del logo) salva
   lo schermo in `sys:/home/Immagini` come `Schermata <data> alle <ora>.qoi`,
   che Foto apre subito.
-- **Blocco**: **Ctrl+Maiusc+L**, *Blocca schermo* nel menu J▮ o *Blocca* nel
+- **Blocco**: **Ctrl+Maiusc+L**, *Blocca schermo* nel menu del logo o *Blocca* nel
   centro di controllo nascondono le finestre: restano lo sfondo sfocato,
   l'ora grande con la data e la barra, che diventa il blocco con l'iniziale e
   il nome dell'account. Se la password è un **PIN** di 4-8 cifre compare un

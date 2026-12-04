@@ -26,9 +26,6 @@ const WORD: [&[u8; 36]; 7] = [
 /// Rows and columns of the wordmark, cursor included.
 const ROWS: i32 = 7;
 const COLS: i32 = 40;
-/// The mark ("J" and the cursor, for small places like the dock): the J's
-/// five columns, a space, a narrower cursor.
-const MARK_COLS: i32 = 9;
 
 /// The size of one of the wordmark's pixels, in screen pixels, for a mark
 /// `h` units tall.
@@ -78,14 +75,71 @@ pub fn draw_logo(c: &mut Canvas, cx: i32, cy: i32, h: i32, color: u32) {
     });
 }
 
-/// The small mark: the "J" in `color` and the orange cursor.
+/// The justOS symbol (the logo), `h` units square and centred on (`cx`,
+/// `cy`): four shapes in a 2 x 2 grid, as on justos.dev and GitHub. Top
+/// left a square with its outer corner fully rounded, top right a square,
+/// bottom right a square with its outer corner fully rounded (all in
+/// `color`), bottom left an orange disc. On a grid of 98: cells of 46, a
+/// gap of 6, corners of 5, outer corners of 40.
 pub fn draw_mark(c: &mut Canvas, cx: i32, cy: i32, h: i32, color: u32) {
-    let cursor = cursor_in(color);
-    draw_grid(c, cx, cy, h, MARK_COLS, |col, row| match col {
-        0..=4 => (WORD[row as usize][col as usize] == b'#').then_some(color),
-        6.. => Some(cursor),
-        _ => None,
-    });
+    let orange = cursor_in(color);
+    let size = h * c.scale();
+    let cellp = size * 46 / 98;
+    let gap = size - 2 * cellp;
+    let small = (size * 5 / 98).max(1);
+    let big = size * 40 / 98;
+    let (x0, y0) = (cx * c.scale() - size / 2, cy * c.scale() - size / 2);
+    let (x1, y1) = (x0 + cellp + gap, y0 + cellp + gap);
+    let cell = |x, y| Rect::new(x, y, cellp, cellp);
+    fill_cell(c, cell(x0, y0), [big, small, small, small], color);
+    fill_cell(c, cell(x1, y0), [small; 4], color);
+    fill_cell(c, cell(x1, y1), [small, small, big, small], color);
+    fill_cell(c, cell(x0, y1), [cellp / 2; 4], orange);
+}
+
+/// A square of the symbol, in pixels, with its own radius at each corner
+/// (top left, top right, bottom right, bottom left). Unlike the canvas's
+/// rounded rectangles a radius may be more than half the side (the
+/// symbol's outer corners are), as long as two radii on one side fit.
+/// Edges are smoothed with 4 x 4 samples a pixel.
+fn fill_cell(c: &mut Canvas, r: Rect, rads: [i32; 4], color: u32) {
+    // Positions in sixteenths of a pixel; a sample is outside when it is in
+    // a corner's square and farther than the radius from that corner's
+    // centre.
+    let inside = |sx: i32, sy: i32| {
+        let (left, top) = (sx - r.x * 16, sy - r.y * 16);
+        let (right, bottom) = (r.w * 16 - left, r.h * 16 - top);
+        for (i, &rad) in rads.iter().enumerate() {
+            let rad = rad * 16;
+            let (dx, dy) = match i {
+                0 => (left, top),
+                1 => (right, top),
+                2 => (right, bottom),
+                _ => (left, bottom),
+            };
+            if dx < rad && dy < rad {
+                let (ex, ey) = (rad - dx, rad - dy);
+                if ex * ex + ey * ey > rad * rad {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    let a = color >> 24;
+    for y in r.y..r.y + r.h {
+        for x in r.x..r.x + r.w {
+            let mut n = 0;
+            for j in 0..4 {
+                for i in 0..4 {
+                    n += inside(x * 16 + 2 + i * 4, y * 16 + 2 + j * 4) as u32;
+                }
+            }
+            if n > 0 {
+                c.blend_pixel(x, y, (a * n / 16) << 24 | (color & 0xFF_FFFF));
+            }
+        }
+    }
 }
 
 /// The splash with the bar at `percent`; the first call draws everything,
