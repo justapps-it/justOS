@@ -464,16 +464,19 @@ while read -r l; do
     esac
 done < "$T/host.txt"
 rm -f "$T/medium.img"
-disk "$T/other.img" "$TARGET_SIZE" empty
-start dual-installed $DUAL -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001 \
-    -drive file="$T/other.img",format=raw,if=none,id=o -device virtio-blk-pci,drive=o
+start dual-installed $DUAL -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001
 booted 150
 expect "loader: UEFI" "started through the boot entry (\\EFI\\JUSTOS\\BOOTX64.EFI)"
 installed_checks
 run "efi" "Boot[0-9A-F]{4}"
 if answer | grep -qaE "^  Boot$ENTRY  justOS$"; then ok "the boot entry is still there"; else fail "the boot entry is gone"; fi
+stop
 # From there onto another disk: the BIOS loaders come from its EFI
 # partition (JUSTOS/LOADERS.BIN).
+disk "$T/other.img" "$TARGET_SIZE" empty
+start dual-onward $DUAL -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001 \
+    -drive file="$T/other.img",format=raw,if=none,id=o -device virtio-blk-pci,drive=o
+booted 150
 install_on virtio
 stop
 rm -f "$T/win.img" "$T/other.img"
