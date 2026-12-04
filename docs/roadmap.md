@@ -337,6 +337,45 @@ precedente; dal terminale c'è `sysupdate`. Restano da fare:
   le app e il kernel con i driver, non i file come sfondi e font);
 - gli snapshot del file system, che richiedono il copy-on-write in JustFS.
 
+**Installare accanto a Windows** (fatto, da provare su un PC vero).
+`install-system <disco> --alongside <codice>` installa justOS nello
+spazio libero di un disco GPT senza cancellare nulla; provato su Actions
+con OVMF e un disco GPT finto «di Windows» (partizione EFI FAT32 vera con
+`\EFI\MICROSFT\BOOT\BOOTMGFW.EFI`, una partizione NTFS, spazio libero),
+in `scripts/test-install.sh`, fase 7.
+
+1. *Spazio libero.* `install-system list` mostra, per i dischi GPT, lo
+   spazio libero più grande; lo si fa in Windows con «Gestione disco →
+   Riduci volume». justOS non ridimensiona NTFS: un errore lì costa i file
+   dell'utente.
+2. *Partizione nuova.* Il volume di sistema si scrive e si verifica nello
+   spazio libero prima che una partizione lo nomini; poi una voce JustFS
+   (tipo `justOS-JustFS-1`, nome «justOS») nella GPT, prima nella copia
+   alla fine del disco poi nella principale, con i CRC32; entrambe si
+   controllano prima di toccare qualcosa e si rileggono dopo.
+3. *Avvio.* Il loader va in `\EFI\JUSTOS\BOOTX64.EFI` della partizione
+   EFI che c'è già, BOOT.CTL e gli slot in `\JUSTOS\` come su un disco
+   tutto di justOS (servono circa 50 MB, in cluster consecutivi perché gli
+   aggiornamenti scrivono gli slot per settori). Le modifiche alla FAT32
+   si preparano in memoria: se non c'è posto non si scrive nulla. Si
+   scrivono prima le FAT poi le cartelle; i file di Windows non si toccano.
+4. *Voce di avvio.* Il loader UEFI passa al kernel la tabella di sistema
+   (BootInfo versione 2); il kernel chiama `GetVariable`/`SetVariable` dei
+   servizi runtime con una tabella delle pagine sua che mappa la memoria
+   bassa 1:1, e aggiunge `Boot####` «justOS» in fondo a `BootOrder`:
+   Windows resta il primo, justOS si sceglie dal menu di avvio del firmware
+   (F12/F8/Esc). `efi` elenca le voci, `efi next <voce>` sceglie quella del
+   prossimo avvio una volta sola.
+5. *Disco giusto all'avvio.* L'MBR protettivo della GPT riceve la firma del
+   disco e la tabella di avvio di justOS (il settore di BOOT.CTL, per gli
+   aggiornamenti) in byte del codice di avvio, che un firmware UEFI non
+   esegue mai: il kernel riconosce il disco e monta `sys:` come sempre.
+
+Restano: la scelta nell'installatore grafico (per ora solo dalla shell),
+«Riavvia in Windows» nel menu di spegnimento (con `BootNext`), e
+installare justOS da un sistema già installato accanto a Windows (oggi
+copia il caricatore BIOS dall'MBR, che lì non c'è).
+
 **Permessi.** Fatto (vedi «Identità delle app e sandbox»): quando un'app
 apre una cartella fuori dalla sua, il kernel sospende la chiamata e mostra
 al centro dell'app «Consentire a Disegno di accedere alla cartella

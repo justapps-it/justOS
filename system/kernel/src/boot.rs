@@ -60,6 +60,9 @@ pub struct BootInfo {
     /// BOOT.CTL, which repeats it.
     pub disk_id: u32,
     pub _pad2: u32,
+    /// The firmware's system table (physical), version 2 and later of
+    /// the UEFI loader; 0 otherwise.
+    pub efi_system_table: u64,
 }
 
 const _: () = {
