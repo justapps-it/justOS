@@ -204,7 +204,12 @@ installed_checks() {
     run "sha256 sys:/system/gui/icons.qoi" "[0-9a-f]{64}" 10
     expect "[0-9a-f]{64}" "the interface's pictures are there"
     run "install-system list" "disks justOS can be installed on|no disk to install"
-    expect "no disk to install justOS on" "its own disk is not a target"
+    # installed_checks <bus>: other disks are there, but not the one of that bus.
+    if [ -n "$1" ]; then
+        if [ -z "$(line_for "$1")" ]; then ok "its own disk is not a target"; else fail "its own disk is a target: $(line_for "$1")"; fi
+    else
+        expect "no disk to install justOS on" "its own disk is not a target"
+    fi
     refuse "installer shown" "the installer is not offered"
     refuse "justOS stopped|kernel panic" "no panic"
 }
@@ -464,19 +469,15 @@ while read -r l; do
     esac
 done < "$T/host.txt"
 rm -f "$T/medium.img"
-start dual-installed $DUAL -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001
+disk "$T/other.img" "$TARGET_SIZE" empty
+start dual-installed $DUAL -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001     -drive file="$T/other.img",format=raw,if=none,id=o -device virtio-blk-pci,drive=o
 booted 150
-expect "loader: UEFI" "started through the boot entry (\\EFI\\JUSTOS\\BOOTX64.EFI)"
-installed_checks
+expect "loader: UEFI" "started through the boot entry (\EFI\JUSTOS\BOOTX64.EFI)"
+installed_checks NVMe
 run "efi" "Boot[0-9A-F]{4}"
 if answer | grep -qaE "^  Boot$ENTRY  justOS$"; then ok "the boot entry is still there"; else fail "the boot entry is gone"; fi
-stop
 # From there onto another disk: the BIOS loaders come from its EFI
 # partition (JUSTOS/LOADERS.BIN).
-disk "$T/other.img" "$TARGET_SIZE" empty
-start dual-onward $DUAL -drive file="$T/win.img",format=raw,if=none,id=n -device nvme,drive=n,serial=dual0001 \
-    -drive file="$T/other.img",format=raw,if=none,id=o -device virtio-blk-pci,drive=o
-booted 150
 install_on virtio
 stop
 rm -f "$T/win.img" "$T/other.img"
