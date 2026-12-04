@@ -53,6 +53,23 @@ jobs:
           (cd dist && sha256sum justos.iso justos-img.zip > SHA256SUMS)
           ls -l dist
 
+      # What the signed index of updates is made from: the system slot and
+      # the store. The key stays off GitHub: the index is signed and
+      # published from a computer that has it (scripts/sign-updates.sh).
+      - name: Updates (unsigned)
+        run: |
+          make "build/justos-$(sed -n 's/^version = "\(.*\)"/\1/p' system/Cargo.toml | head -1).slot"
+          mkdir -p upd/live-root
+          cp -r build/liveroot/store upd/live-root/store
+          cp build/justos-*.slot upd/
+          tar -C upd -cf updates-input.tar .
+          ls -l updates-input.tar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: updates-input
+          path: updates-input.tar
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
