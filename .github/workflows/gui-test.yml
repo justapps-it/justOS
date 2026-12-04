@@ -24,6 +24,9 @@ on:
       collect:
         description: "Folders of the image whose files (see collect_ext) go in the artifact after the run (; between)"
         default: ""
+      disks:
+        description: "Empty: the image is the disk. windows-free: the image as a USB stick and a GPT disk with Windows and free space (the installer)"
+        default: ""
       collect_ext:
         description: "Extensions of the files collected (spaces between)"
         default: ".log .txt"
@@ -88,6 +91,10 @@ jobs:
           SCREEN="${{ inputs.screen }}"
           # The session's disk, kept for collect (gui-shots works on a copy).
           if [ -n "${{ inputs.collect }}" ]; then export KEEP=build/kept.img; fi
+          if [ "${{ inputs.disks }}" = windows-free ]; then
+            python3 scripts/fake-disk.py build/win.img 16G gpt-free
+            export USB=1 QEMU_OPTS="-drive file=build/win.img,format=raw,if=none,id=w -device nvme,drive=w,serial=win00001"
+          fi
           UEFI=1 SCREEN="$SCREEN" timeout 6000 python3 scripts/gui-shots.py build/justos-gui.img build/gui.steps build/gui-shots \
             -m 8G -smp 4 -enable-kvm -cpu host -vga none -device "VGA,xres=${SCREEN%x*},yres=${SCREEN#*x}" | tee build/gui-shots/shots.txt
           grep -a -E 'FATAL|breakpoint at|Check failed' build/gui-shots/serial.log | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | cut -c1-300 | head -20 || true
