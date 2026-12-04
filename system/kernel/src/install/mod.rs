@@ -639,7 +639,7 @@ struct Clock;
 
 impl justfs::Clock for Clock {
     fn now(&self) -> u64 {
-        crate::time::now()
+        crate::time::utc()
     }
 }
 

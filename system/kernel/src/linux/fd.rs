@@ -453,6 +453,30 @@ fn cpu_topology(rest: &str) -> Option<String> {
     })
 }
 
+/// A TZif file (version 2) with no transitions and `rule` as its footer:
+/// glibc and ICU then take every time from the rule.
+fn tzif(rule: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    // Version 1 part: one local time type (UTC), abbreviation "UTC".
+    let header = |out: &mut Vec<u8>| {
+        out.extend_from_slice(b"TZif2");
+        out.extend_from_slice(&[0; 15]);
+        // isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt
+        for n in [0u32, 0, 0, 0, 1, 4] {
+            out.extend_from_slice(&n.to_be_bytes());
+        }
+        out.extend_from_slice(&0i32.to_be_bytes()); // utoff
+        out.extend_from_slice(&[0, 0]); // isdst, abbreviation index
+        out.extend_from_slice(b"UTC\0");
+    };
+    header(&mut out);
+    header(&mut out);
+    out.push(b'\n');
+    out.extend_from_slice(rule.as_bytes());
+    out.push(b'\n');
+    out
+}
+
 /// Contents of the virtual files, by Linux path.
 fn virtual_file(text: &str) -> Option<Kind> {
     let data = |s: String| Some(Kind::Virtual { data: s.into_bytes(), pos: IrqLock::new(0), sink: None });
@@ -480,7 +504,14 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/proc/sys/kernel/domainname" => data(alloc::format!("{}\n", super::ns::names().1)),
         "/etc/passwd" => data(String::from("root:x:0:0:root:/home:/bin/sh\n")),
         "/etc/group" => data(String::from("root:x:0:\n")),
-        "/etc/localtime" => None,
+        // The zone of Settings: tzdata's file for it, or one made from its
+        // rule when that is missing.
+        "/etc/localtime" => {
+            let name = crate::time::zone_name();
+            let real = linux_path(&alloc::format!("/usr/share/zoneinfo/{name}")).ok().and_then(|p| fs::read_file(&p).ok());
+            let bytes = real.filter(|b| b.starts_with(b"TZif")).unwrap_or_else(|| tzif(&crate::time::tz_rule()));
+            Some(Kind::Virtual { data: bytes, pos: IrqLock::new(0), sink: None })
+        }
         "/proc/mounts" | "/etc/mtab" => proc_file(task::current_pid(), "mounts").and_then(data),
         // What uname says (LibreOffice looks here to see that /proc is there).
         "/proc/version" => data(String::from("Linux version 6.1.0-justos (justOS) #1 SMP justOS\n")),
@@ -1507,6 +1538,10 @@ pub fn sys_readlinkat(dirfd: i32, path_ptr: u64, buf: u64, cap: u64) -> i64 {
     let me = task::current_pid();
     if let Some(link) = ns_link(&text) {
         return copy_link(&link, buf, cap);
+    }
+    // ICU (Firefox) takes the zone's name from where this link leads.
+    if text == "/etc/localtime" {
+        return copy_link(&alloc::format!("/usr/share/zoneinfo/{}", crate::time::zone_name()), buf, cap);
     }
     // /proc/self and /proc/thread-self are links to the caller's folders.
     match text.trim_end_matches('/') {

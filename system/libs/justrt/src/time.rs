@@ -11,7 +11,7 @@ pub fn sleep_ms(ms: u64) {
     sys::call(sys::SLEEP, ms, 0, 0, 0, 0);
 }
 
-/// Seconds since 2000-01-01 00:00.
+/// Seconds since 2000-01-01 00:00, in local time (the zone in Settings).
 pub fn now() -> u64 {
     sys::call(sys::NOW, 0, 0, 0, 0, 0) as u64
 }

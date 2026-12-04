@@ -170,6 +170,7 @@ const L_NAME: &str = "Il tuo nome";
 const L_DEVICE: &str = "Nome del dispositivo";
 const L_SETUP: &str = "Configurazione iniziale";
 const L_MODES: &str = "Risoluzione";
+const L_ZONE: &str = "Fuso orario";
 const L_MONITORS: &str = "Monitor";
 const L_SWAP: &str = "Disposizione";
 const L_MIRROR: &str = "Duplica";
@@ -190,11 +191,12 @@ enum Section {
     Sound,
     Bluetooth,
     Keyboard,
+    Time,
     Lock,
     Privacy,
 }
 
-const SECTIONS: [Section; 9] = [
+const SECTIONS: [Section; 10] = [
     Section::General,
     Section::Wifi,
     Section::Look,
@@ -202,6 +204,7 @@ const SECTIONS: [Section; 9] = [
     Section::Sound,
     Section::Bluetooth,
     Section::Keyboard,
+    Section::Time,
     Section::Lock,
     Section::Privacy,
 ];
@@ -216,6 +219,7 @@ impl Section {
             Section::Sound => "Suono",
             Section::Bluetooth => "Bluetooth",
             Section::Keyboard => "Tastiera",
+            Section::Time => "Data e ora",
             Section::Lock => "Blocco e password",
             Section::Privacy => "Privacy",
         }
@@ -231,6 +235,7 @@ impl Section {
             Section::Sound => (0xFFFF_6B81, 0xFFE1_1D48),
             Section::Bluetooth => (0xFF5A_A9FF, 0xFF25_63EB),
             Section::Keyboard => (0xFF5F_E08A, 0xFF1F_A64F),
+            Section::Time => (0xFFFF_C861, 0xFFE8_9A0C),
             Section::Lock => ui::ORANGE_GRAD,
             Section::Privacy => (0xFF7C_8CFF, 0xFF3F_4FD8),
         }
@@ -253,6 +258,8 @@ impl Section {
             Section::Bluetooth => &["..#..", "#.##.", ".##..", "#.##.", "..#.."],
             // Keys and the space bar.
             Section::Keyboard => &["#.#.#", ".....", "#.#.#", ".....", ".###."],
+            // A clock face at ten past.
+            Section::Time => &[".###.", "#.#.#", "#.###", "#...#", ".###."],
             // A padlock.
             Section::Lock => &[".###.", ".#.#.", "#####", "##.##", "#####"],
             // A raised hand.
@@ -265,6 +272,7 @@ impl Section {
         match self {
             Section::Bluetooth => "Tastiere e mouse senza filo. Cerca il dispositivo dopo averlo messo in associazione (di solito tenendo premuto un tasto).",
             Section::Privacy => "Le app non hanno nessun permesso finché non lo consenti tu: la prima volta che ne serve uno, te lo chiedono. Qui cambi idea.",
+            Section::Time => "L'ora resta giusta da sola quando c'è la rete, anche al cambio dell'ora legale.",
             Section::Wifi => "Le password delle reti a cui ti colleghi restano su questo computer, dove le app non arrivano. Senza connessione, justOS si collega da solo alla rete conosciuta più forte.",
             _ => "",
         }
@@ -318,6 +326,12 @@ enum Ctl {
     Password,
     /// When the screen locks by itself.
     LockAfter,
+    /// The time from the network, on or off.
+    AutoTime,
+    /// The time zones, a grid of buttons.
+    Zones,
+    /// The CMOS clock in UTC (off: local time, as Windows keeps it).
+    RtcUtc,
     /// What app `i` was allowed, asked again.
     Forget(usize),
     /// Permission `j` of app `i`, on or off.
@@ -369,7 +383,7 @@ fn bt_button_rects(r: Rect, labels: &[&str]) -> Vec<Rect> {
 impl Ctl {
     /// Laid out under its label, the whole width of the card.
     fn block(&self) -> bool {
-        matches!(self, Ctl::Wallpapers | Ctl::Modes | Ctl::Monitors)
+        matches!(self, Ctl::Wallpapers | Ctl::Modes | Ctl::Monitors | Ctl::Zones)
     }
 }
 
@@ -573,6 +587,34 @@ fn thumb_grid(inner: i32) -> (i32, i32, i32) {
     let cols = ((inner + 12) / (96 + 12)).clamp(1, 4);
     let w = ((inner - (cols - 1) * 12) / cols).min(160);
     (cols, w, w * 5 / 8)
+}
+
+/// The time zones in a row `inner` wide: columns and the buttons' width.
+fn zone_grid(inner: i32) -> (i32, i32) {
+    let cols = ((inner + 8) / (120 + 8)).clamp(1, 4);
+    (cols, ((inner - (cols - 1) * 8) / cols).min(170))
+}
+
+/// The local time now, as Data e ora shows it ("giovedì 4 dicembre, 14:05").
+fn clock_line() -> String {
+    const MONTHS: [&str; 12] =
+        ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+    const DAYS: [&str; 7] = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"];
+    let t = crate::time::from_epoch(crate::time::now());
+    let off = crate::time::offset_at(crate::time::utc());
+    let utc = if off % 3600 == 0 {
+        format!("UTC{:+}", off / 3600)
+    } else {
+        format!("UTC{}{}:{:02}", if off < 0 { '-' } else { '+' }, off.abs() / 3600, off.abs() % 3600 / 60)
+    };
+    format!(
+        "{} {} {}, {:02}:{:02} ({utc})",
+        DAYS[t.weekday as usize % 7],
+        t.day,
+        MONTHS[(t.month as usize).clamp(1, 12) - 1],
+        t.hour,
+        t.min
+    )
 }
 
 /// The resolutions in a row `inner` wide: columns and the buttons' width.
@@ -857,6 +899,19 @@ impl Prefs {
             }
             Section::Bluetooth => self.bt_cards(),
             Section::Keyboard => vec![card(vec![row(L_LAYOUT, "Le lettere e i simboli dei tasti", Ctl::Layout)])],
+            Section::Time => {
+                let s = settings::get();
+                let auto = match crate::net::sntp::since_last() {
+                    Some(_) => "Presa dalla rete",
+                    None if s.auto_time => "Dalla rete, appena c'è la connessione",
+                    None => "Dall'orologio del computer",
+                };
+                vec![
+                    card(vec![row("Ora", "", Ctl::Info(clock_line())), row("Ora automatica", auto, Ctl::AutoTime)]),
+                    card(vec![row(L_ZONE, "Con l'ora legale dove c'è", Ctl::Zones)]),
+                    card(vec![row("Orologio del computer in UTC", "Lascialo spento se sul computer c'è anche Windows", Ctl::RtcUtc)]),
+                ]
+            }
             Section::Lock => {
                 let pw =
                     if settings::has_password() { "Chiesta per sbloccare il computer" } else { "Nessuna: il computer si sblocca senza" };
@@ -1048,7 +1103,7 @@ impl Prefs {
             Ctl::Forget(_) => (button_w("Chiedi di nuovo"), 34),
             Ctl::Back => (button_w("Indietro"), 34),
             Ctl::PermView(_) => (text::width(Font::Heading, "›"), bh),
-            Ctl::Chime | Ctl::Perm(..) | Ctl::Mirror => (52, 30),
+            Ctl::Chime | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc => (52, 30),
             Ctl::Swap => (button_w("Scambia"), 34),
             Ctl::BtPower => (52, 30),
             Ctl::BtScan => (button_w("Cerca"), 34),
@@ -1082,6 +1137,11 @@ impl Prefs {
             Ctl::Modes => {
                 let (cols, _) = mode_grid(inner);
                 let rows = (self.modes.len() as i32 + cols - 1) / cols;
+                (inner, rows * 34 + (rows - 1).max(0) * 8)
+            }
+            Ctl::Zones => {
+                let (cols, _) = zone_grid(inner);
+                let rows = (crate::tz::ZONES.len() as i32 + cols - 1) / cols;
                 (inner, rows * 34 + (rows - 1).max(0) * 8)
             }
         }
@@ -1181,7 +1241,7 @@ impl Prefs {
             Ctl::Setup | Ctl::Test | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
             // The whole row opens the permission's page.
             Ctl::PermView(_) => vec![p.r],
-            Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan => vec![r],
+            Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan | Ctl::AutoTime | Ctl::RtcUtc => vec![r],
             Ctl::BtDevice(_, paired, connected) => bt_button_rects(r, bt_buttons(*paired, *connected)),
             // Mirrored, no monitor is the primary: nothing to click.
             Ctl::Monitors if crate::gui::monitor_choice().2 => Vec::new(),
@@ -1202,6 +1262,10 @@ impl Prefs {
             Ctl::Modes => {
                 let (cols, bw) = mode_grid(r.w);
                 (0..self.modes.len() as i32).map(|i| Rect::new(r.x + (i % cols) * (bw + 8), r.y + (i / cols) * 42, bw, 34)).collect()
+            }
+            Ctl::Zones => {
+                let (cols, bw) = zone_grid(r.w);
+                (0..crate::tz::ZONES.len() as i32).map(|i| Rect::new(r.x + (i % cols) * (bw + 8), r.y + (i / cols) * 42, bw, 34)).collect()
             }
             Ctl::Info(_) | Ctl::Text | Ctl::Go(..) => Vec::new(),
             Ctl::WifiState | Ctl::Known(_) => vec![r],
@@ -1416,6 +1480,15 @@ impl Prefs {
             }
             Ctl::Swap => ui::button(c, r, "Scambia", false, hot(0)),
             Ctl::Mirror => ui::toggle(c, r, crate::gui::monitor_choice().2),
+            Ctl::AutoTime => ui::toggle(c, r, settings::get().auto_time),
+            Ctl::RtcUtc => ui::toggle(c, r, settings::get().rtc_utc),
+            Ctl::Zones => {
+                let current = settings::get().timezone;
+                for (k, b) in self.parts(p).iter().enumerate() {
+                    let (name, label, _) = crate::tz::ZONES[k];
+                    ui::button(c, *b, label, name == current, hot(k));
+                }
+            }
             Ctl::Monitors => self.draw_monitors(c, r, i),
             Ctl::Modes => {
                 let (w, h) = crate::dev::display::monitor_size().unwrap_or((0, 0));
@@ -1629,6 +1702,13 @@ impl Prefs {
                 return Action::None;
             }
             Ctl::Chime => settings::update(|s| s.startup_sound = !s.startup_sound),
+            Ctl::AutoTime => settings::update(|s| s.auto_time = !s.auto_time),
+            Ctl::RtcUtc => settings::update(|s| s.rtc_utc = !s.rtc_utc),
+            Ctl::Zones => {
+                let Some(&(name, _, _)) = crate::tz::ZONES.get(k) else { return Action::None };
+                settings::update(|s| s.timezone = String::from(name));
+                self.note = (L_ZONE, "Fuso orario cambiato");
+            }
             // The desktop sees the change at its next tick.
             Ctl::Fluidity => {
                 let _ = crate::gui::set_fluidity(crate::gui::pace::CHOICES[k.min(crate::gui::pace::CHOICES.len() - 1)]);
@@ -1893,7 +1973,7 @@ impl App for Prefs {
                 Target::Ctl(i, k) => match page.rows[i].row.ctl {
                     Ctl::Name | Ctl::Device | Ctl::Password | Ctl::NetPassword => k == 1,
                     Ctl::WifiState | Ctl::Net(_) | Ctl::Known(_) => true,
-                    Ctl::Setup | Ctl::Test | Ctl::Forget(_) | Ctl::Modes | Ctl::Swap | Ctl::Monitors | Ctl::Back | Ctl::PermView(_) => true,
+                    Ctl::Setup | Ctl::Test | Ctl::Forget(_) | Ctl::Modes | Ctl::Zones | Ctl::Swap | Ctl::Monitors | Ctl::Back | Ctl::PermView(_) => true,
                     Ctl::BtScan | Ctl::BtDevice(..) => true,
                     _ => false,
                 },

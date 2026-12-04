@@ -3,6 +3,7 @@
 //! [`crate::dev::net`]; the `netd` thread handles them.
 
 pub mod http;
+pub mod sntp;
 pub mod tcp;
 pub mod wifi;
 

@@ -38,6 +38,7 @@ mod sync;
 mod sysupdate;
 mod task;
 mod time;
+mod tz;
 mod update;
 mod user;
 mod util;

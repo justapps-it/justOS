@@ -41,6 +41,9 @@ updates test
 @sleep 3
 # files carried between windows: moved, copied, never into themselves
 dnd test
+# time zones: summer time, the skipped hour, the network time parser
+tz test
+date
 updates
 mem
 # drivers

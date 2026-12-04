@@ -33,7 +33,14 @@ pub fn dial(step: i32) -> (i32, i32) {
 const RING_SHOWN_MS: u64 = 30_000;
 
 /// Cities and their offset from here in hours.
-const CITIES: [(&str, i64); 5] = [("Londra", -1), ("New York", -6), ("San Francisco", -9), ("Tokyo", 8), ("Sydney", 10)];
+/// The other cities: their name and zone, summer time included.
+const CITIES: [(&str, &str); 5] = [
+    ("Londra", "Europe/London"),
+    ("New York", "America/New_York"),
+    ("San Francisco", "America/Los_Angeles"),
+    ("Tokyo", "Asia/Tokyo"),
+    ("Sydney", "Australia/Sydney"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -218,8 +225,10 @@ impl App for Clock {
                 text::draw(c, Font::Body, area.x + 290, area.y + 96, "Qui", ui::text_dim());
                 text::draw(c, Font::Clock, area.x + 286, area.y + 114, &format!("{:02}:{:02}", d.hour, d.min), ui::text());
                 let mut y = area.y + 340;
-                for (name, off) in CITIES {
-                    let t = time::now() as i64 + off * 3600;
+                for (name, zone) in CITIES {
+                    let utc = time::utc() as i64;
+                    let off = crate::tz::rule_of(zone).and_then(crate::tz::Zone::parse).map_or(0, |z| z.offset_at(utc + 946_684_800).0);
+                    let t = utc + off;
                     let cd = time::from_epoch(t.max(0) as u64);
                     let day = match (cd.day as i64 - d.day as i64).signum() {
                         0 => "oggi",
@@ -228,7 +237,9 @@ impl App for Clock {
                     };
                     let r = Rect::new(area.x + 24, y, area.w - 48, 30);
                     text::draw(c, Font::Strong, r.x, r.y + 4, name, ui::text());
-                    let rel = if off >= 0 { format!("{day}, +{off} h") } else { format!("{day}, {off} h") };
+                    let diff = off - time::offset_at(utc as u64);
+                    let hours = if diff % 3600 == 0 { format!("{}", diff.abs() / 3600) } else { format!("{}:{:02}", diff.abs() / 3600, diff.abs() % 3600 / 60) };
+                    let rel = format!("{day}, {}{hours} h", if diff < 0 { '-' } else { '+' });
                     text::draw(c, Font::Small, r.x + 150, r.y + 7, &rel, ui::text_dim());
                     text::draw_right(c, Font::Heading, r.right(), r.y, &format!("{:02}:{:02}", cd.hour, cd.min), ui::text());
                     c.fill(Rect::new(r.x, r.bottom() + 2, r.w, 1), ui::line());

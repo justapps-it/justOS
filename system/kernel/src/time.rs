@@ -1,14 +1,32 @@
 //! Time: the 1 kHz system tick and the battery-backed real-time clock.
 //!
-//! Wall-clock time is kept as seconds since 2000-01-01 00:00 (the "justOS
-//! epoch"), read from the CMOS clock at boot and advanced by the tick.
+//! Wall-clock time is kept in UTC, as seconds since 2000-01-01 00:00 (the
+//! "justOS epoch"), read from the CMOS clock at boot (or from the network,
+//! [`set_utc`]) and advanced by the tick. [`now`] is the local time of the
+//! zone in the settings ([`set_zone`]), what the interface shows; files,
+//! Linux programs and certificates use UTC.
+//!
+//! The CMOS clock keeps local time unless the settings say UTC: Windows
+//! keeps it so, and a computer that also starts Windows then shows the
+//! same hour in both.
 
 use crate::arch::cpu::{inb, outb};
 use crate::arch::pit::HZ;
-use core::sync::atomic::{AtomicU64, Ordering};
+use crate::sync::IrqLock;
+use crate::tz::Zone;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
+/// UTC at the start (uptime 0), in seconds since 2000.
 static BOOT_TIME: AtomicU64 = AtomicU64::new(0);
+/// The zone, None until [`init`].
+static ZONE: IrqLock<Option<Zone>> = IrqLock::new(None);
+/// The CMOS clock keeps UTC (not local time).
+static RTC_UTC: AtomicBool = AtomicBool::new(false);
+/// The time came from the network: the CMOS clock is not read again
+/// when the zone changes.
+static SYNCED: AtomicBool = AtomicBool::new(false);
+const UNIX_2000: i64 = 946_684_800;
 
 /// The time stamp counter at the last tick, and how far it moves in one
 /// tick (measured against the tick every [`CALIBRATE`] ticks; 0 until
@@ -65,19 +83,99 @@ pub fn uptime_ns() -> u64 {
     LAST_NS.fetch_max(ns, Ordering::AcqRel).max(ns)
 }
 
-/// Seconds since 2000-01-01 00:00 (local time as kept by the CMOS clock).
-pub fn now() -> u64 {
+/// Seconds since 2000-01-01 00:00 in UTC.
+pub fn utc() -> u64 {
     BOOT_TIME.load(Ordering::Relaxed) + uptime_ms() / 1000
 }
 
-/// Seconds since 1970-01-01 (Unix time), taking the clock as UTC.
+/// Seconds since 2000-01-01 00:00 in local time: what the clock on the
+/// screen shows.
+pub fn now() -> u64 {
+    local(utc())
+}
+
+/// A UTC time (seconds since 2000, as files keep it) in local time.
+pub fn local(utc: u64) -> u64 {
+    let off = offset_at(utc);
+    (utc as i64 + off).max(0) as u64
+}
+
+/// A local time (seconds since 2000) in UTC.
+pub fn to_utc(local: u64) -> u64 {
+    match ZONE.lock().as_ref() {
+        Some(z) => (z.to_utc(local as i64 + UNIX_2000) - UNIX_2000).max(0) as u64,
+        None => local,
+    }
+}
+
+/// Seconds east of UTC at the UTC time `utc` (seconds since 2000).
+pub fn offset_at(utc: u64) -> i64 {
+    ZONE.lock().as_ref().map_or(0, |z| z.offset_at(utc as i64 + UNIX_2000).0)
+}
+
+/// Seconds since 1970-01-01 (Unix time, UTC).
 pub fn unix_now() -> u64 {
-    now() + 946_684_800
+    utc() + UNIX_2000 as u64
 }
 
 /// The Unix time of the start (uptime 0).
 pub fn boot_unix() -> u64 {
-    BOOT_TIME.load(Ordering::Relaxed) + 946_684_800
+    BOOT_TIME.load(Ordering::Relaxed) + UNIX_2000 as u64
+}
+
+/// The zone (an IANA name of [`crate::tz::ZONES`]) and whether the CMOS
+/// clock keeps UTC, from the settings.
+///
+/// The first time (the settings read at the start) the CMOS clock was
+/// written in that zone, not in the default one [`init`] read it in: it is
+/// read again. Later (the user picks another zone) the time stays what it
+/// is and the CMOS clock is written in the new zone.
+pub fn set_zone(name: &str, rtc_utc: bool) {
+    let Some(rule) = crate::tz::rule_of(name) else { return };
+    let Some(z) = Zone::parse(rule) else { return };
+    let first = !CONFIGURED.swap(true, Ordering::Relaxed);
+    if !first && ZONE_NAME.lock().as_deref() == Some(name) && RTC_UTC.load(Ordering::Relaxed) == rtc_utc {
+        return;
+    }
+    let now = utc();
+    *ZONE.lock() = Some(z);
+    *TZ_RULE.lock() = Some(alloc::string::String::from(rule));
+    *ZONE_NAME.lock() = Some(alloc::string::String::from(name));
+    RTC_UTC.store(rtc_utc, Ordering::Relaxed);
+    if first && !SYNCED.load(Ordering::Relaxed) {
+        BOOT_TIME.store(rtc_utc_now().saturating_sub(uptime_ms() / 1000), Ordering::Relaxed);
+    } else {
+        write_rtc(now);
+    }
+}
+
+static CONFIGURED: AtomicBool = AtomicBool::new(false);
+static TZ_RULE: IrqLock<Option<alloc::string::String>> = IrqLock::new(None);
+static ZONE_NAME: IrqLock<Option<alloc::string::String>> = IrqLock::new(None);
+
+/// The zone's IANA name ("Europe/Rome").
+pub fn zone_name() -> alloc::string::String {
+    ZONE_NAME.lock().clone().unwrap_or_else(|| alloc::string::String::from(crate::tz::DEFAULT))
+}
+
+/// The zone's rule as the TZ variable of Linux programs ("UTC0" before one).
+pub fn tz_rule() -> alloc::string::String {
+    TZ_RULE.lock().clone().unwrap_or_else(|| alloc::string::String::from("UTC0"))
+}
+
+/// The time from the network (Unix time, UTC): the system's time and the
+/// CMOS clock.
+pub fn set_utc(unix: u64) {
+    let secs = unix.saturating_sub(UNIX_2000 as u64);
+    BOOT_TIME.store(secs.saturating_sub(uptime_ms() / 1000), Ordering::Relaxed);
+    SYNCED.store(true, Ordering::Relaxed);
+    write_rtc(secs);
+}
+
+/// The CMOS clock as UTC (seconds since 2000).
+fn rtc_utc_now() -> u64 {
+    let rtc = read_rtc();
+    if RTC_UTC.load(Ordering::Relaxed) { rtc } else { to_utc(rtc) }
 }
 
 fn cmos(reg: u8) -> u8 {
@@ -92,15 +190,21 @@ fn read_rtc_raw() -> [u8; 7] {
     [cmos(0x00), cmos(0x02), cmos(0x04), cmos(0x07), cmos(0x08), cmos(0x09), cmos(0x32)]
 }
 
+/// At the start: the default zone (the settings set theirs later) and the
+/// CMOS clock read in it.
 pub fn init() {
-    BOOT_TIME.store(read_rtc(), Ordering::Relaxed);
+    let rule = crate::tz::rule_of(crate::tz::DEFAULT).unwrap_or("UTC0");
+    *ZONE.lock() = Zone::parse(rule);
+    *TZ_RULE.lock() = Some(alloc::string::String::from(rule));
+    *ZONE_NAME.lock() = Some(alloc::string::String::from(crate::tz::DEFAULT));
+    BOOT_TIME.store(rtc_utc_now(), Ordering::Relaxed);
 }
 
 /// After sleep (the tick stopped): wall-clock time from the CMOS clock
 /// again. Returns the seconds the clock moved on.
 pub fn resync() -> u64 {
-    let before = now();
-    let rtc = read_rtc();
+    let before = utc();
+    let rtc = rtc_utc_now();
     BOOT_TIME.store(rtc.saturating_sub(uptime_ms() / 1000), Ordering::Relaxed);
     rtc.saturating_sub(before)
 }
@@ -150,10 +254,19 @@ fn write_cmos(reg: u8, v: u8) {
     outb(0x71, v);
 }
 
-/// Sets the CMOS clock, and the system's time with it, to `secs` since the
-/// justOS epoch (local time, as the clock keeps it): the first-start setup
-/// corrects a clock that is wrong.
+/// Sets the system's time, and the CMOS clock with it, to `secs` since the
+/// justOS epoch in local time: the first-start setup corrects a clock that
+/// is wrong.
 pub fn set_clock(secs: u64) {
+    let utc = to_utc(secs);
+    write_rtc(utc);
+    BOOT_TIME.store(utc.saturating_sub(uptime_ms() / 1000), Ordering::Relaxed);
+}
+
+/// Writes the CMOS clock: `utc` (seconds since 2000) as UTC or as local
+/// time, as the settings keep it.
+fn write_rtc(utc: u64) {
+    let secs = if RTC_UTC.load(Ordering::Relaxed) { utc } else { local(utc) };
     let t = from_epoch(secs);
     let status_b = cmos(0x0B);
     let bcd = status_b & 4 == 0;
@@ -182,7 +295,6 @@ pub fn set_clock(secs: u64) {
         write_cmos(0x32, enc(t.year / 100));
     }
     write_cmos(0x0B, status_b & !0x80);
-    BOOT_TIME.store(secs.saturating_sub(uptime_ms() / 1000), Ordering::Relaxed);
 }
 
 /// The CMOS clock, in seconds since the justOS epoch.

@@ -260,9 +260,10 @@ Come sceglie i colori un'app:
 
 ### Le Impostazioni
 
-A sinistra una barra con la ricerca e otto sezioni, ognuna con il suo
-riquadro colorato e un simbolo: *Generale*, *Aspetto*, *Schermo*, *Suono*,
-*Bluetooth*, *Tastiera*, *Blocco e password*, *Privacy*. A destra le **schede**
+A sinistra una barra con la ricerca e dieci sezioni, ognuna con il suo
+riquadro colorato e un simbolo: *Generale*, *Wi-Fi*, *Aspetto*, *Schermo*,
+*Suono*, *Bluetooth*, *Tastiera*, *Data e ora*, *Blocco e password*,
+*Privacy*. A destra le **schede**
 (`Card`) della sezione, ognuna con più **righe** (`Row`): un'etichetta, una
 riga di spiegazione facoltativa e un controllo (`Ctl`) a destra, oppure
 sotto per quelli larghi (sfondi, risoluzioni). Il tema si sceglie da due
@@ -285,6 +286,22 @@ sia partita (le Impostazioni, `bt pair`, un'app), si apre una finestra
 come quella dei permessi (`gui/apps/btpair.rs`): il codice da confrontare
 con «Associa» e «Annulla», il codice da scrivere sulla tastiera, o un
 campo per quello che mostra il dispositivo.
+
+La sezione *Data e ora* mostra l'ora, «Ora automatica» (l'ora dalla rete),
+i fusi orari in una griglia di pulsanti e «Orologio del computer in UTC».
+Il kernel tiene l'ora in UTC (`time::utc`) e la mostra nel fuso scelto
+(`time::now`, `time::local`); i fusi sono regole POSIX con l'ora legale
+(`tz.rs`, le stesse che legge glibc), senza file di zone nel kernel. L'ora
+dalla rete viene da SNTP (`net/sntp.rs`: `pool.ntp.org`, poi Cloudflare e
+Google) quando la rete si accende e poi ogni sei ore. L'orologio CMOS
+tiene l'ora locale, come Windows: su un computer con tutti e due i sistemi
+l'ora è la stessa; acceso l'interruttore, tiene l'UTC come Linux. I file
+sono datati in UTC. Ai programmi Linux e Wine `/etc/localtime` dà il file
+di tzdata del fuso (o uno fatto dalla regola, se manca), e il link porta
+a `/usr/share/zoneinfo/<fuso>`, dove ICU legge il nome. Dalla shell:
+`date`, `tz`, `tz list`, `tz set <fuso>`, `tz sync`, `tz test` (prove con
+date vere di tzdata: ora legale di Roma, New York e Sydney, India, Cairo,
+l'ora saltata).
 
 La **ricerca** si apre scrivendo (Esc la chiude): ignora maiuscole e
 accenti (`fold`), cerca nelle etichette delle righe e nei nomi delle
