@@ -138,13 +138,23 @@ pub fn install(d: Arc<Desc>, cloexec: bool) -> i64 {
     install_from(d, cloexec, 0)
 }
 
+/// Descriptors a process may have (RLIMIT_NOFILE). wineserver keeps one for
+/// every file handle of every Windows program, so a big installer needs
+/// many thousands.
+pub const MAX_OPEN: i32 = 65536;
+
 pub fn install_from(d: Arc<Desc>, cloexec: bool, min: i32) -> i64 {
     with_state(|st| {
+        // The first gap in the numbers in use from `min` on (walking the
+        // map in order, not looking each number up).
         let mut fd = min.max(0);
-        while st.fds.contains_key(&fd) {
+        for &used in st.fds.range(fd..).map(|(k, _)| k) {
+            if used != fd {
+                break;
+            }
             fd += 1;
         }
-        if fd >= 4096 {
+        if fd >= MAX_OPEN {
             return -err::EMFILE;
         }
         st.fds.insert(fd, (d, cloexec));
