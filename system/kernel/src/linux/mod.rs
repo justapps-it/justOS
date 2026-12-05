@@ -325,6 +325,66 @@ pub fn keep_open(path: &Path) {
     drop(old);
 }
 
+/// Where `p` is once `from` has become `to`: `to` itself, or the same place
+/// under `to` if `p` was inside the folder `from` (without case, as the
+/// volume compares names); None if the rename does not touch it.
+pub fn renamed(p: &Path, from: &Path, to: &Path) -> Option<Path> {
+    let base = from.inner.trim_end_matches('/');
+    let n = base.len();
+    if base.is_empty() || !p.volume.eq_ignore_ascii_case(&from.volume) || !p.inner.is_char_boundary(n) {
+        return None;
+    }
+    let (head, rest) = p.inner.split_at(n);
+    if !head.eq_ignore_ascii_case(base) || !(rest.is_empty() || rest.starts_with('/')) {
+        return None;
+    }
+    Some(Path { volume: to.volume.clone(), inner: alloc::format!("{}{rest}", to.inner.trim_end_matches('/')) })
+}
+
+/// `from` (a file or a folder) was renamed to `to`: as on Linux, where an
+/// open file stays open whatever its name or its folder's name becomes,
+/// every descriptor of it or of anything in it, in every process, follows
+/// it to the new name, keeping its position. (Edge Update moves its whole
+/// temporary folder while a DLL in it is still open; wineserver then
+/// reuses that descriptor for the next mapping, and its fstat gave ENOENT.)
+pub fn follow_rename(from: &Path, to: &Path) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let mut moved: Vec<(Arc<fd::Desc>, Arc<fd::Desc>)> = Vec::new();
+    for st in STATES.lock().values() {
+        for (d, _) in st.fds.values() {
+            if moved.iter().any(|(o, _)| Arc::ptr_eq(o, d)) {
+                continue;
+            }
+            let kind = match &d.kind {
+                fd::Kind::File { path, pos, append } => {
+                    renamed(path, from, to).map(|path| fd::Kind::File { path, pos: IrqLock::new(*pos.lock()), append: *append })
+                }
+                fd::Kind::Dir { path, names } => {
+                    renamed(path, from, to).map(|path| fd::Kind::Dir { path, names: IrqLock::new(names.lock().clone()) })
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                moved.push((d.clone(), fd::Desc::new(kind, d.flags.load(Relaxed))));
+            }
+        }
+    }
+    if moved.is_empty() {
+        return;
+    }
+    let mut old = Vec::new();
+    for st in STATES.lock().values_mut() {
+        for (d, _) in st.fds.values_mut() {
+            if let Some((_, new)) = moved.iter().find(|(o, _)| Arc::ptr_eq(o, d)) {
+                old.push(core::mem::replace(d, new.clone()));
+            }
+        }
+    }
+    // Dropped outside the lock.
+    drop(old);
+    drop(moved);
+}
+
 // ----------------------------------------------------------------------------
 // Paths: a Linux path names a place in the running process's justOS volume.
 
