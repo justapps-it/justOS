@@ -1,6 +1,7 @@
 # Like webview2.steps, but Wine's file, registry and DLL traces go to
 # /home/wvlog/trace.log (through Debian's sh, since the justOS shell has no
-# redirection; the serial port is far too slow for them). Collect /home/wvlog.
+# redirection; the serial port is far too slow for them), gzipped at the end
+# (justtool pull skips files over 64 MiB). Collect /home/wvlog with .gz.
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -15,7 +16,8 @@ serial ./sh -c "mkdir -p /home/wvlog; cd /usr/lib/wine && ./wine64 /home/Microso
 wait 600
 shot wv0
 serial export WINEDEBUG=-all
-serial ./sh -c "ls -la /home/wvlog; tail -c 300 /home/wvlog/trace.log"
+serial ./sh -c "gzip -6 /home/wvlog/trace.log; ls -la /home/wvlog"
+wait 60
 wait 10
 serial shutdown
 wait 30
