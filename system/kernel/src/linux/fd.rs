@@ -1503,6 +1503,8 @@ pub fn sys_renameat(olddir: i32, old: u64, newdir: i32, new: u64) -> i64 {
     super::mm::forget_file(&to);
     super::mm::file_gone(&from);
     super::mm::file_gone(&to);
+    // Open descriptions of it (or of the folder's files) follow it.
+    let open = super::open_under(&from);
     if fs::exists(&to) && !fs::is_dir(&to) {
         // The file replaced stays as it is for those that have it open.
         super::keep_open(&to);
@@ -1510,8 +1512,7 @@ pub fn sys_renameat(olddir: i32, old: u64, newdir: i32, new: u64) -> i64 {
     }
     match fs::rename(&from, &to) {
         Ok(()) => {
-            // Open descriptors follow the file (or the folder's files).
-            super::follow_rename(&from, &to);
+            super::follow_rename(open, &to);
             0
         }
         Err(e) => -errno(user::fs_error(e)),
