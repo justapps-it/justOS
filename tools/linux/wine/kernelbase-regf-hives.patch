@@ -1,0 +1,379 @@
+--- a/dlls/kernelbase/registry.c	2026-12-05 12:48:24.171164847 +0100
++++ b/dlls/kernelbase/registry.c	2026-12-05 12:48:24.173007816 +0100
+@@ -2419,6 +2419,315 @@
+     return RtlNtStatusToDosError( status );
+ }
+ 
++/* Windows registry hives (the binary "regf" format of Registry.dat in MSIX
++ * packages, NTUSER.DAT, ...), read into a key of Wine's registry: Wine's
++ * server loads only its own text format. The copy is read once; changes
++ * to it are not written back to the file. */
++
++struct hive
++{
++    const BYTE *data;   /* the hive bins: cell offsets count from here */
++    DWORD       size;
++};
++
++static const BYTE *hive_cell( const struct hive *hive, DWORD offset, DWORD need )
++{
++    LONG len;
++
++    if (offset == 0xffffffff || offset > hive->size || hive->size - offset < 4) return NULL;
++    len = *(const LONG *)(hive->data + offset);
++    if (len < 0) len = -len;
++    if ((DWORD)len < 4 || (DWORD)len > hive->size - offset || (DWORD)len - 4 < need) return NULL;
++    return hive->data + offset + 4;
++}
++
++/* A name of the hive as a string: Latin-1 if packed, UTF-16 if not. */
++static WCHAR *hive_name( const BYTE *name, DWORD len, BOOL packed )
++{
++    DWORD count = packed ? len : len / 2, i;
++    WCHAR *str = HeapAlloc( GetProcessHeap(), 0, (count + 1) * sizeof(WCHAR) );
++
++    if (!str) return NULL;
++    for (i = 0; i < count; i++)
++        str[i] = packed ? name[i] : (WCHAR)(name[2 * i] | (name[2 * i + 1] << 8));
++    str[count] = 0;
++    return str;
++}
++
++/* The data of a value: inline, in one cell, or in a "db" list of cells. */
++static BYTE *hive_value_data( const struct hive *hive, const BYTE *vk, DWORD *size )
++{
++    DWORD len = *(const DWORD *)(vk + 4), offset = *(const DWORD *)(vk + 8);
++    const BYTE *cell;
++    BYTE *buf;
++
++    if (len & 0x80000000)
++    {
++        len &= 0x7fffffff;
++        if (len > 4) return NULL;
++        if (!(buf = HeapAlloc( GetProcessHeap(), 0, len + 1 ))) return NULL;
++        memcpy( buf, vk + 8, len );
++        *size = len;
++        return buf;
++    }
++    if (!(buf = HeapAlloc( GetProcessHeap(), 0, len + 1 ))) return NULL;
++    *size = len;
++    if (!len) return buf;
++    if (len > 16344 && (cell = hive_cell( hive, offset, 8 )) && cell[0] == 'd' && cell[1] == 'b')
++    {
++        WORD count = *(const WORD *)(cell + 2), i;
++        const BYTE *list = hive_cell( hive, *(const DWORD *)(cell + 4), count * 4 );
++        DWORD done = 0;
++
++        for (i = 0; list && i < count && done < len; i++)
++        {
++            DWORD part = min( len - done, 16344 );
++            const BYTE *seg = hive_cell( hive, ((const DWORD *)list)[i], part );
++            if (!seg) break;
++            memcpy( buf + done, seg, part );
++            done += part;
++        }
++        if (done == len) return buf;
++    }
++    else if ((cell = hive_cell( hive, offset, len )))
++    {
++        memcpy( buf, cell, len );
++        return buf;
++    }
++    HeapFree( GetProcessHeap(), 0, buf );
++    return NULL;
++}
++
++static LSTATUS hive_copy_key( const struct hive *hive, DWORD offset, HKEY key, int depth );
++
++/* The subkeys of a list: "li", "lf", "lh", or "ri" (a list of lists). */
++static LSTATUS hive_copy_subkeys( const struct hive *hive, DWORD offset, HKEY key, int depth )
++{
++    const BYTE *list = hive_cell( hive, offset, 4 );
++    WORD count, i;
++    LSTATUS ret;
++
++    if (!list || depth > 512) return ERROR_BADDB;
++    count = *(const WORD *)(list + 2);
++    if (list[0] == 'r' && list[1] == 'i')
++    {
++        if (!hive_cell( hive, offset, 4 + count * 4 )) return ERROR_BADDB;
++        for (i = 0; i < count; i++)
++            if ((ret = hive_copy_subkeys( hive, *(const DWORD *)(list + 4 + 4 * i), key, depth + 1 ))) return ret;
++        return ERROR_SUCCESS;
++    }
++    if (list[0] == 'l' && list[1] == 'i')
++    {
++        if (!hive_cell( hive, offset, 4 + count * 4 )) return ERROR_BADDB;
++        for (i = 0; i < count; i++)
++            if ((ret = hive_copy_key( hive, *(const DWORD *)(list + 4 + 4 * i), key, depth + 1 ))) return ret;
++        return ERROR_SUCCESS;
++    }
++    if (list[0] == 'l' && (list[1] == 'f' || list[1] == 'h'))
++    {
++        if (!hive_cell( hive, offset, 4 + count * 8 )) return ERROR_BADDB;
++        for (i = 0; i < count; i++)
++            if ((ret = hive_copy_key( hive, *(const DWORD *)(list + 4 + 8 * i), key, depth + 1 ))) return ret;
++        return ERROR_SUCCESS;
++    }
++    return ERROR_BADDB;
++}
++
++/* The values and subkeys of the key at offset (an "nk" cell) into key. */
++static LSTATUS hive_copy_contents( const struct hive *hive, const BYTE *nk, HKEY key, int depth )
++{
++    DWORD subkeys = *(const DWORD *)(nk + 0x14), values = *(const DWORD *)(nk + 0x24), i;
++    const BYTE *list;
++    LSTATUS ret;
++
++    if (values)
++    {
++        if (values > 0x100000 || !(list = hive_cell( hive, *(const DWORD *)(nk + 0x28), values * 4 )))
++            return ERROR_BADDB;
++        for (i = 0; i < values; i++)
++        {
++            const BYTE *vk = hive_cell( hive, ((const DWORD *)list)[i], 0x14 );
++            WORD len;
++            WCHAR *name;
++            BYTE *data;
++            DWORD size;
++
++            if (!vk || vk[0] != 'v' || vk[1] != 'k') return ERROR_BADDB;
++            len = *(const WORD *)(vk + 2);
++            if (!hive_cell( hive, ((const DWORD *)list)[i], 0x14 + len )) return ERROR_BADDB;
++            if (!(name = hive_name( vk + 0x14, len, *(const WORD *)(vk + 0x10) & 1 ))) return ERROR_OUTOFMEMORY;
++            if (!(data = hive_value_data( hive, vk, &size )))
++            {
++                HeapFree( GetProcessHeap(), 0, name );
++                return ERROR_BADDB;
++            }
++            ret = RegSetValueExW( key, name, 0, *(const DWORD *)(vk + 0xc), data, size );
++            HeapFree( GetProcessHeap(), 0, data );
++            HeapFree( GetProcessHeap(), 0, name );
++            if (ret) return ret;
++        }
++    }
++    if (subkeys) return hive_copy_subkeys( hive, *(const DWORD *)(nk + 0x1c), key, depth );
++    return ERROR_SUCCESS;
++}
++
++static LSTATUS hive_copy_key( const struct hive *hive, DWORD offset, HKEY parent, int depth )
++{
++    const BYTE *nk = hive_cell( hive, offset, 0x4c );
++    WORD len;
++    WCHAR *name;
++    HKEY key;
++    LSTATUS ret;
++
++    if (!nk || nk[0] != 'n' || nk[1] != 'k' || depth > 512) return ERROR_BADDB;
++    len = *(const WORD *)(nk + 0x48);
++    if (!hive_cell( hive, offset, 0x4c + len )) return ERROR_BADDB;
++    if (!(name = hive_name( nk + 0x4c, len, *(const WORD *)(nk + 2) & 0x20 ))) return ERROR_OUTOFMEMORY;
++    ret = RegCreateKeyExW( parent, name, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &key, NULL );
++    HeapFree( GetProcessHeap(), 0, name );
++    if (ret) return ret;
++    ret = hive_copy_contents( hive, nk, key, depth );
++    RegCloseKey( key );
++    return ret;
++}
++
++/* Reads the hive in file into key (made volatile by the caller).
++ * ERROR_BADDB if the file is not a regf hive. */
++static LSTATUS hive_load( const WCHAR *file, HKEY key )
++{
++    HANDLE handle;
++    LARGE_INTEGER size;
++    BYTE *buf;
++    DWORD got = 0;
++    struct hive hive;
++    const BYTE *root;
++    LSTATUS ret;
++
++    handle = CreateFileW( file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, 0, NULL );
++    if (handle == INVALID_HANDLE_VALUE) return GetLastError();
++    if (!GetFileSizeEx( handle, &size ) || size.QuadPart < 0x1000 || size.QuadPart > 0x40000000)
++    {
++        CloseHandle( handle );
++        return ERROR_BADDB;
++    }
++    if (!(buf = HeapAlloc( GetProcessHeap(), 0, size.LowPart )))
++    {
++        CloseHandle( handle );
++        return ERROR_OUTOFMEMORY;
++    }
++    if (!ReadFile( handle, buf, size.LowPart, &got, NULL ) || got != size.LowPart || memcmp( buf, "regf", 4 ))
++        ret = ERROR_BADDB;
++    else
++    {
++        hive.data = buf + 0x1000;
++        hive.size = size.LowPart - 0x1000;
++        if (!(root = hive_cell( &hive, *(const DWORD *)(buf + 0x24), 0x4c )) || root[0] != 'n' || root[1] != 'k')
++            ret = ERROR_BADDB;
++        else
++            ret = hive_copy_contents( &hive, root, key, 0 );
++    }
++    HeapFree( GetProcessHeap(), 0, buf );
++    CloseHandle( handle );
++    return ret;
++}
++
++/* Whether file starts like a regf hive. */
++static BOOL hive_is_regf( const WCHAR *file )
++{
++    HANDLE handle;
++    char magic[4];
++    DWORD got = 0;
++    BOOL ret;
++
++    handle = CreateFileW( file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                          NULL, OPEN_EXISTING, 0, NULL );
++    if (handle == INVALID_HANDLE_VALUE) return FALSE;
++    ret = ReadFile( handle, magic, 4, &got, NULL ) && got == 4 && !memcmp( magic, "regf", 4 );
++    CloseHandle( handle );
++    return ret;
++}
++
++/* Loads the hive in file as the volatile key subkey of root. */
++static LSTATUS hive_load_as( HKEY root, const WCHAR *subkey, const WCHAR *file, REGSAM sam, HKEY *result )
++{
++    HKEY key;
++    DWORD disp;
++    LSTATUS ret;
++
++    ret = RegCreateKeyExW( root, subkey, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &key, &disp );
++    if (ret) return ret;
++    if (disp == REG_OPENED_EXISTING_KEY)
++    {
++        RegCloseKey( key );
++        return ERROR_ALREADY_EXISTS;
++    }
++    if ((ret = hive_load( file, key )))
++    {
++        RegCloseKey( key );
++        RegDeleteTreeW( root, subkey );
++        RegDeleteKeyW( root, subkey );
++        return ret;
++    }
++    if (result)
++    {
++        ret = RegOpenKeyExW( key, NULL, 0, sam ? sam : KEY_ALL_ACCESS, result );
++        if (ret) *result = NULL;
++    }
++    RegCloseKey( key );
++    return ret;
++}
++
++/* The keys RegLoadKeyW made from regf hives, for RegUnLoadKeyW to delete. */
++static CRITICAL_SECTION hive_section;
++static CRITICAL_SECTION_DEBUG hive_section_debug =
++{
++    0, 0, &hive_section,
++    { &hive_section_debug.ProcessLocksList, &hive_section_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": hive_section") }
++};
++static CRITICAL_SECTION hive_section = { &hive_section_debug, -1, 0, 0, 0, 0 };
++static struct list hive_loaded = LIST_INIT( hive_loaded );
++
++struct hive_entry
++{
++    struct list entry;
++    HKEY        root;
++    WCHAR       name[1];
++};
++
++static void hive_remember( HKEY root, const WCHAR *subkey )
++{
++    struct hive_entry *e = HeapAlloc( GetProcessHeap(), 0,
++                                      offsetof( struct hive_entry, name[lstrlenW( subkey ) + 1] ) );
++    if (!e) return;
++    e->root = root;
++    lstrcpyW( e->name, subkey );
++    EnterCriticalSection( &hive_section );
++    list_add_tail( &hive_loaded, &e->entry );
++    LeaveCriticalSection( &hive_section );
++}
++
++static BOOL hive_forget( HKEY root, const WCHAR *subkey )
++{
++    struct hive_entry *e;
++    BOOL found = FALSE;
++
++    EnterCriticalSection( &hive_section );
++    LIST_FOR_EACH_ENTRY( e, &hive_loaded, struct hive_entry, entry )
++    {
++        if (e->root == root && !lstrcmpiW( e->name, subkey ))
++        {
++            list_remove( &e->entry );
++            HeapFree( GetProcessHeap(), 0, e );
++            found = TRUE;
++            break;
++        }
++    }
++    LeaveCriticalSection( &hive_section );
++    return found;
++}
++
+ /******************************************************************************
+  * RegLoadKeyW   (kernelbase.@)
+  *
+@@ -2439,9 +2748,18 @@
+     OBJECT_ATTRIBUTES destkey, file;
+     UNICODE_STRING subkeyW, filenameW;
+     NTSTATUS status;
++    LSTATUS ret;
+ 
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
++    /* A Windows hive: the server reads only Wine's own format. */
++    if (subkey && filename && hive_is_regf( filename ))
++    {
++        TRACE( "%p %s: regf hive %s\n", hkey, debugstr_w(subkey), debugstr_w(filename) );
++        if (!(ret = hive_load_as( hkey, subkey, filename, 0, NULL ))) hive_remember( hkey, subkey );
++        return ret;
++    }
++
+     destkey.Length = sizeof(destkey);
+     destkey.RootDirectory = hkey;               /* root key: HKLM or HKU */
+     destkey.ObjectName = &subkeyW;              /* name of the key */
+@@ -2610,6 +2928,12 @@
+ 
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
++    if (lpSubKey && hive_forget( hkey, lpSubKey ))
++    {
++        RegDeleteTreeW( hkey, lpSubKey );
++        return RegDeleteKeyW( hkey, lpSubKey );
++    }
++
+     RtlInitUnicodeString(&subkey, lpSubKey);
+     InitializeObjectAttributes(&attr, &subkey, OBJ_CASE_INSENSITIVE, hkey, NULL);
+     return RtlNtStatusToDosError( NtUnloadKey(&attr) );
+@@ -3260,13 +3584,24 @@
+  */
+ LSTATUS WINAPI RegLoadAppKeyW(const WCHAR *file, HKEY *result, REGSAM sam, DWORD options, DWORD reserved)
+ {
+-    FIXME("%s %p %lu %lu %lu: stub\n", wine_dbgstr_w(file), result, sam, options, reserved);
++    static LONG count;
++    WCHAR subkey[64];
++    LSTATUS ret;
+ 
+-    if (!file || reserved)
++    TRACE("%s %p %#lx %#lx %lu\n", wine_dbgstr_w(file), result, sam, options, reserved);
++
++    if (!file || !result || reserved)
+         return ERROR_INVALID_PARAMETER;
+ 
+-    *result = (HKEY)0xdeadbeef;
+-    return ERROR_SUCCESS;
++    /* A private copy of the hive, under a key of its own (on Windows,
++     * \REGISTRY\A\{guid}, which closing the handle unloads). */
++    swprintf( subkey, ARRAY_SIZE(subkey), L"Software\\Wine\\AppKeys\\%lx-%lx",
++              GetCurrentProcessId(), InterlockedIncrement( &count ) );
++    RegDeleteTreeW( HKEY_CURRENT_USER, subkey );
++    RegDeleteKeyW( HKEY_CURRENT_USER, subkey );
++    ret =hive_load_as( HKEY_CURRENT_USER, subkey, file, sam, result );
++    if (ret) *result = NULL;
++    return ret;
+ }
+ 
+ 

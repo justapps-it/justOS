@@ -19,7 +19,13 @@
 #    once the stamp is verified (its signature, its digest, that it stamps
 #    that signature, and a time stamping authority trusted then), as
 #    Windows does: AutoCAD's packages are signed with a certificate that
-#    has since expired, and without this the installer stops (0x8bad0042).
+#    has since expired, and without this the installer stops (0x8bad0042);
+#  - kernelbase-regf-hives.patch: RegLoadAppKeyW (a stub in Wine 10.0,
+#    with a made-up handle) and RegLoadKeyW read Windows's binary hives
+#    ("regf": the Registry.dat of an MSIX package) into a volatile key of
+#    Wine's registry, whose server reads only its own text format. AutoCAD's
+#    packages put their registry so, and without this the installer stops
+#    in WriteAdIXRegistry (0x80070006, invalid handle).
 #
 # Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
 # winebuild lays out delay imports (without it the build's ntdll.dll
@@ -43,7 +49,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VERSION=10.0
 SUM=c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601
 WIN=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows
-DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust"
+DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase"
 
 [ -f "$WIN/ntdll.dll" ] || exit 0
 if ! grep -q "^wine $VERSION~" "$OUT/usr/PACKAGES" 2>/dev/null; then
