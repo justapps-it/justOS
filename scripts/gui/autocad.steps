@@ -24,10 +24,16 @@ shot ui3
 # Second page: "Choose where to install" (C:\Program Files\Autodesk) -> Install.
 # The installer then downloads and installs the product: a shot every 10
 # minutes.
+# While it installs, the system calls that fail in writing files (write,
+# open, pwrite, writev, ftruncate, rename, creat, openat, fallocate,
+# pwritev) go to the serial log, and so does the free space of C:.
+serial strace failed 1,2,18,20,77,82,85,257,285,296
 click 1269 671
 wait 60
 shot inst0
+serial ./wine64 cmd /c dir c:
 wait 600
+serial ./wine64 cmd /c dir c:
 shot inst1
 wait 600
 shot inst2
