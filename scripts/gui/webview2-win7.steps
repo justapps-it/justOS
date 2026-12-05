@@ -1,0 +1,32 @@
+# Like webview2.steps, with winetricks-style Windows 7 overrides.
+# Microsoft Edge WebView2 Runtime under Wine: its standalone installer
+# (/home/MicrosoftEdgeWebView2RuntimeInstallerX64.exe, from the private
+# test data, tag webview2), as AutoCAD's installer runs it (/silent
+# /install). Its exit code, what it left in Program Files (x86) and the
+# registry, and Wine's errors go to the serial log; Edge Update's logs to
+# the artifact (collect).
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+# As winetricks does: Edge Update and WebView2 see Windows 7.
+serial ./wine64 reg add "HKCU\Software\Wine\AppDefaults\MicrosoftEdgeUpdate.exe" /v Version /d win7 /f
+wait 10
+serial ./wine64 reg add "HKCU\Software\Wine\AppDefaults\msedgewebview2.exe" /v Version /d win7 /f
+wait 10
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all,warn+seh,+process,warn+service,warn+ole
+serial ./wine64 cmd /c "start /wait Z:\home\MicrosoftEdgeWebView2RuntimeInstallerX64.exe /silent /install & echo webview2-exit=%errorlevel%"
+wait 420
+shot wv0
+serial export WINEDEBUG=-all
+serial ./wine64 cmd /c dir /s /b "c:\Program Files (x86)\Microsoft\EdgeWebView" "c:\Program Files (x86)\Microsoft\EdgeUpdate"
+wait 20
+serial ./wine64 reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients" /s
+wait 20
+# Off, so that the logs are on the disk.
+serial shutdown
+wait 20
