@@ -90,7 +90,9 @@ if [ ! -d "$BUILT" ]; then
         --without-dbus --without-netapi --without-unwind --without-gnutls --without-pcap --without-usb \
         --without-v4l2 --without-udev --without-capi --without-sdl --without-osmesa --without-ffmpeg \
         > build.log 2>&1 && make -j"$(nproc)" $(for d in $DLLS; do echo dlls/$d/x86_64-windows/$d.dll; done) >> build.log 2>&1) \
-        || { echo "winentdll: the build failed, see $CACHE/build/build.log" >&2; exit 1; }
+        || { echo "winentdll: the build failed, see $CACHE/build/build.log; its errors:" >&2
+             grep -a -B2 -A6 "error:" "$CACHE/build/build.log" | head -60 >&2
+             tail -15 "$CACHE/build/build.log" >&2; exit 1; }
     mkdir -p "$BUILT.part"
     for d in $DLLS; do cp "$CACHE/build/dlls/$d/x86_64-windows/$d.dll" "$BUILT.part/"; done
     mv "$BUILT.part" "$BUILT"
