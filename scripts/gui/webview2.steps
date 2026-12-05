@@ -14,7 +14,7 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial export WINEDEBUG=err+all,fixme-all,warn+seh,+process,warn+service,warn+ole
 serial ./wine64 cmd /c "start /wait Z:\home\MicrosoftEdgeWebView2RuntimeInstallerX64.exe /silent /install & echo webview2-exit=%errorlevel%"
-wait 420
+wait 900
 shot wv0
 serial export WINEDEBUG=-all
 serial ./wine64 cmd /c dir /s /b "c:\Program Files (x86)\Microsoft\EdgeWebView" "c:\Program Files (x86)\Microsoft\EdgeUpdate"
