@@ -1,0 +1,326 @@
+--- a/dlls/wintrust/softpub.c	2026-12-05 10:30:30.068138755 +0100
++++ b/dlls/wintrust/softpub.c	2026-12-05 10:30:30.132247507 +0100
+@@ -595,6 +595,45 @@
+     return err;
+ }
+ 
++/* The subject of an MSIX/AppX package's signature (AppxSignature.p7x),
++ * as the MSIX SDK passes it in a blob: the file is "PKCX" and a PKCS #7
++ * SignedData with SPC_INDIRECT_DATA content. Windows's AppX SIP takes it;
++ * the package's digests are checked by the caller.
++ */
++static const GUID p7x_subject = { 0x5598cff1, 0x68db, 0x4340,
++ { 0xb5, 0x7f, 0x1c, 0xac, 0xf8, 0x8c, 0x9a, 0x51 } };
++
++static DWORD SOFTPUB_LoadBlobMessage(CRYPT_PROVIDER_DATA *data)
++{
++    WINTRUST_BLOB_INFO *blob = data->pWintrustData->pBlob;
++    DWORD err;
++
++    if (!blob || !blob->pbMemObject)
++        return ERROR_INVALID_PARAMETER;
++    if (!IsEqualGUID(&blob->gSubject, &p7x_subject))
++    {
++        FIXME("unimplemented for blob subject %s\n", debugstr_guid(&blob->gSubject));
++        return TRUST_E_SUBJECT_FORM_UNKNOWN;
++    }
++    if (blob->cbMemObject <= 4 || memcmp(blob->pbMemObject, "PKCX", 4))
++        return TRUST_E_NOSIGNATURE;
++    data->dwEncoding = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
++    data->hMsg = CryptMsgOpenToDecode(data->dwEncoding, 0, 0, data->hProv,
++     NULL, NULL);
++    if (!data->hMsg)
++        return GetLastError();
++    if (!CryptMsgUpdate(data->hMsg, blob->pbMemObject + 4,
++     blob->cbMemObject - 4, TRUE))
++        return TRUST_E_NOSIGNATURE;
++    if (data->pPDSip)
++        data->pPDSip->gSubject = blob->gSubject;
++    err = SOFTPUB_CreateStoreFromMessage(data);
++    if (!err)
++        err = SOFTPUB_DecodeInnerContent(data);
++    TRACE("returning %ld\n", err);
++    return err;
++}
++
+ HRESULT WINAPI SoftpubLoadMessage(CRYPT_PROVIDER_DATA *data)
+ {
+     DWORD err = ERROR_SUCCESS;
+@@ -615,6 +654,9 @@
+     case WTD_CHOICE_CATALOG:
+         err = SOFTPUB_LoadCatalogMessage(data);
+         break;
++    case WTD_CHOICE_BLOB:
++        err = SOFTPUB_LoadBlobMessage(data);
++        break;
+     default:
+         FIXME("unimplemented for %ld\n", data->pWintrustData->dwUnionChoice);
+         err = ERROR_INVALID_PARAMETER;
+@@ -700,6 +742,250 @@
+     return date;
+ }
+ 
++/* One DER element at *p (before end): its tag, contents and length;
++ * *p moves past it. Definite lengths up to 4 bytes.
++ */
++static BOOL der_next(const BYTE **p, const BYTE *end, BYTE *tag,
++ const BYTE **val, DWORD *len)
++{
++    const BYTE *q = *p;
++    DWORD n;
++
++    if (end - q < 2)
++        return FALSE;
++    *tag = *q++;
++    n = *q++;
++    if (n & 0x80)
++    {
++        DWORD k = n & 0x7f;
++
++        if (!k || k > 4 || end - q < k)
++            return FALSE;
++        for (n = 0; k; k--)
++            n = (n << 8) | *q++;
++    }
++    if (n > end - q)
++        return FALSE;
++    *val = q;
++    *len = n;
++    *p = q + n;
++    return TRUE;
++}
++
++static ALG_ID hash_alg_of_der_oid(const BYTE *oid, DWORD len)
++{
++    static const BYTE sha1[] = { 0x2b, 0x0e, 0x03, 0x02, 0x1a };
++    static const BYTE sha2[] = { 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02 };
++
++    if (len == sizeof(sha1) && !memcmp(oid, sha1, len))
++        return CALG_SHA1;
++    if (len == sizeof(sha2) + 1 && !memcmp(oid, sha2, sizeof(sha2)))
++    {
++        switch (oid[sizeof(sha2)])
++        {
++        case 1: return CALG_SHA_256;
++        case 2: return CALG_SHA_384;
++        case 3: return CALG_SHA_512;
++        }
++    }
++    return 0;
++}
++
++static BOOL hash_bytes(ALG_ID alg, const BYTE *in, DWORD len, BYTE *out,
++ DWORD *outLen)
++{
++    HCRYPTPROV prov;
++    HCRYPTHASH hash;
++    BOOL ret = FALSE;
++
++    if (!CryptAcquireContextW(&prov, NULL, NULL, PROV_RSA_AES,
++     CRYPT_VERIFYCONTEXT))
++        return FALSE;
++    if (CryptCreateHash(prov, alg, 0, 0, &hash))
++    {
++        ret = CryptHashData(hash, in, len, 0) &&
++         CryptGetHashParam(hash, HP_HASHVAL, out, outLen, 0);
++        CryptDestroyHash(hash);
++    }
++    CryptReleaseContext(prov, 0);
++    return ret;
++}
++
++/* A time stamp token (RFC 3161, the unsigned attribute
++ * 1.3.6.1.4.1.311.3.3.1 of Authenticode signatures): its time, if the token
++ * is signed by a time stamping authority whose chain is trusted at that
++ * time, its signature and content digest check out, and it stamps this
++ * signer's signature.
++ */
++static BOOL WINTRUST_GetTimeFromRFC3161(const CMSG_SIGNER_INFO *signerInfo,
++ const CRYPT_ATTR_BLOB *token, FILETIME *time)
++{
++    static const DWORD encoding = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
++    HCRYPTMSG msg;
++    HCERTSTORE store = NULL;
++    PCCERT_CONTEXT cert = NULL;
++    PCCERT_CHAIN_CONTEXT chain = NULL;
++    CMSG_SIGNER_INFO *tsSigner = NULL;
++    CERT_INFO *certInfo = NULL;
++    BYTE *content = NULL, digest[64], imprint[64];
++    char oid[64];
++    const BYTE *p, *end, *v, *seq, *tst, *alg, *hash = NULL, *gen = NULL;
++    DWORD size, len, seqLen, tstLen, algLen, hashLen = 0, genLen = 0, i;
++    DWORD digestLen, imprintLen;
++    ALG_ID algId;
++    BYTE tag;
++    BOOL ret = FALSE, found;
++
++    if (!(msg = CryptMsgOpenToDecode(encoding, 0, 0, 0, NULL, NULL)))
++        return FALSE;
++    if (!CryptMsgUpdate(msg, token->pbData, token->cbData, TRUE))
++        goto done;
++    size = sizeof(oid);
++    if (!CryptMsgGetParam(msg, CMSG_INNER_CONTENT_TYPE_PARAM, 0, oid, &size) ||
++     strcmp(oid, "1.2.840.113549.1.9.16.1.4"))
++        goto done;
++
++    /* The content: TSTInfo, maybe still in its OCTET STRING. */
++    if (!CryptMsgGetParam(msg, CMSG_CONTENT_PARAM, 0, NULL, &size) ||
++     !(content = malloc(size)) ||
++     !CryptMsgGetParam(msg, CMSG_CONTENT_PARAM, 0, content, &size))
++        goto done;
++    tst = content;
++    tstLen = size;
++    if (tstLen && tst[0] == 0x04)
++    {
++        p = tst;
++        if (!der_next(&p, content + size, &tag, &tst, &tstLen))
++            goto done;
++    }
++
++    /* TSTInfo ::= SEQUENCE { version, policy, messageImprint, serialNumber,
++     * genTime, ... }
++     */
++    p = tst;
++    if (!der_next(&p, tst + tstLen, &tag, &seq, &seqLen) || tag != 0x30)
++        goto done;
++    p = seq;
++    end = seq + seqLen;
++    if (!der_next(&p, end, &tag, &v, &len) || tag != 0x02 ||
++     !der_next(&p, end, &tag, &v, &len) || tag != 0x06 ||
++     !der_next(&p, end, &tag, &v, &len) || tag != 0x30)
++        goto done;
++    {
++        const BYTE *q = v, *qe = v + len, *a;
++
++        if (!der_next(&q, qe, &tag, &alg, &algLen) || tag != 0x30)
++            goto done;
++        a = alg;
++        if (!der_next(&a, alg + algLen, &tag, &alg, &algLen) || tag != 0x06)
++            goto done;
++        if (!der_next(&q, qe, &tag, &hash, &hashLen) || tag != 0x04)
++            goto done;
++        if (!(algId = hash_alg_of_der_oid(alg, algLen)))
++            goto done;
++    }
++    if (!der_next(&p, end, &tag, &v, &len) || tag != 0x02)
++        goto done;
++    gen = p;
++    if (!der_next(&p, end, &tag, &v, &len) || tag != 0x18)
++        goto done;
++    genLen = p - gen;
++    size = sizeof(*time);
++    if (!CryptDecodeObjectEx(encoding, X509_CHOICE_OF_TIME, gen, genLen, 0,
++     NULL, time, &size))
++        goto done;
++
++    /* It stamps this signature. */
++    imprintLen = sizeof(imprint);
++    if (!hash_bytes(algId, signerInfo->EncryptedHash.pbData,
++     signerInfo->EncryptedHash.cbData, imprint, &imprintLen) ||
++     imprintLen != hashLen || memcmp(imprint, hash, hashLen))
++    {
++        WARN("the time stamp is for another signature\n");
++        goto done;
++    }
++
++    /* Its signer's message digest is the content's. */
++    if (!CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, NULL, &size) ||
++     !(tsSigner = malloc(size)) ||
++     !CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, tsSigner, &size))
++        goto done;
++    if (!(algId = CertOIDToAlgId(tsSigner->HashAlgorithm.pszObjId)))
++        goto done;
++    digestLen = sizeof(digest);
++    if (!hash_bytes(algId, tst, tstLen, digest, &digestLen))
++        goto done;
++    found = FALSE;
++    for (i = 0; i < tsSigner->AuthAttrs.cAttr; i++)
++    {
++        const CRYPT_ATTRIBUTE *attr = &tsSigner->AuthAttrs.rgAttr[i];
++
++        if (strcmp(attr->pszObjId, szOID_RSA_messageDigest) || attr->cValue != 1)
++            continue;
++        p = attr->rgValue[0].pbData;
++        if (der_next(&p, p + attr->rgValue[0].cbData, &tag, &v, &len) &&
++         tag == 0x04 && len == digestLen && !memcmp(v, digest, len))
++            found = TRUE;
++    }
++    if (!found)
++    {
++        WARN("the time stamp's content does not match its digest\n");
++        goto done;
++    }
++
++    /* Its signature, by the certificate in the token. */
++    if (!(store = CertOpenStore(CERT_STORE_PROV_MSG, encoding, 0, 0, msg)))
++        goto done;
++    if (!CryptMsgGetParam(msg, CMSG_SIGNER_CERT_INFO_PARAM, 0, NULL, &size) ||
++     !(certInfo = malloc(size)) ||
++     !CryptMsgGetParam(msg, CMSG_SIGNER_CERT_INFO_PARAM, 0, certInfo, &size))
++        goto done;
++    if (!(cert = CertGetSubjectCertificateFromStore(store, encoding, certInfo)))
++        goto done;
++    {
++        CMSG_CTRL_VERIFY_SIGNATURE_EX_PARA para = { sizeof(para), 0, 0,
++         CMSG_VERIFY_SIGNER_CERT, (void *)cert };
++
++        if (!CryptMsgControl(msg, 0, CMSG_CTRL_VERIFY_SIGNATURE_EX, &para))
++        {
++            WARN("the time stamp's signature is not valid\n");
++            goto done;
++        }
++    }
++
++    /* A time stamping authority trusted at that time. */
++    {
++        static char timeStamping[] = szOID_PKIX_KP_TIMESTAMP_SIGNING;
++        LPSTR usages[] = { timeStamping };
++        CERT_CHAIN_PARA para = { sizeof(para) };
++
++        para.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
++        para.RequestedUsage.Usage.cUsageIdentifier = 1;
++        para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
++        if (!CertGetCertificateChain(NULL, cert, time, store, &para,
++         CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, NULL, &chain))
++            goto done;
++        if (chain->TrustStatus.dwErrorStatus & ~(CERT_TRUST_IS_NOT_TIME_NESTED |
++         CERT_TRUST_REVOCATION_STATUS_UNKNOWN | CERT_TRUST_IS_OFFLINE_REVOCATION))
++        {
++            WARN("the time stamping authority is not trusted (%08lx)\n",
++             chain->TrustStatus.dwErrorStatus);
++            goto done;
++        }
++    }
++    ret = TRUE;
++
++done:
++    if (chain) CertFreeCertificateChain(chain);
++    if (cert) CertFreeCertificateContext(cert);
++    if (store) CertCloseStore(store, 0);
++    free(certInfo);
++    free(tsSigner);
++    free(content);
++    CryptMsgClose(msg);
++    return ret;
++}
++
+ static FILETIME WINTRUST_GetTimeFromSigner(const CRYPT_PROVIDER_DATA *data,
+  const CMSG_SIGNER_INFO *signerInfo)
+ {
+@@ -733,6 +1019,16 @@
+                 }
+             }
+         }
++        else if (!strcmp(signerInfo->UnauthAttrs.rgAttr[i].pszObjId,
++         "1.3.6.1.4.1.311.3.3.1"))
++        {
++            const CRYPT_ATTRIBUTE *attr = &signerInfo->UnauthAttrs.rgAttr[i];
++            DWORD j;
++
++            for (j = 0; !foundTimeStamp && j < attr->cValue; j++)
++                foundTimeStamp = WINTRUST_GetTimeFromRFC3161(signerInfo,
++                 &attr->rgValue[j], &time);
++        }
+     }
+     if (!foundTimeStamp)
+     {
