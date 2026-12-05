@@ -1625,6 +1625,14 @@ impl Client {
     // Input
 
     fn input(&mut self, t: u32, ev: Input) {
+        // Input the desktop sent before the client closed the window (its
+        // requests are read first): naming a surface the client destroyed
+        // in an event is a protocol error for libwayland, and Wine then ends
+        // the program with exit code 1 (the .NET installer AutoCAD runs
+        // "failed" so, after installing everything).
+        if !matches!(self.surfs.get(&t).map(|s| &s.role), Some(Role::Top(_))) {
+            return;
+        }
         let time = now();
         match ev {
             Input::Motion(x, y) => {
