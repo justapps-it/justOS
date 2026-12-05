@@ -1,5 +1,5 @@
---- a/dlls/kernelbase/registry.c	2026-12-05 12:48:24.171164847 +0100
-+++ b/dlls/kernelbase/registry.c	2026-12-05 12:48:24.173007816 +0100
+--- a/dlls/kernelbase/registry.c	2026-12-05 13:02:59.355199089 +0100
++++ b/dlls/kernelbase/registry.c	2026-12-05 13:02:59.356935484 +0100
 @@ -2419,6 +2419,315 @@
      return RtlNtStatusToDosError( status );
  }
@@ -251,7 +251,7 @@
 +    {
 +        RegCloseKey( key );
 +        RegDeleteTreeW( root, subkey );
-+        RegDeleteKeyW( root, subkey );
++        RegDeleteKeyExW( root, subkey, 0, 0 );
 +        return ret;
 +    }
 +    if (result)
@@ -284,13 +284,13 @@
 +static void hive_remember( HKEY root, const WCHAR *subkey )
 +{
 +    struct hive_entry *e = HeapAlloc( GetProcessHeap(), 0,
-+                                      offsetof( struct hive_entry, name[lstrlenW( subkey ) + 1] ) );
++                                      offsetof( struct hive_entry, name[wcslen( subkey ) + 1] ) );
 +    if (!e) return;
 +    e->root = root;
-+    lstrcpyW( e->name, subkey );
-+    EnterCriticalSection( &hive_section );
++    wcscpy( e->name, subkey );
++    RtlEnterCriticalSection( &hive_section );
 +    list_add_tail( &hive_loaded, &e->entry );
-+    LeaveCriticalSection( &hive_section );
++    RtlLeaveCriticalSection( &hive_section );
 +}
 +
 +static BOOL hive_forget( HKEY root, const WCHAR *subkey )
@@ -298,10 +298,10 @@
 +    struct hive_entry *e;
 +    BOOL found = FALSE;
 +
-+    EnterCriticalSection( &hive_section );
++    RtlEnterCriticalSection( &hive_section );
 +    LIST_FOR_EACH_ENTRY( e, &hive_loaded, struct hive_entry, entry )
 +    {
-+        if (e->root == root && !lstrcmpiW( e->name, subkey ))
++        if (e->root == root && !wcsicmp( e->name, subkey ))
 +        {
 +            list_remove( &e->entry );
 +            HeapFree( GetProcessHeap(), 0, e );
@@ -309,7 +309,7 @@
 +            break;
 +        }
 +    }
-+    LeaveCriticalSection( &hive_section );
++    RtlLeaveCriticalSection( &hive_section );
 +    return found;
 +}
 +
@@ -342,7 +342,7 @@
 +    if (lpSubKey && hive_forget( hkey, lpSubKey ))
 +    {
 +        RegDeleteTreeW( hkey, lpSubKey );
-+        return RegDeleteKeyW( hkey, lpSubKey );
++        return RegDeleteKeyExW( hkey, lpSubKey, 0, 0 );
 +    }
 +
      RtlInitUnicodeString(&subkey, lpSubKey);
@@ -370,7 +370,7 @@
 +    swprintf( subkey, ARRAY_SIZE(subkey), L"Software\\Wine\\AppKeys\\%lx-%lx",
 +              GetCurrentProcessId(), InterlockedIncrement( &count ) );
 +    RegDeleteTreeW( HKEY_CURRENT_USER, subkey );
-+    RegDeleteKeyW( HKEY_CURRENT_USER, subkey );
++    RegDeleteKeyExW( HKEY_CURRENT_USER, subkey, 0, 0 );
 +    ret =hive_load_as( HKEY_CURRENT_USER, subkey, file, sam, result );
 +    if (ret) *result = NULL;
 +    return ret;
