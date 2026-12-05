@@ -12,7 +12,14 @@
 #    devices, snapped windows, conditional ACEs, AppContainer SIDs, UI
 #    Automation) answer "not here", as Windows does without them. Chromium
 #    (Electron, so AutoCAD's sign-in window) loads them when first called
-#    and stops the program on purpose when one is missing.
+#    and stops the program on purpose when one is missing;
+#  - wintrust-msix-timestamp.patch: WinVerifyTrust takes the signature of
+#    an MSIX package (AppxSignature.p7x, given as a blob, as the MSIX SDK
+#    does) and checks a signature at the time of its RFC 3161 time stamp,
+#    once the stamp is verified (its signature, its digest, that it stamps
+#    that signature, and a time stamping authority trusted then), as
+#    Windows does: AutoCAD's packages are signed with a certificate that
+#    has since expired, and without this the installer stops (0x8bad0042).
 #
 # Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
 # winebuild lays out delay imports (without it the build's ntdll.dll
@@ -36,7 +43,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VERSION=10.0
 SUM=c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601
 WIN=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows
-DLLS="ntdll user32 advapi32 userenv uiautomationcore"
+DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust"
 
 [ -f "$WIN/ntdll.dll" ] || exit 0
 if ! grep -q "^wine $VERSION~" "$OUT/usr/PACKAGES" 2>/dev/null; then
