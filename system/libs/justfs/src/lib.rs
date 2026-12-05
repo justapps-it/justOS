@@ -570,7 +570,15 @@ impl<D: BlockDevice> Fs<D> {
     }
 
     /// Allocates up to `want` contiguous blocks, preferably at `near`.
-    fn alloc_run(&mut self, near: Option<u64>, want: u64) -> Result<Extent> {
+    ///
+    /// Elsewhere, with `room`, it first looks from the hint for a free
+    /// stretch of `want + room` blocks, takes the start of it and moves the
+    /// hint past it: the `room` blocks after the run stay free for the file
+    /// to grow into (at `near`, the next time). Two files that grow at once
+    /// (an installer's log and the file it extracts) then each get blocks
+    /// in a row, instead of taking turns and ending up with one extent per
+    /// write, which runs a file out of extents (`TooFragmented`).
+    fn alloc_run(&mut self, near: Option<u64>, want: u64, room: u64) -> Result<Extent> {
         if self.sb.free_blocks == 0 {
             return Err(Error::NoSpace);
         }
@@ -586,6 +594,15 @@ impl<D: BlockDevice> Fs<D> {
                 }
                 self.set_used(n, len, true)?;
                 return Ok(Extent { start: n as u32, len: len as u32 });
+            }
+        }
+        // 1 GiB of the disk at most: past that (a full or scattered disk)
+        // first fit.
+        if room > 0 {
+            if let Some(start) = self.find_stretch(want + room, (1 << 30) / BLOCK_SIZE as u64) {
+                self.set_used(start, want, true)?;
+                self.alloc_hint = start + want + room;
+                return Ok(Extent { start: start as u32, len: want as u32 });
             }
         }
         // First fit from the hint, wrapping once.
@@ -608,6 +625,40 @@ impl<D: BlockDevice> Fs<D> {
             }
         }
         Err(Error::NoSpace)
+    }
+
+    /// The first free stretch of `len` blocks from the hint, looking at
+    /// `scan` blocks of the disk at most.
+    fn find_stretch(&self, len: u64, scan: u64) -> Option<u64> {
+        let total = self.sb.block_count;
+        let data = self.sb.data_start as u64;
+        if len > total - data {
+            return None;
+        }
+        let limit = scan.min(total - data);
+        let mut b = self.alloc_hint.clamp(data, total - 1);
+        let mut scanned = 0;
+        while scanned < limit {
+            if b + len > total {
+                scanned += total - b;
+                b = data;
+                continue;
+            }
+            let mut run = 0;
+            while run < len && !self.is_used(b + run) {
+                run += 1;
+            }
+            if run == len {
+                return Some(b);
+            }
+            // Past the free blocks and the used one after them.
+            b += run + 1;
+            scanned += run + 1;
+            if b >= total {
+                b = data;
+            }
+        }
+        None
     }
 
     fn node_location(&self, id: NodeId) -> Result<(u64, usize)> {
@@ -692,7 +743,7 @@ impl<D: BlockDevice> Fs<D> {
         node.extent_count = extents.len() as u16;
         if extents.len() > DIRECT_EXTENTS {
             if node.indirect == 0 {
-                node.indirect = self.alloc_run(None, 1)?.start;
+                node.indirect = self.alloc_run(None, 1, 0)?.start;
             }
             let mut b = [0u8; BLOCK_SIZE];
             for (i, e) in extents[DIRECT_EXTENTS..].iter().enumerate() {
@@ -723,15 +774,24 @@ impl<D: BlockDevice> Fs<D> {
     }
 
     /// Grows or shrinks the allocation to exactly `blocks` blocks.
-    fn resize_blocks(&mut self, node: &mut Node, extents: &mut Vec<Extent>, blocks: u64) -> Result<()> {
-        let mut have = Self::blocks_of(extents);
+    ///
+    /// If growing fails (a full disk, or a file out of extents), the blocks
+    /// it took are freed again and the node (node `id`) is written with
+    /// the blocks it had, wherever they are now.
+    fn resize_blocks(&mut self, id: NodeId, node: &mut Node, extents: &mut Vec<Extent>, blocks: u64) -> Result<()> {
+        let had = Self::blocks_of(extents);
+        let mut have = had;
+        let mut failed = None;
         while have < blocks {
             let near = extents.last().map(|e| e.start as u64 + e.len as u64);
-            let run = match self.alloc_run(near, blocks - have) {
+            // Room to grow as much again (64 KiB to 32 MiB) for a file that
+            // grows, none for a new one (small files stay together).
+            let room = if have == 0 { 0 } else { have.clamp(16, 8192) };
+            let run = match self.alloc_run(near, blocks - have, room) {
                 Ok(run) => run,
                 Err(e) => {
-                    self.store_extents(node, extents)?;
-                    return Err(e);
+                    failed = Some(e);
+                    break;
                 }
             };
             have += run.len as u64;
@@ -739,14 +799,21 @@ impl<D: BlockDevice> Fs<D> {
                 Some(last) if last.start as u64 + last.len as u64 == run.start as u64 => last.len += run.len,
                 _ => {
                     if extents.len() == MAX_EXTENTS {
+                        // Out of extents: the file moves into fewer, longer
+                        // ones, if the free space allows, and goes on.
                         self.set_used(run.start as u64, run.len as u64, false)?;
-                        self.store_extents(node, extents)?;
-                        return Err(Error::TooFragmented);
+                        have -= run.len as u64;
+                        if self.compact(extents)? {
+                            continue;
+                        }
+                        failed = Some(Error::TooFragmented);
+                        break;
                     }
                     extents.push(run);
                 }
             }
         }
+        let blocks = if failed.is_some() { had } else { blocks };
         while have > blocks {
             let last = extents.last_mut().ok_or(Error::Corrupt)?;
             let cut = (have - blocks).min(last.len as u64);
@@ -758,7 +825,71 @@ impl<D: BlockDevice> Fs<D> {
             self.set_used(freed, cut, false)?;
             have -= cut;
         }
-        self.store_extents(node, extents)
+        self.store_extents(node, extents)?;
+        match failed {
+            Some(e) => {
+                self.write_node(id, node)?;
+                Err(e)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Copies the blocks of a file that has run out of extents into new
+    /// ones, half as many at most, and frees the old ones. False (nothing
+    /// changed) if the free space is too scattered or too small for that.
+    fn compact(&mut self, extents: &mut Vec<Extent>) -> Result<bool> {
+        let blocks = Self::blocks_of(extents);
+        let mut runs: Vec<Extent> = Vec::new();
+        let mut got = 0;
+        let mut failed = None;
+        // One stretch anywhere on the disk, or else the first free blocks.
+        if blocks <= u32::MAX as u64 {
+            if let Some(start) = self.find_stretch(blocks, u64::MAX) {
+                self.set_used(start, blocks, true)?;
+                runs.push(Extent { start: start as u32, len: blocks as u32 });
+                got = blocks;
+            }
+        }
+        while got < blocks {
+            match self.alloc_run(None, blocks - got, 0) {
+                Ok(run) => {
+                    got += run.len as u64;
+                    match runs.last_mut() {
+                        Some(last) if last.start + last.len == run.start => last.len += run.len,
+                        _ => runs.push(run),
+                    }
+                    if runs.len() > MAX_EXTENTS / 2 {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if got < blocks {
+            for r in &runs {
+                self.set_used(r.start as u64, r.len as u64, false)?;
+            }
+            return match failed {
+                Some(e) if e != Error::NoSpace => Err(e),
+                _ => Ok(false),
+            };
+        }
+        let mut b = [0u8; BLOCK_SIZE];
+        for i in 0..blocks {
+            let from = Self::map_block(extents, i).ok_or(Error::Corrupt)?;
+            let to = Self::map_block(&runs, i).ok_or(Error::Corrupt)?;
+            self.dev.read_block(from, &mut b)?;
+            self.dev.write_block(to, &b)?;
+        }
+        for e in extents.iter() {
+            self.set_used(e.start as u64, e.len as u64, false)?;
+        }
+        *extents = runs;
+        Ok(true)
     }
 
     // ------------------------------------------------------------------
@@ -818,7 +949,7 @@ impl<D: BlockDevice> Fs<D> {
         let need = end.div_ceil(BLOCK_SIZE as u64);
         if need > Self::blocks_of(&extents) {
             let old_size = node.size;
-            self.resize_blocks(node, &mut extents, need)?;
+            self.resize_blocks(id, node, &mut extents, need)?;
             // Zero the gap between the old end and the write.
             if offset > old_size {
                 self.zero_range(&extents, old_size, offset)?;
@@ -876,10 +1007,10 @@ impl<D: BlockDevice> Fs<D> {
         let mut extents = self.load_extents(&node)?;
         let blocks = size.div_ceil(BLOCK_SIZE as u64);
         if size > node.size {
-            self.resize_blocks(&mut node, &mut extents, blocks)?;
+            self.resize_blocks(id, &mut node, &mut extents, blocks)?;
             self.zero_range(&extents, node.size, size)?;
         } else {
-            self.resize_blocks(&mut node, &mut extents, blocks)?;
+            self.resize_blocks(id, &mut node, &mut extents, blocks)?;
             // Clear the tail of the last block so a later grow reads zeros.
             if !size.is_multiple_of(BLOCK_SIZE as u64) {
                 let end = blocks * BLOCK_SIZE as u64;
@@ -1204,7 +1335,7 @@ impl<D: BlockDevice> Fs<D> {
             return Err(Error::NotEmpty);
         }
         let mut extents = self.load_extents(&node)?;
-        self.resize_blocks(&mut node, &mut extents, 0)?;
+        self.resize_blocks(id, &mut node, &mut extents, 0)?;
         self.dir_remove(dir, id)?;
         node.kind = Kind::Free;
         node.size = 0;
@@ -1503,20 +1634,100 @@ mod tests {
         assert_eq!(total - free, 2 * BLOCK_SIZE as u64); // the folder blocks of the root and System
     }
 
+    /// Fills the free space with files of five blocks and removes every
+    /// other one: the free space left is in holes of five blocks.
+    fn holes(fs: &mut Fs<MemDisk>) {
+        let mut n = 0;
+        loop {
+            match fs.write_file(&format!("f{n}"), &[7u8; 5 * BLOCK_SIZE]) {
+                Ok(_) => n += 1,
+                Err(Error::NoSpace) => break,
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        let _ = fs.remove(ROOT, &format!("f{n}"));
+        for i in (0..n).step_by(2) {
+            fs.remove(ROOT, &format!("f{i}")).unwrap();
+        }
+    }
+
+    /// Appends `count` blocks of `byte` to `id`, one write each.
+    fn append(fs: &mut Fs<MemDisk>, id: NodeId, count: u64, byte: u8) -> Result<()> {
+        let at = fs.node(id).unwrap().size;
+        for i in 0..count {
+            fs.write(id, at + i * BLOCK_SIZE as u64, &[byte; BLOCK_SIZE])?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn fragmentation_uses_indirect_extents() {
-        let mut fs = fs(2048);
-        // Interleave two files so neither gets contiguous blocks.
+        let mut fs = fs(8192);
+        // The file that found the disk full (in holes) took blocks before:
+        // they are free again, not lost.
+        holes(&mut fs);
+        assert_eq!(fs.check().unwrap(), 0);
         let a = fs.create(ROOT, "a", Kind::File).unwrap();
-        let b = fs.create(ROOT, "b", Kind::File).unwrap();
-        for i in 0..40u64 {
-            fs.write(a, i * 4096, &[1u8; 4096]).unwrap();
-            fs.write(b, i * 4096, &[2u8; 4096]).unwrap();
-        }
+        append(&mut fs, a, 300, 1).unwrap();
         assert!(fs.node(a).unwrap().extent_count as usize > DIRECT_EXTENTS);
         assert!(fs.read_all(a).unwrap().iter().all(|&x| x == 1));
         assert_eq!(fs.check().unwrap(), 0);
         fs.remove(ROOT, "a").unwrap();
+        assert_eq!(fs.check().unwrap(), 0);
+    }
+
+    #[test]
+    fn files_growing_at_once_stay_in_few_extents() {
+        // A log and an extracted file, a block at a time each, taking
+        // turns: each gets room to grow into, not one extent per block.
+        let mut fs = fs(16384);
+        let log = fs.create(ROOT, "log", Kind::File).unwrap();
+        let big = fs.create(ROOT, "big", Kind::File).unwrap();
+        for _ in 0..3000 {
+            append(&mut fs, log, 1, 1).unwrap();
+            append(&mut fs, big, 1, 2).unwrap();
+        }
+        for id in [log, big] {
+            let n = fs.node(id).unwrap().extent_count;
+            assert!(n <= 16, "{n} extents");
+        }
+        assert!(fs.read_all(log).unwrap().iter().all(|&x| x == 1));
+        assert!(fs.read_all(big).unwrap().iter().all(|&x| x == 2));
+        assert_eq!(fs.check().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_file_out_of_extents_moves_and_grows() {
+        let mut fs = fs(32768);
+        // Space kept in one piece, freed once the file is out of extents.
+        fs.write_file("spare", &vec![0u8; 8000 * BLOCK_SIZE]).unwrap();
+        holes(&mut fs);
+        let a = fs.create(ROOT, "a", Kind::File).unwrap();
+        let mut blocks = 0;
+        while (fs.node(a).unwrap().extent_count as usize) < MAX_EXTENTS {
+            append(&mut fs, a, 1, (blocks % 251) as u8).unwrap();
+            blocks += 1;
+        }
+        // One more hole would be one extent too many.
+        let mut more = 0;
+        let err = loop {
+            match append(&mut fs, a, 1, 0) {
+                Ok(()) => more += 1,
+                Err(e) => break e,
+            }
+            assert!(more < 100);
+        };
+        assert_eq!(err, Error::TooFragmented);
+        assert_eq!(fs.check().unwrap(), 0);
+        fs.remove(ROOT, "spare").unwrap();
+        append(&mut fs, a, 50, 9).unwrap();
+        let n = fs.node(a).unwrap().extent_count as usize;
+        assert!(n < 10, "{n} extents");
+        let data = fs.read_all(a).unwrap();
+        for i in 0..blocks {
+            assert!(data[i * BLOCK_SIZE..(i + 1) * BLOCK_SIZE].iter().all(|&x| x == (i % 251) as u8));
+        }
+        assert!(data[data.len() - 50 * BLOCK_SIZE..].iter().all(|&x| x == 9));
         assert_eq!(fs.check().unwrap(), 0);
     }
 
