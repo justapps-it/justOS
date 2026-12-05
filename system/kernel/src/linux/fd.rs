@@ -1161,14 +1161,7 @@ pub fn stat_of_desc(d: &Desc) -> Result<StatInfo, i64> {
     let device = |mode: u32, rdev: u64| Ok(StatInfo { mode, size: 0, time: crate::time::unix_now(), ino: 2 + rdev, rdev });
     let simple = |mode: u32| device(mode, 0);
     match &d.kind {
-        Kind::File { path, .. } | Kind::Dir { path, .. } => {
-            let r = stat_of_path(path);
-            // TEMP diagnostic (WebView2 under Wine): an open file whose name is gone.
-            if r.is_err() {
-                crate::debug!("linux", "{}: fstat of open {path} failed", user::current_name());
-            }
-            r
-        }
+        Kind::File { path, .. } | Kind::Dir { path, .. } => stat_of_path(path),
         Kind::Virtual { data, sink, .. } => {
             let mode = if sink.is_some() { 0o100644 } else { 0o100444 };
             Ok(StatInfo { mode, size: data.len() as u64, time: crate::time::unix_now(), ino: 3, rdev: 0 })

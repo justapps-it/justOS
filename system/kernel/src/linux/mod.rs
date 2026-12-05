@@ -383,10 +383,6 @@ pub fn open_under(from: &Path) -> Vec<(Arc<fd::Desc>, String)> {
 /// the next process's mapping, and its fstat gave ENOENT.)
 pub fn follow_rename(open: Vec<(Arc<fd::Desc>, String)>, to: &Path) {
     use core::sync::atomic::Ordering::Relaxed;
-    // TEMP diagnostic (WebView2 under Wine).
-    if !open.is_empty() {
-        crate::debug!("linux", "rename to {to}: {} open descriptions follow", open.len());
-    }
     if open.is_empty() {
         return;
     }

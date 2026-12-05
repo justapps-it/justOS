@@ -118,6 +118,11 @@ def section(metric: bool = False) -> list[str]:
     lines += ['HKCU,"Software\\Wine\\DllOverrides","winedbg.exe",,""']
     # Wine's light visual style would paint over these colours.
     lines += ['HKCU,"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager","ThemeActive",,"0"']
+    # A Windows service has 3 minutes (as Windows lets one have when this
+    # value is set; Wine's default is 10 seconds) to start and reach
+    # services.exe: big ones, as AutoCAD's CER service, take longer than 10
+    # seconds to load here, and their installer then fails (MSI error 1627).
+    lines += ['HKLM,"System\\CurrentControlSet\\Control","ServicesPipeTimeout",0x10001,180000']
     return lines
 
 
