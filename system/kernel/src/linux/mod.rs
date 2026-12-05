@@ -369,6 +369,8 @@ pub fn follow_rename(from: &Path, to: &Path) {
             }
         }
     }
+    // TEMP diagnostic (WebView2 under Wine).
+    crate::debug!("linux", "rename {from} -> {to}: {} open descriptors follow", moved.len());
     if moved.is_empty() {
         return;
     }
