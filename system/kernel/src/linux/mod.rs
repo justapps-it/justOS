@@ -325,55 +325,85 @@ pub fn keep_open(path: &Path) {
     drop(old);
 }
 
-/// Where `p` is once `from` has become `to`: `to` itself, or the same place
-/// under `to` if `p` was inside the folder `from` (without case, as the
-/// volume compares names); None if the rename does not touch it.
-pub fn renamed(p: &Path, from: &Path, to: &Path) -> Option<Path> {
-    let base = from.inner.trim_end_matches('/');
-    let n = base.len();
-    if base.is_empty() || !p.volume.eq_ignore_ascii_case(&from.volume) || !p.inner.is_char_boundary(n) {
+/// Where `p` is in `base`: "" if it is `base`, "/rest" if it is inside the
+/// folder `base` (without case, as the volume compares names), None if
+/// neither.
+fn rest_under<'a>(p: &'a Path, base: &Path) -> Option<&'a str> {
+    let b = base.inner.trim_end_matches('/');
+    let n = b.len();
+    if b.is_empty() || !p.volume.eq_ignore_ascii_case(&base.volume) || !p.inner.is_char_boundary(n) {
         return None;
     }
     let (head, rest) = p.inner.split_at(n);
-    if !head.eq_ignore_ascii_case(base) || !(rest.is_empty() || rest.starts_with('/')) {
-        return None;
-    }
-    Some(Path { volume: to.volume.clone(), inner: alloc::format!("{}{rest}", to.inner.trim_end_matches('/')) })
+    (head.eq_ignore_ascii_case(b) && (rest.is_empty() || rest.starts_with('/'))).then_some(rest)
 }
 
-/// `from` (a file or a folder) was renamed to `to`: as on Linux, where an
-/// open file stays open whatever its name or its folder's name becomes,
-/// every descriptor of it or of anything in it, in every process, follows
-/// it to the new name, keeping its position. (Edge Update moves its whole
-/// temporary folder while a DLL in it is still open; wineserver then
-/// reuses that descriptor for the next mapping, and its fstat gave ENOENT.)
-pub fn follow_rename(from: &Path, to: &Path) {
-    use core::sync::atomic::Ordering::Relaxed;
-    let mut moved: Vec<(Arc<fd::Desc>, Arc<fd::Desc>)> = Vec::new();
+/// The open descriptions (each once, from every process) of `from` or of
+/// anything in the folder `from`, each with where it is in it ("" or
+/// "/rest"), found before a rename (while every name still leads
+/// somewhere). Names compare with their links followed: Wine opens files
+/// through dosdevices/c: and renames them through drive_c.
+pub fn open_under(from: &Path) -> Vec<(Arc<fd::Desc>, String)> {
+    let Some(name) = from.inner.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).map(|n| n.to_ascii_lowercase()) else {
+        return Vec::new();
+    };
+    // Only paths with that name in them can lead there (most renames, as
+    // dpkg's, have no descriptor at all to follow).
+    let names_it = |p: &Path| {
+        let l = p.inner.to_ascii_lowercase();
+        l.match_indices(name.as_str()).any(|(i, _)| l[..i].ends_with('/') && matches!(l.as_bytes().get(i + name.len()), None | Some(b'/')))
+    };
+    let mut seen: Vec<(Arc<fd::Desc>, Path)> = Vec::new();
     for st in STATES.lock().values() {
         for (d, _) in st.fds.values() {
-            if moved.iter().any(|(o, _)| Arc::ptr_eq(o, d)) {
-                continue;
-            }
-            let kind = match &d.kind {
-                fd::Kind::File { path, pos, append } => {
-                    renamed(path, from, to).map(|path| fd::Kind::File { path, pos: IrqLock::new(*pos.lock()), append: *append })
-                }
-                fd::Kind::Dir { path, names } => {
-                    renamed(path, from, to).map(|path| fd::Kind::Dir { path, names: IrqLock::new(names.lock().clone()) })
-                }
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                moved.push((d.clone(), fd::Desc::new(kind, d.flags.load(Relaxed))));
+            let (fd::Kind::File { path, .. } | fd::Kind::Dir { path, .. }) = &d.kind else { continue };
+            if names_it(path) && !seen.iter().any(|(o, _)| Arc::ptr_eq(o, d)) {
+                seen.push((d.clone(), path.clone()));
             }
         }
     }
+    if seen.is_empty() {
+        return Vec::new();
+    }
+    // Outside the lock: following links reads the volume.
+    let real = crate::fs::real_path(from);
+    seen.into_iter()
+        .filter_map(|(d, p)| {
+            let rest = rest_under(&p, from).map(String::from).or_else(|| rest_under(&crate::fs::real_path(&p), &real).map(String::from))?;
+            Some((d, rest))
+        })
+        .collect()
+}
+
+/// A rename to `to` happened: as on Linux, where an open file stays open
+/// whatever its name or its folder's name becomes, the descriptions found
+/// by [`open_under`] follow it to the new name, in every process, keeping
+/// their position. (Edge Update moves the files of its temporary folder
+/// while a DLL there is still open; wineserver reuses that description for
+/// the next process's mapping, and its fstat gave ENOENT.)
+pub fn follow_rename(open: Vec<(Arc<fd::Desc>, String)>, to: &Path) {
+    use core::sync::atomic::Ordering::Relaxed;
     // TEMP diagnostic (WebView2 under Wine).
-    crate::debug!("linux", "rename {from} -> {to}: {} open descriptors follow", moved.len());
-    if moved.is_empty() {
+    if !open.is_empty() {
+        crate::debug!("linux", "rename to {to}: {} open descriptions follow", open.len());
+    }
+    if open.is_empty() {
         return;
     }
+    let base = to.inner.trim_end_matches('/');
+    let moved: Vec<(Arc<fd::Desc>, Arc<fd::Desc>)> = open
+        .into_iter()
+        .filter_map(|(d, rest)| {
+            let path = Path { volume: to.volume.clone(), inner: alloc::format!("{base}{rest}") };
+            let kind = match &d.kind {
+                fd::Kind::File { pos, append, .. } => fd::Kind::File { path, pos: IrqLock::new(*pos.lock()), append: *append },
+                fd::Kind::Dir { names, .. } => fd::Kind::Dir { path, names: IrqLock::new(names.lock().clone()) },
+                _ => return None,
+            };
+            let new = fd::Desc::new(kind, d.flags.load(Relaxed));
+            Some((d, new))
+        })
+        .collect();
     let mut old = Vec::new();
     for st in STATES.lock().values_mut() {
         for (d, _) in st.fds.values_mut() {
