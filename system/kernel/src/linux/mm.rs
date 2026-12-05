@@ -443,12 +443,27 @@ pub fn file_truncated(path: &Path, len: u64) {
 /// The file was removed or renamed: its mappings keep their memory, new
 /// mappings of the name map the new file.
 pub fn file_gone(path: &Path) {
-    let Some(f) = shared_of(path) else { return };
-    f.detached.store(true, Ordering::Relaxed);
+    if SHARED_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let key = map_key(path);
     let mut all = SHARED_FILES.lock();
     let before = all.len();
-    all.retain(|g| !Arc::ptr_eq(g, &f));
+    all.retain(|f| {
+        let gone = at_or_under(&f.key, &key);
+        if gone {
+            f.detached.store(true, Ordering::Relaxed);
+        }
+        !gone
+    });
     SHARED_COUNT.fetch_sub(before - all.len(), Ordering::Relaxed);
+}
+
+/// Whether the file with the map key `key` is the one keyed `base`, or in
+/// that folder (a folder renamed or removed takes its files with it).
+fn at_or_under(key: &str, base: &str) -> bool {
+    let base = base.trim_end_matches('/');
+    key == base || key.strip_prefix(base).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// fsync: the shared pages of the file go back to it.
@@ -549,8 +564,8 @@ pub fn forget_file(path: &Path) {
     let key = map_key(path);
     let gone: Vec<Arc<FileData>> = {
         let mut cache = MAPPED.lock();
-        let gone = cache.iter().filter_map(Weak::upgrade).filter(|d| d.key == key).collect();
-        cache.retain(|m| m.upgrade().is_some_and(|d| d.key != key));
+        let gone = cache.iter().filter_map(Weak::upgrade).filter(|d| at_or_under(&d.key, &key)).collect();
+        cache.retain(|m| m.upgrade().is_some_and(|d| !at_or_under(&d.key, &key)));
         gone
     };
     for d in gone {

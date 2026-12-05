@@ -1490,16 +1490,23 @@ pub fn sys_renameat(olddir: i32, old: u64, newdir: i32, new: u64) -> i64 {
         (Ok((a, _)), Ok((b, _))) => (a, b),
         (Err(e), _) | (_, Err(e)) => return e,
     };
-    // Mappings of either keep what they map.
+    // Mappings of either (or, for a folder, of the files in it) keep what
+    // they map.
     super::mm::forget_file(&from);
     super::mm::forget_file(&to);
     super::mm::file_gone(&from);
     super::mm::file_gone(&to);
     if fs::exists(&to) && !fs::is_dir(&to) {
+        // The file replaced stays as it is for those that have it open.
+        super::keep_open(&to);
         let _ = fs::remove(&to);
     }
     match fs::rename(&from, &to) {
-        Ok(()) => 0,
+        Ok(()) => {
+            // Open descriptors follow the file (or the folder's files).
+            super::follow_rename(&from, &to);
+            0
+        }
         Err(e) => -errno(user::fs_error(e)),
     }
 }
