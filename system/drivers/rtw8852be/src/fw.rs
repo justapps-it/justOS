@@ -14,6 +14,8 @@
 extern crate alloc;
 
 pub mod desc;
+pub mod h2c;
+pub mod phytbl;
 pub mod quota;
 
 use alloc::vec::Vec;

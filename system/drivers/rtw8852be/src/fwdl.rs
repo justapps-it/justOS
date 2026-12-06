@@ -135,7 +135,7 @@ impl Chip {
     }
 
     /// rtw89_mac_dle_init: the packet buffers shared out as `cfg` says.
-    fn dle_init(&self, cfg: &Dle, ext_wde_wcpu: Option<u32>) -> Result<(), Fail> {
+    pub(crate) fn dle_init(&self, cfg: &Dle, ext_wde_wcpu: Option<u32>) -> Result<(), Fail> {
         self.check_mac_en()?;
         self.clr32(DMAC_FUNC_EN, DLE_WDE_EN | DLE_PLE_EN);
         self.set32(DMAC_CLK_EN, DLE_WDE_EN | DLE_PLE_EN);

@@ -209,7 +209,7 @@ avida porta a un vicolo cieco.
 | Audio (AC'97, HD Audio) | ✅ riproduzione, con un mixer per suoni di sistema e programmi; registrazione dall'ingresso HD Audio |
 | Audio dei programmi Linux e Windows (PulseAudio) | ✅ riproduzione e registrazione (Firefox, Wine, `paplay`, `parec`), microfono con il suo permesso; mancano la memoria condivisa e gli eventi |
 | Collegamento a caldo dell'audio (cuffie) | ⬜ |
-| Wi-Fi | 🟡 stazione, WPA2/WPA3, servizio e interfaccia provati con un simulatore; il driver della RTL8852BE è a metà |
+| Wi-Fi | 🟡 stazione, WPA2/WPA3, servizio e interfaccia provati con un simulatore; il driver della RTL8852BE è scritto, da provare sulla scheda |
 | Bluetooth | 🟡 driver `btusb` (Realtek RTL8852BU con il firmware), tastiere e mouse BR/EDR e LE; provato su un controller emulato, manca l'audio |
 | Sospensione in RAM | ✅ S3, con tutti i driver inclusi; s2idle per i portatili senza S3 (Modern Standby) |
 | Batteria e temperatura | ✅ interprete AML `justaml`, embedded controller, GPE |
@@ -225,10 +225,13 @@ rinnovo della chiave di gruppo), provata con i vettori di prova degli
 standard e con un simulatore di access point (`make test-wifi`); il comando
 `wifi` del terminale, il servizio `just.net` (per i programmi di sistema),
 le reti in Impostazioni › Wi-Fi e nel riquadro del centro di controllo, le
-reti conosciute con la connessione automatica. Da fare: il driver
-`rtw8852be`, che oggi accende il chip, ne legge l'efuse e controlla il
-firmware ma non lo carica ancora; poi le tabelle di BB e RF (sono nel file
-del firmware), i canali, trasmissione e ricezione. Le password delle reti
+reti conosciute con la connessione automatica. Il driver
+`rtw8852be` carica il firmware, imposta MAC, baseband e radio con le
+tabelle del file del firmware, cambia canale, riceve e trasmette e
+registra la radio; non è ancora provato sulla scheda vera. Da fare: le
+calibrazioni della radio, le tabelle della potenza di trasmissione, il
+controllo della velocità del firmware, la coesistenza con il Bluetooth e
+il risparmio energetico. Le password delle reti
 stanno in un file di sistema che le app non leggono, cifrate con AES-GCM
 sotto una chiave della macchina (`sys:/system/machine.key`, casuale): chi
 copia solo `wifi.json` non le legge, ma chi legge tutto il disco sì, perché
