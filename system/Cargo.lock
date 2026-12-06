@@ -159,6 +159,7 @@ dependencies = [
  "justgfx",
  "justimage",
  "justjson",
+ "justsbc",
  "justshell",
  "justtls",
  "justwifi",

@@ -1,10 +1,11 @@
 //! BR/EDR ("classic"): the inquiry's results, links, Secure Simple
 //! Pairing (the controller does the cryptography; the host answers its
-//! questions), SDP for the HID descriptor and the two HID channels.
+//! questions), SDP for the HID descriptor and the two HID channels; headphones and
+//! speakers go to `a2dp`.
 
 use super::hid::{HidIn, BOOT_KEYBOARD, BOOT_MOUSE};
 use super::l2cap::{self, PSM_HID_CONTROL, PSM_HID_INTERRUPT, PSM_SDP};
-use super::{addr_text, ask, changed, clear_prompt, command, device_mut, wait, Addr, Conn, Device, Kind, Prompt, PromptKind, ST};
+use super::{a2dp, addr_text, ask, changed, clear_prompt, command, device_mut, wait, Addr, Conn, Device, Kind, Prompt, PromptKind, ST};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -40,8 +41,17 @@ fn found(addr: Addr, psrm: u8, cod: u32, clock: u16, rssi: i8, eir: &[u8]) {
     d.clock = clock;
     d.rssi = rssi;
     d.seen = true;
-    let kind = Kind::from_class(cod);
-    if kind != Kind::Other {
+    let mut kind = Kind::from_class(cod);
+    // An audio sink in the services it lists (some speakers have
+    // another class).
+    if kind == Kind::Other && eir_uuids16(eir).contains(&super::sdp::UUID_AUDIO_SINK) {
+        kind = Kind::Audio;
+    }
+    if kind == Kind::Audio {
+        d.kind = kind;
+        d.audio = true;
+        d.hid = false;
+    } else if kind != Kind::Other {
         d.kind = kind;
         d.hid = true;
     }
@@ -50,6 +60,20 @@ fn found(addr: Addr, psrm: u8, cod: u32, clock: u16, rssi: i8, eir: &[u8]) {
     }
     drop(st);
     changed();
+}
+
+/// The 16-bit service UUIDs in extended inquiry data.
+fn eir_uuids16(mut eir: &[u8]) -> Vec<u16> {
+    let mut out = Vec::new();
+    while eir.len() >= 2 && eir[0] != 0 {
+        let len = eir[0] as usize;
+        let Some(field) = eir.get(1..1 + len) else { break };
+        if field[0] == 0x02 || field[0] == 0x03 {
+            out.extend(field[1..].chunks_exact(2).map(|u| u16::from_le_bytes([u[0], u[1]])));
+        }
+        eir = &eir[1 + len..];
+    }
+    out
 }
 
 /// The name in extended inquiry (or LE advertising) data.
@@ -322,6 +346,9 @@ pub fn pair(d: &Device) -> Result<(), String> {
         dev.link_key = None;
     }
     let handle = link(d)?;
+    if d.audio || d.kind == Kind::Audio {
+        return pair_audio(d, handle);
+    }
     let r = (|| {
         secure(handle, true)?;
         let map = sdp_hid(handle).unwrap_or_default();
@@ -354,9 +381,35 @@ pub fn pair(d: &Device) -> Result<(), String> {
     }
 }
 
+/// Pairs with headphones or a speaker: the link secured, the A2DP stream.
+fn pair_audio(d: &Device, handle: u16) -> Result<(), String> {
+    let r = secure(handle, true).and_then(|_| {
+        // Paired already: the device may connect its stream by itself.
+        {
+            let mut st = ST.lock();
+            let dev = device_mut(&mut st, &d.addr, false);
+            dev.paired = true;
+            dev.audio = true;
+            dev.hid = false;
+            dev.kind = Kind::Audio;
+        }
+        super::save();
+        a2dp::connect(handle)
+    });
+    if r.is_err() {
+        drop_link(handle);
+    }
+    changed();
+    r
+}
+
 pub fn connect(d: &Device) -> Result<(), String> {
     let handle = link(d)?;
-    let r = secure(handle, false).and_then(|_| start_hid(handle, &d.report_map, d.kind));
+    let r = if d.audio {
+        secure(handle, false).and_then(|_| a2dp::connect(handle))
+    } else {
+        secure(handle, false).and_then(|_| start_hid(handle, &d.report_map, d.kind))
+    };
     if r.is_err() {
         drop_link(handle);
     }

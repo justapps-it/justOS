@@ -137,9 +137,14 @@ fn bt_start(doing: &'static str, f: impl FnOnce() -> Result<String, String> + Se
     }
 }
 
-/// What the Bluetooth section shows, to see when it changed.
+/// What the Bluetooth and Sound sections show, to see when it changed
+/// (headphones that connect become a sound output).
 fn bt_snapshot() -> String {
-    let mut s = format!("{:?}{:?}{:?}", crate::bt::adapter(), *BT_WORKING.lock(), BT_RESULT.lock().as_deref());
+    let mut s = format!("{:?}", crate::dev::audio::current());
+    for o in crate::dev::audio::list() {
+        s += &format!("{}{}", o.index, o.name);
+    }
+    s += &format!("{:?}{:?}{:?}", crate::bt::adapter(), *BT_WORKING.lock(), BT_RESULT.lock().as_deref());
     for d in crate::bt::devices() {
         s += &format!("{}{}{}{}", d.addr, d.name, d.paired, d.connected);
     }
@@ -334,6 +339,8 @@ enum Ctl {
     Test,
     /// The sound when the desktop appears.
     Chime,
+    /// A sound output (number, in use): "Usa" plays on it.
+    Output(usize, bool),
     /// The dock small at rest, and its icons growing under the pointer.
     /// The most frames a second.
     Fluidity,
@@ -954,10 +961,24 @@ impl Prefs {
             }
             Section::Sound => {
                 if crate::dev::audio::available() {
-                    vec![
+                    let mut cards = vec![
                         card(vec![row("Volume", "", Ctl::Volume), row("Suono di prova", "Un breve tono al volume scelto", Ctl::Test)]),
                         card(vec![row("Suono all'avvio", "Quando compare la scrivania", Ctl::Chime)]),
-                    ]
+                    ];
+                    // Where the sound goes, when there is a choice.
+                    let outs = crate::dev::audio::list();
+                    if outs.len() > 1 {
+                        let current = crate::dev::audio::current();
+                        let rows = outs
+                            .iter()
+                            .map(|o| {
+                                let sub = if o.wireless { "Bluetooth" } else { "Scheda audio" };
+                                row(&o.name, sub, Ctl::Output(o.index, current == Some(o.index)))
+                            })
+                            .collect();
+                        cards.insert(1, card(rows));
+                    }
+                    cards
                 } else {
                     vec![card(vec![row("Nessuna scheda audio trovata.", "Volume e suoni compaiono quando ce n'è una.", Ctl::Text)])]
                 }
@@ -1169,6 +1190,7 @@ impl Prefs {
             Ctl::Name | Ctl::Device | Ctl::Password | Ctl::IpField(_) => (inner.min(320), 38),
             Ctl::Setup => (button_w("Ripeti"), 34),
             Ctl::Test => (button_w("Prova"), 34),
+            Ctl::Output(..) => (button_w("In uso"), 34),
             Ctl::Forget(_) => (button_w("Chiedi di nuovo"), 34),
             Ctl::Back => (button_w("Indietro"), 34),
             Ctl::PermView(_) => (text::width(Font::Heading, "›"), bh),
@@ -1307,7 +1329,7 @@ impl Prefs {
                 let (f, b) = field_and_button(r, "Imposta");
                 vec![f, b]
             }
-            Ctl::Setup | Ctl::Test | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
+            Ctl::Setup | Ctl::Test | Ctl::Output(..) | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
             // The whole row opens the permission's page.
             Ctl::PermView(_) => vec![p.r],
             Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => vec![r],
@@ -1443,6 +1465,7 @@ impl Prefs {
             }
             Ctl::Setup => ui::button(c, r, "Ripeti", false, hot(0)),
             Ctl::Test => ui::button(c, r, "Prova", false, hot(0)),
+            Ctl::Output(_, used) => ui::button(c, r, if *used { "In uso" } else { "Usa" }, *used, hot(0) && !*used),
             Ctl::Forget(_) => ui::button(c, r, "Chiedi di nuovo", false, hot(0)),
             Ctl::Back => ui::button(c, r, "Indietro", false, hot(0)),
             Ctl::WifiState => {
@@ -1778,6 +1801,9 @@ impl Prefs {
                 return Action::None;
             }
             Ctl::Chime => settings::update(|s| s.startup_sound = !s.startup_sound),
+            Ctl::Output(i, _) => {
+                crate::dev::audio::choose(*i);
+            }
             Ctl::AutoTime => settings::update(|s| s.auto_time = !s.auto_time),
             Ctl::IpAuto => {
                 if settings::get().ip_manual.is_empty() && self.editing_ip.is_none() {
@@ -2069,7 +2095,16 @@ impl App for Prefs {
                 Target::Ctl(i, k) => match page.rows[i].row.ctl {
                     Ctl::Name | Ctl::Device | Ctl::Password | Ctl::NetPassword | Ctl::IpField(_) => k == 1,
                     Ctl::WifiState | Ctl::Net(_) | Ctl::Known(_) => true,
-                    Ctl::Setup | Ctl::Test | Ctl::Forget(_) | Ctl::Modes | Ctl::Zones | Ctl::Swap | Ctl::Monitors | Ctl::Back | Ctl::PermView(_) => true,
+                    Ctl::Setup
+                    | Ctl::Test
+                    | Ctl::Output(..)
+                    | Ctl::Forget(_)
+                    | Ctl::Modes
+                    | Ctl::Zones
+                    | Ctl::Swap
+                    | Ctl::Monitors
+                    | Ctl::Back
+                    | Ctl::PermView(_) => true,
                     Ctl::BtScan | Ctl::BtDevice(..) => true,
                     _ => false,
                 },
@@ -2094,7 +2129,7 @@ impl App for Prefs {
             self.open(s);
             return true;
         }
-        if self.section == Section::Bluetooth {
+        if self.section == Section::Bluetooth || self.section == Section::Sound {
             let now = bt_snapshot();
             if now != self.bt_seen {
                 self.bt_seen = now;

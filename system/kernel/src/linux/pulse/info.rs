@@ -154,7 +154,7 @@ pub fn server_info(w: &mut Writer, version: u32) {
 
 /// The name of the output the mix goes to.
 fn description() -> String {
-    audio::list().into_iter().next().map_or_else(|| String::from("justOS (no sound output)"), |o| o.name)
+    audio::current_name().unwrap_or_else(|| String::from("justOS (no sound output)"))
 }
 
 pub fn sink_info(w: &mut Writer, version: u32) {

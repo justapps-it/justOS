@@ -122,7 +122,7 @@ impl App for About {
                 let (sw, sh) = crate::dev::display::monitor_size().unwrap_or((0, 0));
                 let screens = crate::dev::display::shown_outputs().len();
                 let video = crate::dev::display::controller().unwrap_or_else(|| String::from("Framebuffer del firmware"));
-                let sound = crate::dev::audio::list().first().map(|o| o.name.clone()).unwrap_or_else(|| String::from("Nessuna"));
+                let sound = crate::dev::audio::current_name().unwrap_or_else(|| String::from("Nessuna"));
                 let mut rows = alloc::vec![
                     ("Processore", cpu),
                     ("Memoria", format!("{} ({} libera)", Size(total), Size(free))),

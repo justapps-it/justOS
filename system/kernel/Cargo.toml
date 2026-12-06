@@ -24,6 +24,7 @@ justaml.workspace = true
 justdeb.workspace = true
 justwifi.workspace = true
 justshell.workspace = true
+justsbc.workspace = true
 
 [lints]
 workspace = true

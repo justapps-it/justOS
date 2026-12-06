@@ -640,6 +640,61 @@ mod tests {
         assert!(db > 25.0, "mono: {db} dB");
     }
 
+    /// The CRC bit by bit, as the specification draws it (12.6.1.2), not
+    /// with the encoder's code.
+    fn crc_by_hand(f: &[u8], nbits: usize) -> u8 {
+        let mut covered = vec![f[1], f[2]];
+        covered.extend_from_slice(&f[4..]);
+        let mut crc = 0x0Fu8;
+        for i in 0..nbits {
+            let bit = (covered[i / 8] >> (7 - i % 8)) & 1;
+            let top = (crc >> 7) ^ bit;
+            crc <<= 1;
+            if top == 1 {
+                crc ^= 0x1D;
+            }
+        }
+        crc
+    }
+
+    #[test]
+    fn silence_frame_known() {
+        // Silence: no join, every scale factor 0, and the CRC that an
+        // independent computation (the emulated headphones' Python, in
+        // scripts/btemu.py) gives for that header: 0x7D.
+        let mut e = Encoder::new(Config::HIGH);
+        let mut out = Vec::new();
+        e.encode(&[0; 256], &mut out);
+        assert_eq!(&out[..4], &[0x9C, 0xBD, 53, 0x7D]);
+        assert!(out[4..13].iter().all(|&b| b == 0));
+        assert_eq!(crc_by_hand(&out, 16 + 8 + 64), 0x7D);
+    }
+
+    #[test]
+    fn sine_frames() {
+        // What justOS sends at 48 kHz: a second of a 440 Hz tone, frame by
+        // frame: the header A2DP configured, the length, the CRC, and the
+        // tone in the lowest subband (0 to 3 kHz).
+        let cfg = Config { rate: 48000, bitpool: 51, ..Config::HIGH };
+        let pcm = tone(48000, &[440.0, 440.0], 16000.0, 48000);
+        let sbc = encode_all(cfg, &pcm);
+        let len = cfg.frame_len();
+        assert_eq!(len, 4 + 8 + (8 + 16 * 51usize).div_ceil(8));
+        assert_eq!(sbc.len(), len * 48000usize.div_ceil(128));
+        let mut bands = [0u32; SUBBANDS];
+        for f in sbc.chunks(len) {
+            assert_eq!(&f[..3], &[0x9C, 0xFD, 51]);
+            assert_eq!(crc_by_hand(f, 16 + 8 + 64), f[3]);
+            for (sb, b) in bands.iter_mut().enumerate() {
+                let byte = f[5 + sb / 2];
+                *b += (if sb % 2 == 0 { byte >> 4 } else { byte & 0x0F }) as u32;
+            }
+        }
+        let loudest = (0..SUBBANDS).max_by_key(|&sb| bands[sb]).unwrap();
+        assert_eq!(loudest, 0, "{bands:?}");
+        assert!(bands[0] > 8 * bands[1..].iter().max().unwrap());
+    }
+
     #[test]
     fn loud_input_does_not_wrap() {
         let pcm: Vec<i16> = (0..4096).map(|i| if (i / 37) % 2 == 0 { i16::MAX } else { i16::MIN }).collect();

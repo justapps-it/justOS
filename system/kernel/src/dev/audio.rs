@@ -1,7 +1,8 @@
 //! Sound outputs registered by drivers, and the mixer that plays on them.
 //!
 //! Everything that makes sound goes through one mixer thread, which adds
-//! the sources up and writes the sum to the first output:
+//! the sources up and writes the sum to the output in use (the one chosen
+//! with [`choose`], else the first):
 //!
 //! * the system voice: the desktop's sounds and the music player, one at a
 //!   time (a new sound stops the one playing);
@@ -18,6 +19,10 @@
 //! for its sound to be played goes on. When nothing plays, the device plays
 //! what it has queued and stops. What the mixer mixes also goes to the
 //! recordings of its monitor ([`super::capture`]), which keep it running.
+//!
+//! Outputs come from drivers ([`register`]) or from the kernel itself
+//! ([`register_kernel`]: Bluetooth headphones, which take the place of the
+//! speakers while they are connected).
 
 use crate::sync::{IrqLock, Mutex};
 use crate::task::WaitQueue;
@@ -25,8 +30,8 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use justdk::{AudioDesc, AudioQueued, Status, E_INVAL, OK};
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// How far ahead of the device the mixer writes, and in steps of how much.
 pub const AHEAD_MS: u64 = 50;
@@ -37,20 +42,58 @@ const LINGER_MS: u64 = 1000;
 /// The rate streams are consumed at when there is no output.
 const NO_OUTPUT_RATE: u32 = 48_000;
 
+/// An output the kernel drives itself (Bluetooth headphones): the mixer
+/// writes to it as it does to a driver's.
+pub trait KernelOutput: Send + Sync {
+    /// Takes `frames` interleaved frames (copied before returning).
+    fn write(&self, samples: &[i16], frames: usize);
+    /// Frames written and not heard yet.
+    fn queued(&self) -> usize;
+    /// Nothing more to play for now: what was written plays out.
+    fn drain(&self);
+}
+
+/// How the mixer reaches an output.
+#[derive(Clone)]
+enum Via {
+    /// A driver's descriptor, and how to ask it how many frames the device
+    /// still has to play, if the driver says.
+    Driver {
+        desc: *const AudioDesc,
+        queued: Option<AudioQueued>,
+    },
+    Kernel(Arc<dyn KernelOutput>),
+}
+
+impl Via {
+    fn same(&self, other: &Via) -> bool {
+        match (self, other) {
+            (Via::Driver { desc: a, queued: qa }, Via::Driver { desc: b, queued: qb }) => a == b && qa.is_some() == qb.is_some(),
+            (Via::Kernel(a), Via::Kernel(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 pub struct Output {
     pub device: u32,
     pub name: String,
     pub rate: u32,
     pub channels: u32,
-    desc: *const AudioDesc,
-    /// How many frames the device still has to play, if the driver says.
-    queued: Option<AudioQueued>,
+    via: Via,
 }
 
 // SAFETY: the descriptor belongs to the driver; only the mixer calls it.
 unsafe impl Send for Output {}
 
+/// The device number of the outputs the kernel drives.
+const KERNEL_DEVICE: u32 = u32::MAX;
+/// No output chosen: the first one plays.
+const AUTO: usize = usize::MAX;
+
 static OUTPUTS: IrqLock<Vec<Option<Output>>> = IrqLock::new(Vec::new());
+/// The output chosen with [`choose`] ([`AUTO`]: none).
+static CHOSEN: AtomicUsize = AtomicUsize::new(AUTO);
 static VOLUME: AtomicU32 = AtomicU32::new(80);
 /// The sound [`play_track`] started: a number given to each new one, the
 /// frame being played, how many it has, and whether it is still going.
@@ -70,15 +113,74 @@ pub fn register(device: u32, desc: *const AudioDesc) -> Status {
     let mut outs = OUTPUTS.lock();
     let n = outs.len();
     crate::info!("audio", "audio{n}: {name}, {} Hz, {} channels", d.rate, d.channels);
-    outs.push(Some(Output { device, name, rate: d.rate, channels: d.channels, desc, queued: None }));
+    outs.push(Some(Output { device, name, rate: d.rate, channels: d.channels, via: Via::Driver { desc, queued: None } }));
     n as Status
+}
+
+/// An output the kernel drives (`rate` frames per second of `channels`
+/// samples): its number. It plays from now on, in place of the one in use.
+pub fn register_kernel(name: &str, rate: u32, channels: u32, out: Arc<dyn KernelOutput>) -> usize {
+    let n = {
+        let mut outs = OUTPUTS.lock();
+        let o = Output { device: KERNEL_DEVICE, name: String::from(name), rate, channels: channels.clamp(1, 8), via: Via::Kernel(out) };
+        // A slot left by an output that went, or a new one.
+        let n = outs.iter().position(|o| o.is_none()).unwrap_or(outs.len());
+        if n == outs.len() {
+            outs.push(Some(o));
+        } else {
+            outs[n] = Some(o);
+        }
+        n
+    };
+    crate::info!("audio", "audio{n}: {name}, {rate} Hz, {channels} channels");
+    CHOSEN.store(n, Ordering::Release);
+    WORK.notify_all();
+    n
+}
+
+/// Output `index`, which the kernel drove, went away: the sound goes back
+/// to the first output.
+pub fn remove_output(index: usize) {
+    let name = {
+        let mut outs = OUTPUTS.lock();
+        match outs.get_mut(index) {
+            Some(slot) if slot.as_ref().is_some_and(|o| o.device == KERNEL_DEVICE) => slot.take().map(|o| o.name),
+            _ => None,
+        }
+    };
+    if let Some(name) = name {
+        crate::info!("audio", "audio{index}: {name} removed");
+        let _ = CHOSEN.compare_exchange(index, AUTO, Ordering::AcqRel, Ordering::Acquire);
+        WORK.notify_all();
+    }
+}
+
+/// Plays on output `index` from now on. False if there is no such output.
+pub fn choose(index: usize) -> bool {
+    if !OUTPUTS.lock().get(index).is_some_and(|o| o.is_some()) {
+        return false;
+    }
+    CHOSEN.store(index, Ordering::Release);
+    WORK.notify_all();
+    true
+}
+
+/// The number of the output in use, if there is one.
+pub fn current() -> Option<usize> {
+    current_sink().map(|s| s.index)
+}
+
+/// The name of the output in use.
+pub fn current_name() -> Option<String> {
+    let i = current()?;
+    OUTPUTS.lock().get(i)?.as_ref().map(|o| o.name.clone())
 }
 
 /// The driver of output `output` says how to ask it what it has queued.
 pub fn set_queued(output: u32, queued: AudioQueued) -> Status {
     match OUTPUTS.lock().get_mut(output as usize) {
-        Some(Some(o)) => {
-            o.queued = Some(queued);
+        Some(Some(Output { via: Via::Driver { queued: q, .. }, .. })) => {
+            *q = Some(queued);
             OK
         }
         _ => E_INVAL,
@@ -91,6 +193,7 @@ pub fn remove_device(device: u32) {
             *slot = None;
         }
     }
+    WORK.notify_all();
 }
 
 pub struct OutputInfo {
@@ -98,6 +201,8 @@ pub struct OutputInfo {
     pub name: String,
     pub rate: u32,
     pub channels: u32,
+    /// Driven by the kernel (Bluetooth), not by a driver.
+    pub wireless: bool,
 }
 
 pub fn list() -> Vec<OutputInfo> {
@@ -107,7 +212,7 @@ pub fn list() -> Vec<OutputInfo> {
         .enumerate()
         .filter_map(|(i, o)| {
             let o = o.as_ref()?;
-            Some(OutputInfo { index: i, name: o.name.clone(), rate: o.rate, channels: o.channels })
+            Some(OutputInfo { index: i, name: o.name.clone(), rate: o.rate, channels: o.channels, wireless: o.device == KERNEL_DEVICE })
         })
         .collect()
 }
@@ -233,6 +338,7 @@ pub fn wav_info(b: &[u8]) -> Option<(u32, u32, u64)> {
     }
     None
 }
+
 
 
 // ----------------------------------------------------------------------------
@@ -654,9 +760,9 @@ fn start_mixer() {
     }
 }
 
-/// The rate the mix plays at (the first output's).
+/// The rate the mix plays at (the output's in use).
 pub fn rate() -> u32 {
-    first_sink().map_or(NO_OUTPUT_RATE, |s| s.rate)
+    current_sink().map_or(NO_OUTPUT_RATE, |s| s.rate)
 }
 
 /// How long a frame mixed now waits before it is heard (µs).
@@ -677,19 +783,23 @@ pub fn wake_mixer() {
 }
 
 /// Where the mix goes: an output, by its number.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Sink {
     index: usize,
-    desc: *const AudioDesc,
+    via: Via,
     rate: u32,
     channels: u32,
-    queued: Option<AudioQueued>,
 }
 
-fn first_sink() -> Option<Sink> {
-    OUTPUTS.lock().iter().enumerate().find_map(|(index, o)| {
-        o.as_ref().map(|o| Sink { index, desc: o.desc, rate: o.rate, channels: o.channels, queued: o.queued })
-    })
+/// The output chosen, or else the first.
+fn current_sink() -> Option<Sink> {
+    let outs = OUTPUTS.lock();
+    let sink = |index: usize, o: &Output| Sink { index, via: o.via.clone(), rate: o.rate, channels: o.channels };
+    let chosen = CHOSEN.load(Ordering::Acquire);
+    if let Some(Some(o)) = outs.get(chosen) {
+        return Some(sink(chosen, o));
+    }
+    outs.iter().enumerate().find_map(|(index, o)| o.as_ref().map(|o| sink(index, o)))
 }
 
 /// The output being played to (or none: streams are then consumed by the
@@ -704,30 +814,34 @@ struct Playing {
 
 impl Playing {
     fn new(sink: Option<Sink>) -> Playing {
-        Playing { rate: sink.map_or(NO_OUTPUT_RATE, |s| s.rate), sink, written: 0, since: 0 }
+        Playing { rate: sink.as_ref().map_or(NO_OUTPUT_RATE, |s| s.rate), sink, written: 0, since: 0 }
     }
 
     /// Still the output `sink` (none, or the same one, which says how much
     /// it has queued if it did before).
-    fn same(&self, sink: Option<Sink>) -> bool {
-        match (self.sink, sink) {
+    fn same(&self, sink: &Option<Sink>) -> bool {
+        match (&self.sink, sink) {
             (None, None) => true,
-            (Some(a), Some(b)) => a.index == b.index && a.desc == b.desc && a.queued.is_some() == b.queued.is_some(),
+            (Some(a), Some(b)) => a.index == b.index && a.via.same(&b.via),
             _ => false,
         }
     }
 
     fn channels(&self) -> u32 {
-        self.sink.map_or(2, |s| s.channels)
+        self.sink.as_ref().map_or(2, |s| s.channels)
     }
 
     /// Frames written and not played yet: what the driver says, or else
     /// what the clock says.
     fn queued(&mut self) -> u64 {
-        if let Some(Sink { desc, queued: Some(queued), .. }) = self.sink {
-            // SAFETY: the output exists while its driver does; only the
-            // mixer calls it.
-            return unsafe { queued((*desc).ctx) } as u64;
+        match self.sink.as_ref().map(|s| &s.via) {
+            Some(Via::Driver { desc, queued: Some(queued) }) => {
+                // SAFETY: the output exists while its driver does; only the
+                // mixer calls it.
+                return unsafe { queued((**desc).ctx) } as u64;
+            }
+            Some(Via::Kernel(k)) => return k.queued() as u64,
+            _ => {}
         }
         if self.written == 0 {
             return 0;
@@ -746,12 +860,17 @@ impl Playing {
         if self.written == 0 {
             self.since = crate::time::uptime_ns();
         }
-        if let Some(s) = self.sink {
+        if let Some(s) = &self.sink {
             // The sound pauses while the machine sleeps.
             super::pm::wait_awake();
-            // SAFETY: as in `queued`; the driver copies the samples before
-            // returning.
-            unsafe { ((*s.desc).write)((*s.desc).ctx, samples.as_ptr(), frames) };
+            match &s.via {
+                // SAFETY: as in `queued`; the driver copies the samples
+                // before returning.
+                Via::Driver { desc, .. } => unsafe {
+                    ((**desc).write)((**desc).ctx, samples.as_ptr(), frames);
+                },
+                Via::Kernel(k) => k.write(samples, frames),
+            }
         }
         self.written += frames as u64;
     }
@@ -760,8 +879,13 @@ impl Playing {
     fn finish(self) {
         if let Some(s) = self.sink {
             super::pm::wait_awake();
-            // SAFETY: as in `queued`.
-            unsafe { ((*s.desc).drain)((*s.desc).ctx) };
+            match s.via {
+                // SAFETY: as in `queued`.
+                Via::Driver { desc, .. } => unsafe {
+                    ((*desc).drain)((*desc).ctx);
+                },
+                Via::Kernel(k) => k.drain(),
+            }
         }
     }
 }
@@ -792,8 +916,8 @@ fn mixer() {
     let mut out: Option<Playing> = None;
     loop {
         let now = crate::time::uptime_ms();
-        let sink = first_sink();
-        if out.as_ref().is_some_and(|p| !p.same(sink)) {
+        let sink = current_sink();
+        if out.as_ref().is_some_and(|p| !p.same(&sink)) {
             // The output went away, or came: start again on what there is.
             out = None;
             END_NS.store(0, Ordering::Relaxed);
@@ -807,7 +931,7 @@ fn mixer() {
             crate::task::wait_any(&[&WORK], None, || (WORK.notified() != seen).then_some(()));
             continue;
         }
-        let p = out.get_or_insert_with(|| Playing::new(sink));
+        let p = out.get_or_insert_with(|| Playing::new(sink.clone()));
         let ahead = p.queued();
         let target = p.rate as u64 * AHEAD_MS / 1000;
         if ahead >= target {
