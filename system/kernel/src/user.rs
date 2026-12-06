@@ -431,7 +431,7 @@ pub(crate) fn fork(child: TrapFrame, fs: u64, share_vm: bool, share_fs: bool) ->
             linux: true,
         },
     );
-    let arg = Box::into_raw(Box::new(ThreadStart { frame: child, fs, segs: own_segments() }));
+    let arg = Box::into_raw(Box::new(ThreadStart { frame: child, fs, segs: own_segments(), fpu: own_fpu() }));
     match task::spawn_suspended(&name, thread_start, arg as *mut c_void, child_cr3, pid) {
         Some(tid) => {
             if let Some(p) = PROCS.lock().get_mut(&pid) {
@@ -578,6 +578,12 @@ pub(crate) fn start_loaded(entry: u64, rsp: u64) -> ! {
     let (_, gs) = crate::arch::syscall::user_bases();
     crate::arch::syscall::set_user_bases(0, gs);
     cpu::irq_restore(on);
+    // Nor its FPU state: as on Linux, execve starts from the initial one
+    // (FCW 0x037F, MXCSR 0x1F80, the vector registers cleared).
+    let init = cpu::FpuArea::new();
+    // SAFETY: an aligned initial image of our own.
+    unsafe { cpu::fpu_restore(init.as_ptr()) };
+    drop(init);
     // SAFETY: the program was just loaded into this address space.
     unsafe { enter_user(entry, rsp, 0, 0) }
 }
@@ -929,6 +935,10 @@ struct ThreadStart {
     fs: u64,
     /// The segments of the thread that made it, which it starts with.
     segs: gdt::Segments,
+    /// Its x87/SSE/AVX state, likewise: as on Linux, a new thread or
+    /// process keeps the rounding mode and the rest of MXCSR and the x87
+    /// control word (POSIX: the floating-point environment is inherited).
+    fpu: cpu::FpuArea,
 }
 
 /// The calling thread's segments, for the thread or process it makes.
@@ -937,6 +947,17 @@ fn own_segments() -> gdt::Segments {
     let s = gdt::segments();
     cpu::irq_restore(on);
     s
+}
+
+/// The calling thread's FPU state, for the thread or process it makes.
+fn own_fpu() -> cpu::FpuArea {
+    let mut a = cpu::FpuArea::new();
+    // SAFETY: our own aligned area of fpu_size bytes, written only here
+    // (so no XSAVEOPT). In a system call the FPU holds the caller's user
+    // state: the kernel is soft-float, and a switch in between saves and
+    // loads it whole.
+    unsafe { cpu::fpu_save(a.as_mut_ptr(), false) };
+    a
 }
 
 /// Starts another thread in the calling process, resuming user mode with
@@ -955,7 +976,7 @@ pub(crate) fn spawn_thread(frame: TrapFrame, fs: u64) -> Result<Tid, Error> {
     if PROCS.lock().get(&pid).map_or(0, |p| p.threads.len()) >= 512 {
         return Err(Error::NoMemory);
     }
-    let arg = Box::into_raw(Box::new(ThreadStart { frame, fs, segs: own_segments() }));
+    let arg = Box::into_raw(Box::new(ThreadStart { frame, fs, segs: own_segments(), fpu: own_fpu() }));
     match task::spawn_suspended(&name, thread_start, arg as *mut c_void, cr3, pid) {
         Some(tid) => {
             if let Some(p) = PROCS.lock().get_mut(&pid) {
@@ -980,6 +1001,8 @@ unsafe extern "C" fn thread_start(arg: *mut c_void) {
     let (_, gs) = crate::arch::syscall::user_bases();
     crate::arch::syscall::set_user_bases(start.fs, gs);
     cpu::irq_restore(on);
+    // SAFETY: an aligned image fpu_save wrote on this processor model.
+    unsafe { cpu::fpu_restore(start.fpu.as_ptr()) };
     drop(start);
     // SAFETY: the frame holds user-mode registers of this address space.
     unsafe { resume_user(&frame) }

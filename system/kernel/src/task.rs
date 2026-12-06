@@ -74,7 +74,6 @@ struct Thread {
     gs_base: u64,
     /// Its data segment registers and own descriptors, likewise.
     segs: gdt::Segments,
-    /// x87/SSE registers, while the thread is not running.
     /// x87/SSE/AVX state while the thread is not running.
     fpu: FpuArea,
     /// Running on a processor, or not yet handed over after it stopped:

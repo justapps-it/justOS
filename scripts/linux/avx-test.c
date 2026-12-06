@@ -4,6 +4,8 @@
 // (the XSAVE area, its magic numbers, UC_FP_XSTATE) and can change them for
 // the return; AT_MINSIGSTKSZ covers the frame and /proc/cpuinfo agrees with
 // CPUID. Without AVX it checks what is left (the x87/SSE frame) and says so.
+// Then the floating-point environment: a new thread and a forked child keep
+// MXCSR and the x87 control word, execve starts from the initial ones.
 // Prints "av: done ok" when everything held.
 #define _GNU_SOURCE
 #include <cpuid.h>
@@ -15,8 +17,72 @@
 #include <string.h>
 #include <sys/auxv.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <ucontext.h>
 #include <unistd.h>
+
+// Round toward zero in both units, so it differs from the initial state.
+#define MXCSR_RZ 0x7f80u
+#define FCW_RZ 0x0f7fu
+
+static void check(int ok, const char *what);
+
+static unsigned get_mxcsr(void) {
+    unsigned v;
+    __asm__ volatile("stmxcsr %0" : "=m"(v));
+    return v;
+}
+
+static void set_mxcsr(unsigned v) {
+    __asm__ volatile("ldmxcsr %0" ::"m"(v));
+}
+
+static unsigned get_fcw(void) {
+    uint16_t v;
+    __asm__ volatile("fnstcw %0" : "=m"(v));
+    return v;
+}
+
+static void set_fcw(uint16_t v) {
+    __asm__ volatile("fldcw %0" ::"m"(v));
+}
+
+static void *env_thread(void *arg) {
+    (void)arg;
+    return (void *)(long)(get_mxcsr() == MXCSR_RZ && get_fcw() == FCW_RZ);
+}
+
+static int child_status(int status) {
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 99;
+}
+
+static void env_test(const char *self) {
+    set_mxcsr(MXCSR_RZ);
+    set_fcw(FCW_RZ);
+    pthread_t t;
+    void *r = 0;
+    if (pthread_create(&t, NULL, env_thread, NULL) == 0)
+        pthread_join(t, &r);
+    int status = 0, forked = 99, execed = 99;
+    pid_t pid = fork();
+    if (pid == 0)
+        _exit(get_mxcsr() == MXCSR_RZ && get_fcw() == FCW_RZ ? 0 : 1);
+    if (pid > 0 && waitpid(pid, &status, 0) == pid)
+        forked = child_status(status);
+    pid = fork();
+    if (pid == 0) {
+        execl(self, self, "exec", (char *)NULL);
+        _exit(98);
+    }
+    if (pid > 0 && waitpid(pid, &status, 0) == pid)
+        execed = child_status(status);
+    set_fcw(0x037f);
+    set_mxcsr(0x1f80);
+    printf("av: fpenv thread=%ld fork=%d exec=%d\n", (long)r, forked, execed);
+    check(r != 0, "MXCSR/FCW in a new thread");
+    check(forked == 0, "MXCSR/FCW in a forked child");
+    check(execed == 0, "initial MXCSR/FCW after execve");
+}
 
 #ifndef AT_MINSIGSTKSZ
 #define AT_MINSIGSTKSZ 51
@@ -144,7 +210,10 @@ static int cpuinfo_has(const char *flag) {
     return found;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    // Run again by env_test through execve: the state a new program gets.
+    if (argc > 1 && strcmp(argv[1], "exec") == 0)
+        return get_mxcsr() == 0x1f80 && get_fcw() == 0x037f ? 0 : 1;
     unsigned a, b, c, d;
     __cpuid(1, a, b, c, d);
     int osxsave = (c >> 27) & 1;
@@ -190,6 +259,7 @@ int main(void) {
         raise(SIGUSR1);
     }
     check(seen_fcw, "x87 control word in the frame");
+    env_test(argv[0]);
     printf("av: done %s\n", failed ? "FAILED" : "ok");
     return failed;
 }
