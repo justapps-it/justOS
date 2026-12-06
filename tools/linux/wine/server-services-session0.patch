@@ -1,0 +1,44 @@
+--- a/server/process.c
++++ b/server/process.c
+@@ -61,6 +61,7 @@
+ #include "process.h"
+ #include "thread.h"
+ #include "request.h"
++#include "unicode.h"
+ #include "user.h"
+ #include "security.h"
+ 
+@@ -1909,6 +1910,24 @@
+     }
+ }
+ 
++/* Windows services are in session 0, other programs in session 1: the
++ * list of processes says so of services.exe, the parent of every service.
++ * Programs that are services check that their parent is services.exe in
++ * session 0 before they talk to it as services (Go's svc.IsWindowsService,
++ * .NET's WindowsServiceHelpers.IsWindowsService); without it they run as
++ * console programs, and services.exe waits for them in vain (error 1053). */
++static unsigned int listed_session_id( const struct process *process )
++{
++    static const WCHAR services[] = {0x5c,'s','y','s','t','e','m','3','2',0x5c,
++                                     's','e','r','v','i','c','e','s','.','e','x','e'};
++    data_size_t len = sizeof(services);
++
++    if (process->image && process->imagelen >= len &&
++        !memicmp_strW( (const WCHAR *)((const char *)process->image + process->imagelen - len), services, len ))
++        return 0;
++    return process->session_id;
++}
++
+ /* Get a list of processes and threads currently running */
+ DECL_HANDLER(list_processes)
+ {
+@@ -1954,7 +1973,7 @@
+         process_info->priority = process->priority;
+         process_info->pid = process->id;
+         process_info->parent_pid = process->parent_id;
+-        process_info->session_id = process->session_id;
++        process_info->session_id = listed_session_id( process );
+         process_info->handle_count = get_handle_table_count(process);
+         process_info->unix_pid = process->unix_pid;
+         pos += sizeof(*process_info);

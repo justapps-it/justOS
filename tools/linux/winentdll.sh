@@ -25,7 +25,14 @@
 #    ("regf": the Registry.dat of an MSIX package) into a volatile key of
 #    Wine's registry, whose server reads only its own text format. AutoCAD's
 #    packages put their registry so, and without this the installer stops
-#    in WriteAdIXRegistry (0x80070006, invalid handle).
+#    in WriteAdIXRegistry (0x80070006, invalid handle);
+#  - server-services-session0.patch (the wineserver, a Unix program, also
+#    built here in place of Debian's wineserver64, same version and paths):
+#    the list of processes puts services.exe in session 0, as on Windows.
+#    Services written in Go (AutoCAD's CER service) or .NET look for a
+#    parent services.exe in session 0 before they talk to it as services;
+#    in Wine every process is in session 1, so they ran as console
+#    programs and their installers failed (error 1053, then MSI 1627).
 #
 # Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
 # winebuild lays out delay imports (without it the build's ntdll.dll
@@ -84,19 +91,26 @@ if [ ! -d "$BUILT" ]; then
     done
     echo "winentdll: building $DLLS (log: $CACHE/build/build.log)"
     # Only what these DLLs need: no Unix libraries, one architecture.
+    # Debian's paths, for the wineserver (it finds its NLS files by them).
     (cd "$CACHE/build" && "$CACHE/src/wine-$VERSION/configure" --enable-win64 --enable-archs=x86_64 \
+        --prefix=/usr --bindir=/usr/lib/wine --datadir=/usr/share/wine \
         --without-x --without-freetype --without-gstreamer --without-cups --without-sane --without-krb5 \
         --without-gphoto --without-pulse --without-alsa --without-vulkan --without-opengl --without-wayland \
         --without-dbus --without-netapi --without-unwind --without-gnutls --without-pcap --without-usb \
         --without-v4l2 --without-udev --without-capi --without-sdl --without-osmesa --without-ffmpeg \
-        > build.log 2>&1 && make -j"$(nproc)" $(for d in $DLLS; do echo dlls/$d/x86_64-windows/$d.dll; done) >> build.log 2>&1) \
+        > build.log 2>&1 && make -j"$(nproc)" $(for d in $DLLS; do echo dlls/$d/x86_64-windows/$d.dll; done) server/wineserver >> build.log 2>&1) \
         || { echo "winentdll: the build failed, see $CACHE/build/build.log; its errors:" >&2
              grep -a -B2 -A6 "error:" "$CACHE/build/build.log" | head -60 >&2
              tail -15 "$CACHE/build/build.log" >&2; exit 1; }
     mkdir -p "$BUILT.part"
     for d in $DLLS; do cp "$CACHE/build/dlls/$d/x86_64-windows/$d.dll" "$BUILT.part/"; done
+    cp "$CACHE/build/server/wineserver" "$BUILT.part/wineserver64"
+    strip "$BUILT.part/wineserver64" 2>/dev/null || true
     mv "$BUILT.part" "$BUILT"
     rm -rf "$CACHE/src" "$CACHE/build"
 fi
 for d in $DLLS; do cp "$BUILT/$d.dll" "$WIN/$d.dll"; done
-echo "winentdll: $DLLS of Wine $VERSION with $(ls "$HERE"/wine/*.patch | wc -l) patches"
+if [ -f "$OUT/usr/lib/wine/wineserver64" ]; then
+    cp "$BUILT/wineserver64" "$OUT/usr/lib/wine/wineserver64"
+fi
+echo "winentdll: $DLLS and the wineserver of Wine $VERSION with $(ls "$HERE"/wine/*.patch | wc -l) patches"
