@@ -16,7 +16,7 @@ the Realtek vendor commands (ROM version 0xFC6D, security key 0xFC61,
 download 0xFC20) and checks that the patch it receives is the one btrtl's
 rules take from the firmware file (given with --firmware).
 
-Two devices are near it:
+Three devices are near it:
 - "Tastiera Emu", a BR/EDR keyboard (KeyboardOnly): Secure Simple Pairing
   with passkey entry (the controller asks the host to show the passkey,
   the keyboard "types" it), SDP with its HID descriptor (in two answers,
@@ -28,6 +28,13 @@ Two devices are near it:
   key both sides derived; a GATT server with the HID service (the report
   map takes a Read Blob). Once subscribed it moves 10 times by (10, 5)
   and keeps the left button down.
+- "Cuffie Emu", BR/EDR headphones (no input, no output): Secure Simple
+  Pairing, Just Works; an SDP record for its A2DP sink; an AVDTP sink
+  (stream end point 1, SBC, and a second one in use) that accepts what a
+  source asks (DISCOVER, GET_CAPABILITIES, SET_CONFIGURATION, OPEN, START,
+  SUSPEND, CLOSE) and checks each media packet: RTP, then SBC frames whose
+  header, length and CRC it checks with its own code. Once paired it also
+  reads the host's SDP record (the A2DP source), a little at a time.
 
 Everything it sees and does is printed with a "btemu:" prefix; the test
 looks for those lines.
@@ -333,6 +340,10 @@ OWN = addr("00:E0:4C:88:52:01")
 KBD = addr("0A:1B:2C:3D:4E:01")
 MOUSE = addr("C0:FF:EE:00:00:02")
 KBD_HANDLE, MOUSE_HANDLE = 0x0001, 0x0040
+HS = addr("0A:1B:2C:3D:4E:02")
+HS_HANDLE = 0x0002
+# The MTU the headphones take on their channels: media packets must fit.
+HS_MTU = 895
 LE_ACL = 27
 
 KBD_MAP = bytes.fromhex(
@@ -346,6 +357,442 @@ MOUSE_MAP = bytes.fromhex(
 US = {c: (0x04 + i, False) for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")}
 US.update({c: (0x1E + i, False) for i, c in enumerate("1234567890")})
 US.update({" ": (0x2C, False), ".": (0x37, False), "/": (0x38, False), ":": (0x33, True), "-": (0x2D, False), "\n": (0x28, False)})
+
+
+# ---------------------------------------------------------------------------
+# SBC, from A2DP 1.3 appendix B (independently of the kernel's justsbc)
+
+SBC_RATES = [16000, 32000, 44100, 48000]
+SBC_MODES = ["mono", "dual channel", "stereo", "joint stereo"]
+
+
+def sbc_crc8(data, nbits):
+    """The frame's CRC: x^8 + x^4 + x^3 + x^2 + 1, starting from 0x0F."""
+    crc = 0x0F
+    for i in range(nbits):
+        bit = (data[i // 8] >> (7 - i % 8)) & 1
+        top = (crc >> 7) ^ bit
+        crc = (crc << 1) & 0xFF
+        if top:
+            crc ^= 0x1D
+    return crc
+
+
+def sbc_frame(b):
+    """An SBC frame at the start of b: its fields, length, whether its CRC
+    is right and its scale factors; None if it is not one."""
+    if len(b) < 4 or b[0] != 0x9C:
+        return None
+    rate = SBC_RATES[b[1] >> 6]
+    blocks = 4 * (((b[1] >> 4) & 3) + 1)
+    mode = (b[1] >> 2) & 3
+    snr = (b[1] >> 1) & 1
+    subbands = 8 if b[1] & 1 else 4
+    bitpool = b[2]
+    ch = 1 if mode == 0 else 2
+    if mode in (0, 1):
+        data = (blocks * ch * bitpool + 7) // 8
+    elif mode == 2:
+        data = (blocks * bitpool + 7) // 8
+    else:
+        data = (subbands + blocks * bitpool + 7) // 8
+    length = 4 + (4 * subbands * ch) // 8 + data
+    if len(b) < length:
+        return None
+    join = subbands if mode == 3 else 0
+    nbits = 16 + join + 4 * subbands * ch
+    covered = b[1:3] + b[4:4 + (join + 4 * subbands * ch + 7) // 8]
+    crc_ok = sbc_crc8(covered, nbits) == b[3]
+    # The scale factors: 4 bits each, after the join bits.
+    sf = []
+    for i in range(subbands * ch):
+        bit = 32 + join + 4 * i
+        sf.append((b[bit // 8] >> (4 - bit % 8)) & 0x0F if bit % 8 == 0 else b[bit // 8] & 0x0F)
+    return {"rate": rate, "blocks": blocks, "mode": mode, "snr": snr, "subbands": subbands, "bitpool": bitpool,
+            "length": length, "crc_ok": crc_ok, "sf": sf, "channels": ch}
+
+
+class Headset:
+    """Headphones: BR/EDR, Just Works, an A2DP sink."""
+
+    def __init__(self, ctrl):
+        self.c = ctrl
+        self.reset()
+        self.key = None
+
+    def reset(self):
+        self.conn = False
+        self.enc = False
+        self.chans = {}          # our cid -> dict(psm, remote, conf_in, conf_out, ours)
+        self.next_cid = 0x0040
+        self.sig_id = 0x80
+        self.sig_cid = None      # AVDTP signalling, our cid
+        self.media_cid = None
+        self.config = None       # (rate, mode, blocks, snr, min, max)
+        self.streaming = False
+        self.seq = self.ts = None
+        self.frames = self.packets = self.lost = 0
+        self.crc_bad = 0
+        self.sf_by_band = [0] * 8
+        self.reported = False
+        self.sdp_cont = b"\x00"
+        self.sdp_got = b""
+        self.sdp_parts = 0
+
+    # HCI ------------------------------------------------------------------
+
+    def connected(self):
+        self.conn = True
+        log("headset: connected")
+        self.c.event(0x03, bytes([0]) + struct.pack("<H", HS_HANDLE) + HS + b"\x01\x00")
+
+    def io_cap(self, p):
+        log(f"headset: host IO capability {p[6]}, auth {p[8]:#x}")
+        # NoInputNoOutput, no MITM, dedicated bonding.
+        self.c.event(0x32, HS + bytes([3, 0, 0x02]))
+        self.c.event(0x33, HS + struct.pack("<I", 123456))
+
+    def confirmed(self):
+        self.key = os.urandom(16)
+        self.c.event(0x36, bytes([0]) + HS)
+        self.c.event(0x18, HS + self.key + bytes([0x04]))
+        self.c.event(0x06, bytes([0]) + struct.pack("<H", HS_HANDLE))
+        log("headset: paired (Just Works)")
+
+    def link_key(self, p):
+        ok = self.key == p[6:22]
+        log(f"headset: link key from the host {'matches' if ok else 'is WRONG'}")
+        self.c.event(0x06, bytes([0 if ok else 0x06]) + struct.pack("<H", HS_HANDLE))
+
+    def encrypt(self, on):
+        self.enc = on and self.key is not None
+        log(f"headset: link {'encrypted' if self.enc else 'NOT encrypted'}")
+        self.c.event(0x08, bytes([0 if self.enc else 0x06]) + struct.pack("<HB", HS_HANDLE, int(self.enc)))
+        if self.enc:
+            self.c.later(0.3, self.sdp_open)
+
+    def gone(self):
+        self.report()
+        log("headset: disconnected")
+        key = self.key
+        self.reset()
+        self.key = key
+
+    # L2CAP ------------------------------------------------------------------
+
+    def send(self, cid, payload):
+        self.c.l2cap(HS_HANDLE, cid, payload)
+
+    def sig(self, code, ident, data):
+        self.send(1, bytes([code, ident]) + struct.pack("<H", len(data)) + data)
+
+    def conf(self, remote):
+        self.sig_id += 1
+        self.sig(0x04, self.sig_id, struct.pack("<HH", remote, 0) + bytes([0x01, 2]) + struct.pack("<H", HS_MTU))
+
+    def rx(self, cid, p):
+        if cid == 1:
+            while len(p) >= 4:
+                code, ident, ln = struct.unpack_from("<BBH", p)
+                self.signal(code, ident, p[4:4 + ln])
+                p = p[4 + ln:]
+            return
+        ch = self.chans.get(cid)
+        if ch is None:
+            log(f"headset: data on unknown channel {cid:#x}")
+        elif ch["psm"] == 0x0001 and ch["ours"]:
+            self.sdp_answer(p)
+        elif ch["psm"] == 0x0001:
+            self.sdp_serve(cid, p)
+        elif cid == self.sig_cid:
+            self.avdtp(p)
+        elif cid == self.media_cid:
+            self.media(p)
+
+    def signal(self, code, ident, d):
+        if code == 0x02:
+            psm, scid = struct.unpack_from("<HH", d)
+            if psm == 0x19 and not self.enc:
+                log("headset: AVDTP asked on an unencrypted link: refused")
+                self.sig(0x03, ident, struct.pack("<HHHH", 0, scid, 3, 0))
+                return
+            local = self.next_cid
+            self.next_cid += 1
+            self.chans[local] = {"psm": psm, "remote": scid, "conf_in": False, "conf_out": False, "ours": False}
+            if psm == 0x19:
+                if self.sig_cid is None:
+                    self.sig_cid = local
+                    log("headset: AVDTP signalling opened by the host")
+                elif self.media_cid is None and self.config is not None:
+                    self.media_cid = local
+                    log("headset: AVDTP media channel opened by the host")
+                else:
+                    log("headset: a third AVDTP channel: WRONG")
+            self.sig(0x03, ident, struct.pack("<HHHH", local, scid, 0, 0))
+            self.conf(scid)
+        elif code == 0x03:
+            dcid, scid, result = struct.unpack_from("<HHH", d)
+            ch = self.chans.get(scid)
+            if ch and result == 0:
+                ch["remote"] = dcid
+                self.conf(dcid)
+            elif ch and result != 1:
+                log(f"headset: the host refused channel {ch['psm']:#x} ({result})")
+        elif code == 0x04:
+            dcid = struct.unpack_from("<H", d)[0]
+            ch = self.chans.get(dcid)
+            if ch:
+                ch["conf_in"] = True
+                self.sig(0x05, ident, struct.pack("<HHH", ch["remote"], 0, 0))
+                self.check(dcid)
+        elif code == 0x05:
+            scid, _flags, result = struct.unpack_from("<HHH", d)
+            ch = self.chans.get(scid)
+            if ch:
+                ch["conf_out"] = result == 0
+                self.check(scid)
+        elif code == 0x06:
+            dcid, scid = struct.unpack_from("<HH", d)
+            self.chans.pop(dcid, None)
+            if dcid == self.media_cid:
+                log("headset: media channel closed by the host")
+                self.media_cid = None
+            if dcid == self.sig_cid:
+                log("headset: AVDTP signalling closed by the host")
+                self.sig_cid = None
+            self.sig(0x07, ident, struct.pack("<HH", dcid, scid))
+        elif code == 0x07:
+            dcid, scid = struct.unpack_from("<HH", d)
+            self.chans.pop(scid, None)
+        elif code == 0x0A:
+            self.sig(0x0B, ident, d[:2] + b"\x01\x00")
+        elif code in (0x0B, 0x01):
+            pass
+        else:
+            log(f"headset: signalling code {code:#x}")
+
+    def check(self, local):
+        ch = self.chans[local]
+        if ch["ours"] and ch["psm"] == 1 and ch["conf_in"] and ch["conf_out"] and not ch.get("asked"):
+            ch["asked"] = True
+            self.sdp_ask(local)
+
+    # SDP: our record (the host asks) -----------------------------------------
+
+    def sdp_serve(self, cid, p):
+        ch = self.chans[cid]
+        if p[0] != 0x06:
+            log(f"headset: SDP request {p[0]:#x} not emulated")
+            return
+        if b"\x19\x11\x0b" not in p:
+            log(f"headset: SDP search not for the audio sink: WRONG ({p.hex()})")
+        tid = p[1:3]
+        # Protocol descriptor list: L2CAP on PSM 25, AVDTP 1.3.
+        pdl = bytes.fromhex("3510" "3506" "190100" "090019" "3506" "190019" "090103")
+        rec = bytes([0x09, 0x00, 0x04]) + pdl
+        record = bytes([0x35, len(rec)]) + rec
+        lists = bytes([0x35, len(record)]) + record
+        cont = p[-1]
+        half = len(lists) // 2
+        if cont == 0:
+            part, state = lists[:half], bytes([1, 0x55])
+        else:
+            part, state = lists[half:], b"\x00"
+        body = struct.pack(">H", len(part)) + part + state
+        log(f"headset: SDP answer (A2DP sink), part {1 if cont == 0 else 2} of 2")
+        self.send(ch["remote"], b"\x07" + tid + struct.pack(">H", len(body)) + body)
+
+    # SDP: the host's record (we ask, as headphones do) ---------------------
+
+    def sdp_open(self):
+        if not self.conn:
+            return
+        local = self.next_cid
+        self.next_cid += 1
+        self.chans[local] = {"psm": 1, "remote": 0, "conf_in": False, "conf_out": False, "ours": True}
+        self.sig_id += 1
+        self.sig(0x02, self.sig_id, struct.pack("<HH", 1, local))
+
+    def sdp_ask(self, local):
+        # Audio Source, at most 48 bytes an answer, every attribute.
+        params = bytes.fromhex("350319110a" "0030" "35050a0000ffff") + self.sdp_cont
+        req = b"\x06" + struct.pack(">HH", self.sdp_parts + 1, len(params)) + params
+        self.send(self.chans[local]["remote"], req)
+
+    def sdp_answer(self, p):
+        local = next((k for k, c in self.chans.items() if c["ours"] and c["psm"] == 1), None)
+        if local is None:
+            return
+        if p[0] != 0x07:
+            log(f"headset: the host's SDP answered {p[0]:#x}: WRONG")
+            return
+        count = struct.unpack_from(">H", p, 5)[0]
+        if count > 48:
+            log(f"headset: the host's SDP sent {count} bytes, more than the 48 asked: WRONG")
+        self.sdp_got += p[7:7 + count]
+        clen = p[7 + count]
+        self.sdp_cont = p[7 + count:8 + count + clen]
+        self.sdp_parts += 1
+        if clen and self.sdp_parts < 20:
+            self.sdp_ask(local)
+            return
+        got = self.sdp_got
+        ok = (bytes.fromhex("190100090019") in got and bytes.fromhex("190019090103") in got
+              and bytes.fromhex("19110d090103") in got and b"justOS Audio" in got and bytes.fromhex("350319110a") in got)
+        log(f"headset: the host's SDP record: {'A2DP source on PSM 0x19, AVDTP 1.3' if ok else 'WRONG ' + got.hex()} ({self.sdp_parts} parts)")
+        ch = self.chans[local]
+        self.sig_id += 1
+        self.sig(0x06, self.sig_id, struct.pack("<HH", ch["remote"], local))
+
+    # AVDTP: a sink -----------------------------------------------------------
+
+    def avdtp(self, p):
+        if len(p) < 2:
+            return
+        label, kind, signal = p[0] >> 4, p[0] & 3, p[1] & 0x3F
+        if kind != 0:
+            log(f"headset: AVDTP answer {kind} to {signal:#x} (we sent no command): WRONG")
+            return
+
+        def answer(k, params=b""):
+            self.send(self.chans[self.sig_cid]["remote"], bytes([label << 4 | k, signal]) + params)
+
+        if signal == 0x01:
+            log("headset: AVDTP DISCOVER")
+            # Stream end point 1: an audio sink, free; 2: one in use.
+            answer(2, bytes([1 << 2, 0x08, 2 << 2 | 2, 0x08]))
+        elif signal in (0x02, 0x0C):
+            seid = p[2] >> 2
+            log(f"headset: AVDTP GET_CAPABILITIES of {seid}")
+            if seid == 1:
+                # 44.1 and 48 kHz, every mode; every block count, 8 or 4
+                # subbands, both allocations; bitpool 2 to 53.
+                answer(2, bytes([1, 0, 7, 6, 0x00, 0x00, 0x3F, 0xFF, 2, 53]))
+            else:
+                answer(3, bytes([0x12]))
+        elif signal == 0x03:
+            self.set_configuration(p, answer)
+        elif signal == 0x04:
+            answer(2, bytes([1, 0]))
+        elif signal == 0x06:
+            if self.config is None:
+                log("headset: AVDTP OPEN before SET_CONFIGURATION: WRONG")
+                answer(3, bytes([0x31]))
+            else:
+                log("headset: AVDTP OPEN")
+                answer(2)
+        elif signal == 0x07:
+            if self.media_cid is None:
+                log("headset: AVDTP START without a media channel: WRONG")
+                answer(3, bytes([p[2], 0x31]))
+                return
+            log("headset: AVDTP START")
+            self.streaming = True
+            answer(2)
+        elif signal == 0x09:
+            log("headset: AVDTP SUSPEND")
+            self.streaming = False
+            self.report()
+            answer(2)
+        elif signal in (0x08, 0x0A):
+            log(f"headset: AVDTP {'CLOSE' if signal == 0x08 else 'ABORT'}")
+            self.streaming = False
+            self.report()
+            self.config = None
+            answer(2)
+        else:
+            log(f"headset: AVDTP signal {signal:#x} not emulated")
+            self.send(self.chans[self.sig_cid]["remote"], bytes([label << 4 | 1, signal]))
+
+    def set_configuration(self, p, answer):
+        acp, intseid = p[2] >> 2, p[3] >> 2
+        caps = p[4:]
+        codec = None
+        transport = False
+        while len(caps) >= 2:
+            cat, ln = caps[0], caps[1]
+            if cat == 1:
+                transport = True
+            if cat == 7:
+                codec = caps[2:2 + ln]
+            caps = caps[2 + ln:]
+        if acp != 1 or codec is None or not transport or len(codec) != 6 or codec[0] != 0 or codec[1] != 0:
+            log(f"headset: SET_CONFIGURATION WRONG: {p.hex()}")
+            answer(3, bytes([7, 0xC1]))
+            return
+        a, b, lo, hi = codec[2:]
+
+        def one(v):
+            return v != 0 and v & (v - 1) == 0
+        if not (one(a & 0xF0) and a & 0xF0 & 0x30 and one(a & 0x0F) and one(b & 0xF0) and one(b & 0x0C) and one(b & 0x03)
+                and 2 <= lo <= hi <= 53):
+            log(f"headset: SET_CONFIGURATION with a configuration we cannot take: WRONG {codec.hex()}")
+            answer(3, bytes([7, 0xC1]))
+            return
+        rate = {0x80: 16000, 0x40: 32000, 0x20: 44100, 0x10: 48000}[a & 0xF0]
+        mode = {8: 0, 4: 1, 2: 2, 1: 3}[a & 0x0F]
+        blocks = {0x80: 4, 0x40: 8, 0x20: 12, 0x10: 16}[b & 0xF0]
+        subbands = 8 if b & 0x04 else 4
+        snr = 1 if b & 0x02 else 0
+        self.config = (rate, mode, blocks, subbands, snr, lo, hi)
+        log(f"headset: SBC configured by source {intseid}: {rate} Hz, {SBC_MODES[mode]}, {blocks} blocks, {subbands} subbands, "
+            f"{'SNR' if snr else 'loudness'}, bitpool {lo}-{hi}")
+        answer(2)
+
+    def media(self, p):
+        if not self.streaming:
+            log("headset: media packet before START: WRONG")
+            return
+        if len(p) > HS_MTU:
+            log(f"headset: media packet of {len(p)} bytes, over our MTU {HS_MTU}: WRONG")
+        if len(p) < 13 or p[0] != 0x80 or p[1] & 0x7F != 96:
+            log(f"headset: media packet without the RTP header: WRONG {p[:16].hex()}")
+            return
+        seq, ts = struct.unpack_from(">HI", p, 2)
+        n = p[12] & 0x0F
+        rate, mode, blocks, subbands, snr, lo, hi = self.config
+        if self.seq is not None:
+            gap = (seq - self.seq - 1) & 0xFFFF
+            self.lost += gap
+            if gap == 0 and ts != self.ts:
+                log(f"headset: RTP timestamp {ts}, expected {self.ts}: WRONG")
+        off = 13
+        for i in range(n):
+            f = sbc_frame(p[off:])
+            if f is None:
+                log(f"headset: frame {i} of packet {seq} is not SBC: WRONG {p[off:off + 8].hex()}")
+                return
+            want = (rate, mode, blocks, subbands, snr)
+            got = (f["rate"], f["mode"], f["blocks"], f["subbands"], f["snr"])
+            if got != want or not lo <= f["bitpool"] <= hi:
+                log(f"headset: SBC frame {got} bitpool {f['bitpool']}, configured {want} {lo}-{hi}: WRONG")
+                return
+            if not f["crc_ok"]:
+                self.crc_bad += 1
+                if self.crc_bad == 1:
+                    log(f"headset: SBC frame CRC WRONG ({p[off:off + 12].hex()})")
+            for band in range(subbands):
+                self.sf_by_band[band] += f["sf"][band]
+            if self.packets == 0 and i == 0:
+                log(f"headset: first media packet: {n} SBC frames of {f['length']} bytes, bitpool {f['bitpool']}")
+            off += f["length"]
+            self.frames += 1
+        if off != len(p):
+            log(f"headset: media packet of {len(p)} bytes, frames end at {off}: WRONG")
+        self.packets += 1
+        self.seq = seq
+        self.ts = (ts + n * blocks * subbands) & 0xFFFFFFFF
+
+    def report(self):
+        if self.frames == 0 or self.reported or self.config is None:
+            return
+        self.reported = True
+        rate, mode, blocks, subbands = self.config[:4]
+        secs = self.frames * blocks * subbands / rate
+        loudest = max(range(subbands), key=lambda b: self.sf_by_band[b])
+        crc = "CRC ok" if self.crc_bad == 0 else f"{self.crc_bad} with the CRC WRONG"
+        log(f"headset: {self.frames} SBC frames in {self.packets} packets ({secs:.1f} s, {self.lost} lost), {crc}, "
+            f"loudest in subband {loudest}")
 
 
 class Controller:
@@ -379,6 +826,8 @@ class Controller:
         self.ltk = None
         self.cccd = False
         self.moved = False
+        # Headphones
+        self.hs = Headset(self)
 
     # Sending ----------------------------------------------------------------
 
@@ -458,14 +907,40 @@ class Controller:
             self.complete(op)
         elif op == 0x0419:
             self.status(op)
-            name = b"Tastiera Emu" if p[:6] == KBD else b""
+            name = {KBD: b"Tastiera Emu", HS: b"Cuffie Emu"}.get(bytes(p[:6]), b"")
             self.event(0x07, bytes([0 if name else 0x04]) + p[:6] + name.ljust(248, b"\0"))
         elif op == 0x0405:
             self.status(op)
             if p[:6] == KBD:
                 self.later(0.2, self.kbd_connected)
+            elif p[:6] == HS:
+                self.later(0.2, self.hs.connected)
             else:
                 self.later(1.0, lambda: self.event(0x03, bytes([0x04, 0, 0]) + p[:6] + b"\x01\x00"))
+        elif op == 0x0411 and struct.unpack_from("<H", p)[0] == HS_HANDLE:
+            self.status(op)
+            log("headset: authentication requested")
+            self.event(0x17, HS)
+        elif op == 0x040B and p[:6] == HS:
+            self.complete(op, b"\x00" + p[:6])
+            self.hs.link_key(p)
+        elif op == 0x040C and p[:6] == HS:
+            self.complete(op, b"\x00" + p[:6])
+            self.event(0x31, HS)
+        elif op == 0x042B and p[:6] == HS:
+            self.complete(op, b"\x00" + p[:6])
+            self.hs.io_cap(p)
+        elif op == 0x042C and p[:6] == HS:
+            self.complete(op, b"\x00" + p[:6])
+            self.later(0.3, self.hs.confirmed)
+        elif op == 0x042D and p[:6] == HS:
+            self.complete(op, b"\x00" + p[:6])
+            log("headset: the host refused Just Works: WRONG")
+            self.event(0x36, bytes([0x05]) + HS)
+            self.event(0x06, bytes([0x05]) + struct.pack("<H", HS_HANDLE))
+        elif op == 0x0413 and struct.unpack_from("<H", p)[0] == HS_HANDLE:
+            self.status(op)
+            self.hs.encrypt(p[2] == 1)
         elif op == 0x0411:
             self.status(op)
             log("keyboard: authentication requested")
@@ -508,6 +983,8 @@ class Controller:
                 self.chans = {}
             if handle == MOUSE_HANDLE:
                 self.le_conn = self.le_enc = False
+            if handle == HS_HANDLE:
+                self.hs.gone()
             self.event(0x05, bytes([0]) + struct.pack("<HB", handle, 0x16))
         elif op == 0x200D:
             self.status(op)
@@ -564,6 +1041,11 @@ class Controller:
         eir += bytes([3, 0x03, 0x24, 0x11])  # HID service
         cod = 0x002540  # limited discoverable, peripheral, keyboard
         self.event(0x2F, bytes([1]) + KBD + bytes([1, 0]) + cod.to_bytes(3, "little") + struct.pack("<Hb", 0x1234, -52) + eir.ljust(240, b"\0"))
+        name = b"Cuffie Emu"
+        eir = bytes([len(name) + 1, 0x09]) + name
+        eir += bytes([3, 0x03, 0x0B, 0x11])  # Audio Sink
+        cod = 0x240404  # rendering and audio services, audio, headset
+        self.event(0x2F, bytes([1]) + HS + bytes([1, 0]) + cod.to_bytes(3, "little") + struct.pack("<Hb", 0x2345, -58) + eir.ljust(240, b"\0"))
 
     def inquiry_done(self, started):
         if self.inquiry == started:
@@ -609,6 +1091,8 @@ class Controller:
                 self.kbd_l2cap(cid, payload)
             elif handle == MOUSE_HANDLE:
                 self.mouse_l2cap(cid, payload)
+            elif handle == HS_HANDLE:
+                self.hs.rx(cid, payload)
 
     def sig(self, code, ident, data):
         self.l2cap(KBD_HANDLE, 1, bytes([code, ident]) + struct.pack("<H", len(data)) + data)

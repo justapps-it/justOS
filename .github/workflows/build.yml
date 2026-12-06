@@ -20,8 +20,9 @@ jobs:
         run: |
           sudo apt-get update
           # musl and MinGW build the Linux and Windows programs of test-compat.
-          # OVMF is the UEFI firmware of the UEFI, live CD and update tests.
-          sudo apt-get install -y nasm qemu-system-x86 musl-tools gcc-mingw-w64-x86-64 ovmf flex bison
+          # OVMF is the UEFI firmware of the UEFI, live CD and update tests;
+          # python3-cryptography does the emulated Bluetooth devices' pairing.
+          sudo apt-get install -y nasm qemu-system-x86 musl-tools gcc-mingw-w64-x86-64 ovmf flex bison python3-cryptography
           # rust-toolchain.toml picks the toolchain, targets and rust-src.
           rustup show
 
@@ -56,7 +57,7 @@ jobs:
           VERBOSE: "1"
         run: |
           failed=""
-          for t in test-uefi test-iso test-drivers test-display test-acpi test-update test-install test-linux test-wayland test-gtk; do
+          for t in test-uefi test-iso test-drivers test-display test-acpi test-update test-install test-linux test-wayland test-gtk test-bt; do
             echo "::group::$t"
             make $t || failed="$failed $t"
             echo "::endgroup::"
