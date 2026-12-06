@@ -111,6 +111,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("play", "<file.wav> | stop", "riproduce un file audio"),
     ("tone", "[hz] [ms]", "suona una nota (senza valori: 440 Hz per 500 ms)"),
     ("volume", "[0-100]", "mostra o cambia il volume"),
+    ("output", "[numero]", "le uscite audio (casse, cuffie Bluetooth): le elenca o sceglie dove suona il sistema"),
     ("connect", "[on | off | code | send <file> | ring | forget <telefono>]", "JustOS Connect: i telefoni connessi e abbinati, il codice per abbinarne uno, file e squilli verso il telefono"),
     ("hostname", "[nome | check]", "il nome del computer: lo mostra, lo cambia o controlla il pacchetto DHCP che lo manda"),
     ("setup", "[skip]", "la configurazione del primo avvio: a che punto è, o la segna come fatta senza chiedere (per i test automatici)"),
@@ -1282,6 +1283,24 @@ impl Shell {
                     println!("{ERR}{e}{RESET}");
                 }
             }
+            "output" => match rest.first() {
+                None => {
+                    let current = crate::dev::audio::current();
+                    let outs = crate::dev::audio::list();
+                    if outs.is_empty() {
+                        println!("nessuna uscita audio");
+                    }
+                    for o in outs {
+                        let mark = if current == Some(o.index) { "*" } else { " " };
+                        let kind = if o.wireless { " (Bluetooth)" } else { "" };
+                        println!("{mark} {} {}{kind}, {} Hz", o.index, o.name, o.rate);
+                    }
+                }
+                Some(v) => match v.trim_start_matches("audio").parse::<usize>() {
+                    Ok(i) if crate::dev::audio::choose(i) => println!("il suono va a audio{i}"),
+                    _ => println!("{ERR}uscita non trovata: guarda `output`{RESET}"),
+                },
+            },
             "volume" => match rest.first() {
                 None => println!("volume {}", crate::dev::audio::volume()),
                 Some(v) => match v.parse::<u32>() {
@@ -1824,8 +1843,11 @@ impl Shell {
                 }
                 None => println!("no display driver: the screen stays in the mode the firmware chose"),
             }
+            let current = crate::dev::audio::current();
             for o in crate::dev::audio::list() {
-                println!("sound: audio{} {} ({} Hz, {} channels)", o.index, o.name, o.rate, o.channels);
+                let mark = if current == Some(o.index) { ", in use" } else { "" };
+                let kind = if o.wireless { ", Bluetooth" } else { "" };
+                println!("sound: audio{} {} ({} Hz, {} channels{kind}{mark})", o.index, o.name, o.rate, o.channels);
             }
             for i in crate::dev::capture::list() {
                 println!("sound input: mic{} {} ({} Hz, {} channels)", i.index, i.name, i.rate, i.channels);

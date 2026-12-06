@@ -1,11 +1,12 @@
 //! L2CAP (core spec vol 3, part A): ACL packets put together, fixed
 //! channels (signalling, ATT, SMP) and the dynamic channels of BR/EDR
-//! (SDP, HID control and interrupt), in basic mode with the default MTU.
+//! (SDP, HID control and interrupt, AVDTP), in basic mode with the default
+//! MTU for what we receive and the other side's for what we send.
 //!
 //! What the other side asks is answered right away from the receive
 //! thread; what we ask waits in the procedure's thread ([`open`]).
 
-use super::{changed, gatt, hid, smp, wait, Chan, Job, ST};
+use super::{a2dp, changed, gatt, hid, sdp, smp, wait, Chan, Job, ST};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -17,6 +18,10 @@ pub const CID_SMP: u16 = 0x0006;
 pub const PSM_SDP: u16 = 0x0001;
 pub const PSM_HID_CONTROL: u16 = 0x0011;
 pub const PSM_HID_INTERRUPT: u16 = 0x0013;
+pub const PSM_AVDTP: u16 = 0x0019;
+
+/// The MTU of a channel whose other side did not say.
+pub const DEFAULT_MTU: u16 = 672;
 
 const CONN_REQ: u8 = 0x02;
 const CONN_RSP: u8 = 0x03;
@@ -77,7 +82,7 @@ pub fn receive(p: &[u8]) {
 }
 
 /// Sends an L2CAP packet on channel `cid` of link `handle`, in ACL
-/// packets the controller takes.
+/// packets the controller takes (queued: they go out as it has room).
 pub fn send(handle: u16, cid: u16, payload: &[u8]) -> bool {
     let (mtu, le) = {
         let st = ST.lock();
@@ -102,7 +107,7 @@ pub fn send(handle: u16, cid: u16, payload: &[u8]) -> bool {
         acl.extend_from_slice(&(handle | pb << 12).to_le_bytes());
         acl.extend_from_slice(&(chunk.len() as u16).to_le_bytes());
         acl.extend_from_slice(chunk);
-        if super::send_acl_raw(&acl) != justdk::OK {
+        if !super::queue_acl(handle, acl) {
             return false;
         }
     }
@@ -135,11 +140,15 @@ fn signal(handle: u16, mut p: &[u8]) {
             CONN_REQ if d.len() >= 4 => conn_request(handle, id, le16(d, 0), le16(d, 2)),
             CONF_REQ if d.len() >= 4 => {
                 let local = le16(d, 0);
+                let mtu = conf_mtu(&d[4..]);
                 let remote = {
                     let mut st = ST.lock();
                     let ch = st.conns.iter_mut().find(|c| c.handle == handle).and_then(|c| c.chans.iter_mut().find(|ch| ch.local == local));
                     ch.map(|ch| {
                         ch.in_done = true;
+                        if let Some(m) = mtu {
+                            ch.mtu = m;
+                        }
                         ch.remote
                     })
                 };
@@ -152,17 +161,23 @@ fn signal(handle: u16, mut p: &[u8]) {
             }
             DISC_REQ if d.len() >= 4 => {
                 let (local, remote) = (le16(d, 0), le16(d, 2));
-                let hid_gone = {
+                let (hid_gone, avdtp_gone) = {
                     let mut st = ST.lock();
-                    let mut gone = false;
+                    let mut gone = (false, false);
                     if let Some(c) = st.conns.iter_mut().find(|c| c.handle == handle) {
                         if c.chans.iter().any(|ch| ch.local == local && ch.psm == PSM_HID_INTERRUPT) {
-                            gone = true;
+                            gone.0 = true;
+                        }
+                        if c.chans.iter().any(|ch| ch.local == local && ch.psm == PSM_AVDTP) {
+                            gone.1 = true;
                         }
                         c.chans.retain(|ch| ch.local != local);
                     }
                     gone
                 };
+                if avdtp_gone {
+                    a2dp::channel_closed(handle, local);
+                }
                 let mut r = Vec::from(local.to_le_bytes());
                 r.extend_from_slice(&remote.to_le_bytes());
                 sig_send(handle, CID_SIGNAL, DISC_RSP, id, &r);
@@ -192,6 +207,13 @@ fn signal(handle: u16, mut p: &[u8]) {
                             ch.remote = le16(d, 0);
                         }
                     }
+                    // Our configuration accepted (also for the channels
+                    // the other side opened, which nobody waits for).
+                    if code == CONF_RSP && d.len() >= 6 && le16(d, 4) == 0 {
+                        if let Some(ch) = c.chans.iter_mut().find(|ch| ch.local == le16(d, 0)) {
+                            ch.out_done = true;
+                        }
+                    }
                     if c.sig.len() >= 16 {
                         c.sig.pop_front();
                     }
@@ -206,26 +228,41 @@ fn signal(handle: u16, mut p: &[u8]) {
     }
 }
 
-/// The other side opens a channel: HID channels of a paired device (it
-/// reconnects); nothing else.
+/// The other side opens a channel: HID and AVDTP channels of a paired
+/// device (it reconnects), and SDP (our records) for anyone linked.
 fn conn_request(handle: u16, id: u8, psm: u16, scid: u16) {
     let local = {
         let mut st = ST.lock();
         let Some(ci) = st.conns.iter().position(|c| c.handle == handle) else { return };
         let addr = st.conns[ci].addr;
         let dev = st.devices.iter().find(|d| d.addr == addr && d.paired).map(|d| (d.report_map.clone(), d.kind));
-        match dev {
-            Some((map, kind)) if psm == PSM_HID_CONTROL || psm == PSM_HID_INTERRUPT => {
-                let c = &mut st.conns[ci];
-                let local = c.next_cid;
-                c.next_cid += 1;
-                c.chans.push(Chan { psm, local, remote: scid, out_done: false, in_done: false, rx: Default::default() });
-                if psm == PSM_HID_INTERRUPT && c.hid.is_none() {
+        let take = match (&dev, psm) {
+            (_, PSM_SDP) => true,
+            (Some(_), PSM_HID_CONTROL | PSM_HID_INTERRUPT | PSM_AVDTP) => !st.conns[ci].le,
+            _ => false,
+        };
+        if take {
+            let c = &mut st.conns[ci];
+            let local = c.next_cid;
+            c.next_cid += 1;
+            c.chans.push(Chan {
+                psm,
+                local,
+                remote: scid,
+                ours: false,
+                mtu: DEFAULT_MTU,
+                out_done: false,
+                in_done: false,
+                rx: Default::default(),
+            });
+            if psm == PSM_HID_INTERRUPT && c.hid.is_none() {
+                if let Some((map, kind)) = dev {
                     c.hid = Some(super::classic::hid_input(&map, kind));
                 }
-                Some(local)
             }
-            _ => None,
+            Some(local)
+        } else {
+            None
         }
     };
     let mut r = Vec::with_capacity(8);
@@ -235,12 +272,27 @@ fn conn_request(handle: u16, id: u8, psm: u16, scid: u16) {
     r.extend_from_slice(&(if local.is_some() { 0u16 } else { 2 }).to_le_bytes());
     r.extend_from_slice(&[0, 0]);
     sig_send(handle, CID_SIGNAL, CONN_RSP, id, &r);
-    if local.is_some() {
+    if let Some(local) = local {
         let cid = next_id(handle);
         sig_send(handle, CID_SIGNAL, CONF_REQ, cid, &[scid as u8, (scid >> 8) as u8, 0, 0]);
         crate::info!("bt", "channel {psm:#06x} opened by the device");
+        if psm == PSM_AVDTP {
+            a2dp::channel_opened(handle, local);
+        }
     }
     changed();
+}
+
+/// The MTU option of a configuration request's options, if there is one.
+fn conf_mtu(mut o: &[u8]) -> Option<u16> {
+    while o.len() >= 2 {
+        let (kind, len) = (o[0] & 0x7F, o[1] as usize);
+        if kind == 0x01 && len == 2 && o.len() >= 4 {
+            return Some(le16(o, 2).max(48));
+        }
+        o = o.get(2 + len..)?;
+    }
+    None
 }
 
 /// The LE signalling channel: connection parameter updates.
@@ -263,18 +315,26 @@ fn le_signal(handle: u16, p: &[u8]) {
     }
 }
 
-/// Data on a dynamic channel: HID reports become input, the rest waits
-/// for its reader.
+/// Data on a dynamic channel: HID reports become input, SDP requests and
+/// AVDTP are answered, the rest waits for its reader.
 fn dynamic(handle: u16, cid: u16, p: &[u8]) {
-    let psm = {
+    let (psm, ours, remote) = {
         let mut st = ST.lock();
-        let Some(ch) = st.conns.iter_mut().find(|c| c.handle == handle).and_then(|c| c.chans.iter_mut().find(|ch| ch.local == cid)) else { return };
-        if ch.psm != PSM_HID_INTERRUPT && ch.rx.len() < 16 {
+        let Some(ch) = st.conns.iter_mut().find(|c| c.handle == handle).and_then(|c| c.chans.iter_mut().find(|ch| ch.local == cid)) else {
+            return;
+        };
+        let mine = ch.psm == PSM_HID_INTERRUPT || ch.psm == PSM_AVDTP || (ch.psm == PSM_SDP && !ch.ours);
+        if !mine && ch.rx.len() < 16 {
             ch.rx.push_back(p.to_vec());
         }
-        ch.psm
+        (ch.psm, ch.ours, ch.remote)
     };
-    if psm == PSM_HID_INTERRUPT {
+    if psm == PSM_AVDTP {
+        a2dp::receive(handle, cid, p);
+    } else if psm == PSM_SDP && !ours {
+        let answer = sdp::serve(p);
+        send(handle, remote, &answer);
+    } else if psm == PSM_HID_INTERRUPT {
         // DATA | Input.
         if p.first() == Some(&0xA1) {
             hid::report(handle, &p[1..]);
@@ -300,7 +360,7 @@ pub fn open(handle: u16, psm: u16) -> Result<u16, String> {
         let c = st.conns.iter_mut().find(|c| c.handle == handle).ok_or("collegamento perso")?;
         let local = c.next_cid;
         c.next_cid += 1;
-        c.chans.push(Chan { psm, local, remote: 0, out_done: false, in_done: false, rx: Default::default() });
+        c.chans.push(Chan { psm, local, remote: 0, ours: true, mtu: DEFAULT_MTU, out_done: false, in_done: false, rx: Default::default() });
         local
     };
     let fail = |e: &str| {
@@ -370,6 +430,22 @@ pub fn chan_send(handle: u16, local: u16, data: &[u8]) -> bool {
         st.conns.iter().find(|c| c.handle == handle).and_then(|c| c.chans.iter().find(|ch| ch.local == local)).map(|ch| ch.remote)
     };
     remote.is_some_and(|r| send(handle, r, data))
+}
+
+/// The largest packet the other side takes on channel `local`.
+pub fn chan_mtu(handle: u16, local: u16) -> Option<u16> {
+    let st = ST.lock();
+    st.conns.iter().find(|c| c.handle == handle)?.chans.iter().find(|ch| ch.local == local).map(|ch| ch.mtu)
+}
+
+/// Channel `local` is there and configured both ways.
+pub fn chan_ready(handle: u16, local: u16) -> bool {
+    let st = ST.lock();
+    st.conns
+        .iter()
+        .find(|c| c.handle == handle)
+        .and_then(|c| c.chans.iter().find(|ch| ch.local == local))
+        .is_some_and(|ch| ch.in_done && ch.out_done)
 }
 
 /// The next packet on our channel `local`.

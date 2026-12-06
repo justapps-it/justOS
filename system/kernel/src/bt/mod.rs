@@ -12,17 +12,24 @@
 //! wait for them), and each procedure (a scan, a pairing, a connection)
 //! runs in the thread that asked for it, waiting on [`WAKE`].
 //!
-//! What it does: BR/EDR inquiry, Secure Simple Pairing, L2CAP, SDP and
-//! HID (keyboards, mice); LE scanning and connections, SMP pairing
-//! (Secure Connections and legacy, Just Works, passkey and numeric
-//! comparison), a GATT client and HID over GATT. Paired devices are kept
-//! in `sys:/system/bluetooth.json`.
+//! What it does: BR/EDR inquiry, Secure Simple Pairing, L2CAP, SDP (a
+//! client, and a server with the A2DP source record) and HID (keyboards,
+//! mice); A2DP, sound to headphones and speakers (AVDTP, SBC); LE
+//! scanning and connections, SMP pairing (Secure Connections and legacy,
+//! Just Works, passkey and numeric comparison), a GATT client and HID over
+//! GATT. Paired devices are kept in `sys:/system/bluetooth.json`.
+//!
+//! ACL data goes out through a queue (`bt-tx`) at the pace of the
+//! controller's buffers: one credit per packet, given back by Number Of
+//! Completed Packets.
 
+mod a2dp;
 mod classic;
 mod crypto;
 mod gatt;
 mod hid;
 mod l2cap;
+mod sdp;
 mod smp;
 
 use crate::sync::{IrqLock, Mutex};
@@ -48,14 +55,17 @@ pub(crate) const EV_REMOTE_NAME: u8 = 0x07;
 pub(crate) const EV_ENCRYPT_CHANGE: u8 = 0x08;
 const EV_COMMAND_COMPLETE: u8 = 0x0E;
 const EV_COMMAND_STATUS: u8 = 0x0F;
+const EV_NUM_COMPLETED: u8 = 0x13;
 pub(crate) const EV_LE_META: u8 = 0x3E;
 
-/// What a device is, as far as input goes.
+/// What a device is: for input, or for sound.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Keyboard,
     Mouse,
     Combo,
+    /// Headphones, a headset or a speaker (A2DP).
+    Audio,
     Other,
 }
 
@@ -65,6 +75,7 @@ impl Kind {
             Kind::Keyboard => "tastiera",
             Kind::Mouse => "mouse",
             Kind::Combo => "tastiera e mouse",
+            Kind::Audio => "cuffie o cassa",
             Kind::Other => "dispositivo",
         }
     }
@@ -74,6 +85,7 @@ impl Kind {
             Kind::Keyboard => "keyboard",
             Kind::Mouse => "mouse",
             Kind::Combo => "combo",
+            Kind::Audio => "audio",
             Kind::Other => "other",
         }
     }
@@ -83,12 +95,17 @@ impl Kind {
             "keyboard" => Kind::Keyboard,
             "mouse" => Kind::Mouse,
             "combo" => Kind::Combo,
+            "audio" => Kind::Audio,
             _ => Kind::Other,
         }
     }
 
-    /// From a BR/EDR class of device (peripheral, keyboard/pointing bits).
+    /// From a BR/EDR class of device (peripheral, keyboard/pointing bits;
+    /// audio/video).
     pub(crate) fn from_class(cod: u32) -> Kind {
+        if (cod >> 8) & 0x1F == 4 {
+            return Kind::Audio;
+        }
         if (cod >> 8) & 0x1F != 5 {
             return Kind::Other;
         }
@@ -129,6 +146,8 @@ pub(crate) struct Device {
     pub name: String,
     pub kind: Kind,
     pub hid: bool,
+    /// An A2DP sink: sound plays to it.
+    pub audio: bool,
     pub rssi: i8,
     pub paired: bool,
     pub link_key: Option<[u8; 16]>,
@@ -151,6 +170,7 @@ impl Device {
             name: String::new(),
             kind: Kind::Other,
             hid: false,
+            audio: false,
             rssi: 0,
             paired: false,
             link_key: None,
@@ -168,6 +188,10 @@ pub(crate) struct Chan {
     pub psm: u16,
     pub local: u16,
     pub remote: u16,
+    /// We opened it (else the other side did).
+    pub ours: bool,
+    /// The largest packet the other side takes on it (its MTU).
+    pub mtu: u16,
     /// Our configuration was accepted / theirs was answered.
     pub out_done: bool,
     pub in_done: bool,
@@ -200,6 +224,10 @@ pub(crate) struct Conn {
     pub peer_io: u8,
     pub peer_auth: u8,
     pub encrypt_asked: bool,
+    /// A2DP plays to it.
+    pub audio: bool,
+    /// ACL packets sent on it that the controller has not said are done.
+    pub in_flight: usize,
 }
 
 impl Conn {
@@ -223,6 +251,8 @@ impl Conn {
             peer_io: 3,
             peer_auth: 0,
             encrypt_asked: false,
+            audio: false,
+            in_flight: 0,
         }
     }
 }
@@ -264,6 +294,17 @@ pub(crate) struct State {
     active: Option<usize>,
     pub acl_mtu: usize,
     pub le_mtu: usize,
+    /// ACL packets the controller takes at once (0: it did not say), and
+    /// how many it can take now; the same for LE when it keeps LE apart
+    /// (`le_total` 0: LE shares the BR/EDR buffers).
+    pub acl_total: usize,
+    pub acl_free: usize,
+    pub le_total: usize,
+    pub le_free: usize,
+    /// ACL packets waiting for a free buffer: (link, LE, packet).
+    pub txq: VecDeque<(u16, bool, Vec<u8>)>,
+    /// When the controller last gave buffers back (uptime, ms).
+    pub tx_progress: u64,
 }
 
 pub(crate) static ST: IrqLock<State> = IrqLock::new(State {
@@ -280,6 +321,12 @@ pub(crate) static ST: IrqLock<State> = IrqLock::new(State {
     active: None,
     acl_mtu: 27,
     le_mtu: 27,
+    acl_total: 0,
+    acl_free: 0,
+    le_total: 0,
+    le_free: 0,
+    txq: VecDeque::new(),
+    tx_progress: 0,
 });
 
 /// Notified whenever the state changes, for procedures waiting on it.
@@ -358,7 +405,10 @@ pub fn register(device: u32, desc: *const HciDesc) -> Status {
             crate::error!("bt", "AES-CMAC self-test failed: LE pairing disabled");
         }
         load();
-        if crate::task::spawn("bt-rx", rx_thread).is_none() || crate::task::spawn("bt-events", events_thread).is_none() {
+        if crate::task::spawn("bt-rx", rx_thread).is_none()
+            || crate::task::spawn("bt-events", events_thread).is_none()
+            || crate::task::spawn("bt-tx", tx_thread).is_none()
+        {
             crate::error!("bt", "could not start the Bluetooth threads");
         }
     }
@@ -399,13 +449,16 @@ pub fn remove_device(device: u32) {
     if st.active.is_some_and(|i| gone.contains(&i)) {
         st.active = None;
         st.conns.clear();
+        st.txq.clear();
         st.scanning = false;
         st.prompt = None;
         crate::info!("bt", "controller removed");
     }
     drop(st);
+    a2dp::link_gone(None);
     changed();
     DONE_WAKE.notify_all();
+    TX_WAKE.signal();
 }
 
 // ----------------------------------------------------------------------------
@@ -425,10 +478,102 @@ fn send_to(desc: *const HciDesc, kind: u32, data: &[u8]) -> Status {
     unsafe { (d.send)(d.ctx, kind, data.as_ptr(), data.len()) }
 }
 
-pub(crate) fn send_acl_raw(data: &[u8]) -> Status {
+fn send_acl_raw(data: &[u8]) -> Status {
     match active_desc() {
         Some(d) => send_to(d, HCI_ACL, data),
         None => E_GONE,
+    }
+}
+
+static TX_WAKE: Event = Event::new();
+
+/// Queues an ACL packet (header included) for link `handle`; `bt-tx`
+/// sends it when the controller has room. False if the link is gone.
+pub(crate) fn queue_acl(handle: u16, packet: Vec<u8>) -> bool {
+    let mut st = ST.lock();
+    let Some(le) = st.conns.iter().find(|c| c.handle == handle).map(|c| c.le) else { return false };
+    if st.txq.is_empty() {
+        st.tx_progress = crate::time::uptime_ms();
+    }
+    st.txq.push_back((handle, le, packet));
+    drop(st);
+    TX_WAKE.signal();
+    true
+}
+
+/// ACL packets of link `handle` waiting to be sent.
+pub(crate) fn acl_waiting(handle: u16) -> usize {
+    ST.lock().txq.iter().filter(|p| p.0 == handle).count()
+}
+
+/// Sends the queued ACL packets as the controller's buffers free up.
+fn tx_thread() {
+    loop {
+        TX_WAKE.wait(Some(100));
+        loop {
+            let next = {
+                let mut st = ST.lock();
+                let Some(&(handle, le, _)) = st.txq.front() else { break };
+                let shared = !le || st.le_total == 0;
+                let (total, free) = if shared { (st.acl_total, st.acl_free) } else { (st.le_total, st.le_free) };
+                if total > 0 && free == 0 {
+                    // The controller should give buffers back long before
+                    // this: if it lost count, start again from full.
+                    if crate::time::uptime_ms().saturating_sub(st.tx_progress) > 5000 {
+                        crate::warn!("bt", "no buffers given back for 5 s: counting them again");
+                        st.acl_free = st.acl_total;
+                        st.le_free = st.le_total;
+                        st.conns.iter_mut().for_each(|c| c.in_flight = 0);
+                        st.tx_progress = crate::time::uptime_ms();
+                        continue;
+                    }
+                    break;
+                }
+                if total > 0 {
+                    if shared {
+                        st.acl_free -= 1;
+                    } else {
+                        st.le_free -= 1;
+                    }
+                    if let Some(c) = st.conns.iter_mut().find(|c| c.handle == handle) {
+                        c.in_flight += 1;
+                    }
+                }
+                st.txq.pop_front().map(|p| p.2)
+            };
+            let Some(packet) = next else { break };
+            let _ = send_acl_raw(&packet);
+        }
+    }
+}
+
+/// Number Of Completed Packets: buffers the controller has free again.
+fn completed(p: &[u8]) {
+    let n = p.first().copied().unwrap_or(0) as usize;
+    let mut st = ST.lock();
+    for i in 0..n {
+        let Some(e) = p.get(1 + i * 4..5 + i * 4) else { break };
+        let handle = u16::from_le_bytes([e[0], e[1]]) & 0x0FFF;
+        let count = u16::from_le_bytes([e[2], e[3]]) as usize;
+        let le = match st.conns.iter_mut().find(|c| c.handle == handle) {
+            Some(c) => {
+                c.in_flight = c.in_flight.saturating_sub(count);
+                c.le
+            }
+            None => false,
+        };
+        give_back(&mut st, le, count);
+    }
+    st.tx_progress = crate::time::uptime_ms();
+    drop(st);
+    TX_WAKE.signal();
+}
+
+fn give_back(st: &mut State, le: bool, count: usize) {
+    if le && st.le_total > 0 {
+        st.le_free = (st.le_free + count).min(st.le_total);
+    } else {
+        st.acl_free = (st.acl_free + count).min(st.acl_total);
     }
 }
 
@@ -487,6 +632,7 @@ fn rx_thread() {
                         let op = u16::from_le_bytes([p[4], p[5]]);
                         done(op, true, alloc::vec![p[2]]);
                     }
+                    EV_NUM_COMPLETED if mine => completed(&p[2..]),
                     _ if mine => job(Job::Event(p)),
                     _ => {}
                 },
@@ -534,7 +680,13 @@ fn event(ev: &[u8]) {
             if let Some(i) = st.conns.iter().position(|c| c.handle == handle) {
                 let c = st.conns.remove(i);
                 let a = c.addr;
+                // The controller drops what it had for the link: its
+                // buffers are free again, and what waited goes too.
+                give_back(&mut st, c.le, c.in_flight);
+                st.txq.retain(|p| p.0 != handle);
                 drop(st);
+                TX_WAKE.signal();
+                a2dp::link_gone(Some(handle));
                 hid::release(c.hid);
                 crate::info!("bt", "{} disconnected (reason {:02x})", addr_text(&a), p[3]);
             }
@@ -575,8 +727,18 @@ fn setup(n: usize) {
     };
     let mut addr = [0u8; 6];
     addr.copy_from_slice(&a[1..7]);
-    let acl_mtu = c(0x1005, &[]).ok().filter(|r| r.len() >= 3).map_or(27, |r| u16::from_le_bytes([r[1], r[2]]) as usize);
-    let le_mtu = c(0x2002, &[]).ok().filter(|r| r.len() >= 3).map(|r| u16::from_le_bytes([r[1], r[2]]) as usize).filter(|&m| m > 0).unwrap_or(acl_mtu);
+    // Read Buffer Size: the largest ACL packet, and how many the
+    // controller takes at once; the same for LE, unless it shares them.
+    let (acl_mtu, acl_total) = c(0x1005, &[])
+        .ok()
+        .filter(|r| r.len() >= 6)
+        .map_or((27, 0), |r| (u16::from_le_bytes([r[1], r[2]]) as usize, u16::from_le_bytes([r[4], r[5]]) as usize));
+    let le = c(0x2002, &[])
+        .ok()
+        .filter(|r| r.len() >= 4)
+        .map(|r| (u16::from_le_bytes([r[1], r[2]]) as usize, r[3] as usize))
+        .filter(|l| l.0 > 0 && l.1 > 0);
+    let (le_mtu, le_total) = le.unwrap_or((acl_mtu, 0));
     // Every event but a few rarely wanted ones, LE meta included.
     let _ = c(0x0C01, &[0xff, 0xff, 0xfb, 0xff, 0x07, 0xf8, 0xbf, 0x3d]);
     let _ = c(0x2001, &[0x1f, 0, 0, 0, 0, 0, 0, 0]);
@@ -597,11 +759,16 @@ fn setup(n: usize) {
         st.addr = addr;
         st.acl_mtu = acl_mtu.clamp(27, 1021);
         st.le_mtu = le_mtu.clamp(27, 251);
+        st.acl_total = acl_total;
+        st.acl_free = acl_total;
+        st.le_total = le_total;
+        st.le_free = le_total;
+        st.txq.clear();
         st.powered
     };
     // Paired keyboards and mice connect by themselves: answer pages.
     let _ = c(0x0C1A, &[if powered { 2 } else { 0 }]);
-    crate::info!("bt", "hci{n} ready: address {}, ACL {acl_mtu}, LE {le_mtu}", addr_text(&addr));
+    crate::info!("bt", "hci{n} ready: address {}, ACL {acl_mtu} x {acl_total}, LE {le_mtu} x {le_total}", addr_text(&addr));
     changed();
     if powered {
         reconnect_le();
@@ -678,7 +845,7 @@ pub fn devices() -> Vec<DeviceView> {
             kind: d.kind,
             le: d.le,
             paired: d.paired,
-            connected: st.conns.iter().any(|c| c.addr == d.addr && c.hid.is_some()),
+            connected: st.conns.iter().any(|c| c.addr == d.addr && (c.hid.is_some() || c.audio)),
             rssi: d.rssi,
         })
         .collect();
@@ -834,7 +1001,7 @@ pub fn connect(a: &Addr) -> Result<(), String> {
     let _busy = BUSY.try_lock().ok_or_else(busy_text)?;
     ready()?;
     let d = ST.lock().devices.iter().find(|d| d.addr == *a && d.paired).cloned().ok_or("dispositivo non associato")?;
-    if ST.lock().conns.iter().any(|c| c.addr == *a && c.hid.is_some()) {
+    if ST.lock().conns.iter().any(|c| c.addr == *a && (c.hid.is_some() || c.audio)) {
         return Ok(());
     }
     if d.le {
@@ -934,6 +1101,7 @@ pub(crate) fn save() {
                 ("name", Value::string(&d.name)),
                 ("kind", Value::string(d.kind.key())),
                 ("report_map", Value::string(&hex(&d.report_map))),
+                ("audio", Value::Bool(d.audio)),
             ];
             if let Some(k) = d.link_key {
                 o.push(("link_key", Value::string(&hex(&k))));
@@ -963,7 +1131,8 @@ fn load() {
         dev.addr_type = d.get("type").as_i64().unwrap_or(0) as u8;
         dev.name = d.get("name").str().to_string();
         dev.kind = Kind::from_key(d.get("kind").str());
-        dev.hid = true;
+        dev.audio = d.get("audio").as_bool().unwrap_or(false);
+        dev.hid = !dev.audio;
         dev.paired = true;
         dev.report_map = unhex(d.get("report_map").str()).unwrap_or_default();
         dev.link_key = unhex(d.get("link_key").str()).and_then(|k| k.try_into().ok());

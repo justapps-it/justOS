@@ -444,7 +444,7 @@ li trova di nuovo e li enumera, e i driver di classe ripartono con `probe`.
 Bluetooth) più gli identificativi Realtek che non la dichiarano. Fa solo
 il trasporto: i comandi HCI vanno con una richiesta di controllo
 all'endpoint 0, gli eventi arrivano dall'endpoint interrupt, i dati ACL
-dai due bulk. Il resto (HCI, L2CAP, SMP, GATT, i profili HID) è nel kernel
+dai due bulk. Il resto (HCI, L2CAP, SMP, GATT, i profili HID e A2DP) è nel kernel
 (`system/kernel/src/bt`), uguale per tutti i controller.
 
 I chip Realtek partono dal codice della loro ROM e vogliono una patch a
@@ -470,6 +470,22 @@ Lo stack del kernel tiene un controller alla volta e offre:
 - HID classico (L2CAP 0x11 e 0x13, il descrittore letto con SDP) e HID
   su GATT (il servizio 0x1812, la mappa dei report, le notifiche): tasti
   e movimenti arrivano come quelli di una tastiera o di un mouse USB;
+- l'audio verso cuffie e casse (A2DP 1.3, sorgente): SDP trova il sink
+  del dispositivo (e il nostro record, una sorgente A2DP, risponde a chi
+  lo cerca); AVDTP sul PSM 25 fa DISCOVER, GET_CAPABILITIES,
+  SET_CONFIGURATION, OPEN e apre il canale dei dati, poi START quando c'è
+  suono e SUSPEND dopo 3 secondi di silenzio (e risponde, come accettore,
+  alle cuffie che configurano lo stream da sole). Il codec è SBC
+  (`system/libs/justsbc`, in virgola fissa): 48 kHz se il sink li prende,
+  se no 44,1, joint stereo, 16 blocchi, 8 sottobande, allocazione
+  loudness, bitpool fino a 51 a 48 kHz e 53 a 44,1 (il massimo del sink, se
+  è più basso), i frame in pacchetti RTP grandi quanto l'MTU del canale.
+  Le cuffie diventano un'uscita del mixer
+  (`audio::register_kernel`) e prendono il suono appena collegate; quando
+  si scollegano torna alle casse. L'uscita si sceglie anche a mano in
+  *Impostazioni → Suono* o con `output` nella shell;
+- il controllo di flusso ACL: i pacchetti aspettano in una coda e partono
+  quando il controller ha buffer liberi (Number of Completed Packets);
 - il ricollegamento: le tastiere BR/EDR associate si ricollegano da sole,
   i dispositivi LE associati vengono cercati all'accensione.
 
@@ -477,18 +493,24 @@ Il servizio `just.bluetooth` lo apre alle app (con il permesso
 *Bluetooth*), il comando `bt` alla shell, *Impostazioni → Bluetooth* e il
 riquadro del centro di controllo all'utente.
 
-Manca: l'audio (A2DP, SBC), più controller insieme, i dispositivi che
-non sono tastiere o mouse.
+Manca: AVRCP (il volume e i tasti delle cuffie), il microfono delle
+cuffie (HFP), altri codec (AAC, aptX), più controller insieme, più cuffie
+insieme.
 
 `make test-bt` lo prova senza Bluetooth: `scripts/btemu.py` è un
 RTL8852BU finto che QEMU collega al suo xHCI con `usb-redir` (il
 protocollo usbredir su un socket; nessun dispositivo del computer passa
 alla macchina virtuale). Risponde ai comandi Realtek e controlla che la
 patch ricevuta sia quella che le regole di `btrtl` prendono dal file; ha
-vicino una tastiera BR/EDR (che si associa scrivendo il codice) e un
+vicino una tastiera BR/EDR (che si associa scrivendo il codice), un
 mouse LE (Secure Connections, con la crittografia calcolata a parte in
-Python). La prova associa entrambi, fa scrivere un comando alla tastiera e
-muovere il mouse, e controlla il risultato. È un'emulazione scritta dalle
+Python) e delle cuffie BR/EDR (Just Works, un sink A2DP). La prova associa
+tutti e tre, fa scrivere un comando alla tastiera e muovere il mouse; le
+cuffie leggono il nostro record SDP, accettano la configurazione SBC,
+diventano l'uscita audio e ricevono un tono: l'emulatore controlla ogni
+pacchetto RTP e ogni frame SBC (intestazione, lunghezza, CRC, con codice
+suo) e che il tono stia nella sottobanda giusta, poi la sospensione nel
+silenzio e il ritorno senza uscita quando si scollegano. È un'emulazione scritta dalle
 stesse specifiche: il chip vero si conferma solo sul computer vero.
 
 ## Driver virtio
@@ -575,7 +597,7 @@ dove una scheda virtio porta i frame 802.11 fino a un simulatore di access
 point (`scripts/wifi/apsim.py`). Manca un driver finito per una scheda
 vera: `rtw8852be` è il primo, a metà.
 
-Mancano ancora i driver per: Wi-Fi (finiti), l'audio Bluetooth, l'accelerazione e il cambio di
+Mancano ancora i driver per: Wi-Fi (finiti), l'accelerazione e il cambio di
 risoluzione delle schede video vere (Intel, AMD, NVIDIA: hanno lo schermo
 tramite `fbgeneric`), lettori di schede Realtek e Genesys su PCIe.
 

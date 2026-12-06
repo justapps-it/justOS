@@ -2187,7 +2187,7 @@ impl Desktop {
                         crate::bt::Kind::Keyboard => "keyboard",
                         crate::bt::Kind::Mouse => "mouse",
                         crate::bt::Kind::Combo => "keyboard",
-                        crate::bt::Kind::Other => "headphones",
+                        crate::bt::Kind::Audio | crate::bt::Kind::Other => "headphones",
                     };
                     let trail = if joining.as_deref() == Some(d.name.as_str()) && crate::bt::scanning() {
                         "spin"
