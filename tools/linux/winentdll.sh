@@ -41,7 +41,9 @@
 # (LGPL, like Wine). So is debian-temporary-directory.patch, for the
 # wineserver: Debian's ntdll.so looks for the server in a directory of its
 # own (/tmp/wine-XXXXXX), and the wineserver built here must make the same
-# one. The others change only ntdll's Unix side (ntdll.so,
+# one; and debian-protocol-version.patch gives it Debian's protocol number
+# (1: Debian makes server_protocol.h anew, Wine's release says 855). The
+# others change only ntdll's Unix side (ntdll.so,
 # which stays Debian's), so Wine's 10.0 release with these patches builds
 # the same Windows side as Debian's plus the changes. It is built only when
 # the tree has Wine 10.0, and needs a MinGW compiler for x86_64 (Debian and
