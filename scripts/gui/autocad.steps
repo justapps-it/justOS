@@ -29,6 +29,12 @@ shot ui3
 click 1269 671
 wait 60
 shot inst0
+# The installer's own packages (as cer.msi, the CER service) are kept in
+# /home/pkgs as soon as they are unpacked (they go with the rollback), for
+# the workflow's collect input: single packages can then be tested alone.
+serial cd sys:/usr/bin
+serial ./sh -c "mkdir -p /home/pkgs; while true; do cp /home/.wine/drive_c/users/root/AppData/Local/Temp/*/x64/CER/* /home/pkgs/ 2>/dev/null; sleep 5; done" &
+serial cd sys:/usr/lib/wine
 serial ./wine64 cmd /c dir c:
 wait 600
 shot inst1

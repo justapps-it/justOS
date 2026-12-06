@@ -39,6 +39,9 @@ on:
       testdata_repo:
         description: "Private test data repository"
         default: "justapps-it/justos-testdata"
+      stash:
+        description: "tag=folder: the folder's files (collect_ext) go to that release of the private test data repository, never in the artifact"
+        default: ""
 
 jobs:
   gui:
@@ -90,7 +93,7 @@ jobs:
           mkdir -p build/gui-shots
           SCREEN="${{ inputs.screen }}"
           # The session's disk, kept for collect (gui-shots works on a copy).
-          if [ -n "${{ inputs.collect }}" ]; then export KEEP=build/kept.img; fi
+          if [ -n "${{ inputs.collect }}${{ inputs.stash }}" ]; then export KEEP=build/kept.img; fi
           if [ "${{ inputs.disks }}" = windows-free ]; then
             python3 scripts/fake-disk.py build/win.img 16G gpt-free
             export USB=1 QEMU_OPTS="-drive file=build/win.img,format=raw,if=none,id=w -device nvme,drive=w,serial=win00001"
@@ -110,6 +113,24 @@ jobs:
         env:
           COLLECT: ${{ inputs.collect }}
           EXT: ${{ inputs.collect_ext }}
+
+      # Files that cannot be public (a program's own packages, to test them
+      # alone): to the private repository's release, not to the artifact.
+      - name: Stash
+        if: always() && inputs.stash != ''
+        env:
+          GH_TOKEN: ${{ secrets.TESTDATA_TOKEN }}
+          STASH: ${{ inputs.stash }}
+          EXT: ${{ inputs.collect_ext }}
+          REPO: ${{ inputs.testdata_repo }}
+        run: |
+          tag="${STASH%%=*}"; dir="${STASH#*=}"
+          mkdir -p build/stash
+          tools/target/release/justtool fs build/kept.img pull "$dir" build/stash $EXT || true
+          find build/stash -type f -exec ls -la {} \;
+          gh release view "$tag" -R "$REPO" >/dev/null 2>&1 || gh release create "$tag" -R "$REPO" --title "$tag" --notes "Test data"
+          find build/stash -type f -print0 | xargs -0 -r gh release upload "$tag" -R "$REPO" --clobber
+          rm -rf build/stash
 
       - uses: actions/upload-artifact@v4
         if: always()
