@@ -58,7 +58,12 @@ jobs:
           failed=""
           for t in test-uefi test-iso test-drivers test-display test-acpi test-update test-install test-linux test-wayland test-gtk; do
             echo "::group::$t"
-            make $t || failed="$failed $t"
+            # test-linux on a processor with XSAVE, AVX and AVX-512, so that
+            # avx-test.c checks the XSAVE path (the others keep QEMU's
+            # default processor, with FXSAVE only).
+            opts=""
+            [ $t = test-linux ] && opts="-cpu max"
+            QEMU_OPTS="$opts" make $t || failed="$failed $t"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
