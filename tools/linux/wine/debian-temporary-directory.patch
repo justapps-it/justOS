@@ -4,9 +4,20 @@ bug-debian: https://bugs.debian.org/903622
 bug-debian: https://bugs.debian.org/904041
 bug-upstream: https://bugs.winehq.org/show_bug.cgi?id=39013
 (From Debian's wine 10.0~repack-6, fixes/temporary-directory.patch, LGPL
-like Wine: its tools/makedep.c part, a build dependency only, is left out.
+like Wine: its tools/makedep.c part (a build dependency) is replaced by listing the
+header in include/Makefile.in, which applies to Wine's own source.
 The wineserver justOS builds must name its directory as Debian's ntdll.so.)
 
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -946,6 +946,7 @@
+ 	wine/schrpc.idl \
+ 	wine/server.h \
+ 	wine/server_protocol.h \
++	wine/server_tmpdir.h \
+ 	wine/strmbase.h \
+ 	wine/svcctl.idl \
+ 	wine/test.h \
 --- a/dlls/ntdll/unix/server.c
 +++ b/dlls/ntdll/unix/server.c
 @@ -1244,6 +1244,7 @@ int server_pipe( int fd[2] )
