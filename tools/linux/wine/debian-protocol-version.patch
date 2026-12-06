@@ -1,0 +1,18 @@
+description: the protocol version of Debian's Wine 10.0
+
+Debian's wine 10.0~repack-6 makes include/wine/server_protocol.h anew
+(disable/generated-data.patch), and tools/make_requests then numbers the
+protocol from 1: its ntdll.so takes only a wineserver of version 1. The
+protocol itself is the same, made from the same server/protocol.def; the
+wineserver built here (winentdll.sh) gets Debian's number.
+
+--- a/include/wine/server_protocol.h
++++ b/include/wine/server_protocol.h
+@@ -6775,6 +6775,6 @@
+     struct set_keyboard_repeat_reply set_keyboard_repeat_reply;
+ };
+ 
+-#define SERVER_PROTOCOL_VERSION 855
++#define SERVER_PROTOCOL_VERSION 1
+ 
+ #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
