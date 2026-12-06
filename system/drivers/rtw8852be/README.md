@@ -1,42 +1,86 @@
 # rtw8852be: Realtek RTL8852BE (Wi-Fi 6)
 
 Il driver delle schede Wi-Fi Realtek RTL8852BE (PCI `10ec:b852`, `10ec:b85b`).
-**Non è finito.** Oggi accende il chip, ne legge la revisione e l'efuse
-(indirizzo MAC, tipo di RFE, paese, calibrazione della potenza), sceglie
-l'immagine del firmware adatta e ne controlla le sezioni; poi riaccende il
-chip con i valori dell'efuse, prepara il DMAC per il caricamento (buffer DLE
-e controllo di flusso del canale dei comandi), dà alla scheda gli anelli
-DMA, avvia la CPU della scheda in modalità di caricamento e le manda il
-firmware (intestazione e sezioni, come pacchetti H2C sul canale 12), e
-aspetta che il firmware dica di essere partito. Ci prova cinque volte, come
-rtw89. Poi ferma la CPU, spegne il chip e si ferma, senza aggiungere una
-radio. Mancano l'inizializzazione di MAC, BB e RF con le tabelle
-dell'8852B, il cambio di canale e la trasmissione e ricezione dei dati.
-Quando ci saranno, il driver registra la radio con `wifi_register` e il
-resto (ricerca delle reti, WPA2/WPA3, DHCP) c'è già: è la stazione del
-kernel, provata con `make test-wifi`.
+**Non è provato su hardware.** Tutti i passi sono scritti; ognuno scrive nel
+registro cosa ha fatto, così un avvio sulla scheda vera dice dove si ferma.
+
+I passi:
+
+1. mappa i registri (BAR 2, fino a 512 KiB: MAC, baseband e radio, e la
+   finestra indiretta a 0x40000);
+2. legge la revisione del chip (SYS_CFG1 e il taglio analogico);
+3. accende il chip (la sequenza dell'8852B);
+4. legge l'efuse: indirizzo MAC, tipo di RFE, paese, calibrazione;
+5. sceglie l'immagine del firmware per la revisione e ne controlla le sezioni;
+6. riaccende il chip con i valori dell'efuse e attiva il DMA dell'host;
+7. prepara il DMAC per il caricamento (buffer DLE, controllo di flusso del
+   canale dei comandi);
+8. dà alla scheda gli anelli DMA;
+9. avvia la CPU della scheda in modalità di caricamento;
+10. manda l'intestazione del firmware sul canale dei comandi (CH12);
+11. manda le sezioni del firmware;
+12. aspetta che il firmware parta (9-12 fino a cinque volte, come rtw89);
+13. **MAC**: clock di baseband e radio, tutte le funzioni di DMAC e CMAC, i
+    buffer nella divisione normale (SCC), il controllo di flusso di ogni
+    canale, lo scheduler, i motori MPDU e di sicurezza, i blocchi del CMAC
+    (CAM degli indirizzi, filtri di ricezione, CCA, NAV, TMAC, RMAC, PTCL),
+    i rapporti di rilascio, i canali PCIe aperti;
+14. **BB e RF**: le tabelle di baseband, radio A e B e NCTL prese dagli
+    elementi del file del firmware, scelte per tipo di RFE e revisione (il
+    formato con le intestazioni e i rami IF/ELIF/ELSE), e le pagine dei
+    registri radio mandate al firmware; la tabella dei guadagni, le
+    calibrazioni (DACK, RX DCK, IQK, DPK, TSSI) e le tabelle della potenza
+    di trasmissione **mancano**;
+15. **la stazione**: porta 0, le tabelle del MAC id 0, e i comandi al
+    firmware (ruolo di client, join_info "non collegato", CAM degli
+    indirizzi con il MAC della scheda, tabella CMAC predefinita); le
+    risposte C2H del firmware provano che il canale H2C/C2H funziona;
+16. **canale**: il canale 1 (MAC, baseband a 20 MHz, RF 0x18 di tutti e due
+    i percorsi con l'attesa dell'aggancio del sintetizzatore);
+17. **ascolto**: il filtro di ricezione aperto (ogni frame all'host, il
+    kernel filtra da sé) e un conteggio di 200 ms sui canali 1, 6 e 11;
+18. il thread di ricezione: l'interruzione della scheda (MSI o linea) più
+    un giro ogni 10 ms; i frame 802.11 vanno al kernel con `wifi_receive`,
+    lo stato PPDU dà il segnale, i messaggi C2H vanno nel registro;
+19. la trasmissione: frame di gestione su CH8 (CCK 1M a 2,4 GHz, OFDM 6M a
+    5 GHz) e dati su ACH0 (OFDM 12M), una pagina WD per frame;
+20. registra la radio con `wifi_register` (canali 1-13 e i canali a 5 GHz
+    senza DFS: 36-48, 149-165). La ricerca delle reti, WPA2/WPA3 e DHCP
+    sono la stazione del kernel (`justwifi`), provata con `make test-wifi`.
+
+Mancano ancora le calibrazioni della radio e la potenza di trasmissione
+(senza, la radio può sentire male e trasmettere debole), il controllo della
+velocità del firmware, la coesistenza con il Bluetooth, il risparmio
+energetico e i canali DFS.
 
 Il codice è diviso così: `fw.rs` (il file del firmware), `desc.rs` (i
-descrittori di trasmissione e ricezione e le intestazioni H2C) e `quota.rs`
-(le quote dei buffer) formano una libreria provata con `make check`;
-`pci.rs` (anelli DMA e impostazione PCIe), `fwdl.rs` (DMAC, CPU della
-scheda, caricamento) e `main.rs` (accensione, efuse, i passi) sono il
+descrittori di trasmissione e ricezione e le intestazioni H2C), `quota.rs`
+(le quote dei buffer), `h2c.rs` (i comandi al firmware e l'intestazione
+C2H) e `phytbl.rs` (le tabelle di BB e RF e i valori dei canali) formano una
+libreria provata con `make check`; `pci.rs` (anelli DMA e PCIe), `fwdl.rs`
+(DMAC, CPU della scheda, caricamento), `mac.rs` (passo 13 e porta),
+`phy.rs` (baseband, radio, canali), `radio.rs` (ricezione, trasmissione,
+la radio per il kernel) e `main.rs` (accensione, efuse, i passi) sono il
 driver.
 
 Ogni passo scrive una riga `rtw8852be: stage N: ...` nel registro (`log` nel
 terminale, o la seriale): sono le righe da mandare dopo un avvio sulla
-scheda vera. Se tutto va bene l'ultima è `stage 12: firmware running`,
-seguita da `stopping after stage 12`; se un passo non riesce, la riga
-`stage N failed` dice cosa aspettava, il valore del registro e lo stato del
-caricamento, e le righe dopo (`WCPU_FW_CTRL`, `BOOT_DBG`, il program
-counter della CPU) servono a capire perché.
+scheda vera. Se tutto va bene l'ultima è `stage 20: Wi-Fi radio N
+registered`; se un passo non riesce, la riga `stage N failed` dice cosa
+aspettava e il valore del registro, e il driver spegne la scheda. Ogni
+attesa ha un limite di tempo: l'avvio non si blocca. Le righe da guardare
+per prime: `stage 14` (quante scritture, `SWSI timeouts` deve essere 0, il
+registro RF 0x00 non `0xfffff`), `stage 15` (quanti C2H tornano), `stage
+16` (`synthesizer locked`) e `stage 17` (quanti frame sente). Dopo, ogni
+minuto, una riga `radio:` con i frame ricevuti e mandati.
 
 ## Licenze
 
 - **Codice.** Registri, bit e sequenze vengono dal driver rtw89 di Linux
-  (`rtw8852b.c`, `rtw8852b_common.c`, `rtw8852b_common.h`, `mac.c`,
-  `mac.h`, `efuse.c`, `fw.c`, `fw.h`, `pci.c`, `pci.h`, `txrx.h`, `core.c`,
-  `reg.h`), Copyright(c) 2019-2022 Realtek Corporation, con licenza "GPL-2.0 OR BSD-3-Clause": justOS li usa con la BSD-3-Clause.
+  (`rtw8852b.c`, `rtw8852b_common.c`, `rtw8852b_common.h`,
+  `rtw8852b_rfk.c`, `mac.c`, `mac.h`, `efuse.c`, `fw.c`, `fw.h`, `phy.c`,
+  `phy.h`, `cam.c`, `cam.h`, `pci.c`, `pci.h`, `txrx.h`, `core.c`,
+  `core.h`, `reg.h`), Copyright(c) 2019-2022 Realtek Corporation, con licenza "GPL-2.0 OR BSD-3-Clause": justOS li usa con la BSD-3-Clause.
   Il codice è riscritto in Rust, nessuna riga copiata.
 - **Firmware.** `firmware/rtw8852b_fw-2.bin` è il file di linux-firmware
   (`rtw89/rtw8852b_fw-2.bin`, sha256 `0b8b054e…87aaba`), non modificato.

@@ -1,7 +1,8 @@
-//! Realtek RTL8852BE (802.11ax, Wi-Fi 6) PCIe driver, unfinished.
+//! Realtek RTL8852BE (802.11ax, Wi-Fi 6) PCIe driver, not yet tried on the
+//! card.
 //!
-//! What it does today, each stage logged so that a run on the real card
-//! tells how far it got:
+//! What it does, each stage logged so that a run on the real card tells
+//! how far it got:
 //!
 //!   1. maps the card's registers (BAR 2);
 //!   2. reads the chip's cut (SYS_CFG1, and the analog cut over the crystal
@@ -21,15 +22,21 @@
 //!  11. sends the firmware's sections;
 //!  12. waits for the firmware to say it runs (stages 9-12 tried up to five
 //!      times, as rtw89 does);
+//!  13. the MAC (`mac`);
+//!  14. the baseband, radio and NCTL tables from the firmware file (`phy`);
+//!  15. port 0, MAC id 0 and the station role in the firmware, whose C2H
+//!      answers show the command path works;
+//!  16. channel 1;
+//!  17. the receive filter opened, a short count of frames on 1, 6, 11;
+//!  18. the receive worker; 19. transmit; 20. the radio registered with the
+//!      kernel (`wifi_register`), whose station does the rest (`radio`).
 //!
-//! then stops the CPU, powers the chip off and stops. Still to write: the
-//! MAC, BB and RF set-up from the 8852B tables, channel switching, the TX
-//! and RX data path, and registering a radio with the kernel
-//! ([`justdrv::wifi_register`]), whose station (scan, WPA2/WPA3) is already
-//! there and tested.
+//! Left out: the radio calibrations, transmit power tables, the firmware's
+//! rate adaptation, Bluetooth coexistence, power saving, DFS channels.
 //!
 //! The registers, bits and sequences come from the Linux rtw89 driver
-//! (rtw8852b.c, mac.c, efuse.c, fw.c, pci.c, reg.h, core.c), Copyright(c) 2019-2022
+//! (rtw8852b.c, rtw8852b_common.c, rtw8852b_rfk.c, mac.c, efuse.c, fw.c,
+//! phy.c, cam.c, pci.c, reg.h, core.c), Copyright(c) 2019-2022
 //! Realtek Corporation, licensed "GPL-2.0 OR BSD-3-Clause" and used here
 //! under BSD-3-Clause; the code is written anew. See README.md.
 
@@ -40,11 +47,15 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use justdrv::{DeviceInfo, Mmio, Pci, Status, E_IO, E_NODEV, E_NOMEM, RES_MEMORY};
 use rtw8852b_fw as fw;
 
 mod fwdl;
+mod mac;
 mod pci;
+mod phy;
+mod radio;
 
 justdrv::driver! {
     name: "rtw8852be",
@@ -119,8 +130,22 @@ const DEFAULT_SPS_ANA: u16 = 0x4F42;
 const RFE_05_SPS_ANA: u16 = 0x4A82;
 const MAC_ON: u32 = 1;
 
-const DMAC_ALL: u32 = bit(30) | bit(29) | bit(28) | bit(27) | bit(26) | bit(25) | bit(24) | bit(23) | bit(22)
-    | bit(21) | bit(20) | bit(19) | bit(18) | bit(17) | bit(16) | bit(15);
+const DMAC_ALL: u32 = bit(30)
+    | bit(29)
+    | bit(28)
+    | bit(27)
+    | bit(26)
+    | bit(25)
+    | bit(24)
+    | bit(23)
+    | bit(22)
+    | bit(21)
+    | bit(20)
+    | bit(19)
+    | bit(18)
+    | bit(17)
+    | bit(16)
+    | bit(15);
 const CMAC_ALL: u32 = bit(30) | bit(29) | bit(28) | bit(15) | bit(5) | bit(4) | bit(3) | bit(2) | bit(1) | bit(0);
 
 // The crystal's serial interface: offsets and bits (mac.h).
@@ -422,10 +447,7 @@ fn probe(dev: &DeviceInfo) -> Status {
         dev.revision
     );
     // rtw89 uses BAR 2; take the first memory BAR big enough otherwise.
-    let bar = [2usize, 0, 1, 3, 4, 5]
-        .into_iter()
-        .map(|i| (i, dev.resources[i]))
-        .find(|(_, r)| r.kind == RES_MEMORY && r.size >= 0x10000);
+    let bar = [2usize, 0, 1, 3, 4, 5].into_iter().map(|i| (i, dev.resources[i])).find(|(_, r)| r.kind == RES_MEMORY && r.size >= 0x10000);
     let Some((n, bar)) = bar else {
         for (i, r) in dev.resources.iter().enumerate() {
             justdrv::warn!("  BAR {i}: kind {} base {:#x} size {:#x}", r.kind, r.base, r.size);
@@ -434,7 +456,10 @@ fn probe(dev: &DeviceInfo) -> Status {
         return E_IO;
     };
     Pci(dev.id).enable(false, true, true);
-    let Some(r) = Mmio::map(bar.base, (bar.size as usize).min(0x20000)) else { return E_NOMEM };
+    // The window reaches the MAC (0-0xFFFF), the baseband and radio
+    // (0x10000-0x1FFFF) and the indirect table access at 0x40000.
+    let map = (bar.size as usize).min(0x80000);
+    let Some(r) = Mmio::map(bar.base, map) else { return E_NOMEM };
     let chip = Chip { r };
     let cfg1 = chip.r32(SYS_CFG1);
     justdrv::info!("stage 1: BAR {n} at {:#x} ({} KiB), SYS_CFG1 {:#010x}", bar.base, bar.size >> 10, cfg1);
@@ -462,15 +487,12 @@ fn probe(dev: &DeviceInfo) -> Status {
         justdrv::warn!("stage 3 failed: power on: {w} timed out (register {v:#010x})");
         return E_IO;
     }
-    justdrv::info!(
-        "stage 3: powered on (SYS_PW_CTRL {:#010x}, IC_PWR_STATE {:#010x})",
-        chip.r32(SYS_PW_CTRL),
-        chip.r32(IC_PWR_STATE)
-    );
+    justdrv::info!("stage 3: powered on (SYS_PW_CTRL {:#010x}, IC_PWR_STATE {:#010x})", chip.r32(SYS_PW_CTRL), chip.r32(IC_PWR_STATE));
 
     // 4. The efuse.
     let autoload = chip.r.read16(SYS_WL_EFUSE_CTRL) & AUTOLOAD_SUS != 0;
     let mut trim = None;
+    let mut mac_addr = [0u8; 6];
     match chip.efuse_physical(cv == 0, 0, PHYSICAL_EFUSE) {
         Err(Fail(w, v)) => justdrv::warn!("stage 4: {w} timed out ({v:#010x})"),
         Ok(phy) => match efuse_logical(&phy) {
@@ -495,6 +517,7 @@ fn probe(dev: &DeviceInfo) -> Status {
                     if power_k { "done" } else { "not done" },
                 );
                 trim = Some(Trim { rfe: log[EFUSE_RFE_TYPE], power_k, cut_b: cv == 1 });
+                mac_addr.copy_from_slice(mac);
             }
         },
     }
@@ -588,16 +611,145 @@ fn probe(dev: &DeviceInfo) -> Status {
         stop(&chip, Some(&rings));
         return E_IO;
     };
-    justdrv::info!(
-        "stage 12: firmware running (download status {}, {packets} packets, {bytes} bytes)",
-        chip.fw_status()
-    );
+    justdrv::info!("stage 12: firmware running (download status {}, {packets} packets, {bytes} bytes)", chip.fw_status());
 
-    stop(&chip, Some(&rings));
-    justdrv::warn!(
-        "stopping after stage 12: the firmware runs, but the MAC, BB and RF set-up is not written yet, no Wi-Fi radio added"
-    );
-    E_IO
+    let rfe = trim.as_ref().map_or(1, |t| t.rfe);
+    let r = radio::Radio {
+        chip,
+        state: justdrv::Mutex::new(radio::State {
+            rings,
+            seq: fw::desc::H2cSeq::default(),
+            rssi: -100,
+            rx_frames: 0,
+            rx_c2h: 0,
+            tx_frames: 0,
+            tx_failed: 0,
+        }),
+        wake: justdrv::Event::new(),
+        mac: mac_addr,
+        radio: AtomicU32::new(u32::MAX),
+        channel: AtomicU8::new(0),
+    };
+    let fail = |r: &radio::Radio| {
+        let st = r.state.lock();
+        stop(&r.chip, Some(&st.rings));
+        E_IO
+    };
+
+    // 13. The MAC.
+    match r.chip.mac_init() {
+        Err(Fail(w, v)) => {
+            justdrv::warn!("stage 13 failed: MAC set-up: {w} (register {v:#010x})");
+            return fail(&r);
+        }
+        Ok((ach0, pub1)) => {
+            justdrv::info!("stage 13: MAC on (DMAC, CMAC, SCC buffers, flow control: ACH0 pages {ach0:#010x}, public {pub1:#010x})")
+        }
+    }
+
+    // 14. The baseband and radio tables.
+    match phy::init(&r.chip, FIRMWARE, rfe, cv) {
+        Err(e) => {
+            justdrv::warn!("stage 14 failed: PHY tables (RFE {rfe}, cut {}): {e}", cut_name(cv));
+            return fail(&r);
+        }
+        Ok(p) => {
+            let mut st = r.state.lock();
+            let mut sent = 0;
+            for (path, regs) in p.rf_h2c.iter().enumerate() {
+                for c in fw::h2c::rf_reg_pages(path as u32, regs) {
+                    sent += st.h2c(&r.chip, &c) as usize;
+                }
+            }
+            justdrv::info!(
+                "stage 14: tables for RFE {rfe} cut {}: BB {} writes, RF A {} / B {} ({} SWSI timeouts), NCTL {}, {sent} RF pages to the firmware; gain table, calibrations and TX power skipped",
+                cut_name(cv),
+                p.bb,
+                p.rf[0],
+                p.rf[1],
+                p.rf_stuck,
+                p.nctl
+            );
+            justdrv::info!(
+                "stage 14: RF 0x00 path A {:#07x}, path B {:#07x}",
+                r.chip.rf_r(0, 0, phy::RFREG_MASK),
+                r.chip.rf_r(1, 0, phy::RFREG_MASK)
+            );
+        }
+    }
+
+    // 15. The station's port, MAC id tables and firmware role; the
+    // firmware's acknowledgements prove the H2C and C2H paths.
+    r.chip.port0(false);
+    if map >= 0x40020 {
+        r.chip.tbl_init(radio::MAC_ID as u32);
+    } else {
+        justdrv::warn!("stage 15: BAR of {} KiB too small for the indirect tables, MAC id tables left", bar.size >> 10);
+    }
+    let sent = {
+        let mut st = r.state.lock();
+        let cmds = [
+            fw::h2c::role_maintain(radio::MAC_ID, radio::PORT),
+            fw::h2c::join_info(radio::MAC_ID, radio::PORT, false),
+            fw::h2c::addr_cam(&mac_addr, &[0; 6], false, radio::MAC_ID, radio::PORT),
+            fw::h2c::default_cmac_tbl(radio::MAC_ID),
+        ];
+        let n = cmds.iter().filter(|c| st.h2c(&r.chip, c)).count();
+        let flushed = st.rings.h2c_flush(&r.chip, 200);
+        (n, flushed)
+    };
+    let start = justdrv::time_ms();
+    while justdrv::time_ms() - start < 300 {
+        r.service();
+        justdrv::sleep_ms(5);
+    }
+    let c2h = r.state.lock().rx_c2h;
+    if c2h == 0 {
+        justdrv::warn!(
+            "stage 15: {} of 4 commands sent (taken: {}), but no C2H came back in 300 ms: receive path or firmware silent",
+            sent.0,
+            sent.1
+        );
+    } else {
+        justdrv::info!("stage 15: station role created, {} of 4 commands sent, {c2h} C2H messages back", sent.0);
+    }
+
+    // 16. A channel.
+    let (rf18, locked) = r.chip.set_channel(1);
+    r.channel.store(1, Ordering::Relaxed);
+    justdrv::info!("stage 16: tuned to channel 1 (RF 0x18 {rf18:#07x}, synthesizer {})", if locked { "locked" } else { "NOT locked" });
+
+    // 17. Listening: every frame to the host, a short count on 1/6/11.
+    r.chip.rx_promisc();
+    let mut heard = [0u32; 3];
+    for (i, ch) in [1u8, 6, 11].into_iter().enumerate() {
+        r.tune(ch);
+        let before = r.state.lock().rx_frames;
+        let start = justdrv::time_ms();
+        while justdrv::time_ms() - start < 200 {
+            r.service();
+            justdrv::sleep_ms(5);
+        }
+        heard[i] = r.state.lock().rx_frames - before;
+    }
+    let rssi = r.state.lock().rssi;
+    if heard.iter().sum::<u32>() == 0 {
+        justdrv::warn!("stage 17: no frame heard in 600 ms on channels 1, 6 and 11 (RX filter open): going on anyway");
+    } else {
+        justdrv::info!(
+            "stage 17: heard {} frames on channel 1, {} on 6, {} on 11 in 200 ms each, last signal {rssi} dBm",
+            heard[0],
+            heard[1],
+            heard[2]
+        );
+    }
+
+    // 18-20. The worker, transmit, the radio for the kernel.
+    let n = radio::start(dev, r);
+    if n < 0 {
+        return n;
+    }
+    justdrv::OK
 }
 
 /// Puts the card back to sleep: once the rings were given, the CPU and
