@@ -147,6 +147,22 @@ pub const WIN_SIDEBAR: u64 = 43;
 /// The gap between a window's sidebar and its content (`WIN_SIDEBAR`).
 pub const WIN_PANE_GAP: i32 = 9;
 
+// The network, for apps that have the "network" permission (asked in the
+// popup the first time, as for the microphone).
+
+/// (request, len, buf, cap) -> length of the reply. Sends an HTTP or HTTPS
+/// request and waits for the reply (redirects followed). The request is
+/// text: `METHOD URL`, a line `Name: value` per header, an empty line, the
+/// body. The reply has the same shape: the status code on the first line,
+/// the headers, an empty line, the body. When it is longer than `cap`,
+/// only `cap` bytes are copied and the whole reply waits for `HTTP_READ`.
+/// `Denied` without the permission, `Io` when the server can't be reached.
+pub const HTTP: u64 = 44;
+/// (buf, cap) -> length: the whole reply of the last `HTTP` that did not
+/// fit, copied once into a buffer large enough (`TooLarge` if it still
+/// isn't, `NotFound` if there is none).
+pub const HTTP_READ: u64 = 45;
+
 pub const PORT_MSG_MAX: u64 = 64 << 10;
 pub const PORT_QUEUE_MAX: usize = 64;
 /// `PORT_RECV` timeout: wait until a message comes.

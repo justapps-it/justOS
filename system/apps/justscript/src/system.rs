@@ -1,6 +1,6 @@
 //! What justScript's standard library asks of the system, done with justOS's
-//! calls: files, the clock, programs, notifications. The network is not
-//! offered (`http` answers with an error the program can handle).
+//! calls: files, the clock, programs, notifications, the network (HTTP and
+//! HTTPS through the kernel, once the app has the network permission).
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -147,6 +147,16 @@ impl System for JustSystem {
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
+    }
+
+    fn http(&mut self, method: &str, url: &str, body: Option<&str>, headers: &[(String, String)]) -> Result<arc_vm::system::Response, String> {
+        let pairs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let reply = justrt::net::request(method, url, &pairs, body.unwrap_or("").as_bytes()).map_err(|e| match e {
+            justrt::Error::Denied => String::from("the network is not allowed for this app"),
+            justrt::Error::Io => format!("{url}: the server can't be reached"),
+            e => format!("{url}: {}", err(e)),
+        })?;
+        Ok((i64::from(reply.status), String::from_utf8_lossy(&reply.body).into_owned(), reply.headers))
     }
 }
 

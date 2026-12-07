@@ -77,8 +77,9 @@ Terminale da cui è partito, o, se è partito dal desktop, in una finestra
 d'uscita che resta aperta finché la si chiude e dice com'è finito il
 programma. I moduli che importa si cercano accanto al file. La libreria
 standard usa il sistema: file (i percorsi relativi partono dalla cartella del
-programma), orologio, programmi (`os.run`) e notifiche; la rete non c'è
-ancora.
+programma), orologio, programmi (`os.run`), notifiche e rete: `http.get`,
+`http.post` e `http.request` vanno in HTTP e HTTPS attraverso il kernel
+(`HTTP`), e la prima volta un'app chiede il permesso «Rete».
 
 Nella home del sistema la cartella `justScript` ha alcuni esempi
 (`ricette.as` è fatto come un'app di sistema, con la barra laterale).
@@ -170,6 +171,7 @@ fn main(args: &str) -> i32 {
 | `time` | `uptime_ms`, `sleep_ms`, `now`, `date` |
 | `ipc` | `Port` (`create`, `lookup`, `send`, `recv`, `call`), messaggi tra programmi |
 | `app` | `id`, `data_dir`, `data_file`, `pick_open`, `pick_save`, `request`, `permission`: identità e sandbox |
+| `net` | `request`, `get`: HTTP e HTTPS (`Reply` con `status`, `headers`, `body`), con il permesso «Rete» |
 | radice | `main!`, `split_args` (argomenti, con le virgolette) |
 
 ### Le chiamate di sistema
@@ -224,6 +226,8 @@ File e cartelle aperti sono **handle** numerici, non descrittori Unix.
 | 41 | `WIN_SCALE` | i pixel per unità della finestra (2 su uno schermo ad alta densità) |
 | 42 | `THEME` | il tema delle finestre (oggi sempre scuro: just UI ha un solo aspetto) |
 | 43 | `WIN_SIDEBAR` | il contenuto su due pannelli come le app di sistema: la barra laterale larga quanto si chiede, poi il contenuto a `WIN_PANE_GAP` (9) unità; 0 un pannello solo |
+| 44 | `HTTP` | una richiesta HTTP o HTTPS (`METODO URL`, le intestazioni, una riga vuota, il corpo) e la risposta nella stessa forma; serve il permesso «Rete» |
+| 45 | `HTTP_READ` | la risposta intera dell'ultima `HTTP` che non stava nel buffer |
 
 Due errori riguardano la sandbox: `Denied` (permesso negato) e `Cancelled`
 (l'utente ha chiuso il selettore).

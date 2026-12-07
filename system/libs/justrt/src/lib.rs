@@ -16,8 +16,9 @@
 //! ```
 //!
 //! `alloc` works (`String`, `Vec`, `format!`); [`fs`], [`console`],
-//! [`time`], [`process`], [`ipc`] (messages between programs) and [`app`]
-//! (the app's sandbox, the file picker, permissions) wrap the system calls.
+//! [`time`], [`process`], [`ipc`] (messages between programs), [`app`]
+//! (the app's sandbox, the file picker, permissions) and [`net`] (HTTP and
+//! HTTPS) wrap the system calls.
 
 #![no_std]
 
@@ -28,6 +29,7 @@ pub mod console;
 pub mod fs;
 mod heap;
 pub mod ipc;
+pub mod net;
 pub mod process;
 pub mod sys;
 pub mod time;

@@ -2036,6 +2036,38 @@ fn call(n: u64, a: [u64; 5]) -> Result<u64, Error> {
             crate::gui::window::set_title(task::current_pid(), a[0], &title).map(|_| 0)
         }
         sys::WIN_SIDEBAR => crate::gui::window::set_sidebar(task::current_pid(), a[0], a[1]).map(|_| 0),
+        sys::HTTP => {
+            let req = user_slice(a[0], a[1])?.to_vec();
+            user_slice(a[2], a[3])?;
+            if !crate::sandbox::device_allowed(task::current_pid(), "network") {
+                return Err(Error::Denied);
+            }
+            let reply = http_request(&req)?;
+            let buf = user_slice(a[2], a[3])?;
+            let n = reply.len().min(buf.len());
+            buf[..n].copy_from_slice(&reply[..n]);
+            let len = reply.len() as u64;
+            let mut left = HTTP_LEFT.lock();
+            left.retain(|(pid, _)| *pid != task::current_pid());
+            if n < reply.len() {
+                left.push((task::current_pid(), reply));
+            }
+            Ok(len)
+        }
+        sys::HTTP_READ => {
+            let pid = task::current_pid();
+            let reply = {
+                let mut left = HTTP_LEFT.lock();
+                let i = left.iter().position(|(p, _)| *p == pid).ok_or(Error::NotFound)?;
+                if left[i].1.len() as u64 > a[1] {
+                    return Err(Error::TooLarge);
+                }
+                left.remove(i).1
+            };
+            let buf = user_slice(a[0], a[1])?;
+            buf[..reply.len()].copy_from_slice(&reply);
+            Ok(reply.len() as u64)
+        }
         sys::UNMAP => unmap_range(a[0], a[1]).map(|_| 0),
         _ => Err(Error::Unknown),
     }
@@ -2147,4 +2179,33 @@ pub fn processes_with_memory() -> Vec<ProcInfo> {
             ProcInfo { pid, label: label.unwrap_or_else(|| name.clone()), name, memory, shared }
         })
         .collect()
+}
+
+/// Replies of `HTTP` too long for the program's buffer, until `HTTP_READ`.
+static HTTP_LEFT: IrqLock<Vec<(u32, Vec<u8>)>> = IrqLock::new(Vec::new());
+
+/// Sends a request in `HTTP`'s text form and gives the reply in the same
+/// form (status line, headers, empty line, body).
+fn http_request(req: &[u8]) -> Result<Vec<u8>, Error> {
+    let split = req.windows(2).position(|w| w == b"\n\n").ok_or(Error::InvalidName)?;
+    let head = core::str::from_utf8(&req[..split]).map_err(|_| Error::InvalidName)?;
+    let mut lines = head.split('\n');
+    let (method, url) = lines.next().and_then(|l| l.split_once(' ')).ok_or(Error::InvalidName)?;
+    if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD") || !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(Error::InvalidName);
+    }
+    let pairs: Vec<(&str, &str)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim(), v.trim())).collect();
+    let body = &req[split + 2..];
+    let request = crate::net::http::Request { method, url, headers: &pairs, body: (!body.is_empty() || method != "GET").then_some(body) };
+    let res = crate::net::http::fetch(&request, &mut |_, _| !kill_requested()).map_err(|_| Error::Io)?;
+    let mut out = alloc::format!("{}\n", res.status).into_bytes();
+    for (k, v) in &res.headers {
+        out.extend_from_slice(k.as_bytes());
+        out.extend_from_slice(b": ");
+        out.extend_from_slice(v.as_bytes());
+        out.push(b'\n');
+    }
+    out.push(b'\n');
+    out.extend_from_slice(&res.body);
+    Ok(out)
 }
