@@ -53,7 +53,7 @@ honest account of what works and what doesn't.
 | | |
 |---|---|
 | **Boot** | JustBoot: loaders written from scratch for BIOS (MBR and second stage in assembly) and for UEFI (an EFI application in Rust). The same image boots from a USB stick, a hard disk or a live CD. |
-| **Desktop** | A dynamic bar at the bottom center that acts as the dock, a launchpad with global search that also looks inside files (Ctrl+Space), a control center with Wi-Fi and Bluetooth pages, PIN lock, volume and brightness, notifications, a music player and the power menu; windows in dark glass, eight resize handles, genie minimize and full screen with the bar hidden; notification center, virtual desktops, snapping, the just UI look (GTK programs too), 2× HiDPI, multiple monitors. |
+| **Desktop** | A dynamic bar at the bottom center that acts as the dock, a launchpad with global search that also looks inside files (Ctrl+Space), a control center with Wi-Fi and Bluetooth pages, lock screen with the next event, music and notifications, volume and brightness, notifications as a small pill that expands into the bar, a music capsule beside the dock and the power menu; windows in dark glass, eight resize handles, genie minimize and full screen with the bar hidden; notification center, virtual desktops, snapping, the just UI look (GTK programs too), 2× HiDPI, multiple monitors. |
 | **Apps** | Files (with image previews), Text Editor, Notes, Reminders, Calendar, Clock, Calculator, Photos, Music, Terminal, Activity Monitor, Settings, System Info, Trash and a Store with games and real programs: LibreOffice Writer, GIMP, Inkscape, Thunderbird, Gnumeric, Xournal++, FileZilla, Remmina and more from the Debian archive, and Blender from blender.org, installed and removed with one click. |
 | **Linux programs** | Static and dynamic ELF executables with Debian's glibc, GTK 3, Wayland windows, in Italian. **Firefox ESR is the default browser**, with audio and the Italian dictionary, and it presents itself to websites as Firefox for Windows, so they offer Windows programs to download. Programs with a `.desktop` file appear in Applications. A `.deb` package installs with a double click together with any missing dependencies, downloaded from the Debian archive and checked against its signature; `deb get <name>` installs by name. |
 | **justScript** | Programs in [justScript](https://github.com/justapps-it/justScript) (`.as`) start with a double click or from the Terminal, without compiling them: one with a view opens a window drawn with [just UI](https://github.com/justapps-it/justUi)'s components, and with a sidebar it gets the same panes as the system's apps. |
@@ -91,7 +91,7 @@ honest account of what works and what doesn't.
 <td><img src="docs/screenshots/blender.png" alt="Blender 5.2 installed from the Store, in Material Preview" width="100%"><br><sub>Blender 5.2, from the Store.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/blocco.png" alt="The lock screen: the large clock and the bar with the PIN keypad" width="100%"><br><sub>The PIN lock.</sub></td>
+<td><img src="docs/screenshots/blocco.png" alt="The lock screen: the large clock and the bar with the next event, music and notifications" width="100%"><br><sub>The lock screen.</sub></td>
 <td><img src="docs/screenshots/notifica.png" alt="The bar turned into a Calendar notification" width="100%"><br><sub>A notification, in the bar.</sub></td>
 <td><img src="docs/screenshots/wifi.png" alt="The Wi-Fi page of the control center" width="100%"><br><sub>The Wi-Fi page.</sub></td>
 </tr>
