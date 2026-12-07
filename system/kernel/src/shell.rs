@@ -2036,14 +2036,15 @@ impl Shell {
     }
 
     fn volumes(&self) {
-        println!("{DIM}  volume   label          size        free        on{RESET}");
+        println!("{DIM}  volume   label          type    size        free        on{RESET}");
         for v in fs::volumes() {
             let (total, free) = v.space();
             let ro = if v.read_only() { " (read-only)" } else { "" };
             println!(
-                "  {ACCENT}{:<8}{RESET} {:<14} {:>10}  {:>10}  {}{}",
+                "  {ACCENT}{:<8}{RESET} {:<14} {:<6} {:>10}  {:>10}  {}{}",
                 alloc::format!("{}:", v.name),
                 v.label,
+                v.kind,
                 Size(total).to_string(),
                 Size(free).to_string(),
                 v.source,

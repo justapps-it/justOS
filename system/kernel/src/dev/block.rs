@@ -128,6 +128,11 @@ pub fn list() -> Vec<Arc<Disk>> {
     DISKS.lock().clone()
 }
 
+/// Whether partitions of `disk` were found.
+pub fn has_partitions(disk: &Arc<Disk>) -> bool {
+    DISKS.lock().iter().any(|d| d.parent.as_ref().is_some_and(|(p, _)| Arc::ptr_eq(p, disk)))
+}
+
 pub fn find(name: &str) -> Option<Arc<Disk>> {
     DISKS.lock().iter().find(|d| d.name.eq_ignore_ascii_case(name)).cloned()
 }
@@ -427,12 +432,37 @@ pub fn gpt_free(disk: &Arc<Disk>) -> Option<(u64, u64)> {
 pub struct DiskBlocks {
     pub disk: Arc<Disk>,
     cache: BlockCache,
+    /// The last block counts even when the disk ends inside it (see
+    /// [`DiskBlocks::whole`]).
+    partial: bool,
 }
 
 impl DiskBlocks {
     pub fn new(disk: Arc<Disk>) -> DiskBlocks {
-        DiskBlocks { disk, cache: BlockCache::new() }
+        DiskBlocks { disk, cache: BlockCache::new(), partial: false }
     }
+
+    /// Blocks up to the disk's last sector: file systems of other systems
+    /// (FAT, exFAT, NTFS) count in sectors, and a partition need not end on
+    /// a block. What lies past the end reads as zeros and is not written.
+    pub fn whole(disk: Arc<Disk>) -> DiskBlocks {
+        DiskBlocks { disk, cache: BlockCache::new(), partial: true }
+    }
+}
+
+/// Reads at `lba` as much of `buf` as the disk holds; zeros past its end.
+fn read_clipped(disk: &Disk, lba: u64, buf: &mut [u8]) -> bool {
+    let room = disk.sectors.saturating_sub(lba) * disk.sector_size as u64;
+    let n = (buf.len() as u64).min(room) as usize;
+    buf[n..].fill(0);
+    n == 0 || disk.read(lba, &mut buf[..n]) == OK
+}
+
+/// Writes at `lba` as much of `buf` as the disk holds.
+fn write_clipped(disk: &Disk, lba: u64, buf: &[u8]) -> bool {
+    let room = disk.sectors.saturating_sub(lba) * disk.sector_size as u64;
+    let n = (buf.len() as u64).min(room) as usize;
+    n == 0 || disk.write(lba, &buf[..n]) == OK
 }
 
 /// Blocks read or written last, so that walking a path or reading a file
@@ -600,7 +630,7 @@ impl DiskBlocks {
         let per = self.sectors_per_block();
         let disk = &self.disk;
         if let Some(e) = self.cache.dirty_victim(block) {
-            if disk.write(e.block * per, &e.data[..]) != OK {
+            if !write_clipped(disk, e.block * per, &e.data[..]) {
                 return Err(justfs::Error::Io);
             }
             e.dirty = false;
@@ -624,7 +654,7 @@ impl DiskBlocks {
             for &(_, s, w) in &dirty[i..i + n] {
                 buf.extend_from_slice(&self.cache.sets[s][w].data[..]);
             }
-            if self.disk.write(dirty[i].0 * per, &buf) == OK {
+            if write_clipped(&self.disk, dirty[i].0 * per, &buf) {
                 for &(_, s, w) in &dirty[i..i + n] {
                     self.cache.sets[s][w].dirty = false;
                 }
@@ -655,7 +685,7 @@ impl justfs::BlockDevice for DiskBlocks {
         }
         let bs = justfs::BLOCK_SIZE;
         let mut run = alloc::vec![0u8; n as usize * bs];
-        if self.disk.read(block * per, &mut run) != OK {
+        if !read_clipped(&self.disk, block * per, &mut run) {
             return Err(justfs::Error::Io);
         }
         buf.copy_from_slice(&run[..bs]);
@@ -681,7 +711,7 @@ impl justfs::BlockDevice for DiskBlocks {
         self.make_room(block)?;
         if !self.cache.put(block, buf, true) {
             // No memory to keep it until the flush: straight to the disk.
-            if self.disk.write(block * self.sectors_per_block(), &buf[..]) != OK {
+            if !write_clipped(&self.disk, block * self.sectors_per_block(), &buf[..]) {
                 return Err(justfs::Error::Io);
             }
         }
@@ -689,7 +719,12 @@ impl justfs::BlockDevice for DiskBlocks {
     }
 
     fn block_count(&self) -> u64 {
-        self.disk.size_bytes() / justfs::BLOCK_SIZE as u64
+        let bytes = self.disk.size_bytes();
+        if self.partial {
+            bytes.div_ceil(justfs::BLOCK_SIZE as u64)
+        } else {
+            bytes / justfs::BLOCK_SIZE as u64
+        }
     }
 
     fn write_back(&mut self) -> justfs::Result<()> {

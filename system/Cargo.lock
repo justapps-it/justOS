@@ -166,11 +166,13 @@ dependencies = [
  "justaml",
  "justdeb",
  "justdk",
+ "justfat",
  "justfs",
  "justgfx",
  "justimage",
  "justjson",
  "justkit",
+ "justntfs",
  "justsbc",
  "justshell",
  "justtls",
@@ -209,6 +211,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "justfat"
+version = "0.15.0"
+dependencies = [
+ "justfs",
+ "justzip",
+]
+
+[[package]]
 name = "justfs"
 version = "0.15.0"
 
@@ -239,6 +249,14 @@ dependencies = [
 [[package]]
 name = "justmath"
 version = "0.15.0"
+
+[[package]]
+name = "justntfs"
+version = "0.15.0"
+dependencies = [
+ "justfs",
+ "justzip",
+]
 
 [[package]]
 name = "justrt"

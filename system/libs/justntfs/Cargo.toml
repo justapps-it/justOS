@@ -1,0 +1,16 @@
+[package]
+name = "justntfs"
+description = "NTFS for justOS: reading Windows disks (no_std)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+justfs.workspace = true
+
+[dev-dependencies]
+justzip.workspace = true
+
+[lints]
+workspace = true

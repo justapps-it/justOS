@@ -27,6 +27,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+mod volume;
+pub use volume::*;
+
 pub const BLOCK_SIZE: usize = 4096;
 pub const MAGIC: &[u8; 8] = b"JUSTFS\0\x01";
 pub const VERSION: u32 = 1;
@@ -1483,6 +1486,87 @@ fn put32(b: &mut [u8], at: usize, v: u32) {
 }
 fn put64(b: &mut [u8], at: usize, v: u64) {
     b[at..at + 8].copy_from_slice(&v.to_le_bytes());
+}
+
+impl<D: BlockDevice> FileSystem for Fs<D> {
+    fn kind(&self) -> &'static str {
+        "JustFS"
+    }
+    fn label(&self) -> String {
+        self.sb.label.clone()
+    }
+    fn read_only(&self) -> bool {
+        Fs::read_only(self)
+    }
+    fn space(&self) -> (u64, u64) {
+        Fs::space(self)
+    }
+    fn sync(&mut self) -> Result<()> {
+        Fs::sync(self)
+    }
+    fn write_back(&mut self) -> Result<()> {
+        Fs::write_back(self)
+    }
+    fn trim(&mut self, keep: usize) -> u64 {
+        self.dev.trim(keep)
+    }
+    fn node(&mut self, id: NodeId) -> Result<Node> {
+        Fs::node(self, id)
+    }
+    fn read(&mut self, id: NodeId, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        Fs::read(self, id, offset, buf)
+    }
+    fn write(&mut self, id: NodeId, offset: u64, data: &[u8]) -> Result<usize> {
+        Fs::write(self, id, offset, data)
+    }
+    fn truncate(&mut self, id: NodeId, size: u64) -> Result<()> {
+        Fs::truncate(self, id, size)
+    }
+    fn read_dir(&mut self, dir: NodeId) -> Result<Vec<DirEntry>> {
+        Fs::read_dir(self, dir)
+    }
+    fn find(&mut self, dir: NodeId, name: &str) -> Result<NodeId> {
+        Fs::find(self, dir, name)
+    }
+    fn create(&mut self, dir: NodeId, name: &str, kind: Kind) -> Result<NodeId> {
+        Fs::create(self, dir, name, kind)
+    }
+    fn remove(&mut self, dir: NodeId, name: &str) -> Result<()> {
+        Fs::remove(self, dir, name)
+    }
+    fn rename(&mut self, dir: NodeId, name: &str, new_dir: NodeId, new_name: &str) -> Result<()> {
+        Fs::rename(self, dir, name, new_dir, new_name)
+    }
+    fn read_link(&mut self, id: NodeId) -> Result<String> {
+        Fs::read_link(self, id)
+    }
+    fn set_mode(&mut self, id: NodeId, mode: u16) -> Result<()> {
+        Fs::set_mode(self, id, mode)
+    }
+    fn symlink(&mut self, path: &str, target: &str) -> Result<NodeId> {
+        Fs::symlink(self, path, target)
+    }
+    fn check(&mut self) -> Result<usize> {
+        Fs::check(self)
+    }
+    fn lookup(&mut self, path: &str) -> Result<NodeId> {
+        Fs::lookup(self, path)
+    }
+    fn lookup_link(&mut self, path: &str) -> Result<NodeId> {
+        Fs::lookup_link(self, path)
+    }
+    fn read_all(&mut self, id: NodeId) -> Result<Vec<u8>> {
+        Fs::read_all(self, id)
+    }
+    fn write_all(&mut self, id: NodeId, data: &[u8]) -> Result<()> {
+        Fs::write_all(self, id, data)
+    }
+    fn create_dirs(&mut self, path: &str) -> Result<NodeId> {
+        Fs::create_dirs(self, path)
+    }
+    fn write_file(&mut self, path: &str, data: &[u8]) -> Result<NodeId> {
+        Fs::write_file(self, path, data)
+    }
 }
 
 /// A block device backed by a byte vector (boot packs, tests).

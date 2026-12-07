@@ -1,0 +1,16 @@
+[package]
+name = "justfat"
+description = "FAT12, FAT16, FAT32 and exFAT for justOS: USB sticks, SD cards and disks of other computers (no_std)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+justfs.workspace = true
+
+[dev-dependencies]
+justzip.workspace = true
+
+[lints]
+workspace = true

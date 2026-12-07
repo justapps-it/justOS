@@ -205,6 +205,7 @@ avida porta a un vicolo cieco.
 |---|---|
 | USB (UHCI, OHCI, EHCI, xHCI), tastiera, mouse, tavoletta, chiavette | ✅ |
 | Dischi SATA, NVMe, virtio, schede SD | ✅ |
+| Chiavette, schede e dischi di Windows: FAT12/16/32 ed exFAT in lettura e scrittura, NTFS in lettura | ✅ provati con i volumi fatti dagli strumenti di Linux e con `fsck` su quello che scrive justOS |
 | Ethernet (e1000, igb, rtl8139/8169, pcnet, virtio-net) con DHCP | ✅ |
 | Audio (AC'97, HD Audio) | ✅ riproduzione, con un mixer per suoni di sistema e programmi; registrazione dall'ingresso HD Audio |
 | Audio dei programmi Linux e Windows (PulseAudio) | ✅ riproduzione e registrazione (Firefox, Wine, `paplay`, `parec`), microfono con il suo permesso; mancano la memoria condivisa e gli eventi |

@@ -420,6 +420,38 @@ che così crea e modifica i volumi dal computer di sviluppo.
 All'avvio ogni partizione JustFS viene montata. La prima con etichetta
 "System" diventa `sys:`, le altre prendono il nome dalla loro etichetta.
 
+### File system di altri sistemi: FAT, exFAT, NTFS
+
+Le chiavette, le schede di memoria e i dischi di Windows si montano da soli
+come gli altri volumi, con il nome della loro etichetta (`chiavetta:`,
+`disco-windows:`); `vol` nel Terminale mostra il tipo di ognuno. Il kernel
+vede ogni file system attraverso il tratto `FileSystem` di `justfs`
+(nodi, letture, scritture, cartelle, nomi): JustFS lo implementa, e così
+le due librerie che seguono.
+
+- **`justfat`**: FAT12, FAT16, FAT32 ed exFAT, in lettura e scrittura. Nomi
+  lunghi (LFN) con i nomi corti alla maniera di Windows (`NOMELU~1.TXT`) e
+  le minuscole dei nomi corti (NT), il FSInfo di FAT32; per exFAT la bitmap,
+  la tabella delle maiuscole, l'hash dei nomi, la somma di controllo di ogni
+  gruppo di voci, i file contigui senza catena nella FAT. I nomi si
+  confrontano senza distinguere le maiuscole, come fa Windows. Le immagini
+  di prova le fanno `mkfs.fat`, `mkfs.exfat` e mtools
+  (`system/libs/justfat/tests/make-images.sh`), e dopo le scritture di
+  justOS `fsck.fat` e `fsck.exfat` non devono trovare nulla.
+- **`justntfs`**: NTFS in sola lettura. Record della MFT con le sequenze di
+  aggiornamento, liste di attributi in altri record, dati in run e file
+  sparsi, file compressi da Windows (LZNT1), cartelle come B+tree di nomi
+  (`$I30`), la tabella `$UpCase`, etichetta e spazio libero dalla
+  `$Bitmap`. Scrivere su NTFS richiede di rispettare il journal
+  (`$LogFile`): un disco che Windows ha lasciato ibernato («avvio rapido»)
+  si rovinerebbe. Per ora justOS legge e basta, e i file si copiano altrove.
+
+Questi file system contano in settori, e una partizione può finire a metà
+di un blocco da 4 KiB: per loro `DiskBlocks::whole` conta anche l'ultimo
+blocco, legge zeri oltre la fine e non scrive lì. La partizione EFI non si
+monta (è del firmware e dei loader). `make test-windisks` prova tutto in
+QEMU con una chiavetta FAT16, una scheda exFAT e un disco NTFS su USB.
+
 ### Programmi
 
 Ogni processo ha la sua tabella delle pagine: la metà alta è condivisa con

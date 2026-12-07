@@ -21,7 +21,7 @@ use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use justfs::{BlockDevice, DirEntry, Fs, Kind, MemDisk, NodeId};
+use justfs::{BlockDevice, DirEntry, FileSystem, Fs, Kind, MemDisk, NodeId};
 
 pub use justfs::Error;
 
@@ -42,7 +42,9 @@ pub struct Volume {
     pub label: String,
     /// Disk the volume lives on ("memory" for RAM volumes).
     pub source: String,
-    fs: Mutex<Fs<Box<dyn BlockDevice + Send>>>,
+    /// The file system: "JustFS", "FAT32", "exFAT", "NTFS"...
+    pub kind: &'static str,
+    fs: Mutex<VolFs>,
     /// Changed since it was last flushed (see [`changed`]).
     dirty: AtomicBool,
     /// Only used with `fs` locked.
@@ -51,7 +53,7 @@ pub struct Volume {
     disk: Option<Arc<Disk>>,
 }
 
-type VolFs = Fs<Box<dyn BlockDevice + Send>>;
+type VolFs = Box<dyn FileSystem + Send>;
 
 /// Paths looked up before, so that most calls on a path do not walk its
 /// folders again: JustFS reads the entries of each folder on the way, and
@@ -172,19 +174,28 @@ pub fn volume(name: &str) -> Option<Arc<Volume>> {
     VOLUMES.lock().iter().find(|v| v.name.eq_ignore_ascii_case(name)).cloned()
 }
 
-fn mount(name: &str, source: &str, disk: Option<Arc<Disk>>, fs: Fs<Box<dyn BlockDevice + Send>>) -> Arc<Volume> {
-    let label = fs.superblock().label.clone();
+fn mount(name: &str, source: &str, disk: Option<Arc<Disk>>, fs: VolFs) -> Arc<Volume> {
+    let label = fs.label();
     let v = Arc::new(Volume {
         name: String::from(name),
         label,
         source: String::from(source),
+        kind: fs.kind(),
         fs: Mutex::new(fs),
         dirty: AtomicBool::new(false),
         names: IrqLock::new(Names::default()),
         disk,
     });
     VOLUMES.lock().push(v.clone());
-    crate::info!("fs", "mounted {}: ({}, {})", v.name, if v.label.is_empty() { "no label" } else { &v.label }, source);
+    crate::info!(
+        "fs",
+        "mounted {}: ({}, {}, {}{})",
+        v.name,
+        if v.label.is_empty() { "no label" } else { &v.label },
+        v.kind,
+        source,
+        if v.read_only() { ", read only" } else { "" }
+    );
     v
 }
 
@@ -223,7 +234,7 @@ pub fn mount_boot_pack(phys: u64, size: u64) {
     let disk = MemDisk { data: bytes.to_vec(), read_only: true };
     match Fs::mount(Box::new(disk) as Box<dyn BlockDevice + Send>, &CLOCK) {
         Ok(fs) => {
-            mount("boot", "memory", None, fs);
+            mount("boot", "memory", None, Box::new(fs));
         }
         Err(e) => crate::error!("fs", "boot pack: {e}"),
     }
@@ -237,7 +248,7 @@ pub fn mount_live_system(phys: u64, size: u64) {
     let disk = MemDisk { data: bytes.to_vec(), read_only: false };
     match Fs::mount(Box::new(disk) as Box<dyn BlockDevice + Send>, &CLOCK) {
         Ok(fs) => {
-            mount("sys", "memory (live CD)", None, fs);
+            mount("sys", "memory (live CD)", None, Box::new(fs));
         }
         Err(e) => crate::error!("fs", "live system volume: {e}"),
     }
@@ -248,29 +259,55 @@ pub fn mount_ram(bytes: usize) {
     let disk = MemDisk::new(bytes / justfs::BLOCK_SIZE);
     match Fs::format(Box::new(disk) as Box<dyn BlockDevice + Send>, "RAM", &CLOCK) {
         Ok(fs) => {
-            mount("ram", "memory", None, fs);
+            mount("ram", "memory", None, Box::new(fs));
         }
         Err(e) => crate::error!("fs", "RAM disk: {e}"),
     }
 }
 
-/// Mounts the disk if it holds JustFS (called for every new disk/partition).
+/// Mounts the disk if it holds a file system justOS knows (called for
+/// every new disk and partition): JustFS, or the FAT, exFAT and NTFS of
+/// USB sticks, memory cards and the disks of Windows computers.
 pub fn offer(disk: &Arc<Disk>) {
     if disk.sector_size as usize > justfs::BLOCK_SIZE || is_mounted_on(&disk.name) {
         return;
     }
     let mut block0 = [0u8; justfs::BLOCK_SIZE];
     let mut dev = DiskBlocks::new(disk.clone());
-    if dev.read_block(0, &mut block0).is_err() || !Fs::<MemDisk>::probe(&block0) {
+    if dev.read_block(0, &mut block0).is_err() {
         return;
     }
-    match Fs::mount(Box::new(dev) as Box<dyn BlockDevice + Send>, &CLOCK) {
-        Ok(fs) => {
-            let may_be_sys = ANY_SYSTEM.load(Ordering::Relaxed) || on_boot_disk(disk);
-            let name = name_for(&fs.superblock().label.clone(), &disk.name, may_be_sys);
-            mount(&name, &disk.name, Some(disk.clone()), fs);
+    if Fs::<MemDisk>::probe(&block0) {
+        match Fs::mount(Box::new(dev) as Box<dyn BlockDevice + Send>, &CLOCK) {
+            Ok(fs) => {
+                let may_be_sys = ANY_SYSTEM.load(Ordering::Relaxed) || on_boot_disk(disk);
+                let name = name_for(&fs.superblock().label.clone(), &disk.name, may_be_sys);
+                mount(&name, &disk.name, Some(disk.clone()), Box::new(fs));
+            }
+            Err(e) => crate::warn!("fs", "{}: JustFS volume not mounted: {e}", disk.name),
         }
-        Err(e) => crate::warn!("fs", "{}: JustFS volume not mounted: {e}", disk.name),
+        return;
+    }
+    // A whole disk with partitions holds its file systems in them; the
+    // EFI system partition belongs to the firmware and the loaders.
+    if (disk.parent.is_none() && crate::dev::block::has_partitions(disk)) || disk.kind == "EFI system" {
+        return;
+    }
+    let dev = DiskBlocks::whole(disk.clone());
+    let fs: core::result::Result<VolFs, Error> = if let Some(flavor) = justfat::probe(&block0) {
+        justfat::FatFs::mount(dev, &CLOCK).map(|f| Box::new(f) as VolFs).inspect_err(|_| {
+            crate::warn!("fs", "{}: {} volume not mounted", disk.name, flavor.name());
+        })
+    } else if justntfs::probe(&block0) {
+        justntfs::NtfsFs::mount(dev).map(|f| Box::new(f) as VolFs).inspect_err(|_| {
+            crate::warn!("fs", "{}: NTFS volume not mounted", disk.name);
+        })
+    } else {
+        return;
+    };
+    if let Ok(fs) = fs {
+        let name = name_for(&fs.label(), &disk.name, false);
+        mount(&name, &disk.name, Some(disk.clone()), fs);
     }
 }
 
@@ -331,7 +368,7 @@ pub fn format(disk: &Arc<Disk>, label: &str) -> Result<String> {
     let dev = DiskBlocks::new(disk.clone());
     let fs = Fs::format(Box::new(dev) as Box<dyn BlockDevice + Send>, label, &CLOCK)?;
     let name = name_for(label, &disk.name, true);
-    mount(&name, &disk.name, Some(disk.clone()), fs);
+    mount(&name, &disk.name, Some(disk.clone()), Box::new(fs));
     Ok(name)
 }
 
@@ -377,7 +414,7 @@ pub fn trim_caches(keep: usize) -> u64 {
         if fs.write_back().is_err() {
             crate::warn!("fs", "{}: cannot write out before trimming", v.name);
         }
-        freed += fs.device().trim(keep);
+        freed += fs.trim(keep);
     }
     freed
 }

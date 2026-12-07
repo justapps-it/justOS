@@ -13,6 +13,9 @@
 #                   IMAGE given on the command line), not build/justos.img
 #   make test-uefi  the same, started by UEFI firmware
 #   make test-iso   the same session on the live CD, with BIOS and with UEFI
+#   make test-windisks  a FAT USB stick, an exFAT card and an NTFS disk from
+#                   Windows: mounted, read, written (DISK=cdrom
+#                   scripts/test-windisks.sh build/justos.iso works offline)
 #   make test-drivers  boot once per emulated disk, network card and USB
 #                   controller and check that its driver works (SLEEP=1:
 #                   after the machine slept and woke up; test-audio too)
@@ -187,7 +190,7 @@ ifeq ($(PROFILE),release)
 CARGO_PROFILE := --release
 endif
 
-.PHONY: photos all uefi system tools live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-wifi test-win3d
+.PHONY: photos all uefi system tools live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-windisks test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-wifi test-win3d
 
 all: image
 
@@ -322,6 +325,9 @@ test-uefi: test-image
 test-drivers: test-image
 	scripts/test-drivers.sh $(TEST_IMAGE)
 
+test-windisks: test-image
+	scripts/test-windisks.sh $(TEST_IMAGE)
+
 test-iso: iso
 	DISK=cdrom scripts/test.sh $(ISO)
 	UEFI=1 DISK=cdrom OVMF_CODE=$(OVMF_CODE) OVMF_VARS=$(OVMF_VARS) scripts/test.sh $(ISO)
@@ -399,7 +405,7 @@ photos:
 	tools/assets/gen_thumbs.py rootfs/system/gui/wallpapers
 
 check:
-	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p justdk -p justfs -p justgfx -p justimage -p justmath -p justtls -p justzip -p justjson -p justdex -p justaml -p justdeb -p justsbc -p justwifi -p justshell
+	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p justdk -p justfs -p justfat -p justntfs -p justgfx -p justimage -p justmath -p justtls -p justzip -p justjson -p justdex -p justaml -p justdeb -p justsbc -p justwifi -p justshell
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p rtw8852be --lib
 	cd tools && $(CARGO) test --release
 
