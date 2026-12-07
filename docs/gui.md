@@ -110,10 +110,19 @@ Presa a modello da macOS:
   (fino a 4 MiB) finché la ricerca è aperta, così la lettera seguente non
   rilegge il disco. Maiuscole e minuscole, anche accentate, sono uguali.
 - **Notifiche**: un'app installata, un timer scaduto, un file salvato, un
-  programma che si è chiuso per un errore. La barra diventa la notifica
-  (icona, app, titolo, testo e una linea che si consuma) per 4,6 secondi; con
-  *Non disturbare* acceso mostra solo *Notifica silenziata*. Restano nel
-  centro notifiche (clic sull'orologio).
+  programma che si è chiuso per un errore. Una mini pillola (l'icona
+  dell'app e il titolo) esce da dietro la barra e si posa sopra di lei per
+  4,6 secondi, poi ci rientra: la barra resta il dock e si può usare. Un
+  clic sulla pillola la fa espandere: la barra prende il suo posto e
+  diventa la notifica intera (icona, app, titolo, testo e una linea che si
+  consuma), poi torna il dock; un altro clic la chiude subito. Se la barra
+  apre altro (lanciatore, centro di controllo) la pillola rientra. Con *Non disturbare*
+  acceso la barra mostra solo *Notifica silenziata*. Restano nel centro
+  notifiche (clic sull'orologio).
+- **Musica**: mentre c'è un brano la barra si sdoppia: dal suo lato destro
+  scivola fuori una capsula di vetro con la copertina, l'equalizzatore e
+  play/pausa, e la coppia resta al centro. Un clic sulla capsula apre il
+  lettore, il pulsante mette in pausa o riprende.
 - **Tasto destro** sulla scrivania: cambiare sfondo, mostrare o
   nascondere i widget, impostazioni dello schermo, informazioni.
 - **Finestre**: una cornice di vetro scuro (lo sfondo sfocato sotto una

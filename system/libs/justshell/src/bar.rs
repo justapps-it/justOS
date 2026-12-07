@@ -24,6 +24,10 @@ pub const HUD_MS: u32 = 1600;
 pub const NOTIFY_MS: u32 = 4600;
 pub const SILENT_MS: u32 = 1600;
 pub const CHARGE_MS: u32 = 2600;
+/// The song's capsule: while music plays the dock splits in two, the
+/// capsule sliding out of its right end, the pair centred.
+pub const SPLIT_W: f32 = 148.0;
+pub const SPLIT_GAP: f32 = 10.0;
 /// The lock screen's bar at rest, and with the password or the PIN.
 pub const LOCK_W: f32 = 560.0;
 pub const UNLOCK_W: f32 = 640.0;
@@ -62,10 +66,11 @@ pub struct Shape {
 
 impl BarState {
     /// Width, height and radius before the scale `K`.
-    pub fn shape(self, music_active: bool) -> Shape {
+    pub fn shape(self, _music_active: bool) -> Shape {
         use BarState::*;
         let (w, h, r) = match self {
-            Idle => (if music_active { 760.0 } else { 690.0 }, IDLE_H, 20.0),
+            // The song has a capsule of its own: the dock keeps its width.
+            Idle => (690.0, IDLE_H, 20.0),
             Launch => (540.0, 60.0, 30.0),
             Lock => (LOCK_W, 64.0, 32.0),
             Unlock => (UNLOCK_W, 64.0, 32.0),
@@ -183,6 +188,8 @@ pub struct Bar {
     hide: Tween,
     /// 0 glass, 1 dark (Spin, Boot, Off).
     dark: Tween,
+    /// 0 one bar, 1 the dock and the song's capsule side by side.
+    split: Tween,
     idle_w: f32,
     music: bool,
     sw: f32,
@@ -203,6 +210,7 @@ impl Bar {
             bottom: Tween::at(BOTTOM, BOTTOM_MS, EASE),
             hide: Tween::at(0.0, SCALE_MS, EASE),
             dark: Tween::at(if state.is_dark() { 1.0 } else { 0.0 }, BG_MS, LINEAR),
+            split: Tween::at(0.0, MORPH_MS, MORPH),
             idle_w: 0.0,
             music: false,
             sw,
@@ -215,7 +223,7 @@ impl Bar {
 
     /// Everything where it is going, at once.
     pub fn settle(&mut self) {
-        for t in [&mut self.w, &mut self.h, &mut self.r, &mut self.k, &mut self.bottom, &mut self.hide, &mut self.dark] {
+        for t in [&mut self.w, &mut self.h, &mut self.r, &mut self.k, &mut self.bottom, &mut self.hide, &mut self.dark, &mut self.split] {
             let v = t.target();
             t.jump(v);
         }
@@ -241,6 +249,7 @@ impl Bar {
         self.k.set(now, k);
         self.bottom.set(now, bottom);
         self.dark.set(now, if self.state.is_dark() { 1.0 } else { 0.0 });
+        self.split.set(now, if self.state == BarState::Idle && self.music { 1.0 } else { 0.0 });
     }
 
     /// Into state `s` (cancelling a transient's timer).
@@ -329,9 +338,25 @@ impl Bar {
         let k = self.k.value(now);
         let (w, h) = (self.w.value(now).max(1.0) * k, self.h.value(now).max(1.0) * k);
         let r = (self.r.value(now).max(0.0) * k).min(w / 2.0).min(h / 2.0);
-        let x = self.sw / 2.0 - w / 2.0;
+        // Split, the dock moves left by half the capsule and its gap.
+        let x = self.sw / 2.0 - w / 2.0 - self.split.value(now) * (SPLIT_GAP + SPLIT_W) * k / 2.0;
         let y = self.sh - self.bottom.value(now) - h + self.hide.value(now) * (h + 48.0);
         Geometry { x, y, w, h, r, k }
+    }
+
+    /// The song's capsule at one moment and how far out it is (0..1): it
+    /// slides out from behind the dock's right end. None while it is in.
+    pub fn split_geometry(&self, now: u64) -> Option<(Geometry, f32)> {
+        let t = self.split.value(now);
+        if t < 0.01 {
+            return None;
+        }
+        let g = self.geometry(now);
+        let k = g.k;
+        let (w, h) = (SPLIT_W * k, IDLE_H * k);
+        let x = g.x + g.w - w * (1.0 - t) + SPLIT_GAP * k * t;
+        let r = (20.0 * k).min(h / 2.0);
+        Some((Geometry { x, y: g.y + g.h - h, w, h, r, k }, t))
     }
 
     /// The shape and place the bar is going to.
@@ -364,7 +389,7 @@ impl Bar {
     /// Something still moves (to keep drawing frames).
     pub fn moving(&self, now: u64) -> bool {
         let views = self.changed_at != 0 && now < self.changed_at + (IN_DELAY_MS + VIEW_SCALE_MS) as u64;
-        views || [&self.w, &self.h, &self.r, &self.k, &self.bottom, &self.hide, &self.dark].iter().any(|t| t.moving(now))
+        views || [&self.w, &self.h, &self.r, &self.k, &self.bottom, &self.hide, &self.dark, &self.split].iter().any(|t| t.moving(now))
     }
 }
 
@@ -383,7 +408,7 @@ mod tests {
             (x.w, x.h, x.r)
         };
         assert_eq!(t(Idle), (690.0, 68.0, 20.0));
-        assert_eq!(Idle.shape(true).w, 760.0);
+        assert_eq!(Idle.shape(true).w, 690.0);
         assert_eq!(t(Launch), (540.0, 60.0, 30.0));
         assert_eq!(t(Lock), (LOCK_W, 64.0, 32.0));
         assert_eq!(t(Control), (712.0, 316.0, 28.0));
@@ -517,12 +542,13 @@ mod tests {
     }
 
     #[test]
-    fn idle_grows_with_its_content_and_music() {
+    fn idle_grows_with_its_content_not_with_music() {
         let mut b = Bar::new(Idle, 1440.0, 1024.0);
         b.set_idle_width(720.0, 0);
         assert_eq!(b.final_geometry().w, 720.0);
+        // The song goes in a capsule of its own.
         b.set_music(true, 0);
-        assert_eq!(b.final_geometry().w, 760.0);
+        assert_eq!(b.final_geometry().w, 720.0);
     }
 
     #[test]
@@ -549,5 +575,24 @@ mod tests {
         assert_eq!((inn.alpha, inn.scale), (1.0, 1.0));
         assert!(out.is_none());
         assert!(b.moving(1100) && !b.moving(1000 + 700));
+    }
+
+    #[test]
+    fn music_splits_the_dock_in_two() {
+        let mut b = Bar::new(Idle, 1280.0, 800.0);
+        assert!(b.split_geometry(0).is_none());
+        b.set_music(true, 0);
+        b.settle();
+        let g = b.final_geometry();
+        let (c, t) = b.split_geometry(u64::MAX / 2).unwrap();
+        assert!(fabs(t - 1.0) < 1e-3);
+        // Side by side, a gap apart, the pair in the middle of the screen.
+        assert!(fabs(c.x - (g.x + g.w + SPLIT_GAP * g.k)) < 0.5);
+        assert!(fabs((g.x + c.x + c.w) / 2.0 - 640.0) < 0.5);
+        assert!(fabs(c.y + c.h - (g.y + g.h)) < 0.5);
+        // Another state: the capsule goes back in.
+        b.go(Control, 0);
+        b.settle();
+        assert!(b.split_geometry(u64::MAX / 2).is_none());
     }
 }

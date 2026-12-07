@@ -81,6 +81,14 @@ const ARTS: [(u32, u32); 6] = [
     (0xFFFF_6B9A, 0xFF6D_3FE0),
 ];
 
+/// The notification coming out of the bar and going back in.
+const NOTE_IN_MS: u32 = 460;
+const NOTE_OUT_MS: u32 = 380;
+/// The mini pill: its height, padding and widest.
+const PILL_H: i32 = 40;
+const PILL_PAD: i32 = 12;
+const PILL_MAX_W: i32 = 360;
+
 fn ms() -> u64 {
     time::uptime_ms()
 }
@@ -236,6 +244,8 @@ pub(super) struct Shell {
     busy: bool,
     queue: VecDeque<Note>,
     note: Option<Note>,
+    /// When the notification over the bar came (0: none showing).
+    note_at: u64,
     level: Level,
     /// The volume and the brightness last seen.
     pub levels: (u32, u32),
@@ -299,6 +309,7 @@ impl Shell {
             busy: false,
             queue: VecDeque::new(),
             note: None,
+            note_at: 0,
             level: Level::Volume,
             levels: (crate::dev::audio::volume(), crate::gui::brightness()),
             battery: crate::acpi::power::battery(),
@@ -409,19 +420,18 @@ impl Desktop {
         let logo_w = 10 + MARK_W + 10;
         let icons = self.status_icons();
         let status_w = 42 + icons.iter().map(|i| i.1).sum::<i32>() + 12 * (icons.len() as i32 - 1);
-        let music = self.sh.song.is_some();
-        let np_w = 5 + 32 + 10 + 18 + 14;
-        let fixed = 12 + logo_w + 16 + if music { 16 + np_w } else { 0 } + 10 + status_w + 12;
+        // The song is in a capsule of its own, beside the dock.
+        let fixed = 12 + logo_w + 16 + 10 + status_w + 12;
         let m = self.main_mon();
         let room = ((m.w - 32) as f32 / self.bar_scale()) as i32;
         let n = items.len().min(((room - fixed + 8) / 50).max(0) as usize);
         let apps_w = if n > 0 { n as i32 * 50 - 8 } else { 0 };
         let need = fixed + apps_w;
-        let w = need.max(round(BarState::Idle.shape(music).w));
+        let w = need.max(round(BarState::Idle.shape(false).w));
         let logo = Rect::new(12, 13, logo_w, 42);
         let x0 = logo.right() + 16;
         let apps = (0..n).map(|i| Rect::new(x0 + i as i32 * 50, 13, 42, 42)).collect();
-        let np = music.then(|| Rect::new(x0 + apps_w + 16, 13, np_w, 42));
+        let np = None;
         let status = Rect::new(w - 12 - status_w, 11, status_w, 46);
         IdleLayout { logo, apps, np, status, icons, need }
     }
@@ -433,8 +443,10 @@ impl Desktop {
         let m = self.main_mon();
         let k = self.bar_scale();
         let lay = self.idle_layout();
-        let w = lay.need.max(round(BarState::Idle.shape(self.sh.song.is_some()).w)) as f32 * k;
-        let (x, y) = (m.x as f32 + (m.w as f32 - w) / 2.0, m.y as f32 + m.h as f32 - jbar::BOTTOM - jbar::IDLE_H * k);
+        let w = lay.need.max(round(BarState::Idle.shape(false).w)) as f32 * k;
+        // Beside the song's capsule the dock sits left of the middle.
+        let shift = if self.sh.song.is_some() { (jbar::SPLIT_GAP + jbar::SPLIT_W) * k / 2.0 } else { 0.0 };
+        let (x, y) = (m.x as f32 + (m.w as f32 - w) / 2.0 - shift, m.y as f32 + m.h as f32 - jbar::BOTTOM - jbar::IDLE_H * k);
         let items = self.bar_items();
         let r = items.iter().position(|d| d.kind == kind).and_then(|i| lay.apps.get(i).copied()).unwrap_or(Rect::new(round(w / k) / 2 - 21, 13, 42, 42));
         Rect::new(round(x + r.x as f32 * k), round(y + r.y as f32 * k), round(r.w as f32 * k), round(r.h as f32 * k))
@@ -450,7 +462,13 @@ impl Desktop {
     pub(super) fn dock_zone(&self) -> Rect {
         let b = &self.sh.bar;
         let cur = self.geom_rect(b.geometry(ms()));
-        let r = cur.union(&self.bar_rest()).union(&self.sh.painted.get());
+        let mut r = cur.union(&self.bar_rest()).union(&self.sh.painted.get());
+        if let Some(cap) = self.capsule_rect() {
+            r = r.union(&cap);
+        }
+        if self.sh.note_at != 0 {
+            r = r.union(&self.toast_rect(1.0));
+        }
         Rect::new(r.x - 48, r.y - 110, r.w + 96, r.h + 180)
     }
 
@@ -570,6 +588,18 @@ impl Desktop {
         let bar = self.geom_rect(g);
         if s == BarState::Launch && !bar.contains(x, y) {
             return self.launch_part(x, y);
+        }
+        if s == BarState::Idle {
+            if self.sh.note_at != 0 && self.toast_rect(self.toast_out()).contains(x, y) {
+                return Some(Part::Note);
+            }
+            if let Some(cap) = self.capsule_rect() {
+                if cap.contains(x, y) {
+                    let k = g.k;
+                    let play = self.capsule_play(cap, k);
+                    return Some(if play.contains(x, y) { Part::Play } else { Part::NowPlaying });
+                }
+            }
         }
         if s.is_cc() {
             let (hx, hy, hw, k) = self.head_place(s, g);
@@ -938,17 +968,92 @@ impl Desktop {
         self.next_note(l);
     }
 
+    /// The next notification out of the bar, when the dock is at rest and
+    /// none is showing: it rises over the bar, which stays the dock.
     fn next_note(&mut self, l: &mut Looper) {
-        if self.sh.queue.is_empty() || self.sh.bar.state != BarState::Idle {
+        if self.sh.queue.is_empty() || self.sh.bar.state != BarState::Idle || self.sh.note_at != 0 || self.sh.locked {
             return;
         }
-        let note = self.sh.queue.pop_front();
-        self.sh.note = note;
-        if !self.transient(l, BarState::Notify, NOTIFY_MS) {
-            if let Some(n) = self.sh.note.take() {
-                self.sh.queue.push_front(n);
-            }
+        self.sh.note = self.sh.queue.pop_front();
+        self.sh.note_at = ms();
+        self.damage_bar(l);
+    }
+
+    /// The mini pill goes back into the bar now (the bar leaving the dock).
+    fn dismiss_note(&mut self, l: &mut Looper) {
+        if self.sh.note_at == 0 {
+            return;
         }
+        let now = ms();
+        let t = now.saturating_sub(self.sh.note_at);
+        let start_out = (NOTIFY_MS - NOTE_OUT_MS) as u64;
+        if t < start_out {
+            // Out from where it is: as far in as it got coming out.
+            let p = self.toast_out();
+            let back = (p * NOTE_OUT_MS as f32) as u64;
+            self.sh.note_at = now.saturating_sub(NOTIFY_MS as u64 - back);
+        }
+        self.damage_bar(l);
+    }
+
+    /// The mini pill clicked: the bar grows into the whole notification
+    /// (icon, app, title, text) for a while, then goes back to the dock.
+    fn expand_note(&mut self, l: &mut Looper) {
+        if self.sh.note.is_none() {
+            return;
+        }
+        self.sh.note_at = 0;
+        self.transient(l, BarState::Notify, NOTIFY_MS);
+        self.damage_bar(l);
+    }
+
+    /// How far out the notification is: 0 in the bar, 1 over it.
+    fn toast_out(&self) -> f32 {
+        if self.sh.note_at == 0 {
+            return 0.0;
+        }
+        let t = ms().saturating_sub(self.sh.note_at) as f32;
+        let p = if t < NOTE_IN_MS as f32 {
+            t / NOTE_IN_MS as f32
+        } else {
+            ((NOTIFY_MS as f32 - t) / NOTE_OUT_MS as f32).min(1.0)
+        };
+        EASE.eval(p.clamp(0.0, 1.0))
+    }
+
+    /// The mini pill's width in units: the app's icon and the title.
+    fn pill_w(&self) -> i32 {
+        let title = self.sh.note.as_ref().map_or("", |n| n.title.as_str());
+        (PILL_PAD + 24 + 10 + text::width(Font::Strong15, title) + PILL_PAD).min(PILL_MAX_W)
+    }
+
+    /// The notification's mini pill `p` of the way out: from a sliver
+    /// behind the top of the dock to a pill over it.
+    fn toast_rect(&self, p: f32) -> Rect {
+        let m = self.main_mon();
+        let g = self.sh.bar.geometry(ms());
+        let k = g.k;
+        let cx = m.x as f32 + g.x + g.w / 2.0;
+        let top = m.y as f32 + g.y;
+        let (w0, h0, y0) = (96.0 * k, 24.0 * k, top + 4.0 * k);
+        let (w1, h1) = (self.pill_w() as f32 * k, PILL_H as f32 * k);
+        let y1 = top - 12.0 * k - h1;
+        let lerp = |a: f32, b: f32| a + (b - a) * p;
+        let (w, h, y) = (lerp(w0, w1), lerp(h0, h1), lerp(y0, y1));
+        Rect::new(round(cx - w / 2.0), round(y), round(w), round(h))
+    }
+
+    /// The song's capsule beside the dock where it is going, on the screen
+    /// (None while it is in).
+    fn capsule_rect(&self) -> Option<Rect> {
+        let (cg, _) = self.sh.bar.split_geometry(u64::MAX / 2)?;
+        Some(self.geom_rect(cg))
+    }
+
+    /// The play button in the capsule `cap` (scale `k`).
+    fn capsule_play(&self, cap: Rect, k: f32) -> Rect {
+        let d = round(40.0 * k);
+        Rect::new(cap.right() - round(14.0 * k) - d, cap.y + (cap.h - d) / 2, d, d)
     }
 
     pub(super) fn volume_key(&mut self, l: &mut Looper, key: Key) {
@@ -1280,7 +1385,10 @@ impl Desktop {
                 self.drag = Some(Drag::Hud);
                 self.slide(l, x, y);
             }
-            Part::Note => self.go(l, BarState::Idle),
+            // The mini pill: the bar takes it in and becomes the
+            // notification; a click on that puts it away.
+            Part::Note if self.sh.bar.state == BarState::Notify => self.go(l, BarState::Idle),
+            Part::Note => self.expand_note(l),
             Part::Shuffle => self.media(l, wm::Media::Shuffle),
             Part::Prev => self.media(l, wm::Media::Prev),
             Part::MPlay => self.media(l, wm::Media::Toggle),
@@ -1558,6 +1666,16 @@ impl Desktop {
             let was = self.sh.bar.prev;
             self.after_go(l, was, now);
         }
+        if self.sh.note_at != 0 {
+            if self.sh.bar.state != BarState::Idle || self.sh.locked {
+                self.dismiss_note(l);
+            }
+            if now.saturating_sub(self.sh.note_at) >= NOTIFY_MS as u64 {
+                self.sh.note_at = 0;
+                self.sh.note = None;
+                self.damage_bar(l);
+            }
+        }
         self.next_note(l);
         if now.saturating_sub(self.sh.battery_at) >= 5000 {
             self.sh.battery_at = now;
@@ -1624,7 +1742,7 @@ impl Desktop {
             l.damage(self.screen());
         }
         self.sh.busy = busy;
-        if self.sh.bar.moving(now) || matches!(self.sh.bar.state, BarState::Spin | BarState::Boot | BarState::Notify | BarState::Prep) {
+        if self.sh.bar.moving(now) || self.sh.note_at != 0 || matches!(self.sh.bar.state, BarState::Spin | BarState::Boot | BarState::Notify | BarState::Prep) {
             self.damage_bar(l);
         }
         if self.sh.ok_at != 0 || self.sh.wrong_at != 0 {
@@ -1657,6 +1775,7 @@ impl Desktop {
             || self.sh.black.moving(now)
             || self.sh.veil.moving(now)
             || matches!(s, BarState::Spin | BarState::Boot | BarState::Notify | BarState::Prep)
+            || self.sh.note_at != 0
             || self.sh.ok_at != 0
             || self.sh.wrong_at != 0
             || self.sh.ending.is_some()
@@ -1850,6 +1969,13 @@ impl Desktop {
             let s = if inn.state.is_cc() { inn.state } else { out.map_or(inn.state, |o| o.state) };
             painted = painted.union(&self.draw_head(c, s, g, head_alpha));
         }
+        // Out of the bar, under it: the notification and the song's capsule.
+        if self.sh.note_at != 0 {
+            painted = painted.union(&self.draw_toast(c));
+        }
+        if let Some((cg, t)) = b.split_geometry(now) {
+            painted = painted.union(&self.draw_capsule(c, cg, t));
+        }
         c.shadow(r, rad, 40, 110);
         let over_window = !self.sh.locked && self.windows.iter().any(|w| w.shown(self.space) && w.rect.overlaps(&r));
         let tint = if b.state == BarState::Music { GLASS_MUSIC } else { GLASS };
@@ -1872,6 +1998,77 @@ impl Desktop {
         self.paint_view(c, inn, g);
         c.set_clip(saved);
         self.sh.painted.set(self.sh.painted.get().union(&painted));
+    }
+
+    /// Glass like the bar's, on its own (the notification, the capsule).
+    fn bar_glass(&self, c: &mut Canvas, r: Rect, rad: i32, a: u32) {
+        c.shadow(r, rad, 30, a * 100 / 255);
+        let over_window = self.windows.iter().any(|w| w.shown(self.space) && w.rect.overlaps(&r));
+        if over_window {
+            c.fill_round(r, rad, fade(GLASS_SOLID, a));
+        } else {
+            c.blit_round(&self.blur, r, rad, GLASS);
+        }
+        c.stroke_round(r, rad, 1, fade(LINE, a));
+        c.sheen_round(r, rad, 1, fade(0x2EFF_FFFF, a));
+    }
+
+    /// The notification rising out of the bar; returns what it covers.
+    fn draw_toast(&self, c: &mut Canvas) -> Rect {
+        let p = self.toast_out();
+        if p <= 0.0 {
+            return Rect::EMPTY;
+        }
+        let Some(n) = &self.sh.note else { return Rect::EMPTY };
+        let r = self.toast_rect(p);
+        self.bar_glass(c, r, r.h / 2, (p.min(0.5) * 2.0 * 255.0) as u32);
+        // The icon and the title fade in once it has some room.
+        let a = ((p - 0.35) / 0.65).clamp(0.0, 1.0);
+        if a > 0.0 {
+            let (w, h) = (self.pill_w(), PILL_H);
+            let mut layer = Canvas::new_layer_at(w, h, c.scale());
+            if self.sh.hover == Some(Part::Note) {
+                layer.fill_round(Rect::new(0, 0, w, h), h / 2, FILL_H);
+            }
+            res::draw_icon(&mut layer, &n.icon, 24, PILL_PAD, (h - 24) / 2);
+            let tx = PILL_PAD + 24 + 10;
+            let (th, _) = text::metrics(Font::Strong15);
+            let title = text::fit(Font::Strong15, &n.title, w - tx - PILL_PAD);
+            text::draw(&mut layer, Font::Strong15, tx, (h - th) / 2, &title, WHITE);
+            let saved = c.clip();
+            c.set_clip(saved.intersect(&r));
+            c.draw_scaled(&layer, r, (a * 255.0) as u32);
+            c.set_clip(saved);
+        }
+        r.grow(40).offset(0, 14)
+    }
+
+    /// The song's capsule, `t` of the way out of the dock: the cover, the
+    /// equaliser, play or pause.
+    fn draw_capsule(&self, c: &mut Canvas, cg: Geometry, t: f32) -> Rect {
+        let Some(song) = &self.sh.song else { return Rect::EMPTY };
+        let r = self.geom_rect(cg);
+        let rad = round(cg.r);
+        self.bar_glass(c, r, rad, (t * 255.0) as u32);
+        let a = ((t - 0.4) / 0.6).clamp(0.0, 1.0);
+        if a > 0.0 {
+            let (vw, vh) = (jbar::SPLIT_W as i32, jbar::IDLE_H as i32);
+            let mut layer = Canvas::new_layer_at(vw, vh, c.scale());
+            let hot = |p: Part| self.sh.hover == Some(p);
+            let art = Rect::new(12, 12, 44, 44);
+            if hot(Part::NowPlaying) {
+                layer.fill_round(Rect::new(6, 6, 76, 56), 20, FILL_H);
+            }
+            let (g0, g1) = art_of(&song.title);
+            layer.fill_round_grad(art, 22, g0, g1);
+            icons::centered(&mut layer, "note", 18, art.x + 22, art.y + 22, WHITE);
+            self.draw_eq(&mut layer, 68, 27, song.playing);
+            let play = Rect::new(vw - 14 - 40, (vh - 40) / 2, 40, 40);
+            layer.fill_circle(play.x + 20, play.y + 20, 20, if hot(Part::Play) { 0xFFE6_E6EA } else { WHITE });
+            icons::centered(&mut layer, if song.playing { "pause" } else { "play" }, 16, play.x + 20, play.y + 20, INK);
+            c.draw_scaled(&layer, r, (a * 255.0) as u32);
+        }
+        r.grow(40).offset(0, 14)
     }
 
     fn paint_view(&self, c: &mut Canvas, f: ViewFade, g: Geometry) {
