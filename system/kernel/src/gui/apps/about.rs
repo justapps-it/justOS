@@ -141,6 +141,9 @@ impl App for About {
                 if !power.is_empty() {
                     rows.push(("Energia", power.join(" · ")));
                 }
+                if let Some(on) = crate::efi::secure_boot() {
+                    rows.push(("Avvio sicuro", String::from(if on { "Attivo (UEFI Secure Boot)" } else { "Spento" })));
+                }
                 rows.push(("Acceso da", format!("{} h {} min {} s", up / 3600, up / 60 % 60, up % 60)));
                 let mut y = area.y + 150;
                 for (k, v) in rows {

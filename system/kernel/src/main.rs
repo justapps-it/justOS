@@ -136,6 +136,9 @@ extern "C" fn kmain(boot_phys: u64) -> ! {
 
     let (free, usable) = mem::frame::stats();
     info!("kernel", "{} of memory, {} free", util::Size(usable), util::Size(free));
+    if let Some(on) = efi::secure_boot() {
+        info!("kernel", "Secure Boot: {}", if on { "on" } else { "off" });
+    }
     acpi::init(boot.rsdp, boot.memory_map());
     arch::smp::start();
     gui::boot_progress(18);

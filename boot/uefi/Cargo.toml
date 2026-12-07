@@ -13,6 +13,9 @@ authors = ["Matthias Peterlini"]
 name = "BOOTX64"
 path = "src/main.rs"
 
+[dependencies]
+justtls = { path = "../../system/libs/justtls" }
+
 [profile.dev]
 panic = "abort"
 

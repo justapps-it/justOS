@@ -65,7 +65,7 @@ honest account of what works and what doesn't.
 | **Installation** | From the justOS USB stick or CD you can install to the computer's disk, with disk selection, confirmation and a progress bar: **alongside Windows**, in the free space of the disk without erasing anything (UEFI), or on the whole disk. From the logo menu, "Restart into Windows" goes back to Windows with one click. |
 | **First boot** | A 9-step guided setup: keyboard, network, account, device name, date and time, privacy and wallpaper. |
 | **Time and network** | Time zone with daylight saving time (in Settings → Date & Time, with cities), network time, and static IP address (address, gateway and DNS) as well as DHCP. |
-| **Security** | Permissions like on a phone: no app gets any by default, and the first time an app wants one (a folder, the network, the camera, the microphone, notifications) a popup appears with *Allow*, *Only this time* and *Don't allow*; you can change your mind in Settings → Privacy. This also applies to Firefox and to Linux and Windows programs that use the microphone. Salted passwords (or a 4-8 digit PIN) and automatic screen lock. |
+| **Security** | Permissions like on a phone: no app gets any by default, and the first time an app wants one (a folder, the network, the camera, the microphone, notifications) a popup appears with *Allow*, *Only this time* and *Don't allow*; you can change your mind in Settings → Privacy. This also applies to Firefox and to Linux and Windows programs that use the microphone. Salted passwords (or a 4-8 digit PIN) and automatic screen lock. Boots with Secure Boot on (shim signed by Microsoft, the justOS key enrolled once with MokManager; kernel and boot drivers signed). |
 
 ## What it looks like
 
@@ -146,8 +146,10 @@ prepares its `C:` drive; it is a sparse file, so it takes about 1.8 GiB on
 disk.
 
 **On a USB stick.** Write `build/justos.img` to a USB stick of at least 8 GB
-with balenaEtcher, Rufus in DD mode or `dd`. It boots with BIOS and with UEFI;
-Secure Boot must be disabled. On a real PC keep in mind that many drivers are
+with balenaEtcher, Rufus in DD mode or `dd`. It boots with BIOS and with UEFI,
+also with Secure Boot on: the first time, MokManager opens and you enroll
+`JUSTOS/JUSTOS.CER` from the stick once ("Enroll key from disk", see
+[docs/avvio-sicuro.md](docs/avvio-sicuro.md)). On a real PC keep in mind that many drivers are
 written from chip documentation and tested in QEMU, not yet on much real
 hardware, and that on real graphics cards the screen stays at the resolution
 chosen by the firmware.
@@ -225,6 +227,7 @@ sandbox. What's missing and in what order it will arrive is in the
 | [docs/driver.md](docs/driver.md) | driver format and supported hardware |
 | [docs/connect.md](docs/connect.md) | JustOS Connect: the Android phone, the protocol |
 | [docs/programmi.md](docs/programmi.md) | writing programs for justOS |
+| [docs/avvio-sicuro.md](docs/avvio-sicuro.md) | Secure Boot: shim, the key to enroll, signed kernels |
 | [docs/roadmap.md](docs/roadmap.md) | what's there, what's missing, in what order |
 
 The documents in `docs/` are in Italian.
@@ -260,6 +263,7 @@ make test-display   # resolution change on every emulated graphics card
 make test-acpi      # power button, battery, sleep and wake-up
 make test-update    # update into the other slot, trial, confirmation, rollback
 make test-install   # installation on fake disks (SATA, NVMe, virtio) from disk, USB stick and CD
+make test-secureboot  # Secure Boot in OVMF: shim, MOK enrollment, signed and unsigned systems
 make test-compat    # Linux, Windows, Java and Android programs
 make test-linux     # the Linux layer: processes, signals, sockets, binder
 make test-wayland   # the Wayland compositor

@@ -197,11 +197,14 @@ stesso nome, partizioni nuove) non si scrive niente.
 
 Il loader UEFI è in `\EFI\BOOT\BOOTX64.EFI`, il percorso che ogni firmware
 prova da sé: non si scrivono voci nella NVRAM. Lo stesso disco parte anche
-da BIOS.
+da BIOS. Con shim (vedi [avvio sicuro](avvio-sicuro.md)) lì c'è shim,
+firmato da Microsoft, e accanto `GRUBX64.EFI` (il loader firmato da justOS)
+e `MMX64.EFI`; il certificato da registrare è in `\JUSTOS\JUSTOS.CER`.
+L'installatore copia questi file come li trova.
 
 **Limiti.** Settori da 512 byte (i dischi da 4K nativi non si possono
-scegliere); su dischi oltre i 2 TiB se ne usano 2; il loader non è firmato,
-quindi con Secure Boot attivo il firmware non lo avvia; non si installa
+scegliere); su dischi oltre i 2 TiB se ne usano 2; con Secure Boot attivo
+serve la chiave di justOS registrata con MokManager; non si installa
 accanto a un altro sistema: il disco scelto è cancellato tutto.
 
 `make test-install` installa da un disco IDE, da una chiavetta USB e dal CD

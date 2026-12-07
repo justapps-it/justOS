@@ -26,7 +26,7 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn read_key(file: &str) -> Result<[u8; 32]> {
+pub fn read_key(file: &str) -> Result<[u8; 32]> {
     let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let t = text.trim();
     let bytes: Option<Vec<u8>> = (0..t.len()).step_by(2).map(|i| t.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect();
@@ -55,7 +55,8 @@ fn file_entry(base: &str, name: &str, data: &[u8]) -> Value {
 }
 
 pub fn cmd_updates(args: &[String]) -> Result<()> {
-    let usage = "usage: justtool updates <store dir> <out dir> --key <file> --base-url <url> [--serial <n>] [--system <version>] [--slot <file>]";
+    let usage =
+        "usage: justtool updates <store dir> <out dir> --key <file> --base-url <url> [--serial <n>] [--system <version>] [--slot <file>]";
     let (mut pos, mut key, mut base, mut serial, mut system, mut slot) = (Vec::new(), None, None, None, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -70,7 +71,8 @@ pub fn cmd_updates(args: &[String]) -> Result<()> {
     }
     let ([store, out], Some(key), Some(base)) = (pos.as_slice(), key, base) else { return Err(usage.into()) };
     let seed = read_key(&key)?;
-    let serial = serial.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+    let serial =
+        serial.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
     fs::create_dir_all(out).map_err(|e| format!("{out}: {e}"))?;
     let mut ids: Vec<String> = fs::read_dir(store)
         .map_err(|e| format!("{store}: {e}"))?
@@ -120,7 +122,8 @@ pub fn cmd_updates(args: &[String]) -> Result<()> {
         // For `sysupdate install <file>` on justOS.
         let sig = ed25519::sign(&seed, &image);
         fs::write(Path::new(out).join(format!("{name}.sig")), format!("{}\n", hex(&sig))).map_err(|e| format!("{name}.sig: {e}"))?;
-        fields.push(("system", Value::object(vec![("version", Value::string(&header.version)), ("slot", file_entry(&base, &name, &image))])));
+        fields
+            .push(("system", Value::object(vec![("version", Value::string(&header.version)), ("slot", file_entry(&base, &name, &image))])));
         println!("system {}", header.version);
     }
     let index = format!("{}\n", Value::object(fields));
@@ -142,7 +145,16 @@ mod tests {
         std::fs::write(store.join("app"), b"\x7fELF prova").unwrap();
         std::fs::write(dir.join("key"), "07".repeat(32)).unwrap();
         let s = |p: &std::path::Path| p.to_string_lossy().into_owned();
-        let args = [s(&dir.join("store")), s(&dir.join("out")), "--key".into(), s(&dir.join("key")), "--base-url".into(), "https://example.org/u/".into(), "--serial".into(), "42".into()];
+        let args = [
+            s(&dir.join("store")),
+            s(&dir.join("out")),
+            "--key".into(),
+            s(&dir.join("key")),
+            "--base-url".into(),
+            "https://example.org/u/".into(),
+            "--serial".into(),
+            "42".into(),
+        ];
         super::cmd_updates(&args).unwrap();
         let index = std::fs::read(dir.join("out/index.json")).unwrap();
         let sig = std::fs::read_to_string(dir.join("out/index.json.sig")).unwrap();

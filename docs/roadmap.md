@@ -321,6 +321,7 @@ il firmware non ripristina da sé (`_PS0`/`_PS3`, D3cold).
 | Aggiornamento atomico con ritorno indietro | ✅ due slot di sistema, prova e conferma, ritorno automatico (`make test-update`) |
 | Password con sale e 20 000 passaggi di SHA-256, blocco automatico | ✅ |
 | Richieste di permesso (fotocamera, microfono, cartelle) | ✅ |
+| Avvio sicuro (Secure Boot) | ✅ shim firmato da Microsoft, chiave di justOS registrata con MokManager, kernel e driver di avvio firmati Ed25519 ([avvio sicuro](avvio-sicuro.md), `make test-secureboot`); il volume di sistema non è ancora verificato |
 
 **Aggiornamenti atomici A/B.** Fatto (vedi
 [architettura](architettura.md#aggiornamenti-del-sistema-ab)): il kernel e

@@ -31,7 +31,7 @@ const LOADERS: &str = "LOADERS.BIN";
 /// From a disk justOS was installed on next to Windows (the one it started
 /// from): the MBR's code, stage 2 and the UEFI loader, out of its EFI
 /// partition.
-pub fn boot_files_of(disk: &Arc<Disk>) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
+pub fn boot_files_of(disk: &Arc<Disk>) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<Vec<u8>>), String> {
     let gpt = Gpt::read(disk)?;
     let (_, lba, sectors, _) = gpt.esp().ok_or("il disco di avvio non ha la partizione EFI")?;
     let esp = block::view(disk, lba, sectors).ok_or("la partizione EFI esce dal disco")?;
@@ -45,10 +45,11 @@ pub fn boot_files_of(disk: &Arc<Disk>) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), St
     };
     let loaders = read(&format!("JUSTOS/{LOADERS}"))?;
     let efi = read("EFI/JUSTOS/BOOTX64.EFI")?;
+    let shim = super::shim_files(|name| read(&super::shim_path("EFI/JUSTOS", name)).ok())?;
     if loaders.len() < 2 * SECTOR || loaders.len() % SECTOR != 0 {
         return Err(format!("{LOADERS} non è valido"));
     }
-    Ok((loaders[..SECTOR].to_vec(), loaders[SECTOR..].to_vec(), efi))
+    Ok((loaders[..SECTOR].to_vec(), loaders[SECTOR..].to_vec(), efi, shim))
 }
 /// The boot entry's name in the firmware's menu.
 pub const ENTRY: &str = "justOS";
@@ -238,9 +239,14 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
         let loaders = fat.create(j, LOADERS, loaders.len() as u32)?;
         let ej = fat.mkdir(efi_dir, "JUSTOS")?;
         let loader = fat.create(ej, "BOOTX64.EFI", boot.efi.len() as u32)?;
-        Ok((a, b, ctl, loaders, loader))
+        let mut shim = Vec::new();
+        for (name, data) in super::SHIM_FILES.iter().zip(&boot.shim) {
+            let dir = if name.ends_with(".CER") { j } else { ej };
+            shim.push(fat.create(dir, name, data.len() as u32)?);
+        }
+        Ok((a, b, ctl, loaders, loader, shim))
     })();
-    let (a_at, b_at, ctl_at, loaders_at, efi_at) = plan.map_err(|e| {
+    let (a_at, b_at, ctl_at, loaders_at, efi_at, shim_at) = plan.map_err(|e| {
         early(format!("{e}: la partizione EFI ha {} liberi, ne servono circa {}", size_text(fat.free_clusters() as u64 * fat.cluster_bytes()), size_text(2 * slot_bytes + boot.efi.len() as u64)))
     })?;
     let part_slot = gpt.free_entry().ok_or_else(|| early(String::from("la GPT del disco non ha più posti per una partizione")))?;
@@ -288,6 +294,11 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
         }
         wr(&esp, efi_at, &efi_bin)?;
         written += efi_bin.len() as u64;
+        for (at, data) in shim_at.iter().zip(&boot.shim) {
+            let mut data = data.clone();
+            data.resize(data.len().next_multiple_of(SECTOR), 0);
+            wr(&esp, *at, &data)?;
+        }
         wr(&esp, loaders_at, &loaders)?;
         let mut ctl = vec![0u8; SECTOR];
         ctl[..8].copy_from_slice(b"ARCCTL01");
@@ -320,6 +331,12 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
         };
         if back_of("EFI/JUSTOS/BOOTX64.EFI", boot.efi.len())? != boot.efi {
             return Err(String::from("il caricatore UEFI riletto non corrisponde: il disco ha problemi"));
+        }
+        for (name, data) in super::SHIM_FILES.iter().zip(&boot.shim) {
+            let path = super::shim_path("EFI/JUSTOS", name);
+            if back_of(&path, data.len())? != *data {
+                return Err(format!("{path} riletto non corrisponde: il disco ha problemi"));
+            }
         }
         if back_of(&format!("JUSTOS/{LOADERS}"), loaders.len())? != loaders {
             return Err(String::from("i caricatori BIOS riletti non corrispondono"));

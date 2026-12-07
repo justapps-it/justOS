@@ -35,6 +35,28 @@ pub fn init(system_table: u64) {
     SYSTEM_TABLE.store(system_table, Ordering::Relaxed);
 }
 
+/// 0 not asked yet, 1 off, 2 on, 3 not known (no UEFI).
+static SECURE_BOOT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Whether the firmware enforces Secure Boot (the `SecureBoot` variable);
+/// None when started by BIOS. Asked once.
+pub fn secure_boot() -> Option<bool> {
+    let mut v = SECURE_BOOT.load(Ordering::Relaxed);
+    if v == 0 {
+        v = match available().then(|| get("SecureBoot", &GLOBAL)).flatten() {
+            Some(b) => 1 + (b.first() == Some(&1)) as u8,
+            None if available() => 1,
+            None => 3,
+        };
+        SECURE_BOOT.store(v, Ordering::Relaxed);
+    }
+    match v {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
 /// Whether the firmware's variables can be reached (started by UEFI, with
 /// a loader that passes the table).
 pub fn available() -> bool {

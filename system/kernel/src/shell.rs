@@ -1150,6 +1150,7 @@ impl Shell {
                         Err(_) => println!("usage: efi next <entry number, hex>"),
                     }
                 } else {
+                    println!("  Secure Boot: {}", if crate::efi::secure_boot() == Some(true) { "on" } else { "off" });
                     for (n, d) in crate::efi::boot_entries() {
                         println!("  Boot{n:04X}  {d}");
                     }

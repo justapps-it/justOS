@@ -17,6 +17,8 @@
 //!     0x28 sectors in all (header included)
 //!     0x30 SHA-256 of the sectors after the header
 //!     0x50 version, 32 bytes, NUL-padded     0x70 build time (Unix, u64)
+//!     0x80 Ed25519 signature of bytes 0x00..0x80, or zeros: with Secure
+//!          Boot the UEFI loader starts only a slot signed by justOS
 //!     0x1FC checksum: the 128 little-endian dwords add up to 0
 //!   sector 1…  the kernel, then the boot pack, each padded to a sector
 //!
@@ -37,9 +39,12 @@
 //! start each time, and with none left they start the other. The kernel
 //! marks its slot as working once the desktop is up.
 
-use justtls::sha2::Sha256;
+use justtls::{ed25519, sha2::Sha256};
 
 pub const SECTOR: usize = 512;
+/// The bytes of a header (and of a live medium's LIVE.SIG) that the
+/// signature after them covers.
+pub const SIGNED: usize = 0x80;
 // The boot magics keep their arcOS names: the loaders installed on disks
 // read them, and an update replaces only a slot, never the loader.
 pub const SLOT_MAGIC: &[u8; 8] = b"ARCSLOT1";
@@ -91,7 +96,7 @@ pub fn parse(image: &[u8]) -> Option<Header> {
 
 /// A slot image: the header, the kernel (flat, from its link address) and
 /// the boot pack.
-pub fn build(flat: &[u8], memsz: u64, entry: u64, pack: &[u8], version: &str, built: u64) -> Vec<u8> {
+pub fn build(flat: &[u8], memsz: u64, entry: u64, pack: &[u8], version: &str, built: u64, key: Option<&[u8; 32]>) -> Vec<u8> {
     let kernel_sectors = flat.len().div_ceil(SECTOR);
     let pack_sector = 1 + kernel_sectors;
     let pack_sectors = pack.len().div_ceil(SECTOR);
@@ -114,6 +119,10 @@ pub fn build(flat: &[u8], memsz: u64, entry: u64, pack: &[u8], version: &str, bu
     let v = version.as_bytes();
     h[0x50..0x50 + v.len().min(31)].copy_from_slice(&v[..v.len().min(31)]);
     h[0x70..0x78].copy_from_slice(&built.to_le_bytes());
+    if let Some(seed) = key {
+        let sig = ed25519::sign(seed, &h[..SIGNED]);
+        h[SIGNED..SIGNED + 64].copy_from_slice(&sig);
+    }
     seal(h);
     out
 }
@@ -150,7 +159,7 @@ mod tests {
 
     #[test]
     fn header() {
-        let img = build(&[1; 1000], 5000, 0xFFFF_FFFF_8010_0000, &[2; 600], "1.2.3", 7);
+        let img = build(&[1; 1000], 5000, 0xFFFF_FFFF_8010_0000, &[2; 600], "1.2.3", 7, None);
         assert_eq!(img.len(), (1 + 2 + 2) * SECTOR);
         let h = parse(&img).unwrap();
         assert_eq!((h.kernel_sectors, h.pack_sector, h.pack_sectors, h.total_sectors), (2, 3, 2, 5));
@@ -161,6 +170,15 @@ mod tests {
         let mut bad = img.clone();
         bad[0x08] ^= 1;
         assert!(parse(&bad).is_none());
+        assert_eq!(&img[SIGNED..SIGNED + 64], &[0; 64][..]);
+    }
+
+    #[test]
+    fn signed_header() {
+        let seed = [9; 32];
+        let img = build(&[1; 1000], 5000, 0x10_0000, &[2; 600], "1", 7, Some(&seed));
+        assert!(parse(&img).is_some());
+        assert!(ed25519::verify(&ed25519::public_key(&seed), &img[..SIGNED], &img[SIGNED..SIGNED + 64]));
     }
 
     #[test]

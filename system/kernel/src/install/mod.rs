@@ -543,10 +543,37 @@ struct BootFiles {
     info: Slot,
     /// Sectors per slot on the new disk.
     slot_sectors: u64,
+    /// With Secure Boot shim (`efi` is then shim): the files of
+    /// [`SHIM_FILES`], in that order; empty without.
+    shim: Vec<Vec<u8>>,
+}
+
+/// What comes with shim: the loader signed with the justOS key and
+/// MokManager, next to shim (it looks for them there), and the certificate
+/// the user enrolls with MokManager, in `\JUSTOS`.
+pub const SHIM_FILES: [&str; 3] = ["GRUBX64.EFI", "MMX64.EFI", "JUSTOS.CER"];
+
+/// Where a file of [`SHIM_FILES`] goes, with shim in `efi_dir`.
+pub fn shim_path(efi_dir: &str, name: &str) -> String {
+    if name.ends_with(".CER") {
+        format!("JUSTOS/{name}")
+    } else {
+        format!("{efi_dir}/{name}")
+    }
+}
+
+/// The files of [`SHIM_FILES`] through `read`, all or none (a system
+/// built without shim has none).
+pub fn shim_files(mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Result<Vec<Vec<u8>>, String> {
+    let found: Vec<Option<Vec<u8>>> = SHIM_FILES.iter().map(|n| read(n)).collect();
+    if found.iter().all(Option::is_none) {
+        return Ok(Vec::new());
+    }
+    found.into_iter().zip(SHIM_FILES).map(|(f, n)| f.ok_or_else(|| format!("manca {n}, che serve all'avvio sicuro"))).collect()
 }
 
 fn boot_files() -> Result<BootFiles, String> {
-    let (stage1, mut stage2, efi, mut slot, slot_sectors) = if crate::sysupdate::booted().is_some() {
+    let (stage1, mut stage2, efi, shim, mut slot, slot_sectors) = if crate::sysupdate::booted().is_some() {
         // From the disk the system started from.
         let (disk, slot, slot_sectors) = crate::sysupdate::running_image()?;
         let mut mbr = vec![0u8; SECTOR];
@@ -555,11 +582,11 @@ fn boot_files() -> Result<BootFiles, String> {
         if &mbr[0x190..0x194] == b"ARCB" && n == 0 {
             // Installed next to Windows: the loaders are in its EFI
             // partition.
-            let (stage1, stage2, efi) = alongside::boot_files_of(&disk)?;
+            let (stage1, stage2, efi, shim) = alongside::boot_files_of(&disk)?;
             if stage2.len() > STAGE2_MAX * SECTOR {
                 return Err("i caricatori del disco di avvio non sono validi".to_string());
             }
-            (stage1, stage2, efi, slot, slot_sectors.max(SLOT_SIZE / SECTOR as u64))
+            (stage1, stage2, efi, shim, slot, slot_sectors.max(SLOT_SIZE / SECTOR as u64))
         } else {
             if &mbr[0x190..0x194] != b"ARCB" || n == 0 || n > STAGE2_MAX {
                 return Err("il disco di avvio non ha il caricatore BIOS di justOS".to_string());
@@ -571,16 +598,15 @@ fn boot_files() -> Result<BootFiles, String> {
                 .find(|e| e[4] == 0xEF)
                 .map(|e| (get32(e, 8) as u64, get32(e, 12) as u64))
                 .ok_or("il disco di avvio non ha la partizione EFI")?;
-            let efi = fat::read_file(
-                &mut |lba, buf: &mut [u8]| {
-                    if lba + (buf.len() / SECTOR) as u64 > esp.1 {
-                        return Err("la partizione di avvio finisce prima".to_string());
-                    }
-                    rd(&disk, esp.0 + lba, buf)
-                },
-                "EFI/BOOT/BOOTX64.EFI",
-            )?;
-            (mbr, stage2, efi, slot, slot_sectors.max(SLOT_SIZE / SECTOR as u64))
+            let mut esp_read = |lba, buf: &mut [u8]| {
+                if lba + (buf.len() / SECTOR) as u64 > esp.1 {
+                    return Err("la partizione di avvio finisce prima".to_string());
+                }
+                rd(&disk, esp.0 + lba, buf)
+            };
+            let efi = fat::read_file(&mut esp_read, "EFI/BOOT/BOOTX64.EFI")?;
+            let shim = shim_files(|name| fat::read_file(&mut esp_read, &shim_path("EFI/BOOT", name)).ok())?;
+            (mbr, stage2, efi, shim, slot, slot_sectors.max(SLOT_SIZE / SECTOR as u64))
         }
     } else {
         // A live CD: what justtool iso put on the system volume.
@@ -593,8 +619,9 @@ fn boot_files() -> Result<BootFiles, String> {
         if stage1.len() != SECTOR || stage2.is_empty() || stage2.len() > STAGE2_MAX * SECTOR {
             return Err(format!("{PAYLOAD}: i caricatori non sono validi"));
         }
+        let shim = shim_files(|name| read(name).ok())?;
         let sectors = (slot.len() / SECTOR) as u64;
-        (stage1, stage2, efi, slot, (SLOT_SIZE / SECTOR as u64).max(sectors.next_multiple_of(2048)))
+        (stage1, stage2, efi, shim, slot, (SLOT_SIZE / SECTOR as u64).max(sectors.next_multiple_of(2048)))
     };
     if efi.len() < 1024 || &efi[..2] != b"MZ" {
         return Err("il caricatore UEFI non è valido".to_string());
@@ -602,7 +629,7 @@ fn boot_files() -> Result<BootFiles, String> {
     stage2.resize(stage2.len().next_multiple_of(SECTOR), 0);
     let info = Slot::check(&slot)?;
     slot.truncate(info.total as usize * SECTOR);
-    Ok(BootFiles { stage1, stage2, efi, slot, info, slot_sectors })
+    Ok(BootFiles { stage1, stage2, efi, slot, info, slot_sectors, shim })
 }
 
 /// One thing to copy.
@@ -888,11 +915,13 @@ fn write(disk: &Arc<Disk>, boot: &BootFiles, mut items: Vec<Item>, m: &mut Meter
     if room < (sys_bytes + app_bytes) * 11 / 10 + ROOM {
         return Err(format!("{}: il disco è troppo piccolo: servono almeno {}", disk.name, size_text(needed())));
     }
-    let lay = fat::build(
-        esp_bytes,
-        ESP_LBA,
-        &[("EFI/BOOT/BOOTX64.EFI", boot.efi.len() as u64), ("JUSTOS/BOOT.CTL", SECTOR as u64), ("JUSTOS/SLOTA.BIN", slot_bytes), ("JUSTOS/SLOTB.BIN", slot_bytes)],
-    )?;
+    let shim_paths: Vec<String> = SHIM_FILES.iter().take(boot.shim.len()).map(|n| shim_path("EFI/BOOT", n)).collect();
+    let mut esp_files =
+        vec![("EFI/BOOT/BOOTX64.EFI", boot.efi.len() as u64), ("JUSTOS/BOOT.CTL", SECTOR as u64), ("JUSTOS/SLOTA.BIN", slot_bytes), ("JUSTOS/SLOTB.BIN", slot_bytes)];
+    for (path, data) in shim_paths.iter().zip(&boot.shim) {
+        esp_files.push((path.as_str(), data.len() as u64));
+    }
+    let lay = fat::build(esp_bytes, ESP_LBA, &esp_files)?;
     let at = |name: &str| lay.files.iter().find(|(n, _)| n == name).map(|(_, o)| *o / SECTOR as u64).ok_or("la partizione di avvio non ha posto");
     let (efi_at, ctl_at, a_at, b_at) = (at("EFI/BOOT/BOOTX64.EFI")?, at("JUSTOS/BOOT.CTL")?, at("JUSTOS/SLOTA.BIN")?, at("JUSTOS/SLOTB.BIN")?);
     let mut efi = boot.efi.clone();
@@ -942,6 +971,11 @@ fn write(disk: &Arc<Disk>, boot: &BootFiles, mut items: Vec<Item>, m: &mut Meter
         wr(&esp, off / SECTOR as u64, table)?;
     }
     wr(&esp, efi_at, &efi)?;
+    for (path, data) in shim_paths.iter().zip(&boot.shim) {
+        let mut data = data.clone();
+        data.resize(data.len().next_multiple_of(SECTOR), 0);
+        wr(&esp, at(path)?, &data)?;
+    }
     written += lay.head.len() as u64 + efi.len() as u64;
     m.update(written, true);
     for slot_at in [a_at, b_at] {
@@ -977,6 +1011,11 @@ fn write(disk: &Arc<Disk>, boot: &BootFiles, mut items: Vec<Item>, m: &mut Meter
     let efi_back = fat::read_file(&mut |lba, buf: &mut [u8]| rd(&esp, lba, buf), "EFI/BOOT/BOOTX64.EFI")?;
     if efi_back != boot.efi {
         return Err("il caricatore UEFI riletto non corrisponde: il disco ha problemi".to_string());
+    }
+    for (path, data) in shim_paths.iter().zip(&boot.shim) {
+        if fat::read_file(&mut |lba, buf: &mut [u8]| rd(&esp, lba, buf), path)? != *data {
+            return Err(format!("{path} riletto non corrisponde: il disco ha problemi"));
+        }
     }
     let ctl_back = fat::read_file(&mut |lba, buf: &mut [u8]| rd(&esp, lba, buf), "JUSTOS/BOOT.CTL")?;
     if ctl_back != ctl {

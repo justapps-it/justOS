@@ -51,6 +51,8 @@
 #                   on disk files (a made-up Windows on MBR and on GPT; SATA,
 #                   NVMe, virtio), BIOS and UEFI; then start each one alone
 #   make shots-install  screenshots of the installer (build/shots-install)
+#   make test-secureboot  the live CD with OVMF's Secure Boot: shim, the key
+#                   enrolled with MokManager, signed and unsigned systems
 #   make updates    the signed index of updates (build/updates): the store's
 #                   apps and this justOS as a system image, signed with the
 #                   private key in UPDATES_KEY; scripts/publish-updates.sh
@@ -75,7 +77,7 @@ OVMF_VARS ?= /usr/share/OVMF/OVMF_VARS_4M.fd
 BUILD    := build
 TARGET   := system/target/x86_64-unknown-none/$(PROFILE)
 JUSTTOOL  := tools/target/release/justtool
-EFI_APP  := boot/uefi/target/x86_64-unknown-uefi/release/BOOTX64.efi
+EFI_BUILT := boot/uefi/target/x86_64-unknown-uefi/release/BOOTX64.efi
 DRIVERS  := $(notdir $(wildcard system/drivers/*))
 PACKAGES := $(DRIVERS:%=$(BUILD)/drivers/%.jdp)
 APPS     := $(notdir $(wildcard system/apps/*))
@@ -184,13 +186,28 @@ LIVE_SIZE ?= 48M
 # index is published (kernel/src/appupdate.rs looks there).
 UPDATES_KEY ?= $(HOME)/.justos-keys/updates.key
 UPDATES_URL ?= https://raw.githubusercontent.com/justapps-it/justOS/updates
+# Secure Boot (docs/avvio-sicuro.md): the keys, kept out of the repository
+# (`justtool sb-keygen` makes the missing ones), and shim with MokManager,
+# signed by Microsoft (scripts/get-shim.sh). SECURE_BOOT=0 builds without.
+SECURE_BOOT ?= 1
+SB_KEYS  ?= $(HOME)/.justos-keys
+SHIM_DIR ?= $(BUILD)/shim
+ifeq ($(SECURE_BOOT),1)
+EFI_APP  := $(BUILD)/BOOTX64.signed.efi
+# The system signed for the loader; with shim, shim starts the loader.
+SB_ARGS   = --kernel-key $(SB_KEYS)/kernel.key \
+	$$(test -f $(SHIM_DIR)/shimx64.efi && echo --shim $(SHIM_DIR) --cert $(SB_KEYS)/secureboot.cer)
+else
+EFI_APP  := $(EFI_BUILT)
+SB_ARGS  :=
+endif
 VERSION  := $(shell sed -n 's/^version = "\(.*\)"/\1/p' system/Cargo.toml | head -1)
 
 ifeq ($(PROFILE),release)
 CARGO_PROFILE := --release
 endif
 
-.PHONY: photos all uefi system tools live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-windisks test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-wifi test-win3d
+.PHONY: photos all uefi system tools live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-windisks test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-secureboot test-wifi test-win3d
 
 all: image
 
@@ -202,8 +219,17 @@ $(BUILD)/stage2.bin: boot/bios/stage2.asm
 	@mkdir -p $(BUILD)
 	nasm -f bin -o $@ $<
 
+ifeq ($(SECURE_BOOT),1)
+uefi: tools
+	@mkdir -p $(BUILD)
+	$(JUSTTOOL) sb-keygen $(SB_KEYS)
+	cd boot/uefi && JUSTOS_KERNEL_KEY=$$(../../$(JUSTTOOL) pubkey $(SB_KEYS)/kernel.key | head -1) $(CARGO) build --release
+	$(JUSTTOOL) sign-efi $(EFI_BUILT) $(EFI_APP) --key $(SB_KEYS)/secureboot.key --cert $(SB_KEYS)/secureboot.cer
+	-scripts/get-shim.sh $(SHIM_DIR)
+else
 uefi:
-	cd boot/uefi && $(CARGO) build --release
+	cd boot/uefi && JUSTOS_KERNEL_KEY= $(CARGO) build --release
+endif
 
 system:
 	cd system && $(CARGO) build $(CARGO_PROFILE) --workspace
@@ -277,7 +303,7 @@ root: live-root $(LINUX)/usr/PACKAGES
 
 image: $(BUILD)/stage1.bin $(BUILD)/stage2.bin uefi system tools $(PACKAGES) root
 	$(JUSTTOOL) image $(IMAGE) --size $(SIZE) --slot-size $(SLOT_SIZE) --version $(VERSION) \
-		--stage1 $(BUILD)/stage1.bin --stage2 $(BUILD)/stage2.bin --efi $(EFI_APP) \
+		--stage1 $(BUILD)/stage1.bin --stage2 $(BUILD)/stage2.bin --efi $(EFI_APP) $(SB_ARGS) \
 		--kernel $(TARGET)/just-kernel --drivers $(BUILD)/drivers --files $(ROOT)
 
 # Wine is in the usual image now; the old name still builds it.
@@ -289,11 +315,12 @@ test-image:
 
 # This justOS as a system update (a slot image).
 $(BUILD)/justos-$(VERSION).slot: system tools $(PACKAGES)
-	$(JUSTTOOL) slot $@ --kernel $(TARGET)/just-kernel --drivers $(BUILD)/drivers --version $(VERSION)
+	$(JUSTTOOL) slot $@ --kernel $(TARGET)/just-kernel --drivers $(BUILD)/drivers --version $(VERSION) \
+		$(if $(filter 1,$(SECURE_BOOT)),--kernel-key $(SB_KEYS)/kernel.key)
 
 iso: $(BUILD)/stage1.bin $(BUILD)/stage2.bin uefi system tools $(PACKAGES) live-root
 	$(JUSTTOOL) iso $(ISO) --size $(LIVE_SIZE) --version $(VERSION) \
-		--stage1 $(BUILD)/stage1.bin --stage2 $(BUILD)/stage2.bin --efi $(EFI_APP) \
+		--stage1 $(BUILD)/stage1.bin --stage2 $(BUILD)/stage2.bin --efi $(EFI_APP) $(SB_ARGS) \
 		--kernel $(TARGET)/just-kernel --drivers $(BUILD)/drivers --files $(LIVE_ROOT)
 
 QEMU_COMMON := -m $(MEMORY) -smp $(CPUS) -serial stdio -no-reboot -rtc base=localtime
@@ -380,6 +407,9 @@ test-update: test-image
 
 test-install: test-image iso
 	OVMF_CODE=$(OVMF_CODE) OVMF_VARS=$(OVMF_VARS) scripts/test-install.sh $(TEST_IMAGE) $(ISO)
+
+test-secureboot: iso
+	scripts/test-secureboot.py $(ISO) $(BUILD)/secureboot
 
 shots: test-image
 	scripts/gui-shots.py $(TEST_IMAGE) scripts/gui/tour.txt $(BUILD)/shots

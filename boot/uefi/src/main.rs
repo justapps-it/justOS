@@ -16,19 +16,28 @@
 //! The kernel then sees the same hand-off as from the BIOS loader, except
 //! that it was loaded at any physical address ≡ 1 MiB (mod 2 MiB) and that
 //! there is no firmware font: the kernel uses its own.
+//!
+//! With Secure Boot the firmware starts shim (`BOOTX64.EFI`, signed by
+//! Microsoft), and shim starts this loader (`grubx64.efi`, signed with the
+//! justOS key the user enrolled with MokManager); the loader then starts
+//! only a kernel and a boot pack signed by justOS (see `secure.rs`).
 
 #![no_std]
 #![no_main]
 
 #[allow(dead_code)] // the specification's names, not all of them used
 mod efi;
+mod secure;
 
+extern crate alloc;
+
+use core::alloc::{GlobalAlloc, Layout};
 use core::arch::asm;
 use core::ffi::c_void;
 use core::fmt::{self, Write};
 use core::mem::{offset_of, size_of};
 use core::ptr::{null_mut, write_bytes};
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use efi::*;
 
 const PAGE: u64 = 4096;
@@ -134,6 +143,60 @@ const MEM_BAD: u32 = 5;
 // Firmware access
 
 static SYSTEM: AtomicPtr<SystemTable> = AtomicPtr::new(null_mut());
+/// The firmware enforces Secure Boot: start only what justOS signed.
+static SECURE: AtomicBool = AtomicBool::new(false);
+
+/// What shim checks before it starts a program: the SBAT generations it
+/// was made with (https://github.com/rhboot/shim/blob/main/SBAT.md). A
+/// security fix that must revoke older loaders raises the justboot number.
+#[used]
+#[link_section = ".sbat"]
+static SBAT: [u8; SBAT_TEXT.len()] = {
+    let mut out = [0; SBAT_TEXT.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = SBAT_TEXT[i];
+        i += 1;
+    }
+    out
+};
+const SBAT_TEXT: &[u8] =
+    b"sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md\njustboot,1,justOS,justboot,1,https://github.com/justapps-it/justos\n";
+
+/// shim refuses a section with no bytes in the file, and .data is one when
+/// every writable static starts as zeros: this one does not.
+#[used]
+#[link_section = ".data"]
+static NOT_ZERO: AtomicBool = AtomicBool::new(true);
+
+/// Memory for the libraries (the signature check), from the firmware's
+/// pool; only used before ExitBootServices.
+struct Pool;
+
+// SAFETY: AllocatePool returns 8-byte aligned memory; bigger alignments get
+// a larger block, with the pool's pointer stored just before the result.
+unsafe impl GlobalAlloc for Pool {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let align = layout.align().max(8);
+        let mut p = null_mut();
+        // SAFETY: plain firmware call.
+        if unsafe { (boot_services().allocate_pool)(LOADER_DATA, layout.size() + align + 8, &mut p) } != SUCCESS {
+            return null_mut();
+        }
+        let user = (p as usize + 8 + align - 1) & !(align - 1);
+        // SAFETY: at least 8 bytes of the block lie before `user`.
+        unsafe { *((user - 8) as *mut *mut u8) = p };
+        user as *mut u8
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
+        // SAFETY: `alloc` stored the pool's pointer there.
+        unsafe { (boot_services().free_pool)(*((ptr as usize - 8) as *const *mut u8)) };
+    }
+}
+
+#[global_allocator]
+static POOL: Pool = Pool;
 
 fn system() -> &'static SystemTable {
     // SAFETY: set once at entry; the table lives as long as boot services.
@@ -184,7 +247,11 @@ macro_rules! print {
 
 /// Stops with a message; the firmware's watchdog restarts the machine.
 fn fail(what: &str, status: Status) -> ! {
-    print!("\njustOS cannot start: {what} (status {:#x})\n", status);
+    if status == SUCCESS {
+        print!("\njustOS cannot start: {what}\n");
+    } else {
+        print!("\njustOS cannot start: {what} (status {:#x})\n", status);
+    }
     loop {
         // SAFETY: plain firmware call.
         unsafe { (boot_services().stall)(1_000_000) };
@@ -329,8 +396,9 @@ fn place_kernel(memsz: u64) -> u64 {
 }
 
 /// Loads `KERNEL.BIN`: a 32-byte header (magic, entry, memory size, file
-/// size) and the flat image. Returns (physical address, memory size, entry).
-fn load_kernel(vol: &Volume) -> (u64, u64, u64) {
+/// size) and the flat image. Returns (physical address, memory size, entry,
+/// image bytes).
+fn load_kernel(vol: &Volume) -> (u64, u64, u64, u64) {
     let file = vol.open("\\JUSTOS\\KERNEL.BIN");
     let mut header = [0u8; 32];
     read_exact(file, header.as_mut_ptr(), 32, "kernel header");
@@ -344,7 +412,29 @@ fn load_kernel(vol: &Volume) -> (u64, u64, u64) {
     let phys = place_kernel(memsz);
     read_exact(file, phys as *mut u8, filesz, "cannot read the kernel");
     close(file);
-    (phys, memsz, entry)
+    (phys, memsz, entry, filesz)
+}
+
+/// With Secure Boot, a live medium starts only with `LIVE.SIG` signed by
+/// justOS and matching what was loaded.
+fn check_live(vol: &Volume, kernel: (u64, u64, u64, u64), pack: (u64, u64), system: (u64, u64)) {
+    let mut sig = [0u8; SECTOR];
+    let read = vol.try_open("\\JUSTOS\\LIVE.SIG").ok().is_some_and(|file| {
+        let ok = try_read(file, 0, sig.as_mut_ptr(), SECTOR as u64);
+        close(file);
+        ok
+    });
+    let word = |at: usize| u64::from_le_bytes(sig[at..at + 8].try_into().unwrap());
+    let fits = read
+        && &sig[..8] == secure::LIVE_MAGIC
+        && secure::signed(&sig)
+        && (word(0x08), word(0x10), word(0x18)) == (kernel.2, kernel.1, kernel.3)
+        && secure::digest(&[(kernel.0, kernel.3)]) == sig[0x20..0x40]
+        && secure::digest(&[pack]) == sig[0x40..0x60]
+        && secure::digest(&[system]) == sig[0x60..0x80];
+    if !fits {
+        fail("Secure Boot is on and this system is not signed by justOS", 0);
+    }
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
@@ -362,7 +452,8 @@ fn sector_ok(s: &[u8; SECTOR], magic: &[u8; 8]) -> bool {
 /// written back at once; with none left, the other starts. A damaged
 /// BOOT.CTL starts slot A.
 fn choose_slot(vol: &Volume) -> Option<(usize, u32, u32)> {
-    let file = vol.try_open_mode("\\JUSTOS\\BOOT.CTL", FILE_MODE_READ | FILE_MODE_WRITE).or_else(|_| vol.try_open("\\JUSTOS\\BOOT.CTL")).ok()?;
+    let file =
+        vol.try_open_mode("\\JUSTOS\\BOOT.CTL", FILE_MODE_READ | FILE_MODE_WRITE).or_else(|_| vol.try_open("\\JUSTOS\\BOOT.CTL")).ok()?;
     let mut ctl = [0u8; SECTOR];
     if !try_read(file, 0, ctl.as_mut_ptr(), SECTOR as u64) || !sector_ok(&ctl, CTL_MAGIC) {
         close(file);
@@ -423,6 +514,14 @@ fn load_slot(vol: &Volume, slot: usize) -> Option<Loaded> {
         let pack = allocate_pages(pack_bytes.div_ceil(PAGE).max(1), "no memory for the boot pack");
         if !try_read(file, pack_at, pack as *mut u8, pack_bytes) {
             return None;
+        }
+        if SECURE.load(Ordering::Relaxed) {
+            // The sectors are zero-padded, and so is the memory after each.
+            let body = [(kernel, le32(&h, 0x08) as u64 * SECTOR as u64), (pack, le32(&h, 0x1C) as u64 * SECTOR as u64)];
+            if !secure::signed(&h) || secure::digest(&body) != h[0x30..0x50] {
+                print!("{}: not signed by justOS, Secure Boot does not start it\n", SLOT_FILES[slot]);
+                return None;
+            }
         }
         Some(((kernel, memsz, entry), (pack, pack_bytes)))
     })();
@@ -663,6 +762,13 @@ extern "efiapi" fn efi_main(image: Handle, st: *mut SystemTable) -> Status {
     unsafe { (boot_services().set_watchdog_timer)(0, 0, 0, core::ptr::null()) };
 
     let vol = Volume::of_image(image);
+    if secure::enabled(system().runtime_services as *const u8) {
+        if !secure::has_key() {
+            fail("Secure Boot is on, but this loader was built without the key of justOS", 0);
+        }
+        SECURE.store(true, Ordering::Relaxed);
+    }
+    let mut live = None;
     let ((kernel_phys, kernel_size, entry), (pack_phys, pack_size), slot, disk_id) = match choose_slot(&vol) {
         Some((slot, flags, id)) => match load_slot(&vol, slot) {
             Some(loaded) => (loaded.0, loaded.1, (slot as u32 + 1) | flags, id),
@@ -673,9 +779,16 @@ extern "efiapi" fn efi_main(image: Handle, st: *mut SystemTable) -> Status {
             },
             None => fail("no system slot can be read", 0),
         },
-        None => (load_kernel(&vol), load_boot_pack(&vol), 0, 0),
+        None => {
+            let kernel = load_kernel(&vol);
+            live = Some(kernel);
+            ((kernel.0, kernel.1, kernel.2), load_boot_pack(&vol), 0, 0)
+        }
     };
     let (system_phys, system_size) = load_system(&vol);
+    if let (Some(kernel), true) = (live, SECURE.load(Ordering::Relaxed)) {
+        check_live(&vol, kernel, (pack_phys, pack_size), (system_phys, system_size));
+    }
     close(vol.0);
 
     let info_phys = allocate_pages(1, "no memory");

@@ -35,6 +35,25 @@ jobs:
       - name: Unit tests
         run: make check
 
+      # Secure Boot (docs/avvio-sicuro.md): the same keys for every release,
+      # from the repository's secrets. Without them the build makes new
+      # ones, and users would enroll a new certificate.
+      - name: Secure Boot keys
+        env:
+          SB_KEY: ${{ secrets.JUSTOS_SECUREBOOT_KEY }}
+          SB_CER: ${{ secrets.JUSTOS_SECUREBOOT_CER }}
+          SB_KERNEL: ${{ secrets.JUSTOS_KERNEL_KEY }}
+        run: |
+          if [ -n "$SB_KEY" ] && [ -n "$SB_CER" ] && [ -n "$SB_KERNEL" ]; then
+            mkdir -p ~/.justos-keys
+            printf '%s\n' "$SB_KEY" > ~/.justos-keys/secureboot.key
+            printf '%s' "$SB_CER" | base64 -d > ~/.justos-keys/secureboot.cer
+            printf '%s\n' "$SB_KERNEL" > ~/.justos-keys/kernel.key
+            chmod 600 ~/.justos-keys/*.key
+          else
+            echo "::warning::no Secure Boot keys in the secrets: this release is signed with new ones"
+          fi
+
       - name: Build
         run: make image iso
 

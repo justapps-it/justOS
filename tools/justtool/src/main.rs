@@ -12,19 +12,22 @@
 //!               | mkdir <path> | rm <path> | check
 //! justtool updates <store dir> <out dir> --key <file> --base-url <url> [--slot <file>]   the signed index of updates
 //! justtool pubkey <key file>
+//! justtool sb-keygen <dir> | sign-efi <in> <out> --key <pem> --cert <cer> | verify-efi <file> --cert <cer>   Secure Boot
 //! ```
 
 mod disk;
 mod elf;
 mod fat;
 mod iso;
+mod secureboot;
 mod slot;
 mod updates;
 
+use disk::{FileBlocks, CLOCK};
 use justdk::manifest::Manifest;
 use justdk::package::{self, Package};
 use justfs::{BlockDevice, Fs, Kind, MemDisk, BLOCK_SIZE};
-use disk::{FileBlocks, CLOCK};
+use justtls::sha2::Sha256;
 use std::fs::{self, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -53,8 +56,11 @@ fn main() -> ExitCode {
         Some("mkfs") => cmd_mkfs(&args[1..]),
         Some("updates") => updates::cmd_updates(&args[1..]),
         Some("pubkey") => updates::cmd_pubkey(&args[1..]),
+        Some("sb-keygen") => secureboot::cmd_keygen(&args[1..]),
+        Some("sign-efi") => secureboot::cmd_sign(&args[1..]),
+        Some("verify-efi") => secureboot::cmd_verify(&args[1..]),
         _ => Err(String::from(
-            "usage:\n  justtool pack <driver.manifest> <module> <out.jdp>\n  justtool inspect <file.jdp>\n  justtool image <out.img> --stage1 <bin> --stage2 <bin> --kernel <elf> --drivers <dir> [--efi <BOOTX64.efi>] [--size 256M] [--files <dir>] [--version <v>] [--slot-size 24M]\n  justtool iso <out.iso> --stage1 <bin> --stage2 <bin> --kernel <elf> --drivers <dir> --efi <BOOTX64.efi> [--size 16M] [--files <dir>]\n  justtool slot <out.slot> --kernel <elf> --drivers <dir> [--version <v>]\n  justtool fs <image> ls [path] | cat <path> | put <local> <path> | get <path> <local> | mkdir <path> | rm <path> | check\n  justtool mkfs <image> [--size 64M] [--label Data]\n  justtool updates <store dir> <out dir> --key <file> --base-url <url> [--serial <n>] [--slot <file>]\n  justtool pubkey <key file>",
+            "usage:\n  justtool pack <driver.manifest> <module> <out.jdp>\n  justtool inspect <file.jdp>\n  justtool image <out.img> --stage1 <bin> --stage2 <bin> --kernel <elf> --drivers <dir> [--efi <BOOTX64.efi>] [--size 256M] [--files <dir>] [--version <v>] [--slot-size 24M]\n  justtool iso <out.iso> --stage1 <bin> --stage2 <bin> --kernel <elf> --drivers <dir> --efi <BOOTX64.efi> [--size 16M] [--files <dir>]\n  justtool slot <out.slot> --kernel <elf> --drivers <dir> [--version <v>]\n  justtool fs <image> ls [path] | cat <path> | put <local> <path> | get <path> <local> | mkdir <path> | rm <path> | check\n  justtool mkfs <image> [--size 64M] [--label Data]\n  justtool updates <store dir> <out dir> --key <file> --base-url <url> [--serial <n>] [--slot <file>]\n  justtool pubkey <key file>\n  justtool sb-keygen <dir>\n  justtool sign-efi <in.efi> <out.efi> --key <pem> --cert <cer>\n  justtool verify-efi <file.efi> --cert <cer>",
         )),
     };
     match result {
@@ -202,6 +208,13 @@ struct Inputs {
     /// The system's version, for the slot header.
     version: String,
     slot_size: u64,
+    /// Signs slots and LIVE.SIG for Secure Boot (Ed25519 seed).
+    kernel_key: Option<[u8; 32]>,
+    /// shim and MokManager (`shimx64.efi`, `mmx64.efi`), which start the loader
+    /// with Secure Boot on; `--efi` is then the signed loader.
+    shim: Option<(Vec<u8>, Vec<u8>)>,
+    /// The certificate (DER) the user enrolls with MokManager.
+    cert: Option<Vec<u8>>,
 }
 
 /// `stages`: whether the BIOS loader's stages are needed (not for a slot).
@@ -210,6 +223,7 @@ fn parse_inputs(args: &[String], stages: bool) -> Result<Inputs> {
     let mut size = None;
     let (mut stage1, mut stage2, mut kernel, mut drivers, mut files, mut efi) = (None, None, None, None, None, None);
     let (mut version, mut slot_size) = (None, SLOT_SIZE);
+    let (mut kernel_key, mut shim, mut cert) = (None, None, None);
     let mut i = 0;
     while i < args.len() {
         let next = || args.get(i + 1).cloned().ok_or(format!("{} needs a value", args[i]));
@@ -223,6 +237,9 @@ fn parse_inputs(args: &[String], stages: bool) -> Result<Inputs> {
             "--efi" => efi = Some(next()?),
             "--version" => version = Some(next()?),
             "--slot-size" => slot_size = parse_size(&next()?)?,
+            "--kernel-key" => kernel_key = Some(updates::read_key(&next()?)?),
+            "--shim" => shim = Some(next()?),
+            "--cert" => cert = Some(secureboot::read_cert(&read(next()?)?)?),
             a if a.starts_with("--") => return Err(format!("unknown option {a}")),
             a => {
                 out = Some(a.to_string());
@@ -242,6 +259,17 @@ fn parse_inputs(args: &[String], stages: bool) -> Result<Inputs> {
     let kernel_elf = read(&kernel_path)?;
     let drivers = load_drivers(Path::new(&drivers.ok_or("missing --drivers")?))?;
     let efi = efi.map(read).transpose()?;
+    let shim = match shim {
+        Some(dir) => {
+            let dir = Path::new(&dir);
+            let file = |name: &str| read(dir.join(name).to_string_lossy().into_owned());
+            Some((file("shimx64.efi")?, file("mmx64.efi")?))
+        }
+        None => None,
+    };
+    if shim.is_some() && cert.is_none() {
+        return Err("--shim needs --cert: the certificate to enroll".into());
+    }
     let version = version.unwrap_or_else(|| String::from("0"));
     if version.len() > 31 {
         return Err("the version is longer than 31 bytes".into());
@@ -265,7 +293,24 @@ fn parse_inputs(args: &[String], stages: bool) -> Result<Inputs> {
         return Err("kernel too big".into());
     }
     let pack = build_boot_pack(&drivers)?;
-    Ok(Inputs { out, size, stage1, stage2, flat, memsz, entry: elf.entry, drivers, pack, files, efi, version, slot_size })
+    Ok(Inputs {
+        out,
+        size,
+        stage1,
+        stage2,
+        flat,
+        memsz,
+        entry: elf.entry,
+        drivers,
+        pack,
+        files,
+        efi,
+        version,
+        slot_size,
+        kernel_key,
+        shim,
+        cert,
+    })
 }
 
 impl Inputs {
@@ -283,7 +328,39 @@ impl Inputs {
 
     /// The slot image: header, kernel and boot pack.
     fn slot(&self) -> Vec<u8> {
-        slot::build(&self.flat, self.memsz, self.entry, &self.pack, &self.version, slot::build_time())
+        slot::build(&self.flat, self.memsz, self.entry, &self.pack, &self.version, slot::build_time(), self.kernel_key.as_ref())
+    }
+
+    /// The boot files of an EFI system partition: the loader alone, or with
+    /// Secure Boot shim first (it looks for `grubx64.efi` next to itself),
+    /// MokManager and the certificate to enroll.
+    fn efi_files(&self, loader: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+        match (&self.shim, &self.cert) {
+            (Some((shim, mok)), Some(cert)) => vec![
+                ("EFI/BOOT/BOOTX64.EFI", shim.clone()),
+                ("EFI/BOOT/GRUBX64.EFI", loader.to_vec()),
+                ("EFI/BOOT/MMX64.EFI", mok.clone()),
+                ("JUSTOS/JUSTOS.CER", cert.clone()),
+            ],
+            _ => vec![("EFI/BOOT/BOOTX64.EFI", loader.to_vec())],
+        }
+    }
+
+    /// LIVE.SIG: what a live medium starts with Secure Boot (see
+    /// boot/uefi/src/secure.rs).
+    fn live_sig(&self, system: &[u8]) -> Option<Vec<u8>> {
+        let seed = self.kernel_key.as_ref()?;
+        let mut s = vec![0u8; SECTOR as usize];
+        s[..8].copy_from_slice(b"JUSTSIG1");
+        for (at, v) in [(0x08, self.entry), (0x10, self.memsz), (0x18, self.flat.len() as u64)] {
+            s[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        s[0x20..0x40].copy_from_slice(&Sha256::digest(&self.flat));
+        s[0x40..0x60].copy_from_slice(&Sha256::digest(&self.pack));
+        s[0x60..0x80].copy_from_slice(&Sha256::digest(system));
+        let sig = justtls::ed25519::sign(seed, &s[..slot::SIGNED]);
+        s[slot::SIGNED..slot::SIGNED + 64].copy_from_slice(&sig);
+        Some(s)
     }
 
     /// Fills a freshly formatted system volume: the usual folders and the
@@ -389,7 +466,7 @@ fn cmd_image(args: &[String]) -> Result<()> {
     padded.resize(slot_size as usize, 0);
     let mut files = Vec::new();
     if let Some(loader) = &inputs.efi {
-        files.push(("EFI/BOOT/BOOTX64.EFI", loader.clone()));
+        files.extend(inputs.efi_files(loader));
     }
     files.push(("JUSTOS/BOOT.CTL", vec![0; SECTOR as usize]));
     files.push(("JUSTOS/SLOTA.BIN", padded.clone()));
@@ -493,22 +570,28 @@ fn cmd_iso(args: &[String]) -> Result<()> {
     let fserr = |e: justfs::Error| format!("system volume: system/install: {e}");
     fs.create_dirs("system/install").map_err(fserr)?;
     let slot_image = inputs.slot();
-    for (name, data) in [("stage1.bin", &inputs.stage1), ("stage2.bin", &inputs.stage2), ("BOOTX64.EFI", &efi), ("justos.slot", &slot_image)] {
-        fs.write_file(&format!("system/install/{name}"), data).map_err(fserr)?;
+    // With shim, BOOTX64.EFI is shim and GRUBX64.EFI the loader.
+    let mut install = vec![("stage1.bin", inputs.stage1.clone()), ("stage2.bin", inputs.stage2.clone()), ("justos.slot", slot_image)];
+    for (path, data) in inputs.efi_files(&efi) {
+        install.push((path.rsplit('/').next().unwrap(), data));
+    }
+    for (name, data) in install {
+        fs.write_file(&format!("system/install/{name}"), &data).map_err(fserr)?;
     }
     fs.sync().map_err(fserr)?;
     let system = fs.into_device().data;
 
     // The EFI image (FAT) holds the loader, the kernel, the boot pack and
     // the system volume; the BIOS loader reads the last two from inside it.
-    let payload = efi.len() + inputs.flat.len() + inputs.pack.len() + system.len();
+    let mut files = inputs.efi_files(&efi);
+    files.push(("JUSTOS/KERNEL.BIN", inputs.kernel_bin()));
+    files.push(("JUSTOS/BOOTPACK.IMG", inputs.pack.clone()));
+    files.push(("JUSTOS/SYSTEM.IMG", system.clone()));
+    if let Some(sig) = inputs.live_sig(&system) {
+        files.push(("JUSTOS/LIVE.SIG", sig));
+    }
+    let payload: usize = files.iter().map(|(_, data)| data.len()).sum();
     let fat_size = ((payload as u64 + (2 << 20)) * 9 / 8).next_multiple_of(1 << 20).max(9 << 20);
-    let files = vec![
-        ("EFI/BOOT/BOOTX64.EFI", efi),
-        ("JUSTOS/KERNEL.BIN", inputs.kernel_bin()),
-        ("JUSTOS/BOOTPACK.IMG", inputs.pack.clone()),
-        ("JUSTOS/SYSTEM.IMG", system.clone()),
-    ];
     let (fat_image, offsets) = fat::build(fat_size, 0, files)?;
     let offset_of = |name: &str| offsets.iter().find(|(n, _)| n == name).map(|(_, o)| *o).unwrap();
 
