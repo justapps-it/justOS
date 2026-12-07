@@ -9,10 +9,14 @@
 //! The layout follows justScript's desktop renderer: a window's content on
 //! a MainContent panel (or a lone `split` as Sidebar and MainContent), the
 //! open `panel` docked at the right or as a bottom sheet, `toast` and `fab`
-//! floating over the content. On justOS the window's frame already has the
-//! one line round it and a pane under the content: a window of one column
-//! is drawn straight on that pane, and the panels of a split or of a docked
-//! drawer are filled but have no line of their own. Every element has a size from its
+//! floating over the content. On justOS a program's window is laid out as
+//! the system's apps: the frame has the one line round it and the panes
+//! under the content are the window's. A window of one column is drawn
+//! straight on its pane; a `split` of a sidebar and the content asks the
+//! window for its two panes (`WIN_SIDEBAR`, see [`View::sidebar`]), as File
+//! and Impostazioni have them, and draws each part on its pane. Other
+//! panels (a split of three, a docked drawer) are filled but have no line
+//! of their own. Every element has a size from its
 //! content and the width it is given ([`View::measure`]), and is drawn in
 //! the box its parent gives it ([`View::draw`]).
 
@@ -108,6 +112,9 @@ pub struct View {
     pub error: Option<String>,
     /// What closes the open panel (its handler), for Escape.
     close_panel: Option<ActionId>,
+    /// The width of the window's sidebar pane for the last frame (0: one
+    /// pane): the program hands it to the window (`Window::set_sidebar`).
+    pub sidebar: i32,
 }
 
 const MAIN: Id = 1 << 62;
@@ -138,6 +145,7 @@ impl View {
             caret: true,
             error: None,
             close_panel: None,
+            sidebar: 0,
         }
     }
 
@@ -172,6 +180,7 @@ impl View {
         self.fields.clear();
         self.animating = false;
         self.close_panel = None;
+        self.sidebar = 0;
         c.px.fill(0);
         c.reset_clip();
         self.clip = c.bounds();
@@ -448,6 +457,12 @@ impl View {
         let shown: Vec<&&UiNode> = body.iter().filter(|c| c.kind != UiKind::Spacer).collect();
         let lone_split = shown.len() == 1 && shown[0].kind == UiKind::Split;
         let docked = panel.filter(|_| area.w >= COMPACT_WIDTH);
+        // A sidebar and the content: the window's own two panes, as the
+        // system's apps (a drawer goes on the content's pane).
+        if lone_split && kids(shown[0]).len() == 2 && area.w >= COMPACT_WIDTH {
+            self.system_split(c, n, shown[0], area, docked);
+            return;
+        }
         // One column, no drawer, no colour of its own: the window's pane is
         // the MainContent.
         let fill = self.color(n, Attr::Fill);
@@ -500,6 +515,66 @@ impl View {
             self.sheet(c, p, area);
         }
         if let Some(p) = panel {
+            self.close_panel = p.action;
+        }
+    }
+
+    /// A `split` of a sidebar and the content on the window's two panes
+    /// (the window draws them: see [`View::sidebar`]), the docked drawer at
+    /// the right of the content's pane, the toast and the fab over the
+    /// content.
+    fn system_split(&mut self, c: &mut Canvas, n: &UiNode, split: &UiNode, area: Rect, docked: Option<&UiNode>) {
+        let gap = justui::PANE_GAP;
+        let children = kids(split);
+        let widths = split_widths(&children, area.w, gap);
+        let side = widths[0].clamp(0, area.w / 2);
+        self.sidebar = side;
+        let main = Rect::new(area.x + side + gap, area.y, area.w - side - gap, area.h);
+        let (m, outer, meet) = (PANEL_MARGIN, PANEL_RADIUS, PANEL_INNER_RADIUS);
+        let drawer = docked.map(|p| {
+            let w = fixed(p, Attr::Width).unwrap_or(SIDE_PANEL_WIDTH).min(main.w * 3 / 5);
+            (p, Rect::new(main.right() - m - w, main.y + m, w, main.h - 2 * m))
+        });
+        let content = match drawer {
+            Some((_, r)) => Rect::new(main.x, main.y, r.x - PANEL_GAP - main.x, main.h),
+            None => main,
+        };
+        // The sidebar as the system's: its parts 12 from the pane's edges;
+        // the content 24 from its pane's.
+        let pad = fixed(split, Attr::Padding);
+        let cells = [(Rect::new(area.x, area.y, side, area.h), pad.unwrap_or(12)), (content, pad.unwrap_or(24))];
+        for (i, (ch, (cell, pad))) in children.iter().zip(cells).enumerate() {
+            let view = cell.grow(-pad);
+            let id = self.id(ch) ^ 0x55;
+            let node: &UiNode = ch;
+            let error = if i == 1 { self.error.clone() } else { None };
+            self.scrolling(c, id, view, pad.min(12), |v, c, rr| {
+                let mut y = rr.y;
+                if let Some(e) = &error {
+                    let h = v.kit.alert_height(rr.w, "danger", None, "Errore nel programma", Some(e));
+                    v.kit.alert(c, Rect::new(rr.x, y, rr.w, h), "danger", None, "Errore nel programma", Some(e));
+                    y += h + 12;
+                }
+                let (_, h) = v.measure(node, rr.w, false);
+                v.draw(c, node, Rect::new(rr.x, y, rr.w, h), false);
+                y + h - rr.y
+            });
+        }
+        if let Some((p, r)) = drawer {
+            self.kit.pane(c, r, [meet, outer, outer, meet], DRAWER, 0);
+            self.panel_contents(c, p, r.grow(-20));
+        }
+        let mut bottom = content.bottom() - 24;
+        if let Some(t) = n.children.iter().find(|c| c.kind == UiKind::Toast) {
+            let w = fixed(t, Attr::Width).unwrap_or(440).min(content.w - 28);
+            let r = Rect::new(content.x + (content.w - w) / 2, bottom - TOAST_HEIGHT, w, TOAST_HEIGHT);
+            self.toast(c, t, r);
+            bottom = r.y - 12;
+        }
+        if let Some(f) = n.children.iter().find(|c| c.kind == UiKind::Fab) {
+            self.fab(c, f, Rect::new(content.right() - 24 - FAB, bottom - FAB, FAB, FAB));
+        }
+        if let Some(p) = docked {
             self.close_panel = p.action;
         }
     }

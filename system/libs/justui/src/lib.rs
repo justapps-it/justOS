@@ -67,6 +67,9 @@ pub enum Event {
 pub const RESIZABLE: u64 = sys::WIN_RESIZABLE;
 /// [`Window::with_flags`]: files may be dropped on the window ([`Event::Drop`]).
 pub const DROPS: u64 = sys::WIN_DROPS;
+/// The gap between a window's sidebar pane and its content's
+/// ([`Window::set_sidebar`]).
+pub const PANE_GAP: i32 = sys::WIN_PANE_GAP;
 
 pub struct Window {
     handle: u64,
@@ -184,6 +187,15 @@ impl Window {
 
     pub fn set_title(&self, title: &str) {
         call(sys::WIN_TITLE, self.handle, title.as_ptr() as u64, title.len() as u64, 0, 0);
+    }
+
+    /// The content in two panes, as the system's apps with a sidebar: the
+    /// sidebar `width` units wide at the left, the content from `width +
+    /// WIN_PANE_GAP` (0: one pane). The panes are the window's; the program
+    /// draws on them (what it leaves transparent shows them). An older
+    /// system ignores it.
+    pub fn set_sidebar(&self, width: i32) {
+        call(sys::WIN_SIDEBAR, self.handle, width.max(0) as u64, 0, 0, 0);
     }
 
     /// The next event, waiting up to `ms` milliseconds (0: only look). The

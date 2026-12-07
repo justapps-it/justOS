@@ -132,9 +132,16 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
     v.error = error;
     v.load_images(&nodes);
     let mut dirty = true;
+    let mut sidebar = 0;
     loop {
         if dirty {
             v.frame(&mut win.canvas, &nodes);
+            // A sidebar and the content: the window's two panes, as the
+            // system's apps have them.
+            if v.sidebar != sidebar {
+                sidebar = v.sidebar;
+                win.set_sidebar(sidebar);
+            }
             win.present();
             dirty = false;
         }

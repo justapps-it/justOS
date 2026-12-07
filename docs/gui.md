@@ -119,13 +119,16 @@ Presa a modello da macOS:
 - **Finestre**: una cornice di vetro scuro (lo sfondo sfocato sotto una
   tinta scura, una linea bianca sottile tutt'intorno e un riflesso lungo il
   bordo superiore) con il nome dell'app in alto a sinistra e, in alto a
-  destra, tre pulsanti tondi con i simboli di Lucide: riduci, schermo intero
-  e chiudi, sempre arancione (più scuro sotto il puntatore); il contenuto
+  destra, in una pillola con un contorno sottile (come nella decorazione
+  delle finestre di ArcBase), tre pulsanti tondi scuri con i simboli di
+  Lucide: riduci, schermo intero e chiudi, sempre arancione (più scuro sotto
+  il puntatore); il contenuto
   sta su un pannello arrotondato più scuro, con la barra laterale a parte
   nelle app che ne hanno una (gli angoli dove i due pannelli si toccano sono
   più stretti). La linea è una sola, quella della cornice: i pannelli non
-  ne hanno, e i programmi justScript di una colonna disegnano direttamente
-  sul pannello della finestra. Si spostano trascinando la riga del titolo; il
+  ne hanno. Le finestre dei programmi hanno gli stessi pannelli: un
+  programma chiede la barra laterale con `WIN_SIDEBAR` (justScript lo fa
+  per uno `split` di barra e contenuto). Si spostano trascinando la riga del titolo; il
   **doppio clic** la ingrandisce fino alla barra, che resta visibile (un
   altro doppio clic la riporta com'era). Si ridimensionano da tutti e
   quattro i lati e gli angoli (otto maniglie), fino a 460 × 320 al minimo.

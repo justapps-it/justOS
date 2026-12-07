@@ -37,6 +37,8 @@ pub struct Shared {
     icon: String,
     /// The content size asked for.
     size: (i32, i32),
+    /// The sidebar's pane, in units (0: one pane; `WIN_SIDEBAR`).
+    sidebar: i32,
     resizable: bool,
     /// The last frame, and a number that changes with each one.
     frame: Canvas,
@@ -111,6 +113,7 @@ pub fn create(pid: u32, title: &str, w: i32, h: i32, flags: u64) -> Result<u64, 
         title: String::from(title),
         icon,
         size: (w, h),
+        sidebar: 0,
         resizable: flags & sys::WIN_RESIZABLE != 0,
         frame: Canvas::new_layer(w, h),
         generation: 0,
@@ -203,6 +206,19 @@ pub fn theme() -> u64 {
 pub fn set_title(pid: u32, handle: u64, title: &str) -> Result<(), sys::Error> {
     let win = get(handle, pid).ok_or(sys::Error::BadHandle)?;
     win.lock().title = String::from(title);
+    Ok(())
+}
+
+/// `WIN_SIDEBAR`: the content in two panes, the sidebar `width` units wide
+/// (0: one pane), as the built-in apps with a sidebar.
+pub fn set_sidebar(pid: u32, handle: u64, width: u64) -> Result<(), sys::Error> {
+    let win = get(handle, pid).ok_or(sys::Error::BadHandle)?;
+    let mut s = win.lock();
+    s.sidebar = width.min(MAX_W as u64) as i32;
+    // Drawn again with the next frame.
+    s.generation += 1;
+    drop(s);
+    crate::dev::input::wake_gui_soon();
     Ok(())
 }
 
@@ -333,6 +349,10 @@ impl App for UserWindow {
 
     fn resizable(&self) -> bool {
         self.shared.lock().resizable
+    }
+
+    fn sidebar(&self) -> i32 {
+        self.shared.lock().sidebar
     }
 
     fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, _focused: bool) {

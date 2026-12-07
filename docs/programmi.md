@@ -67,7 +67,12 @@ Un doppio clic su un `.as` nei File lo avvia con una finestra. Un programma
 con una `view` apre la sua finestra, disegnata con i componenti di
 [just UI](https://github.com/justapps-it/justUi) (bottoni, gruppi, liste,
 interruttori, campi, avvisi, calendario, pannello laterale...) e le icone di
-Lucide; quello che stampa e i dati che chiede con `input` vanno nel
+Lucide. La finestra è come quelle delle app di sistema: la cornice con il
+nome e i pulsanti, e il contenuto sui pannelli della finestra. Un programma
+di una colonna disegna sul pannello della finestra; uno `split` di due parti
+(la barra laterale e il contenuto) prende i due pannelli che hanno File e
+Impostazioni (`WIN_SIDEBAR`), con la ricerca, le sezioni e il gruppo di
+pulsanti nella barra come le app di sistema. Quello che stampa e i dati che chiede con `input` vanno nel
 Terminale da cui è partito, o, se è partito dal desktop, in una finestra
 d'uscita che resta aperta finché la si chiude e dice com'è finito il
 programma. I moduli che importa si cercano accanto al file. La libreria
@@ -75,7 +80,8 @@ standard usa il sistema: file (i percorsi relativi partono dalla cartella del
 programma), orologio, programmi (`os.run`) e notifiche; la rete non c'è
 ancora.
 
-Nella home del sistema la cartella `justScript` ha alcuni esempi.
+Nella home del sistema la cartella `justScript` ha alcuni esempi
+(`ricette.as` è fatto come un'app di sistema, con la barra laterale).
 `scripts/sync-justscript.sh` aggiorna il compilatore e la macchina virtuale
 (`system/libs/arcc-core`, `system/libs/arc-vm`) da una copia di justScript.
 
@@ -216,6 +222,8 @@ File e cartelle aperti sono **handle** numerici, non descrittori Unix.
 | 39 | `PICK_FILE` | il selettore di file del sistema (`PICK_OPEN` o `PICK_SAVE`) |
 | 40 | `WIN_DROPPED` | i file dell'ultimo rilascio sulla finestra, uno per riga |
 | 41 | `WIN_SCALE` | i pixel per unità della finestra (2 su uno schermo ad alta densità) |
+| 42 | `THEME` | il tema delle finestre (oggi sempre scuro: just UI ha un solo aspetto) |
+| 43 | `WIN_SIDEBAR` | il contenuto su due pannelli come le app di sistema: la barra laterale larga quanto si chiede, poi il contenuto a `WIN_PANE_GAP` (9) unità; 0 un pannello solo |
 
 Due errori riguardano la sandbox: `Denied` (permesso negato) e `Cancelled`
 (l'utente ha chiuso il selettore).

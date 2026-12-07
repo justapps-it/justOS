@@ -1,7 +1,8 @@
 //! Windows, in just UI: a frame of dark glass (the blurred wallpaper under
 //! a dark tint, a thin white line all round, a lighter one along the top)
 //! with the app's name at the top left and three round buttons at the top
-//! right (minimise, full screen, and close, always orange); the content
+//! right in a pill with a thin outline (minimise, full screen, and close,
+//! always orange; as ArcBase's window decoration); the content
 //! sits in a darker pane inside the frame, two panes for an app with a
 //! sidebar, their inner corners small where they meet (just UI's corner
 //! game). The frame's line is the only one: the panes have none. Eight
@@ -20,19 +21,27 @@ use justshell::wm::{handle_at, MIN_H, MIN_W};
 
 /// The title row.
 pub const TITLE_H: i32 = 60;
-/// The frame around the content pane, and the gap between panes.
-pub const GAP: i32 = 9;
+/// The frame around the content pane, and the gap between panes (the same
+/// for programs' windows: `WIN_PANE_GAP`).
+pub const GAP: i32 = justdk::syscall::WIN_PANE_GAP;
 const FRAME_RAD: i32 = 26;
 /// The corners of the panes: their outer ones follow the frame's, the
 /// inner ones are small (just UI's 10 and 6).
 const PANE_RAD: i32 = FRAME_RAD - GAP;
 const PANE_TOP: i32 = 12;
 const PANE_JOIN: i32 = 6;
-/// The buttons: 30 across, 8 apart.
-const CTL_BTN: i32 = 30;
+/// The buttons: 28 across, 8 apart, in a pill 40 high.
+const CTL_BTN: i32 = 28;
 const CTL_GAP: i32 = 8;
-const CTL_PAD_X: i32 = 0;
-const CTL_PAD_Y: i32 = 0;
+const CTL_PAD_X: i32 = 6;
+const CTL_PAD_Y: i32 = 6;
+/// The pill: white 9 % with a white line of 12 %.
+const CTL_PILL: u32 = 0x17FF_FFFF;
+const CTL_PILL_EDGE: u32 = 0x1FFF_FFFF;
+/// The buttons in it: dark, lighter under the pointer, with a faint line.
+const CTL_FILL: u32 = 0xEB25_222C;
+const CTL_FILL_HOT: u32 = 0xF540_3C4A;
+const CTL_EDGE: u32 = 0x1AFF_FFFF;
 /// The frame's glass: rgba(16,18,26,.72) over the blurred wallpaper, a
 /// little more opaque behind other windows.
 const FRAME_TINT: u32 = 0xB810_121A;
@@ -380,24 +389,24 @@ impl Window {
             text::draw(c, Font::Strong15, t.x + 22, t.y + (TITLE_H - lh) / 2, &name, fg);
             let full_icon = if full { "minimize-2" } else { "maximize-2" };
             let k = ui::kit();
+            c.fill_round(pill, pill.h / 2, CTL_PILL);
+            c.stroke_round(pill, pill.h / 2, 1, CTL_PILL_EDGE);
             for (i, (b, icon)) in self.buttons().iter().zip(["chevron-down", full_icon, "x"]).enumerate() {
                 let hot = self.hover == Some(i);
                 let (fill, edge, ink) = match (i == 2, hot) {
-                    (true, true) => (CTL_CLOSE_HOT, None, ui::WHITE),
-                    (true, false) => (CTL_CLOSE, None, ui::WHITE),
-                    (_, true) => (0x1FFF_FFFF, Some(0x3DFF_FFFF), ui::WHITE),
-                    (_, false) => (0x0FFF_FFFF, Some(0x1FFF_FFFF), if focused { 0xFFE4_E4E7 } else { 0xFF88_8888 }),
+                    (true, true) => (CTL_CLOSE_HOT, 0x33FF_FFFF, ui::WHITE),
+                    (true, false) => (CTL_CLOSE, 0x33FF_FFFF, ui::WHITE),
+                    (_, true) => (CTL_FILL_HOT, 0x33FF_FFFF, ui::WHITE),
+                    (_, false) => (CTL_FILL, CTL_EDGE, if focused { 0xFFE4_E4E7 } else { 0xFF88_8888 }),
                 };
                 let (cx, cy, r) = (b.x + b.w / 2, b.y + b.h / 2, b.w / 2);
                 c.fill_circle(cx, cy, r, fill);
-                if let Some(edge) = edge {
-                    c.stroke_round(*b, r, 1, edge);
-                }
+                c.stroke_round(*b, r, 1, edge);
                 k.icon_mid(c, icon, 15, cx, cy, ink);
             }
         }
         if clip.overlaps(&body) {
-            let side = self.app.sidebar();
+            let side = self.app.sidebar().min(body.w / 2);
             if side > 0 {
                 let sb = Rect::new(body.x, body.y, side, body.h);
                 let main = Rect::new(body.x + side + GAP, body.y, body.w - side - GAP, body.h);

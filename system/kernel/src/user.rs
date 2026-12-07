@@ -2035,6 +2035,7 @@ fn call(n: u64, a: [u64; 5]) -> Result<u64, Error> {
             let title = user_str(a[1], a[2])?.to_string();
             crate::gui::window::set_title(task::current_pid(), a[0], &title).map(|_| 0)
         }
+        sys::WIN_SIDEBAR => crate::gui::window::set_sidebar(task::current_pid(), a[0], a[1]).map(|_| 0),
         sys::UNMAP => unmap_range(a[0], a[1]).map(|_| 0),
         _ => Err(Error::Unknown),
     }
