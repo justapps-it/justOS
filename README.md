@@ -40,8 +40,10 @@ GTK 3 and other Linux programs, in Italian; with Wine it also runs many
 Windows programs. The interface has a single dynamic bar at the bottom: at
 rest it is the dock, and it changes shape to become the app search, the
 control center, the PIN lock, the volume, notifications, music and the power
-menu. Windows have a light frame, there is a dark and a light theme, multiple
-monitors and a guided setup on first boot.
+menu. Everything is drawn with [just UI](https://github.com/justapps-it/justUi):
+dark glass, white text, pill buttons and Lucide's symbols, with app icons
+from the Ticly Sequoia theme; there are multiple monitors and a guided setup
+on first boot.
 
 It is a work in progress: [further down](#project-status) you will find an
 honest account of what works and what doesn't.
@@ -51,16 +53,17 @@ honest account of what works and what doesn't.
 | | |
 |---|---|
 | **Boot** | JustBoot: loaders written from scratch for BIOS (MBR and second stage in assembly) and for UEFI (an EFI application in Rust). The same image boots from a USB stick, a hard disk or a live CD. |
-| **Desktop** | A dynamic bar at the bottom center that acts as the dock, a launchpad with global search that also looks inside files (Ctrl+Space), a control center with Wi-Fi and Bluetooth pages, PIN lock, volume and brightness, notifications, a music player and the power menu; windows with a light frame, eight resize handles, genie minimize and full screen with the bar hidden; notification center, virtual desktops, snapping, dark and light theme, 2× HiDPI, multiple monitors. |
+| **Desktop** | A dynamic bar at the bottom center that acts as the dock, a launchpad with global search that also looks inside files (Ctrl+Space), a control center with Wi-Fi and Bluetooth pages, PIN lock, volume and brightness, notifications, a music player and the power menu; windows in dark glass, eight resize handles, genie minimize and full screen with the bar hidden; notification center, virtual desktops, snapping, the just UI look (GTK programs too), 2× HiDPI, multiple monitors. |
 | **Apps** | Files (with image previews), Text Editor, Notes, Reminders, Calendar, Clock, Calculator, Photos, Music, Terminal, Activity Monitor, Settings, System Info, Trash and a Store with games and real programs: LibreOffice Writer, GIMP, Inkscape, Thunderbird, Gnumeric, Xournal++, FileZilla, Remmina and more from the Debian archive, and Blender from blender.org, installed and removed with one click. |
 | **Linux programs** | Static and dynamic ELF executables with Debian's glibc, GTK 3, Wayland windows, in Italian. **Firefox ESR is the default browser**, with audio and the Italian dictionary, and it presents itself to websites as Firefox for Windows, so they offer Windows programs to download. Programs with a `.desktop` file appear in Applications. A `.deb` package installs with a double click together with any missing dependencies, downloaded from the Debian archive and checked against its signature; `deb get <name>` installs by name. |
+| **justScript** | Programs in [justScript](https://github.com/justapps-it/justScript) (`.as`) start with a double click or from the Terminal, without compiling them: one with a view opens a window drawn with [just UI](https://github.com/justapps-it/justUi)'s components, and with a sidebar it gets the same panes as the system's apps. |
 | **Windows programs** | Double-clicking an `.exe`, `.msi` or `.bat` starts it with Wine 10, 64-bit and 32-bit, with justOS windows and audio. OpenGL, Direct3D and Vulkan rendered by the CPU, .NET (Wine Mono) and HTML pages (Wine Gecko). |
 | **Memory** | Built for computers with little RAM: the desktop right after boot uses about 60 MiB, the disk cache is given back when programs need it, Firefox is tuned to use less, and Wine sets itself up in 335 MiB. |
 | **Hardware** | Packaged drivers (`.jdp`) that the kernel loads based on the hardware it finds: IDE, SATA, NVMe and virtio disks, USB, Intel, Realtek, AMD and virtio network cards, HD Audio and AC'97 sound, SD card readers, ACPI with an AML interpreter for battery, temperatures and sleep (suspend to RAM, or s2idle on laptops without S3). |
 | **Phone** | JustOS Connect: the Android app pairs the phone with a six-digit code and then sends and receives files, shows the computer's screen and controls it by touch, works as a trackpad and keyboard, and brings notifications, battery and clipboard to the desktop; from the computer you can make the phone ring. Everything encrypted, on the home network. |
 | **Updates** | A/B like on a phone: the new version goes into the other system slot and boots on trial; if it doesn't work, it rolls back to the previous one. Store apps update from a signed index. |
 | **Installation** | From the justOS USB stick or CD you can install to the computer's disk, with disk selection, confirmation and a progress bar: **alongside Windows**, in the free space of the disk without erasing anything (UEFI), or on the whole disk. From the logo menu, "Restart into Windows" goes back to Windows with one click. |
-| **First boot** | A 10-step guided setup: appearance, keyboard, network, account, device name, privacy and wallpaper. |
+| **First boot** | A 9-step guided setup: keyboard, network, account, device name, date and time, privacy and wallpaper. |
 | **Time and network** | Time zone with daylight saving time (in Settings → Date & Time, with cities), network time, and static IP address (address, gateway and DNS) as well as DHCP. |
 | **Security** | Permissions like on a phone: no app gets any by default, and the first time an app wants one (a folder, the network, the camera, the microphone, notifications) a popup appears with *Allow*, *Only this time* and *Don't allow*; you can change your mind in Settings → Privacy. This also applies to Firefox and to Linux and Windows programs that use the microphone. Salted passwords (or a 4-8 digit PIN) and automatic screen lock. |
 
@@ -68,7 +71,7 @@ honest account of what works and what doesn't.
 
 <table>
 <tr>
-<td width="33%"><img src="docs/screenshots/primo-avvio-aspetto.png" alt="First boot: choosing the dark or light theme" width="100%"><br><sub>First boot: the theme, dark or light.</sub></td>
+<td width="33%"><img src="docs/screenshots/primo-avvio-tastiera.png" alt="First boot: choosing the keyboard" width="100%"><br><sub>First boot: the keyboard.</sub></td>
 <td width="33%"><img src="docs/screenshots/primo-avvio-rete.png" alt="First boot: the wired network is connected" width="100%"><br><sub>First boot: the network.</sub></td>
 <td width="33%"><img src="docs/screenshots/primo-avvio-sfondo.png" alt="First boot: choosing the wallpaper" width="100%"><br><sub>First boot: the wallpaper.</sub></td>
 </tr>
@@ -79,7 +82,7 @@ honest account of what works and what doesn't.
 </tr>
 <tr>
 <td><img src="docs/screenshots/lanciatore.png" alt="The launchpad: all apps, with the bar turned into a search field" width="100%"><br><sub>The launchpad (Ctrl+Space).</sub></td>
-<td><img src="docs/screenshots/impostazioni-chiaro.png" alt="Settings in the light theme" width="100%"><br><sub>Settings, light theme.</sub></td>
+<td><img src="docs/screenshots/impostazioni.png" alt="Settings: the sections with Lucide symbols and just UI rows" width="100%"><br><sub>Settings, in just UI.</sub></td>
 <td><img src="docs/screenshots/centro-controllo.png" alt="The bar turned into the control center: Wi-Fi, Bluetooth, Do Not Disturb, volume, brightness, music, Lock, Restart, Shut Down" width="100%"><br><sub>The bar becomes the control center.</sub></td>
 </tr>
 <tr>
@@ -93,14 +96,14 @@ honest account of what works and what doesn't.
 <td><img src="docs/screenshots/wifi.png" alt="The Wi-Fi page of the control center" width="100%"><br><sub>The Wi-Fi page.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/finestra-chiaro.png" alt="A Files window with the light frame, light theme" width="100%"><br><sub>A window, light theme.</sub></td>
+<td><img src="docs/screenshots/file.png" alt="A Files window in dark glass, with the places on the left and Ticly Sequoia folders" width="100%"><br><sub>Files, in dark glass.</sub></td>
 <td><img src="docs/screenshots/schermo-intero.png" alt="A full-screen window with the bar rising from the bottom edge" width="100%"><br><sub>Full screen: the bar rises from the edge.</sub></td>
 <td><img src="docs/screenshots/bluetooth.png" alt="The Bluetooth page of the control center" width="100%"><br><sub>The Bluetooth page.</sub></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/programmi-windows.png" alt="The bar turned into the progress of setting up Windows programs" width="100%"><br><sub>The first Windows program: the bar sets up Wine.</sub></td>
-<td></td>
-<td></td>
+<td><img src="docs/screenshots/negozio.png" alt="The Store: categories on the left, the featured app and the app cards" width="100%"><br><sub>The Store.</sub></td>
+<td><img src="docs/screenshots/justscript.png" alt="A justScript program made like a system app: the sidebar and the content on the window's panes" width="100%"><br><sub>A justScript program, like a system app.</sub></td>
 </tr>
 </table>
 
@@ -192,7 +195,7 @@ justOS can be installed on.
 | Area | Status | Notes |
 |---|---|---|
 | BIOS and UEFI boot, multiprocessor kernel, JustFS | Works | Tested in QEMU; up to 16 processors. |
-| Desktop and core apps | Works | Dock, search, virtual desktops, dark and light theme, HiDPI. |
+| Desktop and core apps | Works | Dock, search, virtual desktops, the just UI look, HiDPI. |
 | Firefox ESR and Linux programs | Works | Debian glibc, GTK 3, Wayland, in Italian, with audio and microphone. No X11, no Widevine DRM. No 3D acceleration: WebGL is there, but rendered by the CPU (Mesa llvmpipe). |
 | Windows programs | Partly | Wine 10, 64-bit and 32-bit, console and windowed, with audio, including the microphone. OpenGL, Direct3D 9-12 and Vulkan work but are rendered by the CPU (no acceleration: recent 3D games are slow). .NET with Wine Mono, HTML with Wine Gecko, fonts with the same metrics as Windows ones. Tested with 7-Zip, PuTTY and Notepad++, including their installers. AutoCAD 2027: the installer reaches the packages but doesn't install them yet (Wine doesn't check MSIX signatures at the timestamp date). No guarantee that any given program works. |
 | A/B system updates | Works | Tested in QEMU (`make test-update`), including rollback. |
@@ -261,7 +264,7 @@ make test-linux     # the Linux layer: processes, signals, sockets, binder
 make test-wayland   # the Wayland compositor
 make test-gtk       # a GTK 3 program with the justOS theme
 make shots          # uses the interface and saves screenshots
-make shots-install  # screenshots of the installer, in the dark and light theme
+make shots-install  # screenshots of the installer
 ```
 
 The tests boot an image without Wine (`build/justos-test.img`, which they
@@ -280,7 +283,7 @@ runs `make check` and builds the image and the CD on every push.
 | `boot/bios/`, `boot/uefi/` | JustBoot for BIOS and for UEFI |
 | `system/kernel/` | the kernel, with the graphical interface (`src/gui`) and the Linux layer |
 | `system/drivers/` | the drivers, one per folder, each with its own `driver.manifest` |
-| `system/apps/` | the programs, including `winrun` (simple Windows programs) and `dalvik` (Java and Android) |
+| `system/apps/` | the programs, including `winrun` (simple Windows programs), `dalvik` (Java and Android) and `justscript` (justScript programs) |
 | `system/store/` | the Store apps, with icon and listing |
 | `system/libs/` | the libraries: driver ABI, programs, windows, drawing, images, JustFS, USB, virtio, TLS, Dalvik |
 | `tools/justtool/` | host tool: builds packages, images and CDs, reads and writes JustFS volumes |
