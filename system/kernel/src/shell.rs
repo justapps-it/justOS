@@ -2600,7 +2600,7 @@ fn wifi_command(rest: &[&str]) {
     use justwifi::sta::State;
     let sub = rest.first().copied().unwrap_or("status");
     if sub != "sim" && !wifi::present() {
-        println!("{ERR}no Wi-Fi card{RESET} {DIM}(drivers: rtw8852be; for tests: wifi sim net<N>){RESET}");
+        println!("{ERR}no Wi-Fi card{RESET} {DIM}(drivers: iwlwifi, rtw8852be; for tests: wifi sim net<N>){RESET}");
         return;
     }
     match sub {

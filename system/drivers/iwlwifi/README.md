@@ -1,0 +1,87 @@
+# iwlwifi: Intel Wi-Fi 6 e 6E
+
+Il driver delle schede Wi-Fi Intel AX200, AX201, AX210 e AX211 (e delle
+loro varianti integrate nel chipset, CNVi: Killer 1650/1675/1690 comprese).
+**Non è provato su hardware.** Tutti i passi sono scritti; ognuno scrive nel
+registro cosa ha fatto, così un avvio sulla scheda vera dice dove si ferma.
+
+| Famiglia | Chip | ID PCI | Firmware |
+|---|---|---|---|
+| 22000 | AX200 (cc) | `8086:2723` | `iwlwifi-cc-a0-77.ucode` |
+| 22000 | AX201 (Qu, QuZ) | `02f0`, `06f0`, `34f0`, `3df0`, `4df0`, `43f0`, `a0f0` | `iwlwifi-Qu-b0/c0-hr-b0-77.ucode`, `iwlwifi-QuZ-a0-hr-b0-77.ucode` |
+| AX210 | AX210 (ty) | `2725` | `iwlwifi-ty-a0-gf-a0-89.ucode` + `.pnvm` |
+| AX210 | AX211 (so) | `7a70`, `7af0`, `51f0`, `51f1`, `54f0`, `7f70` | `iwlwifi-so-a0-gf-a0-89.ucode` + `.pnvm` |
+
+Il firmware non è dentro il driver: sta in `system/firmware/iwlwifi` (il
+kernel lo legge con `firmware`), e il driver sceglie il file dalla
+revisione del MAC (`HW_REV`) e della radio (`HW_RF_ID`).
+
+I passi:
+
+1. mappa i registri (il primo BAR di memoria) e sceglie MSI-X o MSI;
+2. legge le revisioni del MAC e della radio (con il MAC sveglio);
+3. sceglie e scompone il firmware: sezioni LMAC, UMAC e di paging, il
+   caricatore IML (AX210), le capacità, le versioni dei comandi. Serve un
+   firmware che parli l'API **MLD** (il 77 per la famiglia 22000, l'89 per
+   l'AX210): l'unica scritta;
+4. accende e resetta la scheda (APM, persistenza, power gating delle
+   integrate, interruzioni instradate);
+5. scrive le informazioni di contesto (gen2 per la 22000; per l'AX210 lo
+   scratch periferico, la pagina di informazioni e l'IML), l'anello di
+   ricezione e la coda dei comandi, avvia le CPU della scheda e aspetta
+   **ALIVE**;
+6. sull'AX210 dà al firmware il **PNVM** (le impostazioni della radio per
+   lo SKU che ALIVE ha detto);
+7. legge l'indirizzo MAC (quello dell'OEM se valido, altrimenti l'OTP);
+8. i comandi di inizio: configurazione estesa, NVM fatto (e l'attesa di
+   INIT_COMPLETE), antenne, coesistenza Bluetooth, latenza del SoC, DQA,
+   alimentazione sempre accesa, dominio regolatorio (MCC "ZZ");
+9. i contesti MAC, PHY e link (canale 1) e la stazione ausiliaria con la
+   sua coda, per le richieste di probe della ricerca;
+10. il thread di ricezione (l'interruzione più un giro ogni 10 ms) e la
+    radio registrata con `wifi_register` (canali 1-13 e i canali a 5 GHz
+    senza DFS: 36-48, 149-165).
+
+Dopo, la stazione del kernel (`justwifi`) fa la ricerca delle reti,
+l'autenticazione e WPA2/WPA3: il driver cambia canale (`PHY_CONTEXT`),
+manda e riceve frame 802.11 grezzi. Al primo frame di gestione verso un
+access point aggiunge la sua stazione (id 0) con una coda per la gestione
+(TID 15) e una per i dati (TID 0), e chiede al firmware di restare sul
+canale (`SESSION_PROTECTION`); all'associazione dà l'AID al contesto MAC;
+quando il collegamento finisce toglie stazione e code. I frame partono con
+la cifratura del firmware spenta (CCMP lo fa il kernel) e a velocità fisse:
+CCK 1M (2,4 GHz) o OFDM 6M (5 GHz) per la gestione, OFDM 12M per i dati.
+
+Mancano: la ricerca fatta dal firmware, la cifratura in hardware, il
+controllo della velocità, il risparmio energetico, i canali DFS, i 6 GHz,
+le tabelle della potenza ridotta (SAR), il debug del firmware.
+
+Il codice è diviso così: `fw.rs` (il file del firmware, il PNVM, i chip),
+`ctxt.rs` (le informazioni di contesto), `cmd.rs` (i comandi al firmware),
+`rx.rs` e `tx.rs` (pacchetti ricevuti, comandi di trasmissione, TFD)
+formano una libreria provata con `make check`, anche sui file del firmware
+veri; `trans.rs` (registri, accensione, anelli, code, interruzioni),
+`radio.rs` (passi 8-10) e `main.rs` sono il driver.
+
+Ogni passo scrive una riga `iwlwifi: stage N: ...` nel registro (`log` nel
+terminale, o la seriale): sono le righe da mandare dopo un avvio sulla
+scheda vera. Se tutto va bene l'ultima è `stage 10: Wi-Fi radio N
+registered`; se un passo non riesce, la riga `stage N failed` dice cosa
+aspettava e il valore del registro. Ogni attesa ha un limite di tempo:
+l'avvio non si blocca. Dopo, ogni minuto, una riga `radio:` con i frame
+ricevuti e mandati e gli errori del firmware.
+
+## Licenze
+
+- **Codice.** Registri, strutture e sequenze vengono dal driver iwlwifi di
+  Linux (`pcie/trans.c`, `pcie/trans-gen2.c`, `pcie/rx.c`, `pcie/tx-gen2.c`,
+  `pcie/ctxt-info.c`, `pcie/ctxt-info-gen3.c`, `iwl-csr.h`, `iwl-prph.h`,
+  `iwl-fh.h`, `fw/pnvm.c`, `fw/api/*.h`, `mvm/fw.c`, `mvm/mld-*.c`,
+  `mvm/tx.c`, `mvm/rxmq.c`), Copyright(C) 2003-2024 Intel Corporation, con
+  licenza "GPL-2.0 OR BSD-3-Clause": justOS li usa con la BSD-3-Clause. Il
+  codice è riscritto in Rust, nessuna riga copiata.
+- **Firmware.** I file di `rootfs/system/firmware/iwlwifi` vengono da
+  linux-firmware (`intel/iwlwifi/`, versione e sha256 in `WHENCE`), non
+  modificati. Licenza: `LICENCE.iwlwifi_firmware` (ridistribuibile in forma
+  binaria e senza modifiche, con quell'avviso; vietato il reverse
+  engineering).

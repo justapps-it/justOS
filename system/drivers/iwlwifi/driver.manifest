@@ -1,0 +1,22 @@
+# Intel Wi-Fi 6 and 6E cards: AX200, AX201, AX210, AX211 (firmware from
+# system/firmware/iwlwifi). Not yet tried on a card. See README.md.
+name        = iwlwifi
+version     = 0.1.0
+class       = network
+description = Intel Wi-Fi 6/6E card (AX200, AX201, AX210, AX211)
+author      = justOS
+match       = pci 8086:2723
+match       = pci 8086:02f0
+match       = pci 8086:06f0
+match       = pci 8086:34f0
+match       = pci 8086:3df0
+match       = pci 8086:4df0
+match       = pci 8086:43f0
+match       = pci 8086:a0f0
+match       = pci 8086:2725
+match       = pci 8086:7a70
+match       = pci 8086:7af0
+match       = pci 8086:51f0
+match       = pci 8086:51f1
+match       = pci 8086:54f0
+match       = pci 8086:7f70

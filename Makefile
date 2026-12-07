@@ -181,7 +181,7 @@ TEST_IMAGE := $(BUILD)/justos-test.img
 endif
 ISO      := $(BUILD)/justos.iso
 # Size of the live CD's system volume (it lives in memory).
-LIVE_SIZE ?= 48M
+LIVE_SIZE ?= 64M
 # App updates: the signing key (kept out of the repository) and where the
 # index is published (kernel/src/appupdate.rs looks there).
 UPDATES_KEY ?= $(HOME)/.justos-keys/updates.key
@@ -437,6 +437,7 @@ photos:
 check:
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p justdk -p justfs -p justfat -p justntfs -p justi2c -p justgfx -p justimage -p justmath -p justtls -p justzip -p justjson -p justdex -p justaml -p justdeb -p justsbc -p justwifi -p justshell
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p rtw8852be --lib
+	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p iwlwifi --lib
 	cd tools && $(CARGO) test --release
 
 updates: live-root tools $(BUILD)/justos-$(VERSION).slot

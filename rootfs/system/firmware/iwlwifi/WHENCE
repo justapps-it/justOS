@@ -1,0 +1,26 @@
+Firmware for Intel Wi-Fi 6 and 6E cards (AX200, AX201, AX210, AX211),
+loaded by the iwlwifi driver (system/drivers/iwlwifi).
+
+Source: linux-firmware, https://gitlab.com/kernel-firmware/linux-firmware
+Tag: 20261124
+Commit: c46910a4cbd8332ac45205424c5383dfbcb99ac5
+
+File: intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode
+  sha256 5e53c77a19f0cfabe039541bad814f90f47a6fec75ca6e3274610167c25897de
+File: intel/iwlwifi/iwlwifi-Qu-c0-hr-b0-77.ucode
+  sha256 71bfd1f64299dcc32a6b3ff068a3b7c189f56a78d9d90add4b79cd463506700e
+File: intel/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode
+  sha256 8f1b9bb98739a402d8414b7855b2c42256550ede329d06947d0f431f538dde77
+File: intel/iwlwifi/iwlwifi-cc-a0-77.ucode
+  sha256 19db22bb74427b2be3490ea3dcd19f1a4f1821233c9bfdec822be5a10cf8d335
+File: intel/iwlwifi/iwlwifi-so-a0-gf-a0-89.ucode
+  sha256 fb3025e8033cd3e5a2872f3edbd475dc7d8a046041def6aae01e8db8cc6f3795
+File: intel/iwlwifi/iwlwifi-so-a0-gf-a0.pnvm
+  sha256 1597d11ad821a8e0c313c8bcac6201522407b10f60c78740bc057fac7f148d62
+File: intel/iwlwifi/iwlwifi-ty-a0-gf-a0-89.ucode
+  sha256 ecea9a005669b81279eef906bfdd62cd8a0356e73dfa01901a16b3aae4356dc8
+File: intel/iwlwifi/iwlwifi-ty-a0-gf-a0.pnvm
+  sha256 9ec7f36114c68d518f6c34212c3e7959ff60be0d1fae8e774a70cf6d9b7159fd
+
+Licence: Redistributable. See LICENCE.iwlwifi_firmware for details
+(the same entry of linux-firmware's WHENCE). Unmodified.

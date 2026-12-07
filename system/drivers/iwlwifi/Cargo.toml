@@ -1,0 +1,27 @@
+[package]
+name = "iwlwifi"
+description = "justOS driver: Intel Wi-Fi 6 and 6E cards (AX200, AX201, AX210, AX211)"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license = "BSD-3-Clause"
+
+# The firmware file parser, the structures the card reads and the command
+# encoders: a library, so that they are tested on the build machine.
+[lib]
+name = "iwl_fw"
+path = "src/fw.rs"
+test = true
+
+[[bin]]
+name = "iwlwifi"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+justdrv.workspace = true
+
+[lints]
+workspace = true

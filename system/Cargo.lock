@@ -176,6 +176,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "iwlwifi"
+version = "0.1.0"
+dependencies = [
+ "justdrv",
+]
+
+[[package]]
 name = "just-kernel"
 version = "0.15.0"
 dependencies = [

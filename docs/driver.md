@@ -610,6 +610,7 @@ della scheda non funzionano.
 | `virtionet` | schede di rete virtio (legacy e moderna) | provato |
 | `rtl8169` | Realtek RTL8169 (I/O, linea classica), RTL8111/8168 (MSI, MSI-X), RTL8125 2,5 Gbit (MSI-X) | provato su modello |
 | `rtl8169` | Realtek RTL810x e le altre revisioni | stessa interfaccia, non provato su hardware |
+| `iwlwifi` | Wi-Fi Intel AX200, AX201, AX210, AX211 (e le CNVi Killer) | scritto per intero (accensione, firmware e PNVM da `system/firmware/iwlwifi`, comandi di inizio, contesti, stazioni e code, ricezione, trasmissione, `wifi_register`); ricerca, cifratura e velocità le fa il kernel. Ogni passo scrive `stage N` nel registro. Non provato su hardware |
 | `rtw8852be` | Wi-Fi Realtek RTL8852BE (`10ec:b852`, `10ec:b85b`) | scritto per intero (firmware, MAC, tabelle di BB e RF, canali, ricezione, trasmissione, `wifi_register`), ma senza calibrazioni della radio né tabelle della potenza; ogni passo scrive `stage N` nel registro. Non provato su hardware |
 | `ps2kbd`, `ps2mouse` | tastiera e mouse PS/2 | provati |
 | `i2cdw` | controller I²C DesignWare: Intel LPSS (Skylake e successivi, Apollo/Gemini Lake, per classe PCI) e AMD (`AMDI0010`, `AMD0010`) | provato su un controller simulato (`cargo test -p justi2c`); sull'hardware vero non verificato |
@@ -635,8 +636,9 @@ eseguendo l'AML del firmware (ACPI, vedi
 Il Wi-Fi c'è sopra il driver: la stazione del kernel (`justwifi`: reti
 aperte, WPA2-PSK, WPA3-SAE con PMF, CCMP) è provata con `make test-wifi`,
 dove una scheda virtio porta i frame 802.11 fino a un simulatore di access
-point (`scripts/wifi/apsim.py`). Manca un driver finito per una scheda
-vera: `rtw8852be` è il primo, a metà.
+point (`scripts/wifi/apsim.py`). I driver per le schede vere, `iwlwifi`
+(Intel) e `rtw8852be` (Realtek), sono scritti ma non ancora provati su
+hardware.
 
 Mancano ancora i driver per: Wi-Fi (finiti), l'accelerazione e il cambio di
 risoluzione delle schede video vere (Intel, AMD, NVIDIA: hanno lo schermo
