@@ -796,7 +796,7 @@ impl Installer {
             let (rx, ry) = (r.right() - 30, r.y + r.h / 2);
             if chosen {
                 c.fill_circle(rx, ry, 11, ui::ACCENT);
-                c.fill_circle(rx, ry, 5, ui::WHITE);
+                c.fill_circle(rx, ry, 5, ui::INK);
             } else {
                 c.fill_circle(rx, ry, 11, ui::line());
                 c.fill_circle(rx, ry, 9, bg);
@@ -883,7 +883,7 @@ impl Installer {
         let (rx, ry) = (r.right() - 30, r.y + r.h / 2);
         if chosen {
             c.fill_circle(rx, ry, 11, ui::ACCENT);
-            c.fill_circle(rx, ry, 5, ui::WHITE);
+            c.fill_circle(rx, ry, 5, ui::INK);
         } else {
             c.fill_circle(rx, ry, 11, ui::line());
             c.fill_circle(rx, ry, 9, bg);
@@ -1055,7 +1055,7 @@ impl Installer {
                     if self.understood {
                         c.fill_round_grad(b, 8, ui::ORANGE_GRAD.0, ui::ORANGE_GRAD.1);
                         c.sheen_round(b, 8, 1, ui::TILE_SHEEN);
-                        ui::soft_pixels_in(c, &TICK, b, 2600, ui::WHITE);
+                        ui::soft_pixels_in(c, &TICK, b, 2600, ui::INK);
                     } else {
                         ui::well_pane(c, b, 8);
                         c.stroke_round(b, 8, 2, if hot { ui::ACCENT } else { ui::text_faint() });

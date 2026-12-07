@@ -1,6 +1,6 @@
 //! An app's screen in a window: an app bar with the title and, below it,
-//! the activity's views, laid out as Material lays them out and drawn in
-//! the system's look (its theme's colours, its buttons and fields).
+//! the activity's views, laid out as Android lays them out and drawn in
+//! the system's look, just UI (its colours, its buttons and fields).
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -179,8 +179,8 @@ impl Screen {
                 let b = Rect::new(inner.x + 2, inner.y + 7, 18, 18);
                 if checked {
                     c.fill_round_grad(b, 5, ui::ORANGE_GRAD.0, ui::ORANGE_GRAD.1);
-                    c.line(b.x + 4, b.y + 9, b.x + 8, b.y + 13, 2, ui::WHITE);
-                    c.line(b.x + 8, b.y + 13, b.x + 14, b.y + 5, 2, ui::WHITE);
+                    c.line(b.x + 4, b.y + 9, b.x + 8, b.y + 13, 2, ui::INK);
+                    c.line(b.x + 8, b.y + 13, b.x + 14, b.y + 5, 2, ui::INK);
                 } else {
                     c.stroke_round(b, 5, 2, ui::text_faint());
                 }

@@ -8,8 +8,8 @@
 //!
 //! The canvas starts transparent: whatever is left transparent shows the
 //! window's content well, as in the built-in apps. Draw on it in the colours
-//! of [`ui`], which follow the theme the user chose (dark or light): a
-//! program that paints a background of its own paints it in [`ui::well`].
+//! of [`ui`], just UI's (the look of justOS): a program that paints a
+//! background of its own paints it in [`ui::well`].
 //!
 //! Sizes and positions are in units. On a high-density screen the canvas
 //! has two pixels per unit (and text comes from fonts drawn at twice the

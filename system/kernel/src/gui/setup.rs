@@ -1,16 +1,15 @@
 //! The first start: a short guided setup shown until it has been completed
-//! once. Ten steps: welcome, look, keyboard, network, account, the
+//! once. Nine steps: welcome, keyboard, network, account, the
 //! computer's name, date and time, privacy and updates, wallpaper, done.
 //! Nothing is kept until the last step ("Inizia"); an interrupted setup
 //! starts again from the beginning.
 
-use super::apps::prefs::draw_theme;
 use super::gfx::{Canvas, Rect};
 use super::res;
 use super::settings;
 use super::splash::draw_logo;
 use super::text::{self, Font};
-use super::ui::{self, Anim, Event, Looper, Theme, View};
+use super::ui::{self, Anim, Event, Looper, View};
 use super::Display;
 use crate::dev::input::{self, Key};
 use crate::dev::keymap::Layout;
@@ -23,17 +22,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU8, Ordering};
 
-const STEPS: usize = 10;
+const STEPS: usize = 9;
 const WELCOME: usize = 0;
-const LOOK: usize = 1;
-const KEYS: usize = 2;
-const NET: usize = 3;
-const ACCOUNT: usize = 4;
-const DEVICE: usize = 5;
-const CLOCK: usize = 6;
-const PRIVACY: usize = 7;
-const WALL: usize = 8;
-const DONE: usize = 9;
+const KEYS: usize = 1;
+const NET: usize = 2;
+const ACCOUNT: usize = 3;
+const DEVICE: usize = 4;
+const CLOCK: usize = 5;
+const PRIVACY: usize = 6;
+const WALL: usize = 7;
+const DONE: usize = 8;
 
 /// How long a step takes to slide in.
 const SLIDE_MS: u64 = 200;
@@ -45,7 +43,6 @@ static CHECK: AtomicU8 = AtomicU8::new(0);
 /// The titles and the line under them.
 const HEADS: [(&str, &str); STEPS] = [
     ("", ""),
-    ("Come lo preferisci?", "Scegli l'aspetto: lo vedi subito."),
     ("Scegli la tastiera", "Potrai cambiarla dopo nelle Impostazioni."),
     ("Rete", "justOS cerca da solo la rete."),
     ("Il tuo account", "Il nome compare sulla scrivania. La password è facoltativa."),
@@ -76,7 +73,6 @@ struct Setup {
     trans: Option<(Anim, usize, i32)>,
     name: String,
     layout: Layout,
-    theme: Theme,
     test: String,
     password: String,
     confirm: String,
@@ -208,10 +204,6 @@ impl Setup {
         let top = card.y + 142;
         let mut v = Vec::new();
         match step {
-            LOOK => {
-                v.push(Rect::new(cx - 262, top + 6, 250, 168));
-                v.push(Rect::new(cx + 12, top + 6, 250, 168));
-            }
             KEYS => {
                 v.push(Rect::new(cx - 236, top + 6, 228, 74));
                 v.push(Rect::new(cx + 8, top + 6, 228, 74));
@@ -312,11 +304,6 @@ impl Setup {
         }
     }
 
-    fn set_theme(&mut self, t: Theme) {
-        self.theme = t;
-        ui::set_theme(t);
-    }
-
     fn set_layout(&mut self, l: Layout) {
         self.layout = l;
         input::set_layout(l);
@@ -352,7 +339,7 @@ impl Setup {
     fn finish(&mut self) {
         let layout = self.layout;
         let (name, wall) = (String::from(self.name.trim()), res::WALLPAPERS[self.wall].0);
-        let (theme, device) = (self.theme, self.device.clone());
+        let device = self.device.clone();
         let hash = settings::password_hash(&self.password);
         let pin = settings::pin_len(&self.password);
         let [_, sound, widgets] = self.switches;
@@ -360,7 +347,6 @@ impl Setup {
             s.name = name;
             s.layout = layout;
             s.wallpaper = String::from(wall);
-            s.theme = theme;
             s.password = hash;
             s.pin = pin;
             s.device_name = device;
@@ -400,11 +386,6 @@ impl Setup {
             _ => {}
         }
         match self.step {
-            LOOK => match k.key {
-                Key::Left | Key::Up => self.set_theme(Theme::Dark),
-                Key::Right | Key::Down => self.set_theme(Theme::Light),
-                _ => {}
-            },
             KEYS => match k.key {
                 Key::Left if self.test.is_empty() || k.alt => self.set_layout(Layout::It),
                 Key::Right if self.test.is_empty() || k.alt => self.set_layout(Layout::Us),
@@ -479,7 +460,6 @@ impl Setup {
         let hit = self.parts(self.step).iter().position(|r| r.contains(x, y));
         let Some(i) = hit else { return };
         match self.step {
-            LOOK => self.set_theme(if i == 0 { Theme::Dark } else { Theme::Light }),
             KEYS if i < 2 => self.set_layout(if i == 0 { Layout::It } else { Layout::Us }),
             NET => {
                 if Self::can_retry(&net_rows()) {
@@ -525,7 +505,6 @@ impl View for Setup {
 
     fn event(&mut self, l: &mut Looper, ev: Event) -> bool {
         let before_wall = self.wall;
-        let before_theme = self.theme;
         match ev {
             Event::Move { x, y, .. } => {
                 let (primary, back) = self.buttons();
@@ -571,7 +550,7 @@ impl View for Setup {
             }
             _ => {}
         }
-        if before_wall != self.wall || before_theme != self.theme {
+        if before_wall != self.wall {
             l.damage(Rect::new(0, 0, self.w, self.h));
         }
         self.done
@@ -637,23 +616,6 @@ impl Setup {
                 c.fill_round(pill, 17, ui::well());
                 c.stroke_round(pill, 17, 1, ui::line());
                 text::draw_centered(c, Font::Small, cx, pill.y + 9, "Lingua: Italiano", ui::text_dim());
-            }
-            LOOK => {
-                for (i, (p, label)) in [(&ui::DARK, "Scuro"), (&ui::LIGHT, "Chiaro")].into_iter().enumerate() {
-                    let sel = (i == 0) == (self.theme == Theme::Dark);
-                    draw_theme(c, parts[i].grow(-4), p, None);
-                    if sel {
-                        c.stroke_round(parts[i], 16, 3, ui::ACCENT);
-                    }
-                    text::draw_centered(
-                        c,
-                        Font::Strong,
-                        parts[i].x + parts[i].w / 2,
-                        parts[i].bottom() + 10,
-                        label,
-                        if sel { ui::text() } else { ui::text_dim() },
-                    );
-                }
             }
             KEYS => {
                 for i in 0..2 {
@@ -774,7 +736,7 @@ impl Setup {
                 let rows = [
                     ("Dispositivo", self.device.clone()),
                     ("Password", String::from(if self.password.is_empty() { "Nessuna" } else { "Impostata" })),
-                    ("Aspetto", String::from(if self.theme == Theme::Dark { "Scuro" } else { "Chiaro" })),
+                    ("Sfondo", String::from(res::WALLPAPERS[self.wall].1)),
                     ("Tastiera", String::from(if self.layout == Layout::It { "Italiano" } else { "English (US)" })),
                     ("Rete", String::from(if net::online() { "Connesso" } else { "Nessuna rete" })),
                 ];
@@ -878,7 +840,7 @@ fn option_tile(c: &mut Canvas, r: Rect, title: &str, sub: &str, selected: bool) 
     text::draw(c, Font::Small, r.x + 20, r.y + 42, sub, ui::text_dim());
     if selected {
         c.fill_circle(r.right() - 26, r.y + r.h / 2, 11, ui::ACCENT);
-        c.fill_circle(r.right() - 26, r.y + r.h / 2, 5, ui::WHITE);
+        c.fill_circle(r.right() - 26, r.y + r.h / 2, 5, ui::INK);
     }
 }
 
@@ -919,7 +881,6 @@ pub fn run(d: &mut Display) {
         trans: None,
         name: s.name.clone(),
         layout: s.layout,
-        theme: ui::theme(),
         test: String::new(),
         password: String::new(),
         confirm: String::new(),

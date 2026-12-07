@@ -7,9 +7,12 @@
 //! among the elements of that kind, as justScript's own renderer does.
 //!
 //! The layout follows justScript's desktop renderer: a window's content on
-//! a MainContent glass panel (or a lone `split` as Sidebar and MainContent),
-//! the open `panel` docked at the right or as a bottom sheet, `toast` and
-//! `fab` floating over the content. Every element has a size from its
+//! a MainContent panel (or a lone `split` as Sidebar and MainContent), the
+//! open `panel` docked at the right or as a bottom sheet, `toast` and `fab`
+//! floating over the content. On justOS the window's frame already has the
+//! one line round it and a pane under the content: a window of one column
+//! is drawn straight on that pane, and the panels of a split or of a docked
+//! drawer are filled but have no line of their own. Every element has a size from its
 //! content and the width it is given ([`View::measure`]), and is drawn in
 //! the box its parent gives it ([`View::draw`]).
 
@@ -444,10 +447,14 @@ impl View {
         let panel = n.children.iter().find(|c| c.kind == UiKind::Panel && c.flag(Attr::Open) == Some(true));
         let shown: Vec<&&UiNode> = body.iter().filter(|c| c.kind != UiKind::Spacer).collect();
         let lone_split = shown.len() == 1 && shown[0].kind == UiKind::Split;
-        let m = PANEL_MARGIN;
+        let docked = panel.filter(|_| area.w >= COMPACT_WIDTH);
+        // One column, no drawer, no colour of its own: the window's pane is
+        // the MainContent.
+        let fill = self.color(n, Attr::Fill);
+        let bare = !lone_split && docked.is_none() && fill.is_none();
+        let m = if bare { 0 } else { PANEL_MARGIN };
         let inner = area.grow(-m);
         let compact = area.w < COMPACT_WIDTH;
-        let docked = panel.filter(|_| !compact);
         let panel_w = docked.map(|p| fixed(p, Attr::Width).unwrap_or(SIDE_PANEL_WIDTH).min(inner.w * 3 / 5));
         let content_w = (inner.w - panel_w.map_or(0, |w| w + PANEL_GAP)).max(0);
         let content = Rect::new(inner.x, inner.y, content_w, inner.h);
@@ -456,9 +463,10 @@ impl View {
         if lone_split {
             self.split(c, shown[0], content, Some(content.h), docked.is_some());
         } else {
-            let radii = if docked.is_some() { [outer, meet, meet, outer] } else { [outer; 4] };
-            let fill = self.color(n, Attr::Fill).unwrap_or(CONTENT);
-            self.kit.glass(c, content, radii, fill);
+            if !bare {
+                let radii = if docked.is_some() { [outer, meet, meet, outer] } else { [outer; 4] };
+                self.kit.pane(c, content, radii, fill.unwrap_or(CONTENT), 0);
+            }
             let pad = fixed(n, Attr::Padding).unwrap_or(24);
             let view = content.grow(-pad);
             self.scrolling(c, MAIN, view, pad, |v, c, r| {
@@ -474,7 +482,7 @@ impl View {
         }
         if let (Some(p), Some(w)) = (docked, panel_w) {
             let r = Rect::new(content.right() + PANEL_GAP, inner.y, w, inner.h);
-            self.kit.glass(c, r, [meet, outer, outer, meet], DRAWER);
+            self.kit.pane(c, r, [meet, outer, outer, meet], DRAWER, 0);
             self.panel_contents(c, p, r.grow(-20));
         }
         // The toast and the fab float over the content.
@@ -1311,7 +1319,7 @@ impl View {
                 None => CONTENT,
             };
             let cell = Rect::new(x, r.y, w, height);
-            self.kit.glass(c, cell, radii, fill);
+            self.kit.pane(c, cell, radii, fill, 0);
             let view = cell.grow(-(pad + 1));
             let id = self.id(ch) ^ 0x55;
             let node: &UiNode = ch;

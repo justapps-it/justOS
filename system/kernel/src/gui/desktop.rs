@@ -154,6 +154,35 @@ enum MenuAct {
     TrashEmpty,
 }
 
+impl MenuAct {
+    /// Its symbol in the menu (a name of lucide.dev), as just UI's menus
+    /// have one beside each item.
+    fn icon(self) -> &'static str {
+        match self {
+            MenuAct::About => "info",
+            MenuAct::Lock => "lock",
+            MenuAct::Screenshot => "camera",
+            MenuAct::Settings | MenuAct::DockSettings => "settings",
+            MenuAct::Store => "store",
+            MenuAct::Restart => "refresh-cw",
+            MenuAct::RestartWindows | MenuAct::DockShow | MenuAct::DockWindow(_) => "app-window",
+            MenuAct::PowerOff => "power",
+            MenuAct::Sleep => "moon",
+            MenuAct::NextWallpaper => "image",
+            MenuAct::Display => "monitor",
+            MenuAct::Activity => "activity",
+            MenuAct::Overview => "layout-grid",
+            MenuAct::Widgets => "layout-dashboard",
+            MenuAct::DockOpen => "external-link",
+            MenuAct::DockNew => "plus",
+            MenuAct::DockPin => "pin",
+            MenuAct::DockUnpin => "pin-off",
+            MenuAct::DockClose => "x",
+            MenuAct::TrashEmpty => "trash-2",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PopupKind {
     Menu,
@@ -1352,7 +1381,6 @@ impl Desktop {
                 self.blur = b;
                 l.damage(self.screen());
             }
-            Action::RedrawAll => l.damage(self.screen()),
         }
     }
 
@@ -2303,7 +2331,7 @@ impl Desktop {
             let b = Rect::new(ix + 52 - w / 2, iy - 6, w, 22);
             c.fill_round(b, 11, ui::ACCENT);
             let (sh, _) = text::metrics(Font::Small);
-            text::draw_centered(c, Font::Small, b.x + b.w / 2, b.y + (b.h - sh) / 2, &n, ui::WHITE);
+            text::draw_centered(c, Font::Small, b.x + b.w / 2, b.y + (b.h - sh) / 2, &n, ui::INK);
         }
         if carry.copy {
             let (cx, cy) = (ix + 48, iy + 46);
@@ -2449,22 +2477,28 @@ impl Desktop {
         c.set_clip(saved.intersect(&p.shown()));
         match p.kind {
             PopupKind::Menu => {
+                // just UI's menu: glass with rows that light up, each with
+                // its symbol.
                 ui::drop_shadow(c, p.rect, 18, 14, 70);
                 ui::panel(c, p.rect, 18);
-                let (lh, _) = text::metrics(Font::Body);
+                let k = ui::kit();
                 let mut y = p.rect.y + 6;
                 for (label, act) in &p.items {
-                    if act.is_none() {
+                    let Some(act) = act else {
                         c.fill(Rect::new(p.rect.x + 14, y + 5, p.rect.w - 28, 1), ui::line());
                         y += 11;
                         continue;
-                    }
+                    };
                     let r = Rect::new(p.rect.x + 6, y, p.rect.w - 12, 32);
-                    if r.contains(self.mouse.0, self.mouse.1) {
+                    let hot = r.contains(self.mouse.0, self.mouse.1);
+                    if hot {
                         c.fill_round(r, 12, ui::sel());
                     }
+                    let ink = if hot { ui::text() } else { ui::WHITE_DIM };
+                    let mid = r.y + r.h / 2;
+                    k.icon(c, act.icon(), 16, r.x + 12, mid - 8, ink);
                     // A window's title may be long (a dock icon's menu).
-                    text::draw(c, Font::Body, r.x + 12, r.y + (r.h - lh) / 2, &text::fit(Font::Body, label, r.w - 24), ui::text());
+                    k.text_fit(c, Font::Body, r.x + 38, mid, r.w - 50, label, ui::text());
                     y += 34;
                 }
             }
@@ -2717,7 +2751,7 @@ fn draw_month(c: &mut Canvas, g: Rect, d: &DateTime, fg: u32, dim: u32) {
             let s = 26.min(row_h);
             ui::tile(c, Rect::new(cx - s / 2, cy - s / 2, s, s), s / 4, ui::ORANGE_GRAD);
             let (lh, _) = text::metrics(Font::Strong);
-            text::draw_centered(c, Font::Strong, cx, cy - lh / 2, &label, ui::WHITE);
+            text::draw_centered(c, Font::Strong, cx, cy - lh / 2, &label, ui::INK);
         } else {
             let (lh, _) = text::metrics(Font::Body);
             text::draw_centered(c, Font::Body, cx, cy - lh / 2, &label, if col >= 5 { dim } else { fg });

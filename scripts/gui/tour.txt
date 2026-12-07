@@ -1,5 +1,5 @@
 # A tour of the interface for scripts/gui-shots.py (make shots), on a fresh
-# image at 1024x768: the setup (ten steps, by keys, no password), then the desktop, its apps and the store.
+# image at 1024x768: the setup (nine steps, by keys, no password), then the desktop, its apps and the store.
 # The bar's icons at rest: x = 273 + 50 * i (File, Editor di testo, Note,
 # Calendario, Foto, Musica, Calcolatrice, Negozio, Impostazioni, Cestino);
 # y = 706. The justOS mark is at 207 (the launchpad; its menu with the right
@@ -8,9 +8,6 @@ wait 2
 shot 01-splash
 wait 8
 shot 02a-benvenuto
-key ret
-wait 1
-shot 02b-aspetto
 key ret
 wait 1
 shot 02c-tastiera

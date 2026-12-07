@@ -159,7 +159,7 @@ impl App for Monitor {
         let stop = Self::stop_btn(area);
         let can_stop = self.selected.and_then(|i| self.rows.get(i)).is_some_and(|r| r.pid.is_some());
         if can_stop {
-            ui::button_color(c, stop, "Termina", 0x66FF_453A, if ui::theme() == ui::Theme::Light { 0xFFD0_2A1E } else { 0xFFFF_6961 });
+            ui::button_color(c, stop, "Termina", ui::DANGER_FILL, ui::DANGER_TEXT);
         }
         let t = Self::table(area);
         let cols = [t.x + 14, t.right() - 300, t.right() - 190, t.right() - 90];

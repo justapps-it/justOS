@@ -297,7 +297,7 @@ impl App for Music {
         ui::icon_button(c, prev, "g-prev", false);
         let playing = state.is_some_and(|s| s.2);
         ui::tile(c, play, play.w / 2, ui::ORANGE_GRAD);
-        ui::glyph(c, if playing { "g-pause-dark" } else { "g-play-dark" }, 24, play.x + 12, play.y + 12, ui::WHITE);
+        ui::kit().icon_mid(c, if playing { "pause" } else { "play" }, 22, play.x + play.w / 2, play.y + play.h / 2, ui::INK);
         ui::icon_button(c, next, "g-next", false);
         let sr = Self::seek_rect(area);
         let (pos, len, rate) = state.map_or((0, 1, 1), |s| (s.0, s.1.max(1), s.3.max(1) as u64));

@@ -14,7 +14,6 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use justgfx::{Canvas, Font, Rect};
 use justkit::color::*;
-use justkit::kit::size::*;
 use justkit::{Field, FieldKind, Kit, Symbols};
 use justui::{Event, Key, Window};
 
@@ -169,9 +168,8 @@ impl Console {
         let c: &mut Canvas = &mut win.canvas;
         c.px.fill(0);
         c.reset_clip();
-        let area = c.bounds().grow(-PANEL_MARGIN);
-        kit.content(c, area, [PANEL_RADIUS; 4]);
-        let inner = area.grow(-24);
+        // Straight on the window's pane (the frame has the one line round it).
+        let inner = c.bounds().grow(-24);
         // Header: the program and what this is.
         kit.text(c, Font::Strong20, inner.x, inner.y, &self.title, TEXT);
         let sub_y = inner.y + kit.line(Font::Strong20) + 2;

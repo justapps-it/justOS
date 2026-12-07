@@ -354,7 +354,7 @@ fn sys_color(i: u32) -> u32 {
         7..=9 | 18 | 23 => ui::text(), // menu, window, caption, button, tooltip text
         6 | 16 | 17 => ui::text_dim(), // frame, shadow, grey text
         13 => ui::ACCENT,              // highlight
-        14 => ui::WHITE,               // highlight text
+        14 => ui::INK,                 // highlight text
         _ => ui::panel_bottom(),       // 3D face
     };
     (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF)

@@ -1,25 +1,28 @@
-//! The look of the system's apps, so programs fit in: the colours of the
-//! theme the user chose (dark or light, in Impostazioni) and a few controls
-//! drawn as the system draws its own.
+//! The look of the system's apps, so programs fit in: just UI
+//! (github.com/justapps-it/justUi), the look of justOS. Its colours, and a
+//! few controls drawn as the system draws its own: the white pill buttons,
+//! the fields, the ButtonGroup of segments joined by their corners. They are
+//! [`justkit`]'s components, on the window's fonts.
 //!
-//! The theme's colours are functions ([`text`], [`well`], [`line`]...): the
-//! library asks the system which theme is in use when the first window opens
-//! and again with each event ([`refresh_theme`]), so the next frame after the
-//! user switched is drawn in the new colours. Colours that are the same in
-//! both themes (the justOS orange) are constants.
+//! The colours are functions ([`text`], [`well`], [`line`]...) as they were
+//! when there were two themes: just UI has one look, dark glass. The library
+//! still asks the system which theme is in use ([`refresh_theme`]): a newer
+//! system may have more than one again.
 
 use core::sync::atomic::{AtomicU8, Ordering};
 use justdk::syscall as sys;
-use justgfx::{Canvas, Font, Fonts, Rect};
+use justgfx::{Canvas, Fonts, Rect};
+use justkit::kit::size::{GROUP_RADIUS, SEGMENT_RADIUS};
+use justkit::{Button, Field, Kit, Style};
 
-/// Dark or light surfaces.
+/// Dark or light surfaces (just UI is dark; light is drawn as dark).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Theme {
     Dark,
     Light,
 }
 
-/// The colours of a theme (0xAARRGGBB), the same as the system's.
+/// The colours of the interface (0xAARRGGBB), the same as the system's.
 pub struct Palette {
     /// The gradient of a panel (a card over the content), top to bottom.
     pub panel_top: u32,
@@ -44,47 +47,33 @@ pub struct Palette {
     pub knob_top: u32,
     pub knob_bottom: u32,
     pub knob_glyph: u32,
-    /// How strong shadows are, in percent of the dark theme's.
+    /// How strong shadows are, in percent.
     pub shadow: u32,
 }
 
+/// just UI's colours: dark glass, white text, translucent white for rows,
+/// the selected thing and the pointer's.
 pub const DARK: Palette = Palette {
-    panel_top: 0xF723_2326,
-    panel_bottom: 0xF719_191B,
-    well: 0xFF0F_0F10,
-    text: 0xFFF5_F5F7,
-    text_dim: 0xFFA1_A1A6,
-    text_faint: 0x99A1_A1A6,
-    line: 0x1AFF_FFFF,
-    sheen: 0x24FF_FFFF,
-    sel: 0x1AFF_FFFF,
+    panel_top: 0xF014_1620,
+    panel_bottom: 0xF010_1219,
+    well: 0x5900_0000,
+    text: 0xFFFF_FFFF,
+    text_dim: 0xFF88_8888,
+    text_faint: 0xFF66_6666,
+    line: 0x1FFF_FFFF,
+    sheen: 0x2EFF_FFFF,
+    sel: 0x29FF_FFFF,
     hover: 0x0FFF_FFFF,
-    pane: 0x0AFF_FFFF,
-    cell: 0x1FFF_FFFF,
-    knob_top: 0xFF4A_4A4F,
-    knob_bottom: 0xFF2A_2A2D,
-    knob_glyph: 0xFFF2_EFE6,
+    pane: 0x09FF_FFFF,
+    cell: 0x1AFF_FFFF,
+    knob_top: 0xFF4A_4A53,
+    knob_bottom: 0xFF3A_3A42,
+    knob_glyph: 0xFFFF_FFFF,
     shadow: 100,
 };
 
-pub const LIGHT: Palette = Palette {
-    panel_top: 0xF7FA_FAFC,
-    panel_bottom: 0xF7EC_ECF0,
-    well: 0xFFFF_FFFF,
-    text: 0xFF1D_1D1F,
-    text_dim: 0xFF6E_6E73,
-    text_faint: 0x996E_6E73,
-    line: 0x1400_0000,
-    sheen: 0xFFFF_FFFF,
-    sel: 0x0F00_0000,
-    hover: 0x0800_0000,
-    pane: 0x0500_0000,
-    cell: 0x1A00_0000,
-    knob_top: 0xFFFF_FFFF,
-    knob_bottom: 0xFFD9_D9DF,
-    knob_glyph: 0xFF2B_2B2E,
-    shadow: 70,
-};
+/// The same colours: there is one look (kept for programs that name it).
+pub const LIGHT: Palette = DARK;
 
 /// The theme in use: 0 not asked yet, 1 dark, 2 light.
 static THEME: AtomicU8 = AtomicU8::new(0);
@@ -108,18 +97,15 @@ pub fn theme() -> Theme {
     }
 }
 
-/// The colours of the theme in use.
+/// The colours in use: just UI's.
 pub fn palette() -> &'static Palette {
-    match theme() {
-        Theme::Light => &LIGHT,
-        Theme::Dark => &DARK,
-    }
+    &DARK
 }
 
 macro_rules! tokens {
     ($($name:ident),*) => {
         $(
-            #[doc = concat!("The theme's `", stringify!($name), "` colour (see [`Palette`]).")]
+            #[doc = concat!("The `", stringify!($name), "` colour (see [`Palette`]).")]
             #[inline]
             pub fn $name() -> u32 {
                 palette().$name
@@ -135,21 +121,28 @@ pub fn knob_grad() -> (u32, u32) {
     (palette().knob_top, palette().knob_bottom)
 }
 
-/// A shadow's `strength` (0..=255) in the theme in use.
+/// A shadow's `strength` (0..=255).
 pub fn shadow_strength(strength: u32) -> u32 {
     strength * palette().shadow / 100
 }
 
-// The same in both themes.
+// just UI's fixed colours.
 
-/// The justOS orange (#ff5a1f): the text cursor, focus, things chosen.
-pub const ACCENT: u32 = 0xFFFF_5A1F;
-pub const ORANGE: u32 = 0xFFFF_5A1F;
-/// The orange gradient of primary buttons, top and bottom.
-pub const ORANGE_GRAD: (u32, u32) = (0xFFFF_8A4C, 0xFFF0_4A10);
-pub const RED: u32 = 0xFFFF_5A4E;
-pub const GREEN: u32 = 0xFF34_C46A;
-pub const YELLOW: u32 = 0xFFFF_D60A;
+/// The highlight: white (the text cursor, focus, things chosen), with
+/// [`INK`] on it.
+pub const ACCENT: u32 = 0xFFFF_FFFF;
+/// Black, for text and symbols on white.
+pub const INK: u32 = 0xFF00_0000;
+/// just UI's brand colour (a violet), for the odd thing that wants a colour.
+pub const BRAND: u32 = justkit::color::BRAND;
+/// Gold (just UI's warning): a mark that must stand out.
+pub const ORANGE: u32 = justkit::color::WARNING;
+/// A white tile, top and bottom (what was the orange of the chosen thing):
+/// draw [`INK`] on it.
+pub const ORANGE_GRAD: (u32, u32) = (0xFFFF_FFFF, 0xFFEC_ECF0);
+pub const RED: u32 = justkit::color::DANGER;
+pub const GREEN: u32 = justkit::color::SUCCESS;
+pub const YELLOW: u32 = justkit::color::WARNING;
 pub const WHITE: u32 = 0xFFFF_FFFF;
 /// The light line along the top of a tile, whatever its colour.
 pub const TILE_SHEEN: u32 = 0x47FF_FFFF;
@@ -160,10 +153,15 @@ pub fn lighten(c: u32, amount: u32) -> u32 {
     (justgfx::gfx::mix(c, 0xFFFF_FFFF, amount) & 0xFF_FFFF) | (c & 0xFF00_0000)
 }
 
+/// just UI's components on the fonts `f` (without Lucide's symbols).
+pub fn kit(f: &Fonts) -> Kit<'_> {
+    Kit::new(f, None)
+}
+
 // Surfaces.
 
-/// A panel of the theme (a card over the content): the panel gradient, a
-/// thin line all round, the sheen along the top and a soft shadow.
+/// A panel (a card over the content): dark glass, a thin line all round,
+/// the sheen along the top and a soft shadow.
 pub fn panel(c: &mut Canvas, r: Rect, rad: i32) {
     c.shadow(r, rad, 18, shadow_strength(80));
     c.fill_round_grad(r, rad, panel_top(), panel_bottom());
@@ -171,10 +169,11 @@ pub fn panel(c: &mut Canvas, r: Rect, rad: i32) {
     c.sheen_round(r, rad, 1, sheen());
 }
 
-/// A well (a field, a pane): the well colour with a thin line all round.
+/// A well (a pane on the content): white 3.5 % with a thin white line, as
+/// just UI's rows.
 pub fn well_pane(c: &mut Canvas, r: Rect, rad: i32) {
-    c.fill_round(r, rad, well());
-    c.stroke_round(r, rad, 1, line());
+    c.fill_round(r, rad, pane());
+    c.stroke_round(r, rad, 1, 0x14FF_FFFF);
 }
 
 /// A tile: a rounded rectangle with a vertical gradient (`grad`: top,
@@ -187,78 +186,44 @@ pub fn tile(c: &mut Canvas, r: Rect, rad: i32, grad: (u32, u32)) {
 
 // Controls.
 
-fn button_rad(h: i32) -> i32 {
-    14.min(h / 2)
-}
-
-fn label(c: &mut Canvas, f: &Fonts, r: Rect, s: &str, fg: u32) {
-    let (lh, _) = f.metrics(Font::Strong);
-    f.draw_centered(c, Font::Strong, r.x + r.w / 2, r.y + (r.h - lh) / 2, s, fg);
-}
-
-/// A button: a well with a thin line; `primary` is orange with white text.
+/// A button, just UI's pill: `primary` white with black text, the others
+/// translucent white with a thin line.
 pub fn button(c: &mut Canvas, f: &Fonts, r: Rect, s: &str, primary: bool, hover: bool) {
-    let rad = button_rad(r.h);
-    let fg = if primary {
-        let amount = if hover { 30 } else { 0 };
-        c.fill_round_grad(r, rad, lighten(ORANGE_GRAD.0, amount), lighten(ORANGE_GRAD.1, amount));
-        c.sheen_round(r, rad, 1, TILE_SHEEN);
-        WHITE
-    } else {
-        well_pane(c, r, rad);
-        if hover {
-            c.fill_round(r, rad, sel());
-        }
-        text()
-    };
-    label(c, f, r, s, fg);
+    let b = Button { text: s, style: if primary { Style::Primary } else { Style::Secondary }, hover, ..Default::default() };
+    kit(f).button(c, r, &b);
 }
 
-/// A button in a colour of its own: `bg` at the bottom, lighter at the top,
-/// with the light line along its top.
+/// A button in a colour of its own (`bg`), `fg` its text.
 pub fn button_color(c: &mut Canvas, f: &Fonts, r: Rect, s: &str, bg: u32, fg: u32) {
-    let rad = button_rad(r.h);
-    c.fill_round_grad(r, rad, lighten(bg, 40), bg);
-    c.sheen_round(r, rad, 1, (TILE_SHEEN & 0xFF_FFFF) | (((TILE_SHEEN >> 24) * (bg >> 24) / 255) << 24));
-    label(c, f, r, s, fg);
+    let b = Button { text: s, fill: Some(bg), color: Some(fg), border: Some(0x1FFF_FFFF), ..Default::default() };
+    kit(f).button(c, r, &b);
 }
 
-/// Tabs on a grey track, the one at `sel` on a raised tile.
+/// A ButtonGroup in a row: faint segments joined by their corners, the one
+/// at `sel` a white pill (the corner game).
 pub fn segmented(c: &mut Canvas, f: &Fonts, r: Rect, labels: &[&str], sel: usize) {
-    let rad = 12.min(r.h / 2);
-    c.fill_round(r, rad, cell());
-    for (i, (s, l)) in segments(r, labels.len()).iter().zip(labels).enumerate() {
-        if i == sel {
-            tile(c, *s, (rad - 2).max(0), knob_grad());
-        }
-        label(c, f, *s, l, if i == sel { text() } else { text_dim() });
+    let k = kit(f);
+    let n = labels.len();
+    let outer = (r.h / 2).min(GROUP_RADIUS);
+    for (i, (s, l)) in segments(r, n).iter().zip(labels).enumerate() {
+        let radii = justkit::group_corners(i, n, Some(sel), outer, SEGMENT_RADIUS, true);
+        k.segment(c, *s, radii, l, None, i == sel, false, false, true);
     }
 }
 
-/// The parts of a [`segmented`] control.
+/// The parts of a [`segmented`] control (3 apart).
 pub fn segments(r: Rect, n: usize) -> alloc::vec::Vec<Rect> {
     let n = n.max(1) as i32;
-    let w = (r.w - 4) / n;
-    (0..n).map(|i| Rect::new(r.x + 2 + i * w, r.y + 2, w, r.h - 4)).collect()
+    let gap = 3;
+    let w = (r.w - gap * (n - 1)) / n;
+    (0..n).map(|i| Rect::new(r.x + i * (w + gap), r.y, if i == n - 1 { r.right() - (r.x + i * (w + gap)) } else { w }, r.h)).collect()
 }
 
-/// A one-line text field (`focused`: typing into it, with an orange edge
-/// and the cursor).
+/// A one-line text field, just UI's Input (`focused`: typing into it, with
+/// a brighter edge and the cursor).
 pub fn text_field(c: &mut Canvas, f: &Fonts, r: Rect, value: &str, placeholder: &str, focused: bool) {
-    let rad = button_rad(r.h);
-    c.fill_round(r, rad, well());
-    c.stroke_round(r, rad, 1, if focused { 0xB3FF_5A1F } else { line() });
-    let (lh, _) = f.metrics(Font::Body);
-    let ty = r.y + (r.h - lh) / 2;
-    let w = if value.is_empty() {
-        f.draw(c, Font::Body, r.x + 14, ty, placeholder, text_faint());
-        0
-    } else {
-        f.draw(c, Font::Body, r.x + 14, ty, &f.fit(Font::Body, value, r.w - 30), text())
-    };
-    if focused {
-        c.fill(Rect::new(r.x + 15 + w, ty + 2, 2, lh - 4), ACCENT);
-    }
+    let field = Field { text: value, placeholder, focused, caret: focused, lines: 1, ..Default::default() };
+    kit(f).field(c, r, &field);
 }
 
 /// A card over the dimmed content, for messages ("Hai vinto!"): returns the

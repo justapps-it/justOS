@@ -9,8 +9,9 @@ Wine draws windows with the Windows colours in the prefix's registry
 (HKCU\\Control Panel\\Colors). wineboot fills a new prefix from wine.inf,
 and runs it again on old prefixes when wine.inf changes, so a section of
 justOS's values added to what it installs reaches every prefix. The
-colours are those of justOS's GTK theme (rootfs/usr/share/themes/justOS):
-dark, white text, the orange accent.
+colours are those of justOS's GTK theme (rootfs/usr/share/themes/justOS),
+just UI's: dark, white text, the selection a lighter grey (just UI's
+translucent white over the dark).
 
 The title bar colours are markers too: under Wayland Wine draws its own
 frame, and justOS's compositor knows it by them and leaves it out of the
@@ -58,11 +59,11 @@ COLORS = {
     "GrayText": "148 145 154",
     "InfoWindow": "27 26 31",
     "InfoText": "255 255 255",
-    # The accent.
-    "Hilight": "255 90 31",
+    # The selection, as just UI's (white 16 % over the dark), and links white.
+    "Hilight": "66 68 78",
     "HilightText": "255 255 255",
-    "MenuHilight": "255 90 31",
-    "HotTrackingColor": "255 90 31",
+    "MenuHilight": "66 68 78",
+    "HotTrackingColor": "255 255 255",
 }
 
 # Windows's interface typefaces, as justOS's; its fixed-width ones, as the

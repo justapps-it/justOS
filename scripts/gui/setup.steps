@@ -4,8 +4,6 @@ wait 22
 key ret
 wait 1
 key ret
-wait 1
-key ret
 wait 3
 key ret
 wait 1

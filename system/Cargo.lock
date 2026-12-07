@@ -170,6 +170,7 @@ dependencies = [
  "justgfx",
  "justimage",
  "justjson",
+ "justkit",
  "justsbc",
  "justshell",
  "justtls",
@@ -280,6 +281,7 @@ version = "0.15.0"
 dependencies = [
  "justdk",
  "justgfx",
+ "justkit",
  "justrt",
 ]
 

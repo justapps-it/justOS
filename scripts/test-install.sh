@@ -266,7 +266,7 @@ echo "== 1. BIOS: medium on IDE, Windows on AHCI, a small disk on virtio"
 cp --sparse=always "$IMAGE" "$T/medium.img"
 # The medium was set up (its settings stay on it) and has a file of the
 # user's (that goes along).
-printf 'setup=done\ntheme=light\n' > "$T/settings"
+printf 'setup=done\nname=Medium\n' > "$T/settings"
 echo "a file of the user's, $(date +%s)" > "$T/note.txt"
 "$JUSTTOOL" fs "$T/medium.img" put "$T/settings" /system/settings > /dev/null
 "$JUSTTOOL" fs "$T/medium.img" put "$T/note.txt" /home/nota-install.txt > /dev/null

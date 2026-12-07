@@ -28,6 +28,17 @@ struct Icons {
 
 static ICONS: IrqLock<Option<Icons>> = IrqLock::new(None);
 
+/// The symbols atlas (`symbols.bin`), once loaded; never freed.
+static SYMBOLS: core::sync::atomic::AtomicPtr<justkit::Symbols> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Lucide's symbols by name, for [`justkit`] (None before [`load`], or
+/// without the atlas).
+pub fn symbols() -> Option<&'static justkit::Symbols> {
+    let p = SYMBOLS.load(core::sync::atomic::Ordering::Acquire);
+    // SAFETY: set only from a leaked box.
+    (!p.is_null()).then(|| unsafe { &*p })
+}
+
 fn read(path: &str) -> Option<Vec<u8>> {
     fs::abs(path).and_then(|p| fs::read_file(&p)).ok()
 }
@@ -43,6 +54,11 @@ pub fn load(progress: impl Fn(u32)) {
     match atlas {
         Some(atlas) => *ICONS.lock() = Some(Icons { atlas, names, cache: BTreeMap::new(), files: BTreeMap::new() }),
         None => crate::warn!("gui", "no icons in {DIR}"),
+    }
+    // Lucide's symbols, for just UI's components (see `ui::kit`).
+    match read(&alloc::format!("{DIR}/symbols.bin")).and_then(|d| justkit::Symbols::parse(&d)) {
+        Some(s) => SYMBOLS.store(alloc::boxed::Box::into_raw(alloc::boxed::Box::new(s)), core::sync::atomic::Ordering::Release),
+        None => crate::warn!("gui", "no symbols in {DIR}"),
     }
     // The common sizes now, so the first frames are quick.
     for name in ["files", "terminal", "settings", "info", "apps", "trash", "text-editor", "store"] {

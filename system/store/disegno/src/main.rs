@@ -333,7 +333,7 @@ impl App {
                     c.fill_round(r, 12, ui::sel());
                 }
             }
-            tool_icon(c, *t, r, self.color, if chosen { ui::WHITE } else { ui::text() });
+            tool_icon(c, *t, r, self.color, if chosen { ui::INK } else { ui::text() });
         }
         let p = paper_rect();
         c.shadow(p, 6, 10, 80);

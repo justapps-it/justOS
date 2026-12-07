@@ -3,6 +3,10 @@
 //! searching). Each has a page; one click downloads, installs, opens or
 //! removes it, with a ring that fills as the download goes. Aggiornamenti
 //! lists the new versions of installed apps ([`crate::appupdate`]).
+//!
+//! Drawn in just UI: the categories are a ButtonGroup down the sidebar with
+//! Lucide's symbols, the apps ModularPanels, the platform a Tag, GitHub's
+//! projects and files list rows joined by their corners.
 
 use crate::appupdate::{self, Update};
 use crate::dev::input::{Key, KeyEvent};
@@ -18,23 +22,30 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-const SIDEBAR: i32 = 210;
+const SIDEBAR: i32 = 224;
+/// The categories and their symbols (names of lucide.dev).
 const SECTIONS: [(&str, &str); 11] = [
-    ("Scopri", "g-grid"),
-    ("Ufficio", "text-editor"),
+    ("Scopri", "compass"),
+    ("Ufficio", "file-text"),
     ("Multimedia", "music"),
-    ("Giochi", "games"),
-    ("Creatività", "photos"),
+    ("Giochi", "gamepad-2"),
+    ("Creatività", "palette"),
     ("Sviluppatori", "code"),
-    ("Strumenti", "terminal"),
-    ("Internet", "g-wifi"),
-    ("Windows", "window"),
+    ("Strumenti", "wrench"),
+    ("Internet", "globe"),
+    ("Windows", "app-window"),
     ("Installate", "download"),
-    ("Aggiornamenti", "refresh"),
+    ("Aggiornamenti", "refresh-cw"),
 ];
 const UPDATES: usize = 10;
 const INSTALLED: usize = 9;
-const CARD_H: i32 = 86;
+const CARD_H: i32 = 90;
+/// The corners of an app's card (a ModularPanel) and of the featured one.
+const CARD_RAD: i32 = 22;
+const BANNER_RAD: i32 = justkit::kit::size::CARD_RADIUS;
+/// The list rows of GitHub's projects and files: corners and gap.
+const ROW_RAD: i32 = justkit::kit::size::CARD_RADIUS;
+const ROW_GAP: i32 = 4;
 
 /// An update not installed yet for the app `id`.
 fn update_for(id: &str) -> Option<Update> {
@@ -252,19 +263,19 @@ impl Store {
         let c = Self::content(area);
         let cols = if c.w > 620 { 2 } else { 1 };
         let rows = (n as i32 + cols - 1) / cols;
-        Rect::new(c.x + 12, self.grid_top(area) + rows * (CARD_H + 12) - self.scroll, c.w - 24, 56)
+        Rect::new(c.x + 12, self.grid_top(area) + rows * (CARD_H + 12) - self.scroll, c.w - 24, 74)
     }
 
     fn get_btn(card: Rect) -> Rect {
-        Rect::new(card.right() - 104, card.y + (card.h - 32) / 2, 90, 32)
+        Rect::new(card.right() - 114, card.y + (card.h - 36) / 2, 96, 36)
     }
 
     fn place(area: Rect, i: usize) -> Rect {
-        Rect::new(area.x + 12, area.y + 98 + i as i32 * 40, SIDEBAR - 24, 36)
+        Rect::new(area.x + 12, area.y + 94 + i as i32 * 39, SIDEBAR - 24, 36)
     }
 
     fn search_rect(area: Rect) -> Rect {
-        Rect::new(area.x + 14, area.y + 16, SIDEBAR - 28, 38)
+        Rect::new(area.x + 12, area.y + 12, SIDEBAR - 24, 42)
     }
 
     fn back_btn(area: Rect) -> Rect {
@@ -274,7 +285,7 @@ impl Store {
 
     fn page_btns(area: Rect) -> [Rect; 2] {
         let c = Self::content(area);
-        [Rect::new(c.x + 170, c.y + 150, 120, 36), Rect::new(c.x + 300, c.y + 150, 120, 36)]
+        [Rect::new(c.x + 170, c.y + 154, 120, 36), Rect::new(c.x + 300, c.y + 154, 120, 36)]
     }
 
     /// Draws an app's icon: its own picture once installed, else a tile in
@@ -362,27 +373,36 @@ impl Store {
 
     fn check_btn(area: Rect) -> Rect {
         let c = Self::content(area);
-        Rect::new(c.right() - 150, c.y + 12, 136, 34)
+        Rect::new(c.right() - 160, c.y + 10, 146, 36)
     }
 
     fn all_btn(area: Rect) -> Rect {
         let c = Self::content(area);
-        Rect::new(c.right() - 296, c.y + 12, 136, 34)
+        Rect::new(c.right() - 316, c.y + 10, 146, 36)
     }
 
+    /// "Aggiorna le app automaticamente": a SettingRow.
     fn auto_row(area: Rect) -> Rect {
         let c = Self::content(area);
-        Rect::new(c.x + 12, c.y + 84, c.w - 24, 60)
+        Rect::new(c.x + 12, c.y + 84, c.w - 24, justkit::kit::size::ROW_PAD_Y * 2 + 38)
     }
 
+    /// Where the SettingRow draws its toggle.
     fn auto_toggle(area: Rect) -> Rect {
         let r = Self::auto_row(area);
-        Rect::new(r.right() - 70, r.y + 15, 52, 30)
+        let (w, h) = (justkit::kit::size::TOGGLE_W, justkit::kit::size::TOGGLE_H);
+        Rect::new(r.right() - 18 - w, r.y + (r.h - h) / 2, w, h)
+    }
+
+    /// Where the list of updates starts.
+    fn updates_top(area: Rect) -> i32 {
+        Self::auto_row(area).bottom() + 18
     }
 
     fn update_rows(&self, area: Rect, n: usize) -> Vec<Rect> {
         let c = Self::content(area);
-        (0..n).map(|i| Rect::new(c.x + 12, c.y + 158 + i as i32 * (CARD_H + 10) - self.scroll, c.w - 24, CARD_H)).collect()
+        let top = Self::updates_top(area);
+        (0..n).map(|i| Rect::new(c.x + 12, top + i as i32 * (CARD_H + 12) - self.scroll, c.w - 24, CARD_H)).collect()
     }
 
     fn draw_updates(&mut self, c: &mut Canvas, area: Rect) {
@@ -391,11 +411,10 @@ impl Store {
         let list = appupdate::list();
         let open = list.iter().filter(|u| u.state != appupdate::State::Installed).count();
         let check = Self::check_btn(area);
+        let k = ui::kit();
         if appupdate::checking() {
-            let t = ((crate::time::uptime_ms() / 2) % 1000) as u32;
-            c.arc(check.x + 20, check.y + 17, 10, 3, 1000, ui::cell());
-            c.arc(check.x + 20, check.y + 17, 10, 3, 250 + t / 4, ui::text());
-            text::draw(c, Font::Body, check.x + 40, check.y + 7, "Controllo…", ui::text_dim());
+            k.spinner(c, check.x + 20, check.y + check.h / 2, spin());
+            k.text_mid(c, Font::Body, check.x + 44, check.y + check.h / 2, "Controllo…", ui::text_dim());
         } else {
             ui::button(c, check, "Controlla ora", false, self.hover == Some(check));
         }
@@ -409,25 +428,32 @@ impl Store {
         }
         text::draw(c, Font::Small, ct.x + 16, ct.y + 56, &text::fit(Font::Small, &line, ct.w - 40), ui::text_faint());
         let row = Self::auto_row(area);
-        c.fill_round(row, 16, ui::pane());
-        text::draw(c, Font::Strong, row.x + 18, row.y + 11, "Aggiorna le app automaticamente", ui::text());
-        text::draw(c, Font::Small, row.x + 18, row.y + 33, "Una volta al giorno; un'app aperta si aggiorna quando la chiudi", ui::text_dim());
-        ui::toggle(c, Self::auto_toggle(area), appupdate::auto());
+        let auto = justkit::Row {
+            title: "Aggiorna le app automaticamente",
+            description: Some("Una volta al giorno; un'app aperta si aggiorna quando la chiudi"),
+            icon: ui::symbol("refresh-cw"),
+            hover: self.hover == Some(row),
+            ..Default::default()
+        };
+        k.setting(c, row, [justkit::kit::size::CARD_RADIUS; 4], &auto, appupdate::auto(), ui::WHITE, false);
+        let top = Self::updates_top(area);
         if list.is_empty() {
-            text::draw_centered(c, Font::Body, ct.x + ct.w / 2, ct.y + 200, "Le tue app sono aggiornate", ui::text_faint());
+            let w = (ct.w - 24).min(420);
+            let h = k.empty_height(w, true, "Le tue app sono aggiornate", None);
+            k.empty(c, Rect::new(ct.x + (ct.w - w) / 2, top + 12, w, h), ui::symbol("circle-check"), "Le tue app sono aggiornate", None);
         }
         let saved = c.clip();
-        c.set_clip(saved.intersect(&Rect::new(ct.x, ct.y + 152, ct.w, ct.h - 152)));
+        c.set_clip(saved.intersect(&Rect::new(ct.x, top - 6, ct.w, ct.bottom() - top + 6)));
         for (r, u) in self.update_rows(area, list.len()).into_iter().zip(list.iter()) {
-            if r.bottom() < ct.y + 152 || r.y > ct.bottom() {
+            if r.bottom() < top || r.y > ct.bottom() {
                 continue;
             }
-            c.fill_round(r, 18, ui::pane());
+            k.modular(c, r, [CARD_RAD; 4], false);
             match store::icon(&u.id) {
                 Some(icon) => res::draw_icon(c, &icon, 58, r.x + 14, r.y + 14),
                 None => res::draw_icon(c, "window", 58, r.x + 14, r.y + 14),
             }
-            text::draw(c, Font::Strong, r.x + 86, r.y + 14, &text::fit(Font::Strong, &u.name, r.w - 240), ui::text());
+            text::draw(c, Font::Strong16, r.x + 86, r.y + 14, &text::fit(Font::Strong16, &u.name, r.w - 240), ui::text());
             text::draw(c, Font::Small, r.x + 86, r.y + 38, &format!("Versione {} (prima {})", u.version, u.current), ui::text_dim());
             let note = if !u.new_permissions.is_empty() && u.state != appupdate::State::Installed {
                 let what: Vec<String> = u.new_permissions.iter().map(|p| crate::sandbox::describe(p)).collect();
@@ -522,56 +548,71 @@ impl Store {
 
     fn repo_rows(area: Rect, n: usize, scroll: i32) -> Vec<Rect> {
         let c = Self::content(area);
-        (0..n).map(|i| Rect::new(c.x + 12, c.y + 64 + i as i32 * 70 - scroll, c.w - 24, 62)).collect()
+        (0..n).map(|i| Rect::new(c.x + 12, c.y + 64 + i as i32 * (62 + ROW_GAP) - scroll, c.w - 24, 62)).collect()
+    }
+
+    /// A page's title beside the back button.
+    fn header(c: &mut Canvas, area: Rect, title: &str) {
+        let ct = Self::content(area);
+        let b = Self::back_btn(area);
+        ui::kit().text_fit(c, Font::Strong20, b.right() + 14, b.y + b.h / 2, ct.right() - b.right() - 30, title, ui::text());
     }
 
     fn draw_github(&mut self, c: &mut Canvas, area: Rect) {
         let ct = Self::content(area);
-        ui::icon_button(c, Self::back_btn(area), "g-back", self.hover == Some(Self::back_btn(area)));
+        let k = ui::kit();
+        ui::icon_button(c, Self::back_btn(area), "chevron-left", self.hover == Some(Self::back_btn(area)));
         let state = REMOTE.lock().clone();
         match state {
             Remote::Idle | Remote::Busy => {
-                text::draw(c, Font::Title, ct.x + 60, ct.y + 10, "GitHub", ui::text());
-                let t = ((crate::time::uptime_ms() / 2) % 1000) as u32;
-                c.arc(ct.x + ct.w / 2, ct.y + 180, 18, 3, 1000, ui::cell());
-                c.arc(ct.x + ct.w / 2, ct.y + 180, 18, 3, 250 + t / 4, ui::text());
+                Self::header(c, area, "GitHub");
+                k.spinner(c, ct.x + ct.w / 2, ct.y + 180, spin());
                 text::draw_centered(c, Font::Body, ct.x + ct.w / 2, ct.y + 214, "Cerco su GitHub…", ui::text_dim());
             }
             Remote::Failed(e) => {
-                text::draw(c, Font::Title, ct.x + 60, ct.y + 10, "GitHub", ui::text());
-                text::draw_centered(c, Font::Body, ct.x + ct.w / 2, ct.y + 180, &text::fit(Font::Body, &e, ct.w - 40), ui::text_dim());
+                Self::header(c, area, "GitHub");
+                let w = (ct.w - 24).min(460);
+                let h = k.alert_height(w, "danger", None, "GitHub non risponde", Some(&e));
+                k.alert(c, Rect::new(ct.x + (ct.w - w) / 2, ct.y + 120, w, h), "danger", None, "GitHub non risponde", Some(&e));
             }
             Remote::Repos(q, repos) => {
-                text::draw(c, Font::Title, ct.x + 60, ct.y + 10, &text::fit(Font::Title, &format!("«{q}» su GitHub"), ct.w - 80), ui::text());
+                Self::header(c, area, &format!("«{q}» su GitHub"));
                 if repos.is_empty() {
-                    text::draw_centered(c, Font::Body, ct.x + ct.w / 2, ct.y + 180, "Nessun progetto trovato", ui::text_faint());
+                    let w = (ct.w - 24).min(420);
+                    let h = k.empty_height(w, true, "Nessun progetto trovato", None);
+                    k.empty(c, Rect::new(ct.x + (ct.w - w) / 2, ct.y + 120, w, h), ui::symbol("search"), "Nessun progetto trovato", None);
                 }
-                for (r, repo) in Self::repo_rows(area, repos.len(), self.scroll).into_iter().zip(repos.iter()) {
+                let n = repos.len();
+                for (i, (r, repo)) in Self::repo_rows(area, n, self.scroll).into_iter().zip(repos.iter()).enumerate() {
                     if r.bottom() < ct.y + 56 || r.y > ct.bottom() {
                         continue;
                     }
-                    c.fill_round(r, 14, if self.hover == Some(r) { ui::hover() } else { ui::pane() });
+                    k.row_box(c, r, justkit::corners(i, n, ROW_RAD, 6, false), self.hover == Some(r), false);
                     let name = repo.full_name.rsplit('/').next().unwrap_or("");
-                    draw_tile(c, Rect::new(r.x + 10, r.y + 9, 44, 44), name, 0xFF3B_4252, Platform::Linux);
-                    text::draw(c, Font::Strong, r.x + 66, r.y + 12, &text::fit(Font::Strong, &repo.full_name, r.w - 200), ui::text());
-                    text::draw(c, Font::Small, r.x + 66, r.y + 34, &text::fit(Font::Small, &repo.description, r.w - 200), ui::text_dim());
-                    text::draw_right(c, Font::Small, r.right() - 16, r.y + 23, &format!("★ {}", repo.stars), ui::text_faint());
+                    draw_tile(c, Rect::new(r.x + 12, r.y + 9, 44, 44), name, 0xFF3B_4252, Platform::Linux);
+                    text::draw(c, Font::Strong16, r.x + 70, r.y + 11, &text::fit(Font::Strong16, &repo.full_name, r.w - 200), ui::text());
+                    text::draw(c, Font::Small, r.x + 70, r.y + 34, &text::fit(Font::Small, &repo.description, r.w - 200), ui::text_dim());
+                    let stars = format!("{}", repo.stars);
+                    let sw = text::width(Font::Small, &stars);
+                    k.text_mid(c, Font::Small, r.right() - 20 - sw, r.y + r.h / 2, &stars, ui::text_dim());
+                    k.icon(c, "star", 14, r.right() - 20 - sw - 20, r.y + r.h / 2 - 7, ui::text_dim());
                 }
             }
             Remote::Release(repo, tag, assets) => {
-                text::draw(c, Font::Title, ct.x + 60, ct.y + 10, &text::fit(Font::Title, &repo.full_name, ct.w - 80), ui::text());
+                Self::header(c, area, &repo.full_name);
                 text::draw(c, Font::Body, ct.x + 14, ct.y + 62, &text::fit(Font::Body, &repo.description, ct.w - 30), ui::text_dim());
-                ui::caps(c, ct.x + 14, ct.y + 98, &format!("Ultima versione {tag}"), ui::text_faint());
+                k.caps(c, Font::Caps, ct.x + 14, ct.y + 98, &format!("Ultima versione {tag}"), 1, ui::text_faint());
                 if assets.is_empty() {
                     text::draw(c, Font::Body, ct.x + 14, ct.y + 130, "Nessuna versione per justOS (Linux statico o Windows x64) in questa release.", ui::text_dim());
                 }
-                for (r, a) in Self::repo_rows(area, assets.len(), 0).into_iter().map(|r| r.offset(0, 64)).zip(assets.iter()) {
+                let n = assets.len();
+                for (i, (r, a)) in Self::repo_rows(area, n, 0).into_iter().map(|r| r.offset(0, 64)).zip(assets.iter()).enumerate() {
                     if r.y > ct.bottom() {
                         break;
                     }
-                    c.fill_round(r, 14, ui::pane());
-                    platform_chip(c, r.x + 14, r.y + 19, a.platform);
-                    text::draw(c, Font::Strong, r.x + 96, r.y + 12, &text::fit(Font::Strong, &a.name, r.w - 240), ui::text());
+                    k.row_box(c, r, justkit::corners(i, n, ROW_RAD, 6, false), false, false);
+                    platform_chip(c, r.x + 16, r.y + 20, a.platform);
+                    text::draw(c, Font::Strong16, r.x + 96, r.y + 12, &text::fit(Font::Strong16, &a.name, r.w - 240), ui::text());
                     text::draw(c, Font::Small, r.x + 96, r.y + 34, &format!("{}", Size(a.size)), ui::text_dim());
                     let it = Item::Remote(self.asset_app(&repo, a));
                     self.draw_button(c, Self::get_btn(r), &it);
@@ -596,21 +637,18 @@ impl Store {
     fn draw_page(&mut self, c: &mut Canvas, area: Rect, it: &Item) {
         let ct = Self::content(area);
         let back = Self::back_btn(area);
-        ui::icon_button(c, back, "g-back", self.hover == Some(back));
+        ui::icon_button(c, back, "chevron-left", self.hover == Some(back));
         Self::draw_icon(c, it, 128, ct.x + 20, ct.y + 58);
         text::draw(c, Font::Title, ct.x + 170, ct.y + 60, &text::fit(Font::Title, it.name(), ct.w - 190), ui::text());
         text::draw(c, Font::Body, ct.x + 170, ct.y + 102, &text::fit(Font::Body, &match it {
                 Item::Remote(a) if !a.size.is_empty() => format!("{} · {} · {}", it.developer(), it.category(), a.size),
                 _ => format!("{} · {}", it.developer(), it.category()),
             }, ct.w - 300), ui::text_dim());
-        platform_chip(c, ct.x + 170, ct.y + 124, it.platform());
+        platform_chip(c, ct.x + 170, ct.y + 126, it.platform());
         let [get, remove] = Self::page_btns(area);
         self.draw_button(c, get, it);
         if it.installed().is_some() && store::job(it.id()).is_none_or(|j| j.result.is_some()) {
-            let h = self.hover == Some(remove);
-            c.fill_round(remove, remove.h / 2, if h { 0x40FF_5A4E } else { 0x26FF_5A4E });
-            let (lh, _) = text::metrics(Font::Strong);
-            text::draw_centered(c, Font::Strong, remove.x + remove.w / 2, remove.y + (remove.h - lh) / 2, "Rimuovi", ui::RED);
+            ui::button_danger(c, remove, "Rimuovi", self.hover == Some(remove));
         }
         if let Some(j) = store::job(it.id()).filter(|j| j.result.is_none()) {
             let what = match j.total {
@@ -646,7 +684,7 @@ impl Store {
             }
         }
         c.fill(Rect::new(ct.x + 16, ct.y + 276, ct.w - 32, 1), ui::line());
-        text::draw(c, Font::Heading, ct.x + 16, ct.y + 292, "Descrizione", ui::text());
+        ui::kit().caps(c, Font::Caps, ct.x + 16, ct.y + 294, "Descrizione", 1, ui::text_faint());
         let details = match it {
             Item::Local(p) => p.details.replace("\\n", "\n"),
             Item::Remote(a) => a.details.clone(),
@@ -701,6 +739,11 @@ fn draw_ring(c: &mut Canvas, r: Rect, done: u64, total: Option<u64>) {
     c.fill_round(Rect::new(cx - 4, cy - 4, 8, 8), 2, ui::text());
 }
 
+/// Where a Spinner is in its turn now.
+fn spin() -> u32 {
+    ((crate::time::uptime_ms() * 1000 / 800) % 1000) as u32
+}
+
 /// A tile in a colour with initials (an app with no picture yet).
 fn draw_tile(c: &mut Canvas, r: Rect, name: &str, color: u32, platform: Platform) {
     let rad = r.w * 30 / 128;
@@ -728,18 +771,15 @@ fn draw_tile(c: &mut Canvas, r: Rect, name: &str, color: u32, platform: Platform
     }
 }
 
-/// A small pill naming the platform.
+/// The platform, as just UI's Tag with its symbol: justOS's own apps
+/// white ("info"), the others grey.
 fn platform_chip(c: &mut Canvas, x: i32, y: i32, p: Platform) {
-    let label = p.name();
-    let w = ui::caps_width(label) + 18;
-    let r = Rect::new(x, y, w, 22);
-    let bg = match p {
-        Platform::Linux => 0x33F5_A623,
-        Platform::Windows => 0x333B_82F6,
-        Platform::Justos => 0x33E0_662E,
+    let (icon, tone) = match p {
+        Platform::Justos => ("sparkles", "info"),
+        Platform::Windows => ("app-window", "neutral"),
+        Platform::Linux => ("terminal", "neutral"),
     };
-    c.fill_round(r, 11, bg);
-    ui::caps(c, x + 9, y + 6, label, ui::text());
+    ui::kit().tag(c, x, y, p.name(), ui::symbol(icon), tone);
 }
 
 impl App for Store {
@@ -756,7 +796,7 @@ impl App for Store {
     }
 
     fn size(&self) -> (i32, i32) {
-        (920, 600)
+        (960, 620)
     }
 
     fn resizable(&self) -> bool {
@@ -769,28 +809,23 @@ impl App for Store {
 
     fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, focused: bool) {
         ui::search_field(c, Self::search_rect(area), &self.search, "Cerca app", self.searching && focused);
-        ui::caps(c, area.x + 26, area.y + 74, "Categorie", ui::text_faint());
+        let k = ui::kit();
+        k.caps(c, Font::Caps, area.x + 22, area.y + 70, "Categorie", 2, ui::text_faint());
+        // The categories: a ButtonGroup, the one shown a pill.
+        let chosen = (self.search.is_empty() && matches!(self.view, View::List)).then_some(self.section);
         for (i, (name, icon)) in SECTIONS.iter().enumerate() {
             let r = Self::place(area, i);
-            if i == self.section && self.search.is_empty() && matches!(self.view, View::List) {
-                c.fill_round(r, 12, ui::sel());
-            } else if self.hover == Some(r) {
-                c.fill_round(r, 12, ui::pane());
-            }
-            if icon.starts_with("g-") {
-                ui::glyph(c, icon, 20, r.x + 10, r.y + 8, ui::text());
-            } else {
-                res::draw_icon(c, icon, 20, r.x + 10, r.y + 8);
-            }
-            text::draw(c, if i == self.section { Font::Strong } else { Font::Body }, r.x + 40, r.y + 9, name, ui::text());
+            let radii = justkit::group_corners(i, SECTIONS.len(), chosen, 20, 6, false);
+            k.segment(c, r, radii, name, ui::symbol(icon), chosen == Some(i), self.hover == Some(r), false, false);
             let n = if i == UPDATES { appupdate::pending_count() } else { 0 };
             if n > 0 {
+                // How many updates wait: a small white pill at the end.
                 let label = format!("{n}");
-                let w = text::width(Font::Small, &label) + 12;
-                let badge = Rect::new(r.right() - w - 8, r.y + 8, w, 20);
-                c.fill_round(badge, 10, ui::ACCENT);
-                let (sh, _) = text::metrics(Font::Small);
-                text::draw_centered(c, Font::Small, badge.x + w / 2, badge.y + (20 - sh) / 2, &label, 0xFFFF_FFFF);
+                let w = text::width(Font::Small, &label) + 14;
+                let badge = Rect::new(r.right() - w - 10, r.y + (r.h - 20) / 2, w, 20);
+                let on = chosen == Some(i);
+                c.fill_round(badge, 10, if on { ui::INK } else { ui::ACCENT });
+                k.text_center(c, Font::Small, badge.x + w / 2, badge.y + 10, &label, if on { ui::WHITE } else { ui::INK });
             }
         }
         let ct = Self::content(area);
@@ -816,6 +851,7 @@ impl App for Store {
         }
         let title = if self.search.is_empty() { SECTIONS[self.section].0 } else { "Risultati" };
         text::draw(c, Font::Title, ct.x + 14, ct.y + 8, title, ui::text());
+        let k = ui::kit();
         if !self.note.is_empty() {
             text::draw_right(c, Font::Small, ct.right() - 16, ct.y + 22, &self.note, ui::text_faint());
         }
@@ -824,48 +860,53 @@ impl App for Store {
             let b = Self::banner(area);
             if let Some(fi) = self.featured() {
                 let it = self.items[fi].clone();
-                if ui::theme() == ui::Theme::Light {
-                    c.fill_round_grad(b, 22, 0xFFFF_F3EC, 0xFFFF_E2D2);
-                } else {
-                    c.fill_round_grad(b, 22, 0xFF2A_1712, 0xFF14_0D0B);
-                    c.glow_round(b, 22, b.x + b.w / 5, b.y, b.w * 2 / 3, ui::GLOW, 170);
-                }
-                c.stroke_round(b, 22, 1, ui::line());
-                ui::caps(c, b.x + 28, b.y + 24, "In evidenza", ui::text_dim());
+                // A ModularPanel with a soft light in its corner.
+                k.modular(c, b, [BANNER_RAD; 4], self.hover == Some(b));
+                c.glow_round(b, BANNER_RAD, b.x + b.w / 5, b.y, b.w * 2 / 3, ui::GLOW, 170);
+                k.tag(c, b.x + 28, b.y + 20, "In evidenza", ui::symbol("star"), "info");
                 text::draw(c, Font::Title, b.x + 28, b.y + 44, it.name(), ui::text());
                 for (k, l) in text::wrap(Font::Body, it.about(), b.w - 260).iter().take(2).enumerate() {
                     text::draw(c, Font::Body, b.x + 28, b.y + 88 + k as i32 * 22, l, ui::text_dim());
                 }
                 Self::draw_icon(c, &it, 112, b.right() - 150, b.y + 28);
-                let btn = Rect::new(b.x + 28, b.bottom() - 48, 100, 34);
+                let btn = Rect::new(b.x + 28, b.bottom() - 52, 104, 36);
                 self.draw_button(c, btn, &it);
             }
-            text::draw(c, Font::Heading, ct.x + 14, b.bottom() + 14, "Tutte le app", ui::text());
+            k.caps(c, Font::Caps, ct.x + 16, b.bottom() + 20, "Tutte le app", 2, ui::text_faint());
         }
         if shown.is_empty() && self.search.is_empty() {
             let msg = if self.section == INSTALLED { "Nessuna app installata dal Negozio" } else { "Nessuna app" };
-            text::draw_centered(c, Font::Body, ct.x + ct.w / 2, self.grid_top(area) + 30, msg, ui::text_faint());
+            let w = (ct.w - 24).min(420);
+            let h = k.empty_height(w, true, msg, None);
+            k.empty(c, Rect::new(ct.x + (ct.w - w) / 2, self.grid_top(area) + 12, w, h), ui::symbol("package-open"), msg, None);
         }
-        for (k, &i) in shown.iter().enumerate() {
-            let r = self.card(area, k);
+        for (n, &i) in shown.iter().enumerate() {
+            let r = self.card(area, n);
             if r.bottom() < ct.y || r.y > ct.bottom() {
                 continue;
             }
             let it = self.items[i].clone();
-            c.fill_round(r, 18, if self.hover == Some(r) { ui::hover() } else { ui::pane() });
-            Self::draw_icon(c, &it, 58, r.x + 14, r.y + 14);
-            text::draw(c, Font::Strong, r.x + 86, r.y + 14, &text::fit(Font::Strong, it.name(), r.w - 210), ui::text());
-            platform_chip(c, r.x + 86, r.y + 36, it.platform());
-            text::draw(c, Font::Small, r.x + 86, r.y + 62, &text::fit(Font::Small, it.about(), r.w - 210), ui::text_faint());
+            k.modular(c, r, [CARD_RAD; 4], self.hover == Some(r));
+            Self::draw_icon(c, &it, 58, r.x + 16, r.y + 16);
+            text::draw(c, Font::Strong16, r.x + 90, r.y + 14, &text::fit(Font::Strong16, it.name(), r.w - 220), ui::text());
+            platform_chip(c, r.x + 90, r.y + 38, it.platform());
+            text::draw(c, Font::Small, r.x + 90, r.y + 64, &text::fit(Font::Small, it.about(), r.w - 220), ui::text_faint());
             self.draw_button(c, Self::get_btn(r), &it);
         }
         if !self.search.is_empty() {
             let g = self.github_row(area);
             if g.y < ct.bottom() {
-                c.fill_round(g, 18, if self.hover == Some(g) { ui::hover() } else { ui::pane() });
-                ui::glyph(c, "g-search", 20, g.x + 18, g.y + 18, ui::text_dim());
-                text::draw(c, Font::Strong, g.x + 50, g.y + 10, &text::fit(Font::Strong, &format!("Cerca «{}» su GitHub", self.search), g.w - 80), ui::text());
-                text::draw(c, Font::Small, g.x + 50, g.y + 32, "Programmi Linux e Windows dai progetti open source", ui::text_dim());
+                // A ListItem with its chevron.
+                let title = format!("Cerca «{}» su GitHub", self.search);
+                let row = justkit::Row {
+                    title: &title,
+                    description: Some("Programmi Linux e Windows dai progetti open source"),
+                    icon: ui::symbol("search"),
+                    chevron: justkit::Chevron::Right,
+                    hover: self.hover == Some(g),
+                    ..Default::default()
+                };
+                k.row(c, g, [CARD_RAD; 4], &row);
             }
         }
         c.set_clip(saved);
@@ -943,7 +984,7 @@ impl App for Store {
             let b = Self::banner(area);
             if let Some(fi) = self.featured() {
                 let it = self.items[fi].clone();
-                if Rect::new(b.x + 28, b.bottom() - 48, 100, 34).contains(ax, ay) {
+                if Rect::new(b.x + 28, b.bottom() - 52, 104, 36).contains(ax, ay) {
                     return self.act(&it);
                 }
                 if b.contains(ax, ay) {
@@ -985,11 +1026,17 @@ impl App for Store {
             View::List if self.section == UPDATES && self.search.is_empty() => {
                 targets.push(Self::check_btn(area));
                 targets.push(Self::all_btn(area));
+                targets.push(Self::auto_row(area));
                 for r in self.update_rows(area, appupdate::list().len()) {
                     targets.push(Self::get_btn(r));
                 }
             }
             View::List => {
+                if self.show_banner() {
+                    let b = Self::banner(area);
+                    targets.push(Rect::new(b.x + 28, b.bottom() - 52, 104, 36));
+                    targets.push(b);
+                }
                 for k in 0..self.shown().len() {
                     let r = self.card(area, k);
                     targets.push(Self::get_btn(r));

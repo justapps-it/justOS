@@ -306,10 +306,10 @@ pub fn panic_screen() -> bool {
     if !active() {
         return false;
     }
-    // SAFETY: the machine is stopping; nobody else holds these locks.
+    // SAFETY: the machine is stopping; nobody else holds this lock. (Text
+    // takes none.)
     unsafe {
         PANIC.force_unlock();
-        text::force_unlock();
     }
     let mut guard = PANIC.lock();
     let Some((fb, c)) = guard.as_mut() else { return false };

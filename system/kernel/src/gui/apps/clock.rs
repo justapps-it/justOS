@@ -67,15 +67,6 @@ pub struct Clock {
     last_sec: u64,
 }
 
-/// A status colour for the dark theme, or a deeper one for the light.
-fn pick(dark: u32, light: u32) -> u32 {
-    if ui::theme() == ui::Theme::Light {
-        light
-    } else {
-        dark
-    }
-}
-
 /// A round control button: grey, a little lighter under the pointer.
 fn round_btn(c: &mut Canvas, l: Rect, hover: bool) {
     c.fill_circle(l.x + 40, l.y + 40, 40, ui::cell());
@@ -257,7 +248,7 @@ impl App for Clock {
                 text::draw_centered(c, Font::Strong, l.x + 40, l.y + 30, left, ui::text());
                 let (bg, label) = if running { (0x66FF_453A, "Stop") } else { (0x6630_D158, "Avvia") };
                 c.fill_circle(r.x + 40, r.y + 40, 40, bg);
-                text::draw_centered(c, Font::Strong, r.x + 40, r.y + 30, label, if running { pick(0xFFFF_6961, 0xFFD0_2A1E) } else { pick(0xFF5D_E28A, 0xFF1B_8A46) });
+                text::draw_centered(c, Font::Strong, r.x + 40, r.y + 30, label, if running { ui::RED } else { ui::GREEN });
                 let mut y = area.y + 190;
                 let mut prev = 0;
                 let laps: Vec<(usize, u64)> = self.laps.iter().copied().enumerate().collect();
@@ -285,8 +276,8 @@ impl App for Clock {
                 if self.timer_end.is_none() && self.timer_left.is_none() {
                     for (r, ms) in Self::presets(area) {
                         let sel = ms == self.timer_len;
-                        c.fill_round(r, 17, if sel { ui::ORANGE } else if self.hover == Some(r) { ui::sel() } else { ui::cell() });
-                        text::draw_centered(c, Font::Strong, r.x + r.w / 2, r.y + 8, &format!("{} min", ms / 60_000), if sel { ui::WHITE } else { ui::text() });
+                        c.fill_round(r, 17, if sel { ui::ACCENT } else if self.hover == Some(r) { ui::sel() } else { ui::cell() });
+                        text::draw_centered(c, Font::Strong, r.x + r.w / 2, r.y + 8, &format!("{} min", ms / 60_000), if sel { ui::INK } else { ui::text() });
                     }
                 } else {
                     text::draw_centered(c, Font::Body, cx, area.y + 88, &format!("Timer di {} minuti", self.timer_len / 60_000), ui::text_dim());
@@ -299,11 +290,11 @@ impl App for Clock {
                 text::draw_centered(c, Font::Strong, l.x + 40, l.y + 30, "Annulla", ui::text());
                 let running = self.timer_end.is_some();
                 let (bg, label, fg) = if running {
-                    (0x66FF_9F0A, "Pausa", pick(0xFFFF_B340, 0xFFA8_5C00))
+                    (0x66FF_9F0A, "Pausa", ui::WARNING)
                 } else if self.timer_left.is_some() {
-                    (0x6630_D158, "Riprendi", pick(0xFF5D_E28A, 0xFF1B_8A46))
+                    (0x6630_D158, "Riprendi", ui::GREEN)
                 } else {
-                    (0x6630_D158, "Avvia", pick(0xFF5D_E28A, 0xFF1B_8A46))
+                    (0x6630_D158, "Avvia", ui::GREEN)
                 };
                 c.fill_circle(r.x + 40, r.y + 40, 40, bg);
                 text::draw_centered(c, Font::Strong, r.x + 40, r.y + 30, label, fg);

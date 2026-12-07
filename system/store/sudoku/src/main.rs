@@ -225,9 +225,9 @@ impl Game {
                 sr == r || sc == c || (sr / 3 == r / 3 && sc / 3 == c / 3)
             });
             if sel == Some(i) {
-                win.canvas.fill(cell, 0x47FF_5A1F);
+                win.canvas.fill(cell, 0x47FF_FFFF);
             } else if sel_digit != 0 && self.board[i] == sel_digit {
-                win.canvas.fill(cell, 0x24FF_5A1F);
+                win.canvas.fill(cell, 0x5C86_52FF);
             } else if related {
                 win.canvas.fill(cell, ui::hover());
             }
@@ -238,7 +238,7 @@ impl Game {
                 } else if self.conflict(i) || d != self.solution[i] {
                     ui::RED
                 } else {
-                    ui::ACCENT
+                    ui::BRAND
                 };
                 let (lh, _) = win.fonts.metrics(Font::Title);
                 win.text_centered(Font::Title, cell.x + CELL / 2, cell.y + (CELL - lh) / 2, &format!("{d}"), color);

@@ -11,14 +11,12 @@ dettagli solo sulla porta seriale.
 
 1. **Splash**: logo, nome e una barra che avanza mentre il kernel avvia le sue
    parti (memoria, dischi, driver, rete) e carica icone e sfondi.
-2. **Primo avvio**: una configurazione guidata in dieci passi, con una barra
+2. **Primo avvio**: una configurazione guidata in nove passi, con una barra
    di puntini che mostra a che punto sei e uno scorrimento di 200 ms tra un
    passo e l'altro:
    1. *Benvenuto* (pulsante **INIZIA**; la lingua per ora è solo l'italiano);
-   2. *Aspetto*: Scuro o Chiaro, con l'anteprima di una finestra; la scelta si
-      applica subito a tutta la configurazione;
-   3. *Tastiera*: Italiano o English (US), con un campo per provarla;
-   4. *Rete*: per ogni scheda trovata mostra "Connesso" con l'indirizzo DHCP,
+   2. *Tastiera*: Italiano o English (US), con un campo per provarla;
+   3. *Rete*: per ogni scheda trovata mostra "Connesso" con l'indirizzo DHCP,
       "Cerco la rete…" oppure "Nessuna risposta" con il pulsante **Riprova**
       (rifà il DHCP); una riga dice se *Internet funziona* o c'è la *Rete
       locale soltanto* (risolve `raw.githubusercontent.com`, da cui arriva
@@ -27,20 +25,20 @@ dettagli solo sulla porta seriale.
       dice solo se non c'è un cavo collegato. Si può sempre continuare senza
       rete. L'indirizzo fisso non è supportato dallo stack di rete e non è
       offerto;
-   5. *Il tuo account*: nome e password facoltativa con conferma (la stessa
+   4. *Il tuo account*: nome e password facoltativa con conferma (la stessa
       password del blocco schermo, salvata con salt e hash);
-   6. *Nome del dispositivo*: proposto dal nome ("Anna-PC"), validato come
+   5. *Nome del dispositivo*: proposto dal nome ("Anna-PC"), validato come
       nome host (lettere senza accenti, cifre, trattini, 1-63 caratteri); è il
       nome che vede la rete (opzione 12 del DHCP), i programmi Linux
       (`uname -n`, `/etc/hostname`, `/proc/sys/kernel/hostname`), *Informazioni
       su justOS* e la shell (`hostname`, `sysinfo`);
-   7. *Data e ora*: l'ora del computer con frecce per correggerla (scrive
+   6. *Data e ora*: l'ora del computer con frecce per correggerla (scrive
       l'orologio CMOS). justOS non ha ancora i fusi orari: l'orologio è l'ora
       locale;
-   8. *Privacy e aggiornamenti*: aggiornamenti automatici delle app, suono
+   7. *Privacy e aggiornamenti*: aggiornamenti automatici delle app, suono
       all'avvio, widget sulla scrivania;
-   9. *Sfondo*;
-   10. *Tutto pronto*: riepilogo e **Inizia**.
+   8. *Sfondo*;
+   9. *Tutto pronto*: riepilogo e **Inizia**.
 
    Si usa con il mouse o con la tastiera (Invio per andare avanti, Esc per
    tornare indietro, Tab o frecce tra i campi). Con le impostazioni di
@@ -118,10 +116,16 @@ Presa a modello da macOS:
   centro notifiche (clic sull'orologio).
 - **Tasto destro** sulla scrivania: cambiare sfondo, mostrare o
   nascondere i widget, impostazioni dello schermo, informazioni.
-- **Finestre**: una cornice chiara smerigliata con il nome dell'app in alto
-  a sinistra e, in alto a destra, una pillola con tre pulsanti tondi: riduci
-  e schermo intero grigio scuro, chiudi arancione; il contenuto sta su un
-  incavo arrotondato. Si spostano trascinando la riga del titolo; il
+- **Finestre**: una cornice di vetro scuro (lo sfondo sfocato sotto una
+  tinta scura, una linea bianca sottile tutt'intorno e un riflesso lungo il
+  bordo superiore) con il nome dell'app in alto a sinistra e, in alto a
+  destra, tre pulsanti tondi con i simboli di Lucide: riduci, schermo intero
+  e chiudi, sempre arancione (più scuro sotto il puntatore); il contenuto
+  sta su un pannello arrotondato più scuro, con la barra laterale a parte
+  nelle app che ne hanno una (gli angoli dove i due pannelli si toccano sono
+  più stretti). La linea è una sola, quella della cornice: i pannelli non
+  ne hanno, e i programmi justScript di una colonna disegnano direttamente
+  sul pannello della finestra. Si spostano trascinando la riga del titolo; il
   **doppio clic** la ingrandisce fino alla barra, che resta visibile (un
   altro doppio clic la riporta com'era). Si ridimensionano da tutti e
   quattro i lati e gli angoli (otto maniglie), fino a 460 × 320 al minimo.
@@ -190,85 +194,75 @@ Presa a modello da macOS:
   solo alla precedente e lo dice. Una release su GitHub che l'indice non ha
   ancora è solo annunciata.
 
-### Lo stile a pixel morbidi
+### Lo stile: just UI
 
-Menu, dialoghi e app sono superfici **opache**, senza sfocatura dello sfondo
-né contorni scuri. Fanno eccezione la barra dinamica (vetro scuro, vedi
-[La barra dinamica](#la-barra-dinamica)) e la cornice chiara delle finestre.
+L'aspetto di justOS è **just UI** (github.com/justapps-it/justUi): vetro
+scuro, testo bianco, il bianco come colore di risalto (con il nero sopra),
+pillole e il «gioco degli angoli». Il carattere è Google Sans Flex, i
+simboli sono quelli di [Lucide](https://lucide.dev) (l'atlante
+`sys:/system/gui/symbols.bin`, fatto da `tools/assets/gen_symbols.py`). I
+componenti stanno nella libreria `justkit` (`system/libs/justkit`), la
+stessa che disegna le finestre dei programmi justScript; il kernel la usa
+con i suoi caratteri e i suoi simboli tramite `ui::kit()`, i programmi
+tramite `justui::ui`.
 
-- **Superfici** (`ui::panel`): una sfumatura dall'alto al basso
-  (`panel_top` → `panel_bottom`), una linea sottile tutt'intorno e un
-  riflesso chiaro lungo il bordo superiore (`Canvas::sheen_round`); sotto,
-  un'ombra morbida (`ui::drop_shadow`). Il raggio è 26 per finestre,
-  centro di controllo e centro notifiche, 28 per il dock, 18 per gli incavi e le
-  schede (`ui::well_pane`: il colore `well` con una linea sottile).
-- **Riquadri** (`ui::tile`): i quadratini che reggono un simbolo (i tre
-  pulsanti della finestra, l'ingranaggio, le icone delle sezioni, i
-  riquadri del centro di controllo). Hanno il raggio pari a un quarto del
-  lato, una sfumatura verticale, il riflesso in alto e una piccola ombra.
-  Quello arancione è `ui::ORANGE_GRAD`; il grigio, `ui::knob_grad()`.
-- **Simboli a pixel morbidi**: ogni simbolo è poche righe di testo (`#` è
-  una cella piena, `.` vuota, qualsiasi altro carattere una cella con un
-  colore a parte), disegnato da `Canvas::soft_grid` tramite
-  `ui::soft_pixels_at`, `soft_pixels_in` (centrato in un rettangolo) o
-  `soft_pixels_keyed`. La regola degli angoli: un angolo **in fuori** si
-  arrotonda di mezza cella; dove due celle piene si incontrano intorno a
-  una vuota, l'angolo **in dentro** si raccorda con una curva di 0,38
-  celle. La cella si dà in millesimi di unità, così lo stesso simbolo vale
-  a ogni scala; l'angolo in alto a sinistra si allinea a un pixel intero,
-  quindi celle di un numero intero di pixel escono nitide. Sono fatti così
-  i simboli del dock e del centro di controllo, quelli dei pulsanti della
-  finestra e delle sezioni delle Impostazioni.
-- **Cursori a celle** (`ui::cell_bar`, `ui::slider`): una fila di 16 celle
-  arrotondate che si riempiono da sinistra; piene in arancione (volume,
-  accento) o nel colore del testo (luminosità).
-- **Orologio**: le cifre sono pixel morbidi di 3×5 celle (`DIGITS` in
-  `desktop.rs`, cella da 10 unità), con la data sotto nel carattere
-  normale. Il colore è bianco o nero secondo la luminosità dello sfondo
-  sotto l'orologio, con un'ombra leggera fatta ridisegnando le cifre un
-  po' più in basso.
+- **Vetro** (`ui::glass`, la cornice delle finestre, la barra dinamica, i
+  menu): lo sfondo sfocato sotto una tinta scura, una linea bianca sottile
+  tutt'intorno e un riflesso lungo il bordo superiore, con un'ombra morbida.
+  Il contenuto di una finestra sta su un pannello nero al 35 %.
+- **Righe e schede**: bianco al 3,5 % con una linea bianca all'8 %
+  (`Kit::row_box`, `Kit::modular` per le schede che si sollevano sotto il
+  puntatore). Le righe di un elenco si toccano quasi (4 unità) e si
+  dividono gli angoli: 24 alle estremità, 6 dove due righe si incontrano
+  (`justkit::corners`).
+- **Il gioco degli angoli** (`justkit::group_corners`): nei gruppi di
+  pulsanti (la barra laterale di File, Impostazioni e Negozio, i controlli
+  segmentati) l'elemento scelto diventa una pillola bianca e gli angoli dei
+  vicini si piegano verso di lui.
+- **Controlli**: il pulsante principale è una pillola bianca con il testo
+  nero, gli altri bianchi trasparenti con una linea sottile, quello
+  pericoloso rosso tenue (`ui::button`, `button_danger`); l'interruttore ha
+  la pista grigia con il pomello bianco quadrato e, acceso, la pista bianca
+  con il pomello tondo scuro (`ui::toggle`); i cursori sono una barra
+  bianca su una pista al 10 % (`ui::slider`); i campi sono neri trasparenti
+  con il bordo che si schiarisce quando si scrive (`ui::text_field`,
+  `search_field`). Poi i Tag, le StatusPill verdi, gli stati vuoti
+  tratteggiati, gli avvisi.
+- **Simboli a pixel morbidi**: le cifre dell'orologio e qualche disegno
+  della scrivania sono ancora pixel morbidi (`ui::soft_pixels_at`,
+  `Canvas::soft_grid`): ogni simbolo è poche righe di testo (`#` è una
+  cella piena, `.` vuota), con gli angoli in fuori arrotondati di mezza
+  cella e quelli in dentro raccordati.
 
-### Il tema scuro e chiaro
+### I colori
 
-Ci sono due tavolozze, scura e chiara (`ui::DARK` e `ui::LIGHT`), e si
-sceglie in *Impostazioni → Aspetto → Tema*. La scelta è nelle impostazioni
-come `theme=dark` o `theme=light` (`settings.rs` la legge all'avvio e la
-scrive a ogni salvataggio) e `ui::set_theme` la rende attiva; senza
-scelta il tema è scuro.
+C'è una sola tavolozza (`ui::DARK`, la stessa in `justui::ui` per i
+programmi): just UI non ha un tema chiaro. Le impostazioni scritte da
+versioni vecchie con `theme=light` si leggono e basta. Ai programmi la
+chiamata `THEME` risponde sempre «scuro» e ai programmi GTK il kernel dà il
+tema `justOS` (vedi [compat.md](compat.md)).
 
-I colori **non sono costanti**: si leggono con le funzioni di `ui`, che
-guardano la tavolozza del tema in uso: `ui::text()`, `text_dim()`,
+I colori si leggono con le funzioni di `ui`: `ui::text()`, `text_dim()`,
 `text_faint()`, `well()`, `pane()`, `line()`, `sheen()`, `sel()`,
 `hover()`, `cell()`, `panel_top()`, `panel_bottom()`, `knob_grad()`,
-`knob_glyph()` e `shadow_strength()` per le ombre (più deboli nel chiaro).
-Il tema attivo si legge con `ui::theme()`. Cambiando tema, Impostazioni
-restituisce `Action::RedrawAll` e la scrivania ridisegna tutto lo schermo.
-
-Come sceglie i colori un'app:
-
-- testo, linee, selezioni, passaggio del puntatore e campi vanno sempre
-  presi da queste funzioni, mai scritti come bianco o nero con
-  trasparenza, perché nell'altro tema non si leggerebbero;
-- vanno bene colori fissi solo per ciò che è uguale in entrambi i temi:
-  l'arancione (`ui::ORANGE`, `ORANGE_GRAD`), il rosso e il verde di stato,
-  i riquadri colorati, le immagini dell'app. Se un colore deve essere più
-  scuro nel tema chiaro (il rosso dei festivi in Calendario) l'app guarda
-  `ui::theme()` e ne ha due;
-- i componenti comuni (`ui::button`, `toggle`, `slider`, `segmented`,
-  `search_field`, `text_field`) e le superfici (`panel`, `well_pane`,
-  `tile`) seguono già il tema.
+`knob_glyph()`. Sono fissi `ui::ACCENT` (bianco) e `ui::INK` (il nero da
+scriverci sopra), `RED`, `GREEN` e `WARNING` di stato e i colori dei
+pulsanti pericolosi (`DANGER_FILL`, `DANGER_BORDER`, `DANGER_TEXT`). Su un
+fondo bianco (il pulsante principale, la pillola scelta, un badge) il testo
+va in `ui::INK`.
 
 ### Le Impostazioni
 
-A sinistra una barra con la ricerca e dieci sezioni, ognuna con il suo
-riquadro colorato e un simbolo: *Generale*, *Wi-Fi*, *Aspetto*, *Schermo*,
+A sinistra una barra con la ricerca e dieci sezioni, un gruppo di pulsanti
+just UI con il simbolo di Lucide di ognuna (la sezione aperta è la pillola
+bianca): *Generale*, *Rete e Wi-Fi*, *Aspetto* (lo sfondo), *Schermo*,
 *Suono*, *Bluetooth*, *Tastiera*, *Data e ora*, *Blocco e password*,
-*Privacy*. A destra le **schede**
-(`Card`) della sezione, ognuna con più **righe** (`Row`): un'etichetta, una
-riga di spiegazione facoltativa e un controllo (`Ctl`) a destra, oppure
-sotto per quelli larghi (sfondi, risoluzioni). Il tema si sceglie da due
-anteprime disegnate, scuro e chiaro. Le frecce su e giù cambiano sezione,
-Pag su e Pag giù scorrono.
+*Privacy*. A destra le **schede** (`Card`) della sezione, ognuna un elenco
+di **righe** (`Row`) unite dagli angoli: un'etichetta, una riga di
+spiegazione facoltativa e un controllo (`Ctl`) a destra, oppure sotto per
+quelli larghi (sfondi, risoluzioni). Una riga che apre qualcosa (un
+permesso, un risultato della ricerca) ha la freccia di just UI in fondo.
+Le frecce su e giù cambiano sezione, Pag su e Pag giù scorrono.
 
 La sezione *Privacy* ha una scheda con i permessi (fotocamera, microfono,
 cartelle…): un clic apre l'elenco delle app che lo hanno chiesto, ognuna
@@ -571,7 +565,7 @@ esterne.
 | `splash.rs`, `setup.rs`, `desktop.rs` | avvio, configurazione guidata, scrivania, finestre e animazioni; `desktop/shell.rs`: la barra dinamica |
 | `wm.rs` | le finestre e l'interfaccia `App` delle app |
 | `window.rs` | le finestre dei programmi in modalità utente |
-| `ui.rs` | il tema e le sue tavolozze, superfici (pannelli, incavi, riquadri), pixel morbidi, componenti comuni (pulsanti, cursori a celle, interruttori, schede), animazioni (`Anim`, curve di accelerazione), appunti, il ciclo degli eventi |
+| `ui.rs` | i colori di just UI, il vetro e le superfici, pixel morbidi, i componenti comuni (pulsanti, cursori, interruttori, campi, controlli segmentati) fatti con `justkit` (`ui::kit()`), i simboli di Lucide (`ui::symbol`), animazioni (`Anim`, curve di accelerazione), appunti, il ciclo degli eventi |
 | `textarea.rs` | il testo su più righe di Editor, Note |
 | `apps/` | le app di sistema |
 
@@ -600,14 +594,23 @@ servono.
   `sys:/system/fonts.bin` per i programmi. Con `--sharp` gli stessi
   caratteri al doppio della misura (`fonts@2x.bin.gz`, per gli schermi ad
   alta densità; i programmi lo trovano in `sys:/system/fonts@2x.bin`).
-- `gen_pixicons.py` → `rootfs/system/gui/icons.qoi`: le icone a pixel di
-  justOS, quasi novanta, su una griglia: app in un riquadro di 20×20 celle
-  con la sfumatura, glifi di sistema in 12×12, angoli esterni arrotondati
-  di mezza cella e raccordi di 0,38 negli angoli interni (`pixgrid.py`).
-  Le icone di partenza sono gli SVG di `tools/assets/src/icone-justos`
-  (letti cella per cella); le altre sono disegnate nello script come
-  testo, un carattere per cella. Con `--store` le icone dei giochi del
-  Negozio. Basta Pillow.
+- `gen_pixicons.py` → `rootfs/system/gui/icons.qoi`: le icone di justOS,
+  quasi cento. Quelle delle app, delle cartelle e dei file sono del tema
+  **Ticly Sequoia** (il tema icone di ArcBase desktop), in
+  `tools/assets/src/ticly-sequoia`: immagini di 256 pixel, quelle che il
+  tema ha solo in SVG disegnate a 256 pixel con Chromium; lo script le
+  ingrandisce un poco perché il corpo (l'80 % dell'immagine) riempia la
+  cella come le altre. Il resto (Promemoria, i glifi di sistema, alcuni
+  giochi del Negozio) è a pixel, su una griglia: app in un riquadro di
+  20×20 celle con la sfumatura, glifi in 12×12, angoli esterni arrotondati
+  di mezza cella e raccordi di 0,38 negli angoli interni (`pixgrid.py`),
+  dagli SVG di `tools/assets/src/icone-justos` (letti cella per cella) o
+  disegnati nello script come testo, un carattere per cella. Con `--store`
+  le icone dei giochi del Negozio. Basta Pillow.
+- `gen_symbols.py` → `rootfs/system/gui/symbols.bin`: i simboli di Lucide
+  (i simboli di just UI) in un atlante come quello dei caratteri, a 20 e a 40
+  pixel; i nomi sono quelli della tabella di justScript
+  (`system/libs/arcc-core/src/ui/icons.rs`). Basta Pillow.
 - `gen_pixel.py` → `rootfs/system/gui/wallpapers/pixel.qoi`: lo sfondo
   predefinito, le Dolomiti al tramonto in grandi pixel con il retino
   ordinato (Bayer) nei colori caldi di justOS; basta Pillow.

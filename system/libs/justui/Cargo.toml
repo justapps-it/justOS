@@ -13,6 +13,7 @@ bench = false
 [dependencies]
 justdk.workspace = true
 justgfx.workspace = true
+justkit.workspace = true
 justrt.workspace = true
 
 [lints]

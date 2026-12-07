@@ -241,8 +241,8 @@ impl App for Calendar {
             let (lx, ly) = (r.right() - 12, r.y + 6);
             if is_today {
                 let lw = text::width(Font::Strong, &label);
-                c.fill_circle(lx - lw / 2, ly + 10, 13, ui::ORANGE);
-                text::draw_right(c, Font::Strong, lx, ly, &label, ui::WHITE);
+                c.fill_circle(lx - lw / 2, ly + 10, 13, ui::ACCENT);
+                text::draw_right(c, Font::Strong, lx, ly, &label, ui::INK);
             } else {
                 let color = if hol.is_some() || slot % 7 == 6 { red() } else if slot % 7 == 5 { ui::text_dim() } else { ui::text() };
                 text::draw_right(c, Font::Strong, lx, ly, &label, color);
@@ -394,11 +394,7 @@ impl App for Calendar {
     }
 }
 
-/// The red of weekends and holidays, deeper in the light theme.
+/// The red of weekends and holidays: just UI's.
 fn red() -> u32 {
-    if ui::theme() == ui::Theme::Light {
-        0xFFD0_2A1E
-    } else {
-        0xFFFF_6961
-    }
+    ui::RED
 }

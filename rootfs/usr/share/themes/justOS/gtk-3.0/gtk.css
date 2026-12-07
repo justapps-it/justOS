@@ -1,17 +1,19 @@
-/* justOS for GTK 3: Linux programs look like justOS's own apps. The
- * window's background is the colour of the body of justOS's windows, the
- * boxes in it are clear; text is white, buttons are pills, the accent is
- * justOS's orange and the typeface Google Sans Flex (see settings.ini).
+/* justOS for GTK 3: Linux programs look like justOS's own apps, in just UI
+ * (github.com/justapps-it/justUi). The window's background is the colour
+ * of the body of justOS's windows, the boxes in it are clear; text is
+ * white, buttons are pills, the accent is white with black on it (just
+ * UI's primary button, switch and check) and the typeface Google Sans Flex
+ * (see settings.ini).
  * Built on Adwaita's dark variant, which GTK carries inside itself.
  *
  * Adwaita paints most fills with background-image and has a rule of its
  * own for every state, also for windows that are not in front
  * (:backdrop), so each rule here names those states too and clears the
- * image: justOS windows look the same in front and behind.
- * The light desktop theme gets ../../justOS-light. */
+ * image: justOS windows look the same in front and behind. */
 @import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");
 
-@define-color just_accent #ff5a1f;
+@define-color just_accent #ffffff;
+@define-color just_on_accent #000000;
 @define-color just_ink #1b1a1f;
 @define-color just_menu rgba(44, 43, 49, 0.97);
 
@@ -29,7 +31,7 @@ scrolledwindow, box, grid {
  * theme's colours (Firefox paints its dialogs from them) read a window
  * colour, not "transparent", which they take for white. */
 window, window.background, .background, .background:backdrop {
-    background-color: #0f0f10;
+    background-color: #12141b;
     background-image: none;
     color: #ffffff;
     text-shadow: none;
@@ -137,13 +139,14 @@ button.suggested-action, button.suggested-action:backdrop, button.suggested-acti
     background-color: @just_accent;
     background-image: none;
     border-color: @just_accent;
-    color: #ffffff;
+    color: @just_on_accent;
 }
+button.suggested-action label, button.suggested-action:backdrop label { color: @just_on_accent; }
 button.destructive-action, button.destructive-action:backdrop, button.destructive-action:hover {
-    background-color: #ff5a4e;
+    background-color: rgba(239, 68, 68, 0.14);
     background-image: none;
-    border-color: #ff5a4e;
-    color: #ffffff;
+    border-color: rgba(239, 68, 68, 0.30);
+    color: #fca5a5;
 }
 modelbutton, modelbutton:backdrop { border: none; background-color: transparent; border-radius: 8px; }
 
@@ -171,7 +174,7 @@ spinbutton:not(.vertical) button, spinbutton:not(.vertical) button:backdrop {
 }
 spinbutton:not(.vertical) button:hover { background-color: rgba(255, 255, 255, 0.10); }
 spinbutton:not(.vertical) button:disabled, spinbutton:not(.vertical) button:backdrop:disabled { color: #6d6a73; }
-entry:focus, spinbutton:focus { border-color: @just_accent; box-shadow: none; }
+entry:focus, spinbutton:focus { border-color: rgba(255, 255, 255, 0.40); box-shadow: none; }
 /* Adwaita has rules of its own, more specific, for a selection in a list
  * or view that has the focus: they are named too, or the row turns blue. */
 entry selection, label selection, textview text selection,
@@ -181,7 +184,7 @@ row:selected:focus, row:selected:hover, row:selected:backdrop:focus, .view:selec
 .view:selected:backdrop, treeview.view:selected:focus, treeview.view:selected:backdrop,
 treeview.view:selected:backdrop:focus, iconview:selected:focus, iconview:selected:backdrop,
 flowboxchild:selected:focus, placessidebar row:selected, placessidebar row:selected:focus {
-    background-color: alpha(@just_accent, 0.85);
+    background-color: rgba(255, 255, 255, 0.16);
     color: #ffffff;
 }
 
@@ -213,14 +216,14 @@ check:checked:backdrop, radio:checked:backdrop, check:indeterminate:backdrop, ra
     background-color: @just_accent;
     background-image: none;
     border-color: @just_accent;
-    color: #ffffff;
+    color: @just_on_accent;
 }
 check:disabled, radio:disabled, check:backdrop:disabled, radio:backdrop:disabled { background-color: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.14); }
 check:checked:disabled, radio:checked:disabled, check:checked:backdrop:disabled, radio:checked:backdrop:disabled,
 check:indeterminate:disabled, radio:indeterminate:disabled {
     background-color: alpha(@just_accent, 0.40);
     border-color: transparent;
-    color: rgba(255, 255, 255, 0.7);
+    color: rgba(0, 0, 0, 0.7);
 }
 
 switch, switch:backdrop {
@@ -232,6 +235,7 @@ switch, switch:backdrop {
     color: #ffffff;
 }
 switch:checked, switch:backdrop:checked { background-color: @just_accent; border-color: @just_accent; }
+switch:checked slider, switch:backdrop:checked slider { background-color: #0b0c10; }
 switch:disabled, switch:backdrop:disabled { background-color: rgba(255, 255, 255, 0.05); }
 switch slider, switch:backdrop slider, switch:hover slider, switch:disabled slider, switch:backdrop:disabled slider {
     background-color: #ffffff;

@@ -5,11 +5,10 @@
 # justOS runs from a copy of the image as a USB stick; the disks it is
 # installed on are files under build/tmp (scripts/fake-disk.py), never a disk
 # of this machine. In <out folder>:
-#   dark-*    every screen, the dark theme: welcome, the disks, the
-#             confirmation (before and after the box is ticked), the
-#             installation at three moments, done; the disk pulled out
-#             halfway (failed, then no disk left)
-#   light-*   the same in the light theme, but the failure
+#   dark-*    every screen: welcome, the disks, the confirmation (before
+#             and after the box is ticked), the installation at three
+#             moments, done; the disk pulled out halfway (failed, then no
+#             disk left)
 #   after-*   the disk installed on, started alone: the first-start setup
 #   cd-*      the welcome from the live CD
 set -eu
@@ -61,15 +60,6 @@ python3 scripts/fake-disk.py "/win.img" 16G gpt-free
 UEFI=1 USB=1 scripts/gui-shots.py "" scripts/gui/install-dual.steps "/dual"     -drive "file=/win.img,format=raw,if=none,id=n" -device nvme,drive=n,serial=shots0002
 keep dual dark
 rm -f "/win.img"
-
-echo "== light"
-cp --sparse=always "$IMAGE" "$T/light.img"
-printf 'theme=light\n' > "$T/settings"
-"$JUSTTOOL" fs "$T/light.img" put "$T/settings" /system/settings > /dev/null
-disks
-USB=1 scripts/gui-shots.py "$T/light.img" scripts/gui/install.txt "$T/light" "${DISKS[@]}"
-keep light light
-rm -f "$T/light.img"
 
 echo "== the live CD"
 disks

@@ -139,9 +139,9 @@ impl App for Reminders {
             let fade = it.ticked.as_ref().map_or(255, |a| 255 - a.t() * 155 / 1000);
             let (cx, cy) = (r.x + 22, r.y + ROW / 2);
             if it.done {
-                c.fill_circle(cx, cy, 11, ui::ORANGE);
-                c.line(cx - 5, cy, cx - 1, cy + 4, 2, 0xFFFF_FFFF);
-                c.line(cx - 1, cy + 4, cx + 5, cy - 4, 2, 0xFFFF_FFFF);
+                c.fill_circle(cx, cy, 11, ui::ACCENT);
+                c.line(cx - 5, cy, cx - 1, cy + 4, 2, ui::INK);
+                c.line(cx - 1, cy + 4, cx + 5, cy - 4, 2, ui::INK);
             } else {
                 c.fill_circle(cx, cy, 11, ui::text_faint());
                 c.fill_circle(cx, cy, 9, ui::well());
@@ -157,9 +157,9 @@ impl App for Reminders {
         c.set_clip(saved);
         let ir = Self::input_rect(area);
         ui::well_pane(c, ir, 12);
-        c.fill_circle(ir.x + 22, ir.y + ir.h / 2, 11, ui::ORANGE);
-        c.fill(Rect::new(ir.x + 17, ir.y + ir.h / 2 - 1, 11, 2), 0xFFFF_FFFF);
-        c.fill(Rect::new(ir.x + 21, ir.y + ir.h / 2 - 5, 2, 11), 0xFFFF_FFFF);
+        c.fill_circle(ir.x + 22, ir.y + ir.h / 2, 11, ui::ACCENT);
+        c.fill(Rect::new(ir.x + 17, ir.y + ir.h / 2 - 1, 11, 2), ui::INK);
+        c.fill(Rect::new(ir.x + 21, ir.y + ir.h / 2 - 5, 2, 11), ui::INK);
         let (lh, _) = text::metrics(Font::Body);
         let ty = ir.y + (ir.h - lh) / 2;
         if self.input.is_empty() {

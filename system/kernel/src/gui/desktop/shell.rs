@@ -24,23 +24,24 @@ use justshell::wm::Fullscreen;
 use justwifi::frame::Security;
 use justwifi::sta::State as WifiState;
 
-// The design's colours: text at full, .62 and .42 white; fills of .07 and
-// .11 white; the brand violet, green, red.
+// just UI's colours: text at full, .62 and .42 white; fills of .07 and
+// .11 white; lines of .12 white; the brand violet, its green and red;
+// glass of rgba(16,18,26,.68) over the blurred wallpaper.
 const T2: u32 = 0x9EFF_FFFF;
 const T3: u32 = 0x6BFF_FFFF;
 const FILL: u32 = 0x12FF_FFFF;
 const FILL_H: u32 = 0x1CFF_FFFF;
-const LINE: u32 = 0x14FF_FFFF;
-const BRAND: u32 = 0xFF8C_52FF;
-const GREEN: u32 = 0xFF34_C759;
-const RED: u32 = 0xFFFF_453A;
+const LINE: u32 = 0x1FFF_FFFF;
+const BRAND: u32 = 0xFF86_52FF;
+const GREEN: u32 = 0xFF4A_DE80;
+const RED: u32 = 0xFFF8_7171;
 const WHITE: u32 = 0xFFFF_FFFF;
-const INK: u32 = 0xFF15_151A;
-/// rgba(18,18,22,.62) over the blurred wallpaper.
-const GLASS: u32 = 0x9E12_1216;
+const INK: u32 = 0xFF00_0000;
+/// rgba(16,18,26,.68) over the blurred wallpaper.
+const GLASS: u32 = 0xAD10_121A;
 /// Over a window (which the blurred wallpaper does not hold): the opaque
-/// fallback, rgba(18,18,22,.85).
-const GLASS_SOLID: u32 = 0xD912_1216;
+/// fallback, rgba(16,18,26,.9).
+const GLASS_SOLID: u32 = 0xE610_121A;
 /// The music player: the accent at 20% over rgba(16,16,20,.8).
 const GLASS_MUSIC: u32 = 0xD629_1D43;
 const DARK: u32 = 0xFF0B_0B0F;
@@ -1691,7 +1692,7 @@ impl Desktop {
             c.fill_round(r, rad, fade(DARK, (dark * 255.0) as u32));
         }
         c.stroke_round(r, rad, 1, LINE);
-        c.sheen_round(r, rad, 1, 0x12FF_FFFF);
+        c.sheen_round(r, rad, 1, 0x2EFF_FFFF);
         let saved = c.clip();
         c.set_clip(saved.intersect(&r));
         if let Some(o) = out {
@@ -2395,8 +2396,9 @@ impl Desktop {
         let (top, bottom) = if v.failed { (0xFF55_5260, 0xFF3A_3844) } else { ui::ORANGE_GRAD };
         c.fill_round_grad(tile, 18, top, bottom);
         c.sheen_round(tile, 18, 1, ui::TILE_SHEEN);
+        let squares = if v.failed { WHITE } else { ui::INK };
         for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            c.fill_round(Rect::new(tile.x + 17 + i * 15, tile.y + 17 + j * 15, 12, 12), 3, WHITE);
+            c.fill_round(Rect::new(tile.x + 17 + i * 15, tile.y + 17 + j * 15, 12, 12), 3, squares);
         }
         let x = o.0 + 98;
         let buttons = Self::prep_buttons(v.failed);
@@ -2452,11 +2454,12 @@ impl Desktop {
             let r = at(o, r);
             let hot = self.sh.hover == Some(p);
             let (bg, label) = match p {
-                Part::Confirm => (if hot { ui::lighten(ui::ORANGE, 25) } else { ui::ORANGE }, "Riprova"),
+                Part::Confirm => (if hot { 0xF2FF_FFFF } else { WHITE }, "Riprova"),
                 _ => (if hot { 0x29FF_FFFF } else { FILL_H }, if v.failed { "Chiudi" } else { "Annulla" }),
             };
             c.fill_round(r, r.h / 2, bg);
-            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (r.h - bh) / 2, label, WHITE);
+            let ink = if matches!(p, Part::Confirm) { ui::INK } else { WHITE };
+            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (r.h - bh) / 2, label, ink);
         }
     }
 

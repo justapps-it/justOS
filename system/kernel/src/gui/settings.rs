@@ -1,6 +1,5 @@
 //! The user's settings, kept in `sys:/system/settings` as `key=value` lines.
 
-use super::ui::{set_theme, Theme};
 use crate::dev::input;
 use crate::dev::keymap::Layout;
 use crate::fs;
@@ -36,8 +35,6 @@ pub struct Settings {
     pub scale: u32,
     /// The widgets (greeting, month, system) on the desktop.
     pub widgets: bool,
-    /// Dark or light windows, menus and panels.
-    pub theme: Theme,
     /// The apps kept in the dock, in order (None: the usual ones): app ids,
     /// "launcher", or "spawn:" and a program's file.
     pub dock: Option<alloc::vec::Vec<String>>,
@@ -82,7 +79,6 @@ impl Default for Settings {
             lock_after: 5,
             scale: 0,
             widgets: false,
-            theme: Theme::Dark,
             dock: None,
             fluidity: 0,
             device_name: String::new(),
@@ -157,7 +153,6 @@ fn load() -> Settings {
             "lock-after" => s.lock_after = v.parse().unwrap_or(5),
             "scale" => s.scale = v.parse::<u32>().unwrap_or(0).min(2),
             "widgets" => s.widgets = v == "on",
-            "theme" => s.theme = Theme::from_name(v),
             "dock" => s.dock = Some(v.split(';').filter(|e| !e.is_empty()).map(String::from).collect()),
             "fluidity" => s.fluidity = v.parse().unwrap_or(0),
             "device-name" => s.device_name = String::from(v),
@@ -185,7 +180,6 @@ pub fn get() -> Settings {
             input::set_layout(s.layout);
         }
         crate::dev::audio::set_volume(s.volume);
-        set_theme(s.theme);
         apply(&s);
         *cur = Some(s);
     }
@@ -198,17 +192,15 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     f(&mut s);
     input::set_layout(s.layout);
     crate::dev::audio::set_volume(s.volume);
-    set_theme(s.theme);
     let mut text = format!(
-        "name={}\nlayout={}\nwallpaper={}\nsetup={}\nvolume={}\nstartup-sound={}\nlock-after={}\ntheme={}\n",
+        "name={}\nlayout={}\nwallpaper={}\nsetup={}\nvolume={}\nstartup-sound={}\nlock-after={}\n",
         s.name,
         if s.layout == Layout::Us { "us" } else { "it" },
         s.wallpaper,
         if s.setup_done { "done" } else { "no" },
         s.volume,
         if s.startup_sound { "on" } else { "off" },
-        s.lock_after,
-        s.theme.name()
+        s.lock_after
     );
     if !s.password.is_empty() {
         text.push_str(&format!("password={}\n", s.password));

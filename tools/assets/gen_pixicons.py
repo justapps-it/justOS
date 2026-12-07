@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Draws the justOS icon set into one atlas image, on a pixel grid.
 
-The style comes from the icons in tools/assets/src/icone-justos (drawn as
-SVG on the grid): apps are a rounded square of 20x20 cells with a vertical
-gradient and a faint sheen on the rim, holding a glyph of about 12x12 cells
-in white (orange only as an accent); system glyphs are 12x12 cells in
-white. pixgrid.py rounds the outer corners and fills the inner ones, so the
-icons look soft from afar and show the grid up close. The icons in that
-folder are read as they are; the others are drawn here as text, one
-character per cell, in the same rules.
+The icons of apps, folders and files are Ticly Sequoia's (the icon theme
+of ArcBase desktop, in tools/assets/src/ticly-sequoia: 256 px pictures,
+those that the theme has only as SVG drawn at 256 px), made a little
+larger so that their body (80 % of the picture) fills the cell as the
+others do. The rest are drawn on a pixel grid in the style of the icons in
+tools/assets/src/icone-justos (drawn as SVG on the grid): apps are a
+rounded square of 20x20 cells with a vertical gradient and a faint sheen on
+the rim, holding a glyph of about 12x12 cells in white (orange only as an
+accent); system glyphs are 12x12 cells in white. pixgrid.py rounds the
+outer corners and fills the inner ones, so the icons look soft from afar
+and show the grid up close. The icons in that folder are read as they are;
+the others are drawn here as text, one character per cell, in the same
+rules.
 
 Output: rootfs/system/gui/icons.qoi (a grid of 128 px cells, 8 per row) and
 rootfs/system/gui/icons.idx (the icon names, one per line, in grid order).
@@ -29,6 +34,7 @@ import pixgrid  # noqa: E402
 import qoi  # noqa: E402
 
 SRC = os.path.join(HERE, "src", "icone-justos")
+TICLY = os.path.join(HERE, "src", "ticly-sequoia")
 OUT = 128          # cell size in the atlas
 K = 10             # drawn at K times the size, then reduced
 BIG = OUT * K
@@ -143,14 +149,19 @@ def glyph(layers, grid=12, frame=14):
     return img
 
 
-def loose(layers, grid=20, unit=54):
-    """A shape of its own (folders, documents) with a soft shadow."""
-    x0 = (BIG - unit * grid) // 2
-    top = Image.new("RGBA", (BIG, BIG), (0, 0, 0, 0))
-    pixgrid.draw_layers(top, layers, x0, x0, unit)
-    img = shadow(top.getchannel("A"), 18, 24, 70)
-    img.alpha_composite(top)
-    return img
+# Ticly Sequoia's body is 80 % of the picture, the tiles here 89 %.
+TICLY_ZOOM = 1140 / 1030
+
+
+def ticly(name):
+    """A Ticly Sequoia icon (`name`.png in TICLY), zoomed to the tiles' size."""
+    def draw():
+        im = Image.open(os.path.join(TICLY, name + ".png")).convert("RGBA")
+        side = round(BIG * TICLY_ZOOM)
+        im = im.resize((side, side), Image.LANCZOS)
+        off = (side - BIG) // 2
+        return im.crop((off, off, off + BIG, off + BIG))
+    return draw
 
 
 def reduce(img):
@@ -175,25 +186,6 @@ def ring(cx, cy, r_out, r_in, gap=None):
                     continue
                 cells.add((x, y))
     return cells
-
-
-def stroke(points, width=2):
-    """Cells along a polyline, `width` cells thick."""
-    cells = set()
-    for (xa, ya), (xb, yb) in zip(points, points[1:]):
-        n = max(abs(xb - xa), abs(yb - ya)) * 4 + 1
-        for i in range(n + 1):
-            t = i / n
-            x = xa + (xb - xa) * t
-            y = ya + (yb - ya) * t
-            for dx in range(width):
-                for dy in range(width):
-                    cells.add((round(x) + dx, round(y) + dy))
-    return cells
-
-
-def layers_of(*pairs):
-    return [(c, set(cells)) for c, cells in pairs if cells]
 
 
 def tri_right(h):
@@ -251,50 +243,6 @@ G_PLANE = sys_glyph("aereo", {5: ".aaaaaaaaaa."})
 G_BELL = sys_glyph("notifiche", {8: "aaaaaaaaaaaa"})
 
 
-def app_svg(name):
-    size, bg, layers = svg("app/" + name)
-    _, top, bottom, rx = bg
-    return lambda: tile(top, bottom, layers, size, rx)
-
-
-def info_icon():
-    """Info sistema: the justOS symbol (the logo, four shapes; see
-    splash::draw_mark) on the dark tile of justos-j-tondo. The symbol is not
-    on the pixel grid: it is drawn smooth, as large on the tile as on the logo."""
-    size, bg, _ = svg("justos-j-tondo")
-    img = tile(None, None, [], size, bg[2], flat=bg[1])
-    # As on the logo: the symbol is 98/192 of the tile's side.
-    tile_side = 57 * 20 if size == 20 else 1140 // size * size
-    side = tile_side * 98 // 192
-    x0 = (BIG - side) // 2
-    y0 = x0 - 8
-    k = side / 98
-    cream, orange = rgba("#f2efe6"), rgba("#ff5a1f")
-    # Drawn at 4x and reduced, for smooth edges.
-    S = side * 4
-    def cell(x, y, rads, colour):
-        c = round(46 * k * 4)
-        m = Image.new("L", (c, c), 255)
-        for i, r in enumerate(rads):
-            r = round(r * k * 4)
-            box = [(0, 0), (c - r, 0), (c - r, c - r), (0, c - r)][i]
-            q = Image.new("L", (2 * r, 2 * r), 0)
-            ImageDraw.Draw(q).ellipse([0, 0, 2 * r - 1, 2 * r - 1], fill=255)
-            # The quarter of the circle that belongs in this corner.
-            qx = 0 if i in (0, 3) else r
-            qy = 0 if i in (0, 1) else r
-            m.paste(q.crop((qx, qy, qx + r, qy + r)), box)
-        layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        layer.paste(Image.new("RGBA", (c, c), colour), (round(x * k * 4), round(y * k * 4)), m)
-        return layer
-    big = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    for layer in (cell(0, 0, [40, 5, 5, 5], cream), cell(52, 0, [5] * 4, cream),
-                  cell(52, 52, [5, 5, 40, 5], cream), cell(0, 52, [23] * 4, orange)):
-        big.alpha_composite(layer)
-    img.alpha_composite(big.resize((side, side), Image.LANCZOS), (x0, y0))
-    return img
-
-
 # ----------------------------------------------------------------------------
 # App icons drawn here
 
@@ -303,94 +251,10 @@ def t(top, bottom, layers):
     return lambda: tile(rgba(top), rgba(bottom), centred(layers, 20))
 
 
-def t_glyph(top, bottom, layers):
-    """A tile around a 12x12 system glyph, kept where it is on its grid."""
-    return lambda: tile(rgba(top), rgba(bottom), pixgrid.offset(layers, 4, 4))
-
-
 LIGHT = ("#ffffff", "#e6eaee")
 
 LT = ["...##", "..##.", ".##..", "##...", ".##..", "..##.", "...##"]
-CODE = art(*hcat(LT, ["..", "..", "oo", "oo", "oo", "..", ".."], mirror(LT), gap=1))
 
-TEXT_EDITOR = art(
-    "kkkkkkkkkkkk",
-    "kkkkkkkkkkkk",
-    "............",
-    "kkkkkkkkk...",
-    "kkkkkkkkk...",
-    "............",
-    "kkkkkkkkkkkk",
-    "kkkkkkkkkkkk",
-    "..........oo",
-    "kkkkkk....oo",
-    "kkkkkk....oo",
-    "..........oo",
-)
-
-CALC = art(*(
-    hcat(["..##..", "..##..", "######", "######", "..##..", "..##.."],
-         ["##..##", "######", ".####.", ".####.", "######", "##..##"], gap=1)
-    + ["............."]
-    + hcat(["......", "......", "######", "######", "......", "......"],
-           ["oooooo", "oooooo", "......", "......", "oooooo", "oooooo"], gap=1)
-))
-
-STORE = art(
-    "...######...",
-    "..##....##..",
-    "..##....##..",
-    "############",
-    "#####oo#####",
-    "#####oo#####",
-    "#####oo#####",
-    "###oooooo###",
-    "####oooo####",
-    "#####oo#####",
-    "############",
-    "############",
-)
-
-ACTIVITY = [(rgba("#3ddc84"), stroke([(0, 6), (3, 6), (5, 1), (8, 10), (10, 6), (13, 6)]))]
-
-# JustOS Connect: a phone, and a computer it talks to.
-CONNECT = art(
-    "........########",
-    "........#::::::#",
-    "####....#::::::#",
-    "#::#.o..#::::::#",
-    "#::#..o.#::::::#",
-    "#::#.o..########",
-    "#::#.......##...",
-    "#::#.....######.",
-    "####............",
-)
-
-SCREENSHOT = art(
-    "kkkk....kkkk",
-    "kkkk....kkkk",
-    "kk........kk",
-    "kk..oooo..kk",
-    "....oooo....",
-    "....oooo....",
-    "kk..oooo..kk",
-    "kk........kk",
-    "kkkk....kkkk",
-    "kkkk....kkkk",
-)
-
-COMPUTER = art(
-    "kkkkkkkkkkkkkk",
-    "kbbbbbbbbbbbbk",
-    "kbbbbbbbbbbbbk",
-    "kbbbbbbbbbbbbk",
-    "kbbbbbbbbbbbbk",
-    "kbbbbbbbbbbbbk",
-    "kkkkkkkkkkkkkk",
-    "kkkkkkkkkkkkkk",
-    "......kk......",
-    "....kkkkkk....",
-)
 
 TRASH = art(
     "....kkk....",
@@ -406,104 +270,6 @@ TRASH = art(
     "..kkkkkkk..",
 )
 
-HELP = art(
-    "..######..",
-    ".##....##.",
-    ".##....##.",
-    ".......##.",
-    ".....###..",
-    "....##....",
-    "....##....",
-    "..........",
-    "....##....",
-    "....##....",
-)
-
-IMAGE = art(
-    "##############",
-    "#............#",
-    "#........oo..#",
-    "#........oo..#",
-    "#....#.......#",
-    "#...###......#",
-    "#..#####..#..#",
-    "#.#######.##.#",
-    "##############",
-)
-
-DOWNLOAD = art(
-    "....##....",
-    "....##....",
-    "....##....",
-    ".########.",
-    "..######..",
-    "...####...",
-    "....##....",
-    "..........",
-    "##......##",
-    "##########",
-)
-
-GAMES = art(
-    "..##########..",
-    ".############.",
-    "###.######o###",
-    "##...####o#o##",
-    "###.######o###",
-    "##############",
-    "#####....#####",
-    ".###......###.",
-)
-
-APPS = art(*(["#####..#####"] * 5 + ["............"] * 2 + ["#####..#####"] * 5))
-
-USB = art(
-    "...gggg...",
-    "...g..g...",
-    "...gggg...",
-    "..bbbbbb..",
-    "..bbbbbb..",
-    "..bbbbbb..",
-    "..bbbbbb..",
-    "..bbbbbb..",
-    "..bbbbbb..",
-    "...bbbb...",
-)
-
-WINDOW = art(
-    "##########oo",
-    "##########oo",
-    "............",
-    "::::::::::::",
-    "::::::::::::",
-    "::::::::::::",
-    "::::::::::::",
-    "::::::::::::",
-    "::::::::::::",
-    "::::::::::::",
-)
-
-USER = art(
-    "....####....",
-    "...######...",
-    "...######...",
-    "...######...",
-    "....####....",
-    "............",
-    "..########..",
-    ".##########.",
-    "############",
-    "############",
-)
-
-KEYBOARD = art(
-    "kkkkkkkkkkkkkk",
-    "k.k.k.k.k.k.kk",
-    "kk.k.k.k.k.k.k",
-    "k.k.k.k.k.k.kk",
-    "kkk........kkk",
-    "kkkkkkkkkkkkkk",
-)
 
 REMINDERS = art(
     "oo.ggggggggg",
@@ -516,89 +282,12 @@ REMINDERS = art(
     "rr.ggggggggg",
 )
 
-CLOCK = art(
-    "....kkkk....",
-    "..kkkkkkkk..",
-    ".kkk....kkk.",
-    ".kk..kk..kk.",
-    "kk...kk...kk",
-    "kk...ookk.kk",
-    "kk...ookk.kk",
-    "kk........kk",
-    ".kk......kk.",
-    ".kkk....kkk.",
-    "..kkkkkkkk..",
-    "....kkkk....",
-)
 
 REFRESH = [(WHITE, ring(6, 6, 6.2, 4.2, gap=(15, 75)) | {(9, 0), (10, 0), (11, 0), (10, 1), (11, 1), (11, 2), (11, 3)})]
-
-ICON_LOCK = G_LOCK
-ICON_WIFI = G_WIFI
 
 
 # ----------------------------------------------------------------------------
 # Folders and documents
-
-
-FOLDER_BACK = rgba("#a9d3ff")
-FOLDER_FRONT = (rgba("#6cb6ff"), rgba("#2b6de8"))
-EMBLEM = rgba("#ffffff", 235)
-
-EMBLEMS = {
-    None: [],
-    "documents": ["####..", "#####.", "######", "######", "######", "######"],
-    "downloads": ["..##..", "..##..", "######", ".####.", "..##..", "......", "######"],
-    "pictures": ["....##", "....##", "..#...", ".###..", "######"],
-    "music": [".#####", ".#...#", ".#...#", "##..##", "##..##"],
-    "videos": ["##....", "####..", "######", "####..", "##...."],
-    "home": ["..##..", ".####.", "######", "##..##", "##..##"],
-    "desktop": ["######", "######", "######", "..##..", ".####."],
-}
-
-
-def folder(emblem=None):
-    tab = {(x, 3) for x in range(2, 8)}
-    back = {(x, 4) for x in range(2, 18)}
-    front = {(x, y) for x in range(2, 18) for y in range(5, 17)}
-    em = set()
-    rows = EMBLEMS[emblem]
-    if rows:
-        w, h = len(rows[0]), len(rows)
-        ox, oy = 10 - w // 2, 11 - h // 2
-        em = {(ox + x, oy + y) for y, r in enumerate(rows) for x, ch in enumerate(r) if ch == "#"}
-    layers = [(FOLDER_BACK, tab | back), (FOLDER_FRONT, front - em), (EMBLEM, em)]
-    return lambda: loose(layers)
-
-
-PAGE = (rgba("#ffffff"), rgba("#eef1f5"))
-FOLD = rgba("#c9ced6")
-
-
-def page(content=None, **colors):
-    rows = ["#########..."] + ["#########f.."] + ["#########ff."] + ["#########fff"] + ["############"] * 12
-    cells = {(x, y) for y, r in enumerate(rows) for x, ch in enumerate(r) if ch == "#"}
-    fold = {(x, y) for y, r in enumerate(rows) for x, ch in enumerate(r) if ch == "f"}
-    inner = []
-    if content:
-        pal = dict(PALETTE, **colors)
-        for color, cs in pixgrid.parse_art(content, pal):
-            inner.append((color, {(x + 2, y + 6) for x, y in cs}))
-    used = set().union(*(c for _, c in inner)) if inner else set()
-    layers = [(PAGE, cells - used), (FOLD, fold)] + inner
-    return lambda: loose(pixgrid.offset(layers, 4, 2))
-
-
-def lines(ch):
-    return [ch * 8, "........", ch * 8, "........", ch * 8, "........", ch * 5 + "..."]
-
-
-DOC_PDF = ["gggggggg", "........", "gggggggg", "........", "rrrrrrrr", "rrrrrrrr", "rrrrrrrr"]
-DOC_IMAGE = ["......oo", "......oo", "..k.....", ".kkk..g.", "kkkkkggg", "kkkkkkkk"]
-DOC_ZIP = ["...gg...", "....gg..", "...gg...", "....gg..", "...gg...", "...oo...", "...oo..."]
-DOC_CODE = hcat(["..p", ".p.", "p..", ".p.", "..p"], ["..o", "..o", ".o.", "o..", "o.."], ["p..", ".p.", "..p", ".p.", "p.."])
-DOC_AUDIO = ["...PPPP.", "...P..P.", "...P..P.", ".PPP.PPP", ".PPP.PPP"]
-DOC_EXE = ["bbbbbbbb", "BBBBBBBB", "BBBBBBBB", "BBBBBBBB", "BBBBBBBB"]
 
 
 # ----------------------------------------------------------------------------
@@ -817,56 +506,56 @@ L_BLUETOOTH = line_symbol(
 # The atlas
 
 ICONS = [
-    ("folder", folder()),
-    ("folder-documents", folder("documents")),
-    ("folder-downloads", folder("downloads")),
-    ("folder-pictures", folder("pictures")),
-    ("folder-music", folder("music")),
-    ("folder-videos", folder("videos")),
-    ("folder-home", folder("home")),
-    ("folder-desktop", folder("desktop")),
-    ("trash", t("#ffffff", "#dde1e6", recolor(TRASH, {INK: rgba("#7a838e")}))),
-    ("lock", t_glyph("#ffc85a", "#ff9500", ICON_LOCK)),
-    ("wifi", t_glyph("#5ac8fa", "#1a8cff", ICON_WIFI)),
-    ("computer", t(*LIGHT, COMPUTER)),
-    ("calendar", app_svg("calendario")),
-    ("activity", t("#3c4046", "#16181b", ACTIVITY)),
-    ("screenshot", t(*LIGHT, SCREENSHOT)),
-    ("search", t_glyph("#c58cff", "#8e44ec", G_SEARCH)),
-    ("mail", app_svg("posta")),
-    ("calculator", t("#4a4f55", "#1f2226", CALC)),
-    ("music", app_svg("musica")),
-    ("photos", app_svg("foto")),
-    ("store", t("#7a9cff", "#3f51e6", STORE)),
-    ("text-editor", t(*LIGHT, TEXT_EDITOR)),
-    ("settings", app_svg("impostazioni")),
-    ("terminal", app_svg("terminale")),
-    ("files", app_svg("file")),
-    ("messages", app_svg("messaggi")),
-    ("camera", app_svg("fotocamera")),
-    ("info", info_icon),
-    ("code", t("#8b7cff", "#4b3fd8", CODE)),
-    ("help", t("#4fd1c5", "#14a39a", HELP)),
-    ("power", t_glyph("#ff6b5e", "#e5352b", G_POWER)),
-    ("refresh", t("#6be3a0", "#22b35e", REFRESH)),
-    ("image-viewer", t("#6cb6ff", "#2b6de8", IMAGE)),
-    ("clock", t(*LIGHT, CLOCK)),
-    ("download", t("#5ee08a", "#1a9e4a", DOWNLOAD)),
-    ("games", t("#ff7aa8", "#e8326f", GAMES)),
-    ("archive", app_svg("pacchetti")),
-    ("apps", t("#4a4f55", "#1f2226", APPS)),
-    ("usb", t(*LIGHT, USB)),
-    ("window", t("#6cb6ff", "#2b6de8", WINDOW)),
-    ("user", t("#7fa8ff", "#3d6fe0", USER)),
-    ("keyboard", t("#eef0f3", "#b8bec6", KEYBOARD)),
-    ("file", page(lines("g"))),
-    ("file-text", page(lines("B"))),
-    ("file-pdf", page(DOC_PDF)),
-    ("file-image", page(DOC_IMAGE)),
-    ("file-archive", page(DOC_ZIP)),
-    ("file-code", page(DOC_CODE)),
-    ("file-audio", page(DOC_AUDIO)),
-    ("file-exe", page(DOC_EXE)),
+    ("folder", ticly("folder")),
+    ("folder-documents", ticly("folder-documents")),
+    ("folder-downloads", ticly("folder-download")),
+    ("folder-pictures", ticly("folder-pictures")),
+    ("folder-music", ticly("folder-music")),
+    ("folder-videos", ticly("folder-videos")),
+    ("folder-home", ticly("folder-home")),
+    ("folder-desktop", ticly("user-desktop")),
+    ("trash", ticly("user-trash")),
+    ("lock", ticly("system-lock-screen")),
+    ("wifi", ticly("network-wireless")),
+    ("computer", ticly("computer")),
+    ("calendar", ticly("office-calendar")),
+    ("activity", ticly("utilities-system-monitor")),
+    ("screenshot", ticly("applets-screenshooter")),
+    ("search", ticly("system-search")),
+    ("mail", ticly("internet-mail")),
+    ("calculator", ticly("accessories-calculator")),
+    ("music", ticly("multimedia-audio-player")),
+    ("photos", ticly("applications-graphics")),
+    ("store", ticly("system-software-install")),
+    ("text-editor", ticly("accessories-text-editor")),
+    ("settings", ticly("preferences-system")),
+    ("terminal", ticly("utilities-terminal")),
+    ("files", ticly("system-file-manager")),
+    ("messages", ticly("internet-group-chat")),
+    ("camera", ticly("org.kde.kamoso")),
+    ("info", ticly("org.kde.kinfocenter")),
+    ("code", ticly("applications-development")),
+    ("help", ticly("help-browser")),
+    ("power", ticly("system-shutdown")),
+    ("refresh", ticly("system-reboot")),
+    ("image-viewer", ticly("org.kde.gwenview")),
+    ("clock", ticly("org.kde.kclock")),
+    ("download", ticly("org.kde.kget")),
+    ("games", ticly("applications-games")),
+    ("archive", ticly("utilities-file-archiver")),
+    ("apps", ticly("arc-launchpad")),
+    ("usb", ticly("drive-removable-media-usb")),
+    ("window", ticly("system-run")),
+    ("user", ticly("preferences-desktop-user")),
+    ("keyboard", ticly("preferences-desktop-keyboard")),
+    ("file", ticly("text-x-generic")),
+    ("file-text", ticly("text-plain")),
+    ("file-pdf", ticly("application-pdf")),
+    ("file-image", ticly("image-png")),
+    ("file-archive", ticly("application-zip")),
+    ("file-code", ticly("text-x-python")),
+    ("file-audio", ticly("audio-x-generic")),
+    ("file-exe", ticly("application-x-executable")),
     ("g-volume", lambda: glyph(G_VOLUME)),
     ("g-wifi", lambda: glyph(G_WIFI)),
     ("g-battery", lambda: glyph(G_BATTERY)),
@@ -881,7 +570,7 @@ ICONS = [
     ("g-reload", lambda: glyph(G_RELOAD)),
     ("g-home", lambda: glyph(G_HOME)),
     ("g-more", lambda: glyph(G_MORE)),
-    ("notes", app_svg("note")),
+    ("notes", ticly("org.kde.knotes")),
     ("reminders", t(*LIGHT, REMINDERS)),
     ("g-mute", lambda: glyph(G_MUTE)),
     ("g-plus", lambda: glyph(G_PLUS)),
@@ -911,7 +600,7 @@ ICONS = [
     ("l-lock", L_LOCK),
     ("l-restart", L_RESTART),
     ("l-bluetooth", L_BLUETOOTH),
-    ("connect", t("#3c4046", "#16181b", CONNECT)),
+    ("connect", ticly("org.kde.kdeconnect")),
 ]
 
 
@@ -944,17 +633,6 @@ SNAKE = art(
     "##########..",
     "##########..",
 )
-PAINT = art(
-    "......#####.",
-    ".....######.",
-    "....######..",
-    "...######...",
-    "..######....",
-    ".oo####.....",
-    "ooo##.......",
-    "oooo........",
-    "ooo.........",
-)
 SUDOKU = art(
     "bbb.kkk.kkk",
     "bbb.kkk.kkk",
@@ -986,7 +664,7 @@ STORE_ICONS = [
     ("gioco2048", t("#ffd36b", "#f5a524", GAME_2048)),
     ("campominato", t("#e9edf1", "#b9c1ca", MINES)),
     ("serpente", t("#5ee08a", "#1a9e4a", SNAKE)),
-    ("disegno", t("#ff9ec4", "#e8467f", PAINT)),
+    ("disegno", ticly("org.kde.kolourpaint")),
     ("sudoku", t(*LIGHT, SUDOKU)),
     ("tris", t("#7a9cff", "#3f51e6", TRIS)),
 ]

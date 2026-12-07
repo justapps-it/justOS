@@ -178,20 +178,17 @@ delle icone e i programmi di prova `gtk3-widget-factory` e `gtk3-demo` in
 `sys:/usr/bin`). I programmi GTK hanno l'aspetto di justOS: il tema
 **justOS** (`rootfs/usr/share/themes/justOS/gtk-3.0/gtk.css`, scelto da
 `rootfs/etc/gtk-3.0/settings.ini`) dà alla finestra il colore del corpo
-delle finestre di justOS, e usa testo bianco, pulsanti a pillola,
-l'arancione di justOS per spunte, interruttori e barre, e il carattere Google
-Sans Flex. Parte da Adwaita scuro (che GTK ha dentro di sé) e copre anche lo
-stato delle finestre che non sono davanti: una finestra GTK resta uguale
-davanti e dietro, come quelle di justOS.
+delle finestre di justOS, e usa testo bianco, pulsanti a pillola e il
+bianco di just UI per spunte, interruttori, barre e il pulsante principale
+(con il nero sopra), e il carattere Google Sans Flex. Parte da Adwaita scuro
+(che GTK ha dentro di sé) e copre anche lo stato delle finestre che non sono
+davanti: una finestra GTK resta uguale davanti e dietro, come quelle di
+justOS.
 
-Il tema segue quello della scrivania: con il tema scuro i programmi GTK
-partono con `GTK_THEME=justOS`, con il tema chiaro con `justOS-light`
-(`rootfs/usr/share/themes/justOS-light`, stessa struttura con testo scuro e
-riempimenti neri trasparenti; il kernel imposta la variabile in
-`linux::default_env`, quindi vale per i programmi avviati dopo il cambio).
-Con il solo tema scuro, sul pannello chiaro il testo bianco era invisibile:
-i dialoghi di Firefox erano bianchi, senza testo né etichette sui pulsanti.
-Lo sfondo della finestra GTK è ora pieno (lo stesso colore del corpo delle
+I programmi GTK partono con `GTK_THEME=justOS` (il kernel imposta la
+variabile in `linux::default_env`): just UI ha un solo aspetto, scuro, e il
+tema chiaro `justOS-light` delle versioni precedenti non c'è più.
+Lo sfondo della finestra GTK è pieno (lo stesso colore del corpo delle
 finestre di justOS): Firefox legge da lì i colori dei suoi dialoghi e lo
 "trasparente" lo prendeva per bianco, anche con il tema scuro.
 
@@ -550,9 +547,10 @@ offre una del server: il compositor la riconosce dai colori della barra del
 titolo e la lascia fuori, così resta solo la cornice di justOS. Una cornice
 da finestra di dialogo, più sottile, dice che la finestra non si
 ridimensiona. `tools/linux/winelook.py` aggiunge al `wine.inf` di Wine, che
-ogni prefisso installa, l'aspetto di justOS: colori scuri con l'arancione,
-Google Sans Flex per l'interfaccia (menu, finestre di dialogo, messaggi) e
-DejaVu Sans Mono per i caratteri a larghezza fissa e il Blocco note.
+ogni prefisso installa, l'aspetto di justOS (just UI): colori scuri con la
+selezione grigio chiaro, Google Sans Flex per l'interfaccia (menu, finestre
+di dialogo, messaggi) e DejaVu Sans Mono per i caratteri a larghezza fissa e
+il Blocco note.
 
 Provati: Blocco note, WordPad, Editor del Registro, winecfg, Task Manager,
 WineMine, `cmd`; e programmi veri scaricati: 7-Zip 26.06 (l'MSI a 64 bit,
@@ -709,8 +707,9 @@ Un doppio clic su un `.apk` apre l'app nella sua finestra; un `.dex` o un
 | testo | `String.format`, espressioni regolari (`matches`, `split`, `replaceAll`), `BufferedReader` sulla tastiera |
 | Android | `Activity` (anche `AppCompatActivity`) con il ciclo di vita, `TextView`, `Button`, `EditText`, `CheckBox`, `ProgressBar`, `ImageView`, `LinearLayout` e altri gruppi, `Toast`, `Handler`, `Log`, `Color` |
 
-Le finestre delle app seguono lo stile Material chiaro: la barra con il
-titolo, pulsanti a pillola, campi di testo con la riga sotto. Esc torna
+Le finestre delle app hanno l'aspetto di justOS, just UI: la barra con il
+titolo, i pulsanti a pillola (bianchi quelli attivi), i campi di testo e le
+spunte di just UI; i controlli sono disposti come li dispone Android. Esc torna
 indietro (`onBackPressed`), Tab passa da un campo all'altro. Se l'app si
 ferma con un'eccezione, compare la scheda "*app* si è arrestata".
 

@@ -31,7 +31,7 @@ on:
         description: "Extensions of the files collected (spaces between)"
         default: ".log .txt"
       setup:
-        description: "Setup script in scripts/gui (setup, setup-light)"
+        description: "Setup script in scripts/gui (setup)"
         default: "setup"
       testdata:
         description: "Release tag in the private test data repository (empty: none)"

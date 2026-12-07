@@ -193,13 +193,11 @@ pub fn scale(pid: u32, handle: u64) -> Result<u64, sys::Error> {
     Ok(super::scale() as u64)
 }
 
-/// `THEME`: the theme windows are drawn in, for programs to draw theirs in.
+/// `THEME`: the theme windows are drawn in, for programs to draw theirs in:
+/// just UI's, dark (programs built for the light theme of older versions
+/// ask too).
 pub fn theme() -> u64 {
-    if super::ui::theme() == super::ui::Theme::Light {
-        sys::THEME_LIGHT
-    } else {
-        sys::THEME_DARK
-    }
+    sys::THEME_DARK
 }
 
 pub fn set_title(pid: u32, handle: u64, title: &str) -> Result<(), sys::Error> {

@@ -1,13 +1,15 @@
-//! Windows, as in the dynamic bar's design (docs/design/dynamic-bar): a
-//! light frosted frame with the app's name at the top left and a pill of
-//! three round buttons at the top right (minimise, full screen, close in
-//! orange); the content sits in a pane inside the frame, two panes for an
-//! app with a sidebar. Eight handles resize it; maximised it fills the
-//! desktop above the bar, in full screen all of the screen (square corners,
-//! the bar hides). Their content is an [`App`].
+//! Windows, in just UI: a frame of dark glass (the blurred wallpaper under
+//! a dark tint, a thin white line all round, a lighter one along the top)
+//! with the app's name at the top left and three round buttons at the top
+//! right (minimise, full screen, and close, always orange); the content
+//! sits in a darker pane inside the frame, two panes for an app with a
+//! sidebar, their inner corners small where they meet (just UI's corner
+//! game). The frame's line is the only one: the panes have none. Eight
+//! handles resize it; maximised it fills the desktop above the bar, in full
+//! screen all of the screen (square corners, the bar hides). Their content
+//! is an [`App`].
 
 use super::gfx::{Canvas, Rect};
-use super::icons;
 use super::text::{self, Font};
 use super::ui;
 use crate::dev::input::KeyEvent;
@@ -21,27 +23,31 @@ pub const TITLE_H: i32 = 60;
 /// The frame around the content pane, and the gap between panes.
 pub const GAP: i32 = 9;
 const FRAME_RAD: i32 = 26;
-const PANE_RAD: i32 = 18;
+/// The corners of the panes: their outer ones follow the frame's, the
+/// inner ones are small (just UI's 10 and 6).
+const PANE_RAD: i32 = FRAME_RAD - GAP;
+const PANE_TOP: i32 = 12;
 const PANE_JOIN: i32 = 6;
-/// The buttons: 28 across, 9 apart, in a pill with 10 and 8 of padding.
-const CTL_BTN: i32 = 28;
-const CTL_GAP: i32 = 9;
-const CTL_PAD_X: i32 = 10;
-const CTL_PAD_Y: i32 = 8;
-// rgba(238,228,230,.9) over the blurred wallpaper, then a faint gradient
-// from rgb(242,236,240) to rgb(220,218,222) (the design's 160deg one).
-const FRAME_TINT: u32 = 0xE6EE_E4E6;
-const FRAME_TOP: u32 = 0x33F2_ECF0;
-const FRAME_BOTTOM: u32 = 0x33DC_DADE;
-const FRAME_EDGE: u32 = 0x8CFF_FFFF;
-const TITLE_INK: u32 = 0xFF1C_1C20;
-const TITLE_INK_DIM: u32 = 0x991C_1C20;
-const CTL_PILL: u32 = 0x8CFF_FFFF;
-const CTL_PILL_EDGE: u32 = 0x99FF_FFFF;
-const CTL_BTN_BG: u32 = 0xFF4B_4B50;
-const CTL_BTN_HOT: u32 = 0xFF2E_2E33;
+/// The buttons: 30 across, 8 apart.
+const CTL_BTN: i32 = 30;
+const CTL_GAP: i32 = 8;
+const CTL_PAD_X: i32 = 0;
+const CTL_PAD_Y: i32 = 0;
+/// The frame's glass: rgba(16,18,26,.72) over the blurred wallpaper, a
+/// little more opaque behind other windows.
+const FRAME_TINT: u32 = 0xB810_121A;
+const FRAME_TINT_IDLE: u32 = 0xD410_121A;
+const FRAME_EDGE: u32 = 0x1FFF_FFFF;
+const FRAME_SHEEN: u32 = 0x2EFF_FFFF;
+/// The close button: justOS's orange, always (darker under the pointer).
 const CTL_CLOSE: u32 = 0xFFFF_5A1F;
 const CTL_CLOSE_HOT: u32 = 0xFFE8_4A12;
+const TITLE_INK: u32 = 0xFFFF_FFFF;
+const TITLE_INK_DIM: u32 = 0xFF88_8888;
+/// The panes: black 30 %, the sidebar's white 2.5 %, with no line of their
+/// own (the frame has one).
+const PANE_FILL: u32 = 0x4D00_0000;
+const SIDE_FILL: u32 = 0x06FF_FFFF;
 
 /// What an app asks the desktop to do after an event.
 pub enum Action {
@@ -60,8 +66,6 @@ pub enum Action {
     Notify(String, String, &'static str),
     /// The wallpaper changed: draw everything again.
     Wallpaper,
-    /// The look changed (the theme): draw the whole screen again.
-    RedrawAll,
 }
 
 /// What an app is doing that the dock shows while it lasts (see
@@ -241,18 +245,16 @@ pub fn from_r(r: R) -> Rect {
 }
 
 /// The two panes of a window with a sidebar: big corners outside, small
-/// ones where they meet (`left`: the sidebar).
+/// ones where they meet (`left`: the sidebar), small ones at the top under
+/// the title.
 pub fn pane(c: &mut Canvas, r: Rect, left: bool, right: bool) {
-    let col = ui::well();
-    c.fill_round(r, PANE_RAD, col);
-    // Square-ish corners on the inner side: cover them with a small radius.
-    let half = r.w / 2;
-    if !right {
-        c.fill_round(Rect::new(r.x + half, r.y, r.w - half, r.h), PANE_JOIN, col);
-    }
-    if !left {
-        c.fill_round(Rect::new(r.x, r.y, half, r.h), PANE_JOIN, col);
-    }
+    let (o, t, j) = (PANE_RAD, PANE_TOP, PANE_JOIN);
+    let radii = match (left, right) {
+        (true, false) => [t, j, j, o],
+        (false, true) => [j, t, o, j],
+        _ => [t, t, o, o],
+    };
+    c.fill_round_corners(r, radii, if left && !right { SIDE_FILL } else { PANE_FILL });
 }
 
 impl Window {
@@ -350,17 +352,19 @@ impl Window {
         let frame = self.rect;
         let rad = if full { 0 } else { FRAME_RAD };
         if clip.overlaps(&self.bounds()) {
-            // Light frosted glass: the blurred wallpaper under a pale tint,
-            // a faint warm gradient, a white line inside the edge.
+            // Dark glass: the blurred wallpaper under the tint, a white
+            // line inside the edge and a lighter one along the top.
             if !full {
-                c.shadow(frame, rad, 40, if focused { 120 } else { 80 });
-                c.shadow(frame, rad, 8, if focused { 70 } else { 40 });
+                c.shadow(frame, rad, 40, if focused { 140 } else { 90 });
+                c.shadow(frame, rad, 8, if focused { 80 } else { 50 });
             }
-            c.blit_round(blur, frame, rad, FRAME_TINT);
-            c.fill_round_grad(frame, rad, FRAME_TOP, FRAME_BOTTOM);
-            c.stroke_round(frame, rad, 1, FRAME_EDGE);
+            c.blit_round(blur, frame, rad, if focused { FRAME_TINT } else { FRAME_TINT_IDLE });
+            if !full {
+                c.stroke_round(frame, rad, 1, FRAME_EDGE);
+                c.sheen_round(frame, rad, 1, FRAME_SHEEN);
+            }
             let t = self.title_rect();
-            let (lh, _) = text::metrics(Font::Title15);
+            let (lh, _) = text::metrics(Font::Strong15);
             let pill = self.controls();
             // The title counts as drawn only when all of the title bar (on
             // the screen) was: a repaint of a small part (the pointer
@@ -371,22 +375,25 @@ impl Window {
             if clip.intersect(&shown) == shown {
                 self.drawn_title = title.clone();
             }
-            let name = text::fit(Font::Title15, &title, pill.x - t.x - 34);
+            let name = text::fit(Font::Strong15, &title, pill.x - t.x - 40);
             let fg = if focused { TITLE_INK } else { TITLE_INK_DIM };
-            text::draw(c, Font::Title15, t.x + 17, t.y + (TITLE_H - lh) / 2, &name, fg);
-            c.fill_round(pill, pill.h / 2, CTL_PILL);
-            c.stroke_round(pill, pill.h / 2, 1, CTL_PILL_EDGE);
-            let full_icon = if full { "unmax" } else { "max" };
-            for (i, (b, (icon, size))) in self.buttons().iter().zip([("chev-d", 16), (full_icon, 13), ("x", 15)]).enumerate() {
+            text::draw(c, Font::Strong15, t.x + 22, t.y + (TITLE_H - lh) / 2, &name, fg);
+            let full_icon = if full { "minimize-2" } else { "maximize-2" };
+            let k = ui::kit();
+            for (i, (b, icon)) in self.buttons().iter().zip(["chevron-down", full_icon, "x"]).enumerate() {
                 let hot = self.hover == Some(i);
-                let bg = match (i == 2, hot) {
-                    (true, false) => CTL_CLOSE,
-                    (true, true) => CTL_CLOSE_HOT,
-                    (false, false) => CTL_BTN_BG,
-                    (false, true) => CTL_BTN_HOT,
+                let (fill, edge, ink) = match (i == 2, hot) {
+                    (true, true) => (CTL_CLOSE_HOT, None, ui::WHITE),
+                    (true, false) => (CTL_CLOSE, None, ui::WHITE),
+                    (_, true) => (0x1FFF_FFFF, Some(0x3DFF_FFFF), ui::WHITE),
+                    (_, false) => (0x0FFF_FFFF, Some(0x1FFF_FFFF), if focused { 0xFFE4_E4E7 } else { 0xFF88_8888 }),
                 };
-                c.fill_circle(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, bg);
-                icons::centered(c, icon, size, b.x + b.w / 2, b.y + b.h / 2, ui::WHITE);
+                let (cx, cy, r) = (b.x + b.w / 2, b.y + b.h / 2, b.w / 2);
+                c.fill_circle(cx, cy, r, fill);
+                if let Some(edge) = edge {
+                    c.stroke_round(*b, r, 1, edge);
+                }
+                k.icon_mid(c, icon, 15, cx, cy, ink);
             }
         }
         if clip.overlaps(&body) {
@@ -396,8 +403,10 @@ impl Window {
                 let main = Rect::new(body.x + side + GAP, body.y, body.w - side - GAP, body.h);
                 pane(c, sb, true, false);
                 pane(c, main, false, true);
+            } else if full {
+                c.fill(body, PANE_FILL);
             } else {
-                c.fill_round(body, PANE_RAD, ui::well());
+                pane(c, body, true, true);
             }
             let saved = c.clip();
             c.set_clip(saved.intersect(&body));

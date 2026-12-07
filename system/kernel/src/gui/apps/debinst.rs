@@ -947,8 +947,7 @@ impl DebInstall {
         let fill = (bar.w as i64 * self.shown.min(1000) as i64 / 1000) as i32;
         if fill > 0 {
             let r = Rect::new(bar.x, bar.y, fill.max(14), bar.h);
-            c.fill_round_grad(r, 7, ui::ORANGE_GRAD.0, ui::ORANGE_GRAD.1);
-            c.sheen_round(r, 7, 1, ui::TILE_SHEEN);
+            c.fill_round(r, 7, ui::ACCENT);
         }
         let pct = format!("{}%", self.shown / 10);
         text::draw(c, Font::Strong, bar.x, bar.bottom() + 10, &pct, ui::text());

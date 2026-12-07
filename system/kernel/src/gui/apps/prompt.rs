@@ -292,7 +292,7 @@ impl Prompt {
         ui::tile(c, badge, 9, ui::ORANGE_GRAD);
         let rows = glyph(&perm);
         let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(rows.len()) as i32;
-        ui::soft_pixels_in(c, rows, badge, BADGE * 620 / cols, ui::WHITE);
+        ui::soft_pixels_in(c, rows, badge, BADGE * 620 / cols, ui::INK);
         let cx = area.x + area.w / 2;
         for (i, line) in l.question.iter().enumerate() {
             text::draw_centered(c, Font::Heading, cx, l.question_y + i as i32 * question_line(), line, ui::text());

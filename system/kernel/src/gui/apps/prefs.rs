@@ -1,7 +1,9 @@
-//! Impostazioni: the settings, in sections, as other systems have them. At
-//! the left a search field and the list of sections; at the right the
-//! section chosen, as cards of rows: a label (with a line that explains it)
-//! on the left, its control on the right. Privacy says what each app may use
+//! Impostazioni: the settings, in sections, as other systems have them,
+//! drawn in just UI. At the left a search field and the sections, a
+//! ButtonGroup with a Lucide symbol each (the chosen one a pill); at the
+//! right the section chosen, as groups of list rows joined by their corners:
+//! a label (with a line that explains it) on the left, its control on the
+//! right. Privacy says what each app may use
 //! outside its sandbox ([`crate::sandbox`]): a row per permission, which
 //! opens the apps that asked for it ("Fotocamera: le app che la usano"),
 //! then a card per app with a switch for each of its permissions. Wi-Fi
@@ -48,22 +50,31 @@ const COMMON_MODES: &[(u32, u32)] = &[
 ];
 
 /// The sidebar's width.
-const SIDEBAR: i32 = 210;
+const SIDEBAR: i32 = 240;
 /// Where the list of sections starts (under the search field), the height
 /// of a section's row and the step from one to the next.
-const SIDE_TOP: i32 = 62;
-const SIDE_ROW: i32 = 38;
-const SIDE_STEP: i32 = 40;
+const SIDE_TOP: i32 = 66;
+const SIDE_ROW: i32 = 36;
+const SIDE_STEP: i32 = 39;
 /// The margin round the content, and its widest column.
 const MARGIN: i32 = 28;
 const COLUMN: i32 = 720;
-/// The margin inside a card, its corner, and the gap between cards.
-const INSET: i32 = 16;
-const CARD_RAD: i32 = 18;
-const CARD_GAP: i32 = 18;
+/// The margin inside a row, left and right (just UI's).
+const INSET: i32 = justkit::kit::size::ROW_PAD_X;
+/// A group of rows: its outer corners, the corners where two rows meet and
+/// the gap between them (just UI's List).
+const CARD_RAD: i32 = justkit::kit::size::CARD_RADIUS;
+const ROW_RAD: i32 = justkit::kit::size::SEGMENT_RADIUS;
+const ROW_GAP: i32 = 4;
+const CARD_GAP: i32 = 22;
 /// The lowest row.
-const ROW_MIN: i32 = 52;
-/// The header above a card of search results (the section's tile and name).
+const ROW_MIN: i32 = 57;
+/// The label of a row (just UI's row title), the height of its buttons and
+/// the size of the chevron of a row that opens something.
+const LABEL: Font = Font::Strong16;
+const BUTTON_H: i32 = 36;
+const CHEVRON: i32 = 18;
+/// The header above a card of search results (the section's symbol and name).
 const HEAD_H: i32 = 30;
 /// How long a row stays lit after a search led to it.
 const FLASH_MS: u64 = 1400;
@@ -165,7 +176,6 @@ fn take_requested() -> Option<Section> {
 }
 
 /// The themes of windows and panels.
-const THEMES: [(ui::Theme, &str); 2] = [(ui::Theme::Dark, "Scuro"), (ui::Theme::Light, "Chiaro")];
 
 /// The keyboard layouts.
 const LAYOUTS: [(Layout, &str); 2] = [(Layout::It, "Italiano"), (Layout::Us, "English (US)")];
@@ -247,45 +257,19 @@ impl Section {
         }
     }
 
-    /// The gradient of its tile, top and bottom.
-    fn grad(self) -> (u32, u32) {
+    /// Its symbol, a name of lucide.dev.
+    fn icon(self) -> &'static str {
         match self {
-            Section::General => (0xFFA0_A0A6, 0xFF62_6267),
-            Section::Wifi => (0xFF4F_C3F7, 0xFF02_77BD),
-            Section::Look => (0xFFA7_8BFA, 0xFF6D_3FE0),
-            Section::Screen => (0xFF5A_A9FF, 0xFF25_63EB),
-            Section::Sound => (0xFFFF_6B81, 0xFFE1_1D48),
-            Section::Bluetooth => (0xFF5A_A9FF, 0xFF25_63EB),
-            Section::Keyboard => (0xFF5F_E08A, 0xFF1F_A64F),
-            Section::Time => (0xFFFF_C861, 0xFFE8_9A0C),
-            Section::Lock => ui::ORANGE_GRAD,
-            Section::Privacy => (0xFF7C_8CFF, 0xFF3F_4FD8),
-        }
-    }
-
-    /// Its symbol in soft pixels, five cells by five.
-    fn glyph(self) -> &'static [&'static str; 5] {
-        match self {
-            // A cog.
-            Section::General => &["#.#.#", ".###.", "##.##", ".###.", "#.#.#"],
-            // Waves over a dot.
-            Section::Wifi => &[".###.", "#...#", ".###.", ".....", "..#.."],
-            // A circle half dark, half light.
-            Section::Look => &[".###.", "##..#", "##..#", "##..#", ".###."],
-            // A screen on its stand.
-            Section::Screen => &["#####", "#...#", "#####", "..#..", ".###."],
-            // A loudspeaker.
-            Section::Sound => &["..#..", "###.#", "###.#", "###.#", "..#.."],
-            // The Bluetooth rune.
-            Section::Bluetooth => &["..#..", "#.##.", ".##..", "#.##.", "..#.."],
-            // Keys and the space bar.
-            Section::Keyboard => &["#.#.#", ".....", "#.#.#", ".....", ".###."],
-            // A clock face at ten past.
-            Section::Time => &[".###.", "#.#.#", "#.###", "#...#", ".###."],
-            // A padlock.
-            Section::Lock => &[".###.", ".#.#.", "#####", "##.##", "#####"],
-            // A raised hand.
-            Section::Privacy => &["#.#.#", "#.#.#", "#####", "#####", ".###."],
+            Section::General => "settings",
+            Section::Wifi => "wifi",
+            Section::Look => "palette",
+            Section::Screen => "monitor",
+            Section::Sound => "volume-2",
+            Section::Bluetooth => "bluetooth",
+            Section::Keyboard => "keyboard",
+            Section::Time => "clock",
+            Section::Lock => "lock",
+            Section::Privacy => "hand",
         }
     }
 
@@ -301,10 +285,6 @@ impl Section {
     }
 }
 
-/// The loudspeaker next to the volume, and the same when it is silent.
-const GLYPH_VOLUME: [&str; 5] = ["..#..", "###.#", "###.#", "###.#", "..#.."];
-const GLYPH_MUTE: [&str; 5] = ["..#..", "###..", "###..", "###..", "..#.."];
-
 /// The control of a row: what it shows and what it changes.
 #[derive(Clone, PartialEq)]
 enum Ctl {
@@ -318,8 +298,6 @@ enum Ctl {
     Device,
     /// The first-start setup again, at the next start.
     Setup,
-    /// Dark or light: a small picture of a window in each.
-    Themes,
     /// The wallpapers, a grid of previews.
     Wallpapers,
     /// The resolutions the display offers.
@@ -445,8 +423,8 @@ struct Placed {
     text_x: i32,
     text_y: i32,
     text_w: i32,
-    /// The first of its card (no line above it).
-    first: bool,
+    /// Its corners in the group of rows of its card.
+    radii: [i32; 4],
     row: Row,
 }
 
@@ -499,10 +477,8 @@ pub struct Prefs {
     /// A word in place of a row's line after a change: the row's label and
     /// the word.
     note: (&'static str, &'static str),
-    /// The wallpaper previews, and the wallpaper behind the pictures of the
-    /// themes (which one, and the picture).
+    /// The wallpaper previews.
     thumbs: Vec<Canvas>,
-    backdrop: Option<(String, Canvas)>,
     /// The wallpaper in the pictures of the monitors.
     screens: Option<(String, Canvas)>,
     /// Resolutions the display driver offers (empty without one).
@@ -599,19 +575,13 @@ fn fold(s: &str) -> String {
 
 /// The width of a button with `label`.
 fn button_w(label: &str) -> i32 {
-    (text::width(Font::Strong, label) + 36).max(88)
+    (text::width(Font::Strong, label) + 40).max(92)
 }
 
 /// The width of a segmented control with `labels`.
 fn segmented_w(labels: &[&str]) -> i32 {
     let widest = labels.iter().map(|l| text::width(Font::Strong, l)).max().unwrap_or(0);
-    (widest + 28).max(64) * labels.len() as i32 + 4
-}
-
-/// The pictures of the themes in a row `inner` wide: their size.
-fn theme_size(inner: i32) -> (i32, i32) {
-    let w = ((inner - 16) / 2).min(168);
-    (w, w * 5 / 8)
+    (widest + 32).max(68) * labels.len() as i32 + 3 * (labels.len() as i32 - 1)
 }
 
 /// The wallpapers in a row `inner` wide: columns, and each one's size.
@@ -684,60 +654,6 @@ fn volume_bar(r: Rect) -> Rect {
     Rect::new(r.x + 30, r.y, r.w - 30, r.h)
 }
 
-/// A small picture of a window in the theme of palette `p`, over the
-/// wallpaper `backdrop` (as big as `r`). The first-start setup shows them
-/// too.
-pub(crate) fn draw_theme(c: &mut Canvas, r: Rect, p: &ui::Palette, backdrop: Option<&Canvas>) {
-    match backdrop {
-        Some(b) => c.blit_round_from(b, 0, 0, r, 12, 0),
-        None => c.fill_round_grad(r, 12, 0xFF3B_2E5A, 0xFFE0_8F6E),
-    }
-    let saved = c.clip();
-    c.set_clip(saved.intersect(&r));
-    let win = Rect::new(r.x + r.w * 12 / 100, r.y + r.h * 17 / 100, r.w * 76 / 100, r.h * 70 / 100);
-    let opaque = |col: u32| col | 0xFF00_0000;
-    c.shadow(win, 8, 6, 70);
-    c.fill_round_grad(win, 8, opaque(p.panel_top), opaque(p.panel_bottom));
-    c.stroke_round(win, 8, 1, p.line);
-    c.sheen_round(win, 8, 1, p.sheen);
-    // The title and the window's buttons.
-    let k = 6;
-    for i in 0..3 {
-        let kr = Rect::new(win.right() - 6 - (3 - i) * (k + 3) + 3, win.y + 5, k, k);
-        let g = if i == 2 { ui::ORANGE_GRAD } else { (p.knob_top, p.knob_bottom) };
-        c.fill_round_grad(kr, 2, g.0, g.1);
-    }
-    c.fill_round(Rect::new(win.x + 8, win.y + 6, win.w / 5, 4), 2, p.text_dim);
-    // A sidebar with a row chosen, and the content: a few lines and a
-    // button.
-    let body = Rect::new(win.x + 4, win.y + 16, win.w - 8, win.h - 20);
-    let side = Rect::new(body.x, body.y, body.w * 30 / 100, body.h);
-    let main = Rect::new(side.right() + 3, body.y, body.right() - side.right() - 3, body.h);
-    for pane in [side, main] {
-        c.fill_round(pane, 5, p.well);
-        c.stroke_round(pane, 5, 1, p.line);
-    }
-    for i in 0..3 {
-        let rr = Rect::new(side.x + 3, side.y + 4 + i * 9, side.w - 6, 7);
-        if i == 0 {
-            c.fill_round(rr, 3, p.sel);
-        }
-        c.fill_round(Rect::new(rr.x + 3, rr.y + 2, rr.w * 3 / 5, 3), 1, if i == 0 { p.text } else { p.text_dim });
-    }
-    c.fill_round(Rect::new(main.x + 6, main.y + 6, main.w * 45 / 100, 4), 2, p.text);
-    c.fill_round(Rect::new(main.x + 6, main.y + 15, main.w * 70 / 100, 3), 1, p.text_dim);
-    c.fill_round(Rect::new(main.x + 6, main.y + 22, main.w * 55 / 100, 3), 1, p.text_dim);
-    let btn = Rect::new(main.x + 6, main.bottom() - 12, main.w * 30 / 100, 7);
-    c.fill_round_grad(btn, 3, ui::ORANGE_GRAD.0, ui::ORANGE_GRAD.1);
-    c.set_clip(saved);
-}
-
-/// A section's tile with its symbol.
-fn draw_tile(c: &mut Canvas, r: Rect, s: Section) {
-    ui::tile(c, r, r.w / 4, s.grad());
-    ui::soft_pixels_in(c, s.glyph(), r, r.w * 130, ui::WHITE);
-}
-
 impl Prefs {
     pub fn new() -> Prefs {
         let offered = crate::dev::display::modes();
@@ -758,7 +674,6 @@ impl Prefs {
             editing_ip: None,
             note: ("", ""),
             thumbs: Vec::new(),
-            backdrop: None,
             screens: None,
             modes,
             sliding: false,
@@ -922,12 +837,7 @@ impl Prefs {
                     row("Versione", "", Ctl::Info(format!("justOS {}", crate::VERSION))),
                 ]),
             ],
-            Section::Look => {
-                vec![
-                    card(vec![row("Tema", "Finestre, menu e pannelli", Ctl::Themes)]),
-                    card(vec![row("Sfondo", "", Ctl::Wallpapers)]),
-                ]
-            }
+            Section::Look => vec![card(vec![row("Sfondo", "Dietro le finestre e nella schermata di blocco", Ctl::Wallpapers)])],
             Section::Screen => {
                 let modes = if self.modes.is_empty() {
                     let (w, h) = crate::dev::display::monitor_size().unwrap_or((0, 0));
@@ -1151,11 +1061,11 @@ impl Prefs {
     // Layout
 
     fn search_rect(area: Rect) -> Rect {
-        Rect::new(area.x + 12, area.y + 14, SIDEBAR - 24, 34)
+        Rect::new(area.x + 12, area.y + 12, SIDEBAR - 24, 42)
     }
 
     fn side_rect(area: Rect, k: usize) -> Rect {
-        Rect::new(area.x + 8, area.y + SIDE_TOP + k as i32 * SIDE_STEP, SIDEBAR - 16, SIDE_ROW)
+        Rect::new(area.x + 12, area.y + SIDE_TOP + k as i32 * SIDE_STEP, SIDEBAR - 24, SIDE_ROW)
     }
 
     /// The content pane, right of the sidebar.
@@ -1184,42 +1094,39 @@ impl Prefs {
     fn ctl_size(&self, ctl: &Ctl, inner: i32) -> (i32, i32) {
         let (bh, _) = text::metrics(Font::Body);
         let (sh, _) = text::metrics(Font::Small);
+        let (tw, th) = (justkit::kit::size::TOGGLE_W, justkit::kit::size::TOGGLE_H);
         match ctl {
             Ctl::Info(s) => (text::width(Font::Body, s).min(inner), bh),
             Ctl::Text => (0, 0),
-            Ctl::Name | Ctl::Device | Ctl::Password | Ctl::IpField(_) => (inner.min(320), 38),
-            Ctl::Setup => (button_w("Ripeti"), 34),
-            Ctl::Test => (button_w("Prova"), 34),
-            Ctl::Output(..) => (button_w("In uso"), 34),
-            Ctl::Forget(_) => (button_w("Chiedi di nuovo"), 34),
-            Ctl::Back => (button_w("Indietro"), 34),
-            Ctl::PermView(_) => (text::width(Font::Heading, "›"), bh),
-            Ctl::Chime | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => (52, 30),
-            Ctl::Swap => (button_w("Scambia"), 34),
-            Ctl::BtPower => (52, 30),
-            Ctl::BtScan => (button_w("Cerca"), 34),
+            Ctl::Name | Ctl::Device | Ctl::Password | Ctl::IpField(_) => (inner.min(340), 40),
+            Ctl::Setup => (button_w("Ripeti"), BUTTON_H),
+            Ctl::Test => (button_w("Prova"), BUTTON_H),
+            Ctl::Output(..) => (button_w("In uso"), BUTTON_H),
+            Ctl::Forget(_) => (button_w("Chiedi di nuovo"), BUTTON_H),
+            Ctl::Back => (button_w("Indietro"), BUTTON_H),
+            Ctl::PermView(_) => (CHEVRON, CHEVRON),
+            Ctl::Chime | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => (tw, th),
+            Ctl::Swap => (button_w("Scambia"), BUTTON_H),
+            Ctl::BtPower => (tw, th),
+            Ctl::BtScan => (button_w("Cerca"), BUTTON_H),
             Ctl::BtDevice(_, paired, connected) => {
                 let labels = bt_buttons(*paired, *connected);
-                (labels.iter().map(|l| button_w(l)).sum::<i32>() + 8 * (labels.len() as i32 - 1), 34)
+                (labels.iter().map(|l| button_w(l)).sum::<i32>() + 8 * (labels.len() as i32 - 1), BUTTON_H)
             }
             Ctl::Monitors => {
                 let th = monitor_tiles(Rect::new(0, 0, inner, 0)).first().map_or(MON_H, |t| t.1.h);
                 (inner, th + 10 + bh)
             }
-            Ctl::Volume => (inner.min(290), 26),
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity => (segmented_w(&Self::choices(ctl).0).min(inner), 32),
-            Ctl::Go(..) => (text::width(Font::Heading, "›"), bh),
+            Ctl::Volume => (inner.min(300), 26),
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
+            Ctl::Go(..) => (CHEVRON, CHEVRON),
             Ctl::WifiState => {
                 let connected = self.wifi.as_ref().is_some_and(|s| s.state != justwifi::sta::State::Idle);
-                (button_w(if connected { "Disconnetti" } else { "Cerca" }), 34)
+                (button_w(if connected { "Disconnetti" } else { "Cerca" }), BUTTON_H)
             }
-            Ctl::Net(_) => (BARS_W + 12 + button_w("Connetti"), 34),
-            Ctl::NetPassword => (inner.min(380), 38),
-            Ctl::Known(_) => (button_w("Dimentica"), 34),
-            Ctl::Themes => {
-                let (tw, th) = theme_size(inner);
-                (2 * tw + 16, th + 10 + bh)
-            }
+            Ctl::Net(_) => (BARS_W + 12 + button_w("Connetti"), BUTTON_H),
+            Ctl::NetPassword => (inner.min(380), 40),
+            Ctl::Known(_) => (button_w("Dimentica"), BUTTON_H),
             Ctl::Wallpapers => {
                 let (cols, _, th) = thumb_grid(inner);
                 let rows = (res::WALLPAPERS.len() as i32 + cols - 1) / cols;
@@ -1228,21 +1135,21 @@ impl Prefs {
             Ctl::Modes => {
                 let (cols, _) = mode_grid(inner);
                 let rows = (self.modes.len() as i32 + cols - 1) / cols;
-                (inner, rows * 34 + (rows - 1).max(0) * 8)
+                (inner, rows * BUTTON_H + (rows - 1).max(0) * 8)
             }
             Ctl::Zones => {
                 let (cols, _) = zone_grid(inner);
                 let rows = (crate::tz::ZONES.len() as i32 + cols - 1) / cols;
-                (inner, rows * 34 + (rows - 1).max(0) * 8)
+                (inner, rows * BUTTON_H + (rows - 1).max(0) * 8)
             }
         }
     }
 
     /// Places a row at `y` in a card at `x`, `w` wide: the control at the
     /// right of the label when both fit, else under it.
-    fn place(&self, row: Row, x: i32, y: i32, w: i32, first: bool) -> Placed {
+    fn place(&self, row: Row, x: i32, y: i32, w: i32, radii: [i32; 4]) -> Placed {
         let inner = w - 2 * INSET;
-        let (bh, _) = text::metrics(Font::Body);
+        let (bh, _) = text::metrics(LABEL);
         let (sh, _) = text::metrics(Font::Small);
         let text_h = match (row.label.is_empty(), row.desc.is_empty()) {
             (true, _) => 0,
@@ -1251,20 +1158,20 @@ impl Prefs {
         };
         let (cw, ch) = self.ctl_size(&row.ctl, inner);
         let tx = x + INSET;
-        let label_w = text::width(Font::Body, &row.label).max(text::width(Font::Small, &row.desc).min(150));
+        let label_w = text::width(LABEL, &row.label).max(text::width(Font::Small, &row.desc).min(150));
         if !row.ctl.block() && (cw == 0 || label_w + 24 + cw <= inner) {
-            let h = (text_h.max(ch) + 24).max(ROW_MIN);
+            let h = (text_h.max(ch) + 36).max(ROW_MIN);
             let ctl_r = Rect::new(x + w - INSET - cw, y + (h - ch) / 2, cw, ch);
             let text_w = if cw > 0 { ctl_r.x - 16 - tx } else { inner };
             // Beside a tall control the label stays at the top.
             let text_y = if ch > 48 { ctl_r.y + 4 } else { y + (h - text_h) / 2 };
-            return Placed { r: Rect::new(x, y, w, h), ctl_r, text_x: tx, text_y, text_w, first, row };
+            return Placed { r: Rect::new(x, y, w, h), ctl_r, text_x: tx, text_y, text_w, radii, row };
         }
-        let top = if text_h > 0 { 14 } else { INSET };
-        let gap = if text_h > 0 { 12 } else { 0 };
-        let h = top + text_h + gap + ch + INSET;
-        let ctl_r = Rect::new(tx, y + top + text_h + gap, cw.min(inner), ch);
-        Placed { r: Rect::new(x, y, w, h), ctl_r, text_x: tx, text_y: y + top, text_w: inner, first, row }
+        let pad = justkit::kit::size::ROW_PAD_Y;
+        let gap = if text_h > 0 { 14 } else { 0 };
+        let h = pad + text_h + gap + ch + pad;
+        let ctl_r = Rect::new(tx, y + pad + text_h + gap, cw.min(inner), ch);
+        Placed { r: Rect::new(x, y, w, h), ctl_r, text_x: tx, text_y: y + pad, text_w: inner, radii, row }
     }
 
     /// The content pane laid out: the section, or the search results.
@@ -1306,11 +1213,14 @@ impl Prefs {
                 y += HEAD_H;
             }
             let start = y;
+            let count = card.rows.len();
             for (i, r) in card.rows.into_iter().enumerate() {
-                let p = self.place(r, x, y, w, i == 0);
-                y = p.r.bottom();
+                let radii = justkit::corners(i, count, CARD_RAD, ROW_RAD, false);
+                let p = self.place(r, x, y, w, radii);
+                y = p.r.bottom() + ROW_GAP;
                 rows.push(p);
             }
+            y -= ROW_GAP;
             boxes.push((Rect::new(x, start, w, y - start), card.head));
             y += CARD_GAP;
         }
@@ -1339,10 +1249,6 @@ impl Prefs {
             Ctl::Monitors => monitor_tiles(r).iter().map(|t| t.1).collect(),
             Ctl::Volume => vec![volume_bar(r).grow(8)],
             Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
-            Ctl::Themes => {
-                let (tw, _) = theme_size(r.w);
-                (0..THEMES.len() as i32).map(|i| Rect::new(r.x + i * (tw + 16), r.y, tw, r.h)).collect()
-            }
             Ctl::Wallpapers => {
                 let (sh, _) = text::metrics(Font::Small);
                 let (cols, tw, th) = thumb_grid(r.w);
@@ -1352,11 +1258,15 @@ impl Prefs {
             }
             Ctl::Modes => {
                 let (cols, bw) = mode_grid(r.w);
-                (0..self.modes.len() as i32).map(|i| Rect::new(r.x + (i % cols) * (bw + 8), r.y + (i / cols) * 42, bw, 34)).collect()
+                (0..self.modes.len() as i32)
+                    .map(|i| Rect::new(r.x + (i % cols) * (bw + 8), r.y + (i / cols) * (BUTTON_H + 8), bw, BUTTON_H))
+                    .collect()
             }
             Ctl::Zones => {
                 let (cols, bw) = zone_grid(r.w);
-                (0..crate::tz::ZONES.len() as i32).map(|i| Rect::new(r.x + (i % cols) * (bw + 8), r.y + (i / cols) * 42, bw, 34)).collect()
+                (0..crate::tz::ZONES.len() as i32)
+                    .map(|i| Rect::new(r.x + (i % cols) * (bw + 8), r.y + (i / cols) * (BUTTON_H + 8), bw, BUTTON_H))
+                    .collect()
             }
             Ctl::Info(_) | Ctl::Text | Ctl::Go(..) => Vec::new(),
             Ctl::WifiState | Ctl::Known(_) => vec![r],
@@ -1398,34 +1308,31 @@ impl Prefs {
     // ------------------------------------------------------------------
     // Drawing
 
+    /// The search field and the sections: a ButtonGroup down the sidebar,
+    /// the chosen section a pill and its neighbours' corners turned to it.
     fn draw_sidebar(&self, c: &mut Canvas, area: Rect) {
         ui::search_field(c, Self::search_rect(area), &self.query, "Cerca", self.searching);
         let searching = !self.query.trim().is_empty();
-        let (bh, _) = text::metrics(Font::Body);
-        for (k, s) in self.visible().into_iter().enumerate() {
-            let r = Self::side_rect(area, k);
-            let chosen = !searching && s == self.section;
-            if chosen {
-                c.fill_round(r, 12, ui::sel());
-            } else if self.hot == Some(Target::Side(s)) {
-                c.fill_round(r, 12, ui::hover());
-            }
-            draw_tile(c, Rect::new(r.x + 7, r.y + (r.h - 26) / 2, 26, 26), s);
-            let font = if chosen { Font::Strong } else { Font::Body };
-            let name = text::fit(font, s.name(), r.w - 52);
-            text::draw(c, font, r.x + 44, r.y + (r.h - bh) / 2, &name, ui::text());
+        let k = ui::kit();
+        let list = self.visible();
+        let n = list.len();
+        let chosen = if searching { None } else { list.iter().position(|s| *s == self.section) };
+        for (i, s) in list.iter().enumerate() {
+            let r = Self::side_rect(area, i);
+            let radii = justkit::group_corners(i, n, chosen, 20, ROW_RAD, false);
+            k.segment(c, r, radii, s.name(), ui::symbol(s.icon()), chosen == Some(i), self.hot == Some(Target::Side(*s)), false, false);
         }
     }
 
     /// The label of a placed row and the line under it (or the note about
     /// the last change there).
     fn draw_label(&self, c: &mut Canvas, p: &Placed) {
-        let (bh, _) = text::metrics(Font::Body);
+        let (bh, _) = text::metrics(LABEL);
         let fg = if p.row.ctl == Ctl::Text { ui::text_dim() } else { ui::text() };
-        let label = text::fit(Font::Body, &p.row.label, p.text_w);
-        text::draw(c, Font::Body, p.text_x, p.text_y, &label, fg);
+        let label = text::fit(LABEL, &p.row.label, p.text_w);
+        text::draw(c, LABEL, p.text_x, p.text_y, &label, fg);
         let (desc, color) = if !self.note.0.is_empty() && self.note.0 == p.row.label {
-            (self.note.1, ui::ORANGE)
+            (self.note.1, ui::WARNING)
         } else {
             (p.row.desc.as_str(), ui::text_dim())
         };
@@ -1443,6 +1350,12 @@ impl Prefs {
             Ctl::Info(s) => {
                 let s = text::fit(Font::Body, s, r.w + 2);
                 text::draw_right(c, Font::Body, r.right(), r.y, &s, ui::text_dim());
+            }
+            Ctl::PermView(_) | Ctl::Go(..) => {
+                // just UI's chevron at the end of a row that opens something.
+                let on = hot(0) || self.hot == Some(Target::Result(i));
+                let dx = if on { 2 } else { 0 };
+                ui::kit().icon(c, "chevron-right", CHEVRON, r.x + dx, r.y, if on { ui::text() } else { ui::text_faint() });
             }
             Ctl::Text => {}
             Ctl::Name => {
@@ -1478,7 +1391,10 @@ impl Prefs {
                 draw_bars(c, Rect::new(r.x, r.y + (r.h - 18) / 2, BARS_W, 18), n.bars);
                 let b = Rect::new(r.x + BARS_W + 12, r.y, r.w - BARS_W - 12, r.h);
                 if n.connected {
-                    text::draw_right(c, Font::Strong, b.right(), b.y + (b.h - text::metrics(Font::Strong).0) / 2, "Connessa", ui::ORANGE);
+                    // just UI's StatusPill, green.
+                    let k = ui::kit();
+                    let pw = k.pill_width("Connessa", true);
+                    k.pill(c, b.right() - pw, b.y + (b.h - 26) / 2, "Connessa", ui::symbol("check"), true);
                 } else {
                     ui::button(c, b, "Connetti", self.asking == Some(*i), hot(0));
                 }
@@ -1488,11 +1404,6 @@ impl Prefs {
                 let dots: String = self.net_password.chars().map(|_| '•').collect();
                 ui::text_field(c, f, &dots, "Password della rete", self.editing_net);
                 ui::button(c, b, "Connetti", true, hot(1));
-            }
-            Ctl::PermView(_) => {
-                let (hh, _) = text::metrics(Font::Heading);
-                let color = if hot(0) { ui::text() } else { ui::text_dim() };
-                text::draw(c, Font::Heading, r.x, r.y + (r.h - hh) / 2 - 1, "›", color);
             }
             Ctl::Chime => ui::toggle(c, r, settings::get().startup_sound),
             Ctl::BtPower => ui::toggle(c, r, crate::bt::adapter().is_some_and(|a| a.2)),
@@ -1512,45 +1423,13 @@ impl Prefs {
             }
             Ctl::Volume => {
                 let v = crate::dev::audio::volume();
-                let glyph = if v == 0 { &GLYPH_MUTE } else { &GLYPH_VOLUME };
-                ui::soft_pixels_in(c, glyph, Rect::new(r.x, r.y, 18, r.h), 3200, ui::text_dim());
+                let icon = if v == 0 { "volume-x" } else { "volume-2" };
+                ui::kit().icon(c, icon, 18, r.x, r.y + (r.h - 18) / 2, ui::text_dim());
                 ui::slider(c, volume_bar(r), v * 10);
             }
             Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity => {
                 let (labels, sel) = Self::choices(&p.row.ctl);
                 ui::segmented(c, r, &labels, sel);
-            }
-            Ctl::Go(..) => {
-                let (hh, _) = text::metrics(Font::Heading);
-                text::draw(c, Font::Heading, r.x, r.y + (r.h - hh) / 2 - 1, "›", ui::text_dim());
-            }
-            Ctl::Themes => {
-                let (tw, th) = theme_size(r.w);
-                let wallpaper = settings::get().wallpaper;
-                let stale = match &self.backdrop {
-                    Some((n, b)) => *n != wallpaper || b.w != tw || b.h != th || b.scale() != c.scale(),
-                    None => true,
-                };
-                if stale {
-                    let pic = res::wallpaper_thumb(&wallpaper, tw, th);
-                    self.backdrop = Some((wallpaper, pic));
-                }
-                let backdrop = self.backdrop.as_ref().map(|(_, b)| b);
-                for (k, part) in self.parts(p).iter().enumerate() {
-                    let pic = Rect::new(part.x, part.y, tw, th);
-                    let (theme, label) = THEMES[k];
-                    let pal = if theme == ui::Theme::Light { &ui::LIGHT } else { &ui::DARK };
-                    draw_theme(c, pic, pal, backdrop);
-                    let chosen = theme == ui::theme();
-                    if chosen {
-                        c.stroke_round(pic.grow(4), 16, 2, ui::ORANGE);
-                    } else {
-                        c.stroke_round(pic, 12, 1, ui::line());
-                    }
-                    let font = if chosen { Font::Strong } else { Font::Body };
-                    let color = if chosen { ui::text() } else { ui::text_dim() };
-                    text::draw_centered(c, font, pic.x + tw / 2, pic.bottom() + 10, label, color);
-                }
             }
             Ctl::Wallpapers => {
                 let (_, tw, th) = thumb_grid(r.w);
@@ -1563,7 +1442,9 @@ impl Prefs {
                 for (k, t) in self.parts(p).iter().enumerate() {
                     let (name, label) = res::WALLPAPERS[k];
                     if name == current {
-                        c.stroke_round(t.grow(4), 15, 2, ui::ORANGE);
+                        c.stroke_round(t.grow(4), 15, 2, ui::ACCENT);
+                    } else if hot(k) {
+                        c.stroke_round(t.grow(4), 15, 2, 0x3DFF_FFFF);
                     }
                     c.blit_round_from(&self.thumbs[k], 0, 0, *t, 11, 0);
                     let color = if name == current { ui::text() } else { ui::text_dim() };
@@ -1621,9 +1502,9 @@ impl Prefs {
         for (k, &(output, t)) in tiles.iter().enumerate() {
             let primary = mirror || Some(output) == main;
             if primary && !mirror {
-                c.stroke_round(t.grow(4), 15, 2, ui::ORANGE);
+                c.stroke_round(t.grow(4), 15, 2, ui::ACCENT);
             } else if self.hot == Some(Target::Ctl(i, k)) {
-                c.stroke_round(t.grow(4), 15, 2, ui::line());
+                c.stroke_round(t.grow(4), 15, 2, 0x3DFF_FFFF);
             }
             match &self.screens {
                 Some((_, pic)) => c.blit_round_from(pic, 0, 0, t, 11, 0),
@@ -1756,11 +1637,6 @@ impl Prefs {
             Ctl::Setup => {
                 settings::update(|s| s.setup_done = false);
                 self.note = (L_SETUP, "Al prossimo avvio");
-            }
-            Ctl::Themes => {
-                settings::update(|s| s.theme = THEMES[k].0);
-                // Every window and panel changes colour.
-                return Action::RedrawAll;
             }
             Ctl::Wallpapers => {
                 settings::update(|s| s.wallpaper = String::from(res::WALLPAPERS[k].0));
@@ -1958,7 +1834,7 @@ impl App for Prefs {
     }
 
     fn size(&self) -> (i32, i32) {
-        (900, 580)
+        (940, 620)
     }
 
     fn resizable(&self) -> bool {
@@ -2001,29 +1877,28 @@ impl App for Prefs {
         if page.rows.is_empty() && !self.query.trim().is_empty() {
             text::draw(c, Font::Body, page.x + 2, page.intro_y + 6, "Nessuna impostazione trovata.", ui::text_dim());
         }
+        let k = ui::kit();
         for (r, head) in &page.cards {
             if let Some(s) = head {
-                let tile = Rect::new(r.x + 2, r.y - HEAD_H + 2, 20, 20);
-                draw_tile(c, tile, *s);
-                text::draw(c, Font::Strong, tile.right() + 10, tile.y + (20 - bh) / 2, s.name(), ui::text());
+                // A search result's section above its rows, as just UI's
+                // section titles: its symbol and its name in capitals.
+                let y = r.y - HEAD_H + 4;
+                k.icon(c, s.icon(), 16, r.x + 4, y, ui::text_dim());
+                k.caps(c, Font::Caps, r.x + 28, y + 2, s.name(), 1, ui::text_dim());
             }
-            ui::well_pane(c, *r, CARD_RAD);
-            c.fill_round(*r, CARD_RAD, ui::pane());
         }
         let searching = !self.query.trim().is_empty();
         for (i, p) in page.rows.iter().enumerate() {
             if p.r.bottom() < main.y || p.r.y > main.bottom() {
                 continue;
             }
+            // A list row: white 3.5 % with a thin line; lit after a search
+            // led to it, lighter under the pointer when it opens something.
             let lit = if searching { i == self.pick } else { self.flash.as_ref().is_some_and(|(l, _)| *l == p.row.label) };
-            if lit {
-                c.fill_round(p.r.grow(-4), 12, ui::sel());
-            } else if self.hot == Some(Target::Result(i)) {
-                c.fill_round(p.r.grow(-4), 12, ui::hover());
-            }
-            if !p.first {
-                c.fill(Rect::new(p.r.x + INSET, p.r.y, p.r.w - 2 * INSET, 1), ui::line());
-            }
+            let opens = matches!(p.row.ctl, Ctl::Go(..) | Ctl::PermView(_));
+            let hover = opens && (self.hot == Some(Target::Result(i)) || self.hot == Some(Target::Ctl(i, 0)));
+            k.row_box(c, p.r, p.radii, hover, lit);
+            c.sheen_round(p.r, p.radii[0].min(p.radii[1]), 1, 0x0FFF_FFFF);
             self.draw_label(c, p);
             self.draw_ctl(c, i, p);
         }
