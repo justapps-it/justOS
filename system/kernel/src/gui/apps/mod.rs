@@ -69,7 +69,7 @@ pub const BUILT_IN: [(&str, &str, &str); 17] = [
     ("settings", "Impostazioni", "settings"),
     ("monitor", "Monitor attività", "activity"),
     ("about", "Info sistema", "info"),
-    ("connect", "JustOS Connect", "connect"),
+    ("connect", "Link", "connect"),
     ("terminal", "Terminale", "terminal"),
     ("trash", "Cestino", "trash"),
     ("viewer", "Anteprima", "image-viewer"),

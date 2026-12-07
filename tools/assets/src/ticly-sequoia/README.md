@@ -13,3 +13,9 @@ con Chromium, su fondo trasparente.
 `tools/assets/gen_pixicons.py` le mette nell'atlante delle icone
 (`rootfs/system/gui/icons.qoi`) con i nomi di justOS; la tabella è `ICONS`
 in quello script.
+
+Tre icone non vengono dal tema ma sono di justOS, disegnate con le stesse
+regole (tessera di 824 su 1024 con angoli da 225, sfumatura e bordi chiari e
+scuri): `justos-files.png` (l'app File), `justos-music.png` (Musica, un equalizzatore) e `justos-link.png` (Link, con il
+simbolo dell'app del telefono). I sorgenti SVG sono in
+`tools/assets/src/icone-justos/app` (`gestore-file.svg`, `musica-equalizzatore.svg` e `link.svg`).

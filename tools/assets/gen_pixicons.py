@@ -524,13 +524,13 @@ ICONS = [
     ("search", ticly("system-search")),
     ("mail", ticly("internet-mail")),
     ("calculator", ticly("accessories-calculator")),
-    ("music", ticly("multimedia-audio-player")),
+    ("music", ticly("justos-music")),
     ("photos", ticly("applications-graphics")),
-    ("store", ticly("system-software-install")),
+    ("store", ticly("org.kde.discover")),
     ("text-editor", ticly("accessories-text-editor")),
     ("settings", ticly("preferences-system")),
     ("terminal", ticly("utilities-terminal")),
-    ("files", ticly("system-file-manager")),
+    ("files", ticly("justos-files")),
     ("messages", ticly("internet-group-chat")),
     ("camera", ticly("org.kde.kamoso")),
     ("info", ticly("org.kde.kinfocenter")),
@@ -600,7 +600,7 @@ ICONS = [
     ("l-lock", L_LOCK),
     ("l-restart", L_RESTART),
     ("l-bluetooth", L_BLUETOOTH),
-    ("connect", ticly("org.kde.kdeconnect")),
+    ("connect", ticly("justos-link")),
 ]
 
 

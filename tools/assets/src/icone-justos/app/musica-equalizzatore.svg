@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B07CFF"/><stop offset="1" stop-color="#6A3BE8"/></linearGradient>
+    <linearGradient id="topRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.25" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="bottomRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0.75" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.18"/></linearGradient>
+    <linearGradient id="innerShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.7" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
+    <linearGradient id="q1" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="800"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E6ECF5"/></linearGradient>
+    
+  </defs>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#bg)"/>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#innerShade)"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#topRim)" stroke-width="6"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#bottomRim)" stroke-width="6"/>
+  <g><rect x="262" y="402.0" width="70" height="220" rx="35" fill="#FFFFFF" fill-opacity="0.55"/><rect x="362" y="302.0" width="70" height="420" rx="35" fill="#FFFFFF" fill-opacity="0.95"/><rect x="462" y="362.0" width="70" height="300" rx="35" fill="#FFFFFF" fill-opacity="0.75"/><rect x="562" y="262.0" width="70" height="500" rx="35" fill="#FFFFFF" fill-opacity="1"/><rect x="662" y="382.0" width="70" height="260" rx="35" fill="#FFFFFF" fill-opacity="0.6"/></g>
+</svg>

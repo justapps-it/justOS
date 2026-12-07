@@ -60,7 +60,7 @@ impl Connect {
 
 impl App for Connect {
     fn title(&self) -> String {
-        String::from("JustOS Connect")
+        String::from("Link")
     }
 
     fn icon(&self) -> &str {
@@ -89,7 +89,7 @@ impl App for Connect {
 
         // Heading: the icon, the name, on or off.
         res::draw_icon(c, "connect", 48, x, y);
-        text::draw(c, Font::Heading, x + 62, y + 2, "JustOS Connect", ui::text());
+        text::draw(c, Font::Heading, x + 62, y + 2, "Link", ui::text());
         let ip = crate::net::address().map(|ip| format!("{ip}")).unwrap_or_else(|| String::from("nessuna rete"));
         let sub = if on { format!("{} · {ip}", crate::host::name()) } else { String::from("Spento: i telefoni non trovano questo computer") };
         text::draw(c, Font::Small, x + 62, y + 28, &text::fit(Font::Small, &sub, w - 140), ui::text_dim());
