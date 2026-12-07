@@ -102,6 +102,7 @@ Le regole `match` possibili:
 | `usb VVVV:PPPP` | `usb 0781:5567` | un modello USB preciso (vendor:product) |
 | `usb-class CC[:SS[:PP]]` | `usb-class 08:06:50` | una classe di interfaccia USB (qui: disco, SCSI, bulk-only) |
 | `platform <id>` | `platform ps2-mouse` | un dispositivo di piattaforma |
+| `i2c <id>` | `i2c PNP0C50` | un dispositivo su un bus I²C, con l'id ACPI che il firmware gli dà |
 
 Un manifesto senza regole è valido, ma il driver non verrà mai scelto
 automaticamente (`justtool pack` lo segnala).
@@ -513,6 +514,44 @@ suo) e che il tono stia nella sottobanda giusta, poi la sospensione nel
 silenzio e il ritorno senza uscita quando si scollegano. È un'emulazione scritta dalle
 stesse specifiche: il chip vero si conferma solo sul computer vero.
 
+## Touchpad dei portatili (I2C)
+
+Quasi tutti i portatili da Skylake in poi hanno il touchpad (e spesso il
+touchscreen) su un bus I²C, non su PS/2 né USB. Il firmware lo descrive in
+ACPI: un dispositivo `PNP0C50` («HID over I²C») il cui `_CRS` dice
+l'indirizzo, la velocità e il controller (un percorso ACPI), e il cui
+`_DSM` dà il registro del descrittore HID. Il thread AML lo legge all'avvio
+(`acpi/i2c.rs`, dopo batterie e temperature), accende il dispositivo con
+`_PS0` e lega il controller al suo dispositivo: per `_ADR` una funzione
+PCI, per id (`INT33C2`, `INT3432`, `AMDI0010`…) un dispositivo di
+piattaforma con la sua memoria. `acpi` nel Terminale ne stampa le righe
+`i2c`.
+
+- **`i2cdw`** guida il controller DesignWare comune a Intel e AMD
+  (`justi2c::dw`): reset LPSS, tempi dal firmware (`SSCN`, `FMCN`) o
+  calcolati dal clock, trasferimenti scrittura+lettura con il riavvio,
+  senza mai chiedere più byte di quanti ne stiano nella FIFO. Chiede al
+  kernel gli schiavi del suo bus (`i2c_bus`, che risponde «occupato» finché
+  l'AML non ha finito) e aggiunge ognuno come figlio su `BUS_I2C`, con
+  un'interfaccia per i trasferimenti.
+- **`i2chid`** parla il protocollo HID over I²C (`justi2c::hid`): accende,
+  resetta, legge il descrittore dei report. Se è un touchpad di precisione
+  (contatti con dito, confidenza, X, Y, numero di contatti, tempo di
+  scansione) lo mette in modalità touchpad e ne fa i gesti di Windows
+  (`justi2c::touch`): tocco = clic, due dita = clic destro, tre = centrale,
+  tocco e trascina, doppio tocco, scorrimento con due dita, angolo in basso
+  a destra del clickpad = clic destro, palmo ignorato, accelerazione del
+  puntatore misurata in millimetri. Tastiere, mouse e touchscreen passano
+  dal decodificatore HID di `usbhid`.
+
+Il kernel ha solo il PIC, e il GpioInt del touchpad arriva da un
+controller GPIO che justOS non guida ancora: il driver legge il touchpad
+ogni 8 ms mentre lo si tocca e ogni 33 ms a riposo, e scarta i report
+ripetuti grazie al tempo di scansione. QEMU non ha un controller I²C
+DesignWare: le prove (`cargo test -p justi2c`) simulano il controller e un
+touchpad con le sue risposte, byte per byte. Manca ancora lo scorrimento
+orizzontale (l'interfaccia di input ha solo la rotella verticale).
+
 ## Driver virtio
 
 `justvirtio` è la parte comune ai driver virtio (`virtioblk`, `virtionet`).
@@ -573,6 +612,8 @@ della scheda non funzionano.
 | `rtl8169` | Realtek RTL810x e le altre revisioni | stessa interfaccia, non provato su hardware |
 | `rtw8852be` | Wi-Fi Realtek RTL8852BE (`10ec:b852`, `10ec:b85b`) | scritto per intero (firmware, MAC, tabelle di BB e RF, canali, ricezione, trasmissione, `wifi_register`), ma senza calibrazioni della radio né tabelle della potenza; ogni passo scrive `stage N` nel registro. Non provato su hardware |
 | `ps2kbd`, `ps2mouse` | tastiera e mouse PS/2 | provati |
+| `i2cdw` | controller I²C DesignWare: Intel LPSS (Skylake e successivi, Apollo/Gemini Lake, per classe PCI) e AMD (`AMDI0010`, `AMD0010`) | provato su un controller simulato (`cargo test -p justi2c`); sull'hardware vero non verificato |
+| `i2chid` | touchpad, touchscreen, tastiere e mouse HID su I²C (`PNP0C50`): touchpad di precisione di Windows con i gesti | provato su un touchpad simulato; sull'hardware vero non verificato |
 | `sdhci` | lettori di schede SD/MMC standard (per classe PCI): Intel, O2 Micro, Ricoh, AMD | provato con ADMA2, SDMA e senza DMA, schede SD e SDHC |
 | `hda` | audio HD Intel (per classe PCI), codec Realtek, Conexant, IDT, VIA, Cirrus | provato con uscita di linea e altoparlante, e la registrazione da microfono e ingresso di linea (`hda-duplex`); sui codec veri non verificato |
 | `ac97` | audio AC'97 Intel ICH, SiS, nVidia, AMD | provato (82801AA) |

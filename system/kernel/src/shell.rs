@@ -2480,6 +2480,9 @@ impl Shell {
                 if let Some((data, command, timeouts)) = crate::acpi::ec_info() {
                     println!("{BOLD}embedded controller{RESET}  ports {data:#x}/{command:#x}, {timeouts} timeouts");
                 }
+                for line in crate::acpi::i2c::summary() {
+                    println!("{BOLD}i2c{RESET}  {line}");
+                }
                 let s = crate::acpi::power::state();
                 match s.ac {
                     Some(true) => println!("{BOLD}power{RESET}  on mains"),

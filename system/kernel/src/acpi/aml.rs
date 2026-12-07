@@ -4,7 +4,7 @@
 //! of the rest of the kernel. AML runs only here, on a big stack: methods
 //! nest deeply.
 
-use super::{ec, gpe, power};
+use super::{ec, gpe, i2c, power};
 use crate::arch::cpu::{inb, inl, inw, outb, outl, outw};
 use crate::sync::IrqLock;
 use crate::task::{self, Event, Tid};
@@ -756,6 +756,7 @@ fn worker() {
     setup_ec(&mut aml, &mut ev, early);
     setup_gpes(&mut aml, &mut ev);
     let mut devs = power::discover(&mut aml);
+    i2c::discover(&mut aml);
     let s = power::state();
     let text = format!(
         "{} names from {tables} tables ({errors} problems); {} devices, {} present, {} _INI; {} GPEs; EC {}; {} batteries, {} thermal zones",

@@ -107,6 +107,10 @@ pub const BUS_USB: u32 = 3;
 /// A memory card in a card reader slot: `name` is the slot ("00:07.0-0":
 /// reader at PCI 00:07.0, slot 0). The reader's driver owns it.
 pub const BUS_SD: u32 = 4;
+/// A device on an I²C bus, listed by the firmware: `name` is what it is
+/// ([`crate::i2c::I2cSlave::id`], "PNP0C50" for HID over I²C), `location`
+/// its address, and `interface` points at a [`crate::i2c::I2cInterface`].
+pub const BUS_I2C: u32 = 5;
 
 /// `device_add` flag: the parent driver handles the device itself (a USB
 /// hub, for instance); the kernel does not look for a driver.
@@ -619,6 +623,13 @@ pub struct KernelApi {
     /// checked) to the kernel, with the channel it came on and its signal
     /// strength in dBm. Safe in interrupt handlers.
     pub wifi_receive: unsafe extern "C" fn(radio: u32, frame: *const u8, len: usize, channel: u32, rssi: i32),
+    // I²C
+    /// What the firmware says about I²C controller `device` (a DesignWare
+    /// controller of Intel or AMD): its timings into `bus`, and up to
+    /// `cap` of the devices on it into `slaves`. Returns how many devices
+    /// there are, or [`E_NODEV`] when the firmware does not know the
+    /// controller. The devices are powered on (`_PS0`) first.
+    pub i2c_bus: unsafe extern "C" fn(device: u32, bus: *mut crate::i2c::I2cBus, slaves: *mut crate::i2c::I2cSlave, cap: usize) -> Status,
 }
 
 // ----------------------------------------------------------------------------

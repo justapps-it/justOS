@@ -58,6 +58,11 @@ impl Device {
                 Some(v) => alloc::format!("{v} {class}"),
                 None => String::from(class),
             }
+        } else if self.info.bus == justdk::BUS_I2C {
+            String::from(match self.info.name() {
+                justdk::i2c::HID_OVER_I2C => "I2C input device (HID)",
+                _ => "I2C device",
+            })
         } else {
             String::from(platform::describe(self.info.name()))
         }
@@ -72,6 +77,7 @@ impl Device {
             }
             BUS_USB => alloc::format!("usb {}", self.info.name()),
             justdk::BUS_SD => alloc::format!("sd {}", self.info.name()),
+            justdk::BUS_I2C => alloc::format!("i2c {:#04x} {}", self.info.location, self.info.name()),
             _ => alloc::format!("platform {}", self.info.name()),
         }
     }

@@ -16,12 +16,13 @@
 //! match       = platform ps2-keyboard
 //! match       = usb 0781:5567       # USB vendor:product
 //! match       = usb-class 08:06:50  # USB interface class:subclass[:protocol]
+//! match       = i2c PNP0C50         # a device on an I²C bus, by its id
 //! ```
 //!
 //! Keys can repeat (`match`); unknown keys are ignored so newer manifests
 //! still load on older kernels.
 
-use crate::abi::{DeviceInfo, BUS_PCI, BUS_PLATFORM, BUS_USB};
+use crate::abi::{DeviceInfo, BUS_I2C, BUS_PCI, BUS_PLATFORM, BUS_USB};
 
 /// A hardware matching rule (`match = ...`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub enum MatchRule<'a> {
     UsbId { vendor: u16, product: u16 },
     /// `usb-class CC[:SS[:PP]]` (of the interface)
     UsbClass { class: u8, subclass: Option<u8>, protocol: Option<u8> },
+    /// `i2c <id>`: a device on an I²C bus ("PNP0C50", HID over I²C).
+    I2c(&'a str),
 }
 
 fn parse_id(rest: &str, what: &'static str) -> Result<(u16, u16), &'static str> {
@@ -112,7 +115,13 @@ impl<'a> MatchRule<'a> {
                 }
                 Ok(MatchRule::Platform(rest))
             }
-            _ => Err("match: unknown kind (pci, pci-class, usb, usb-class, platform)"),
+            "i2c" => {
+                if rest.is_empty() || rest.len() > 31 {
+                    return Err("match i2c: bad id");
+                }
+                Ok(MatchRule::I2c(rest))
+            }
+            _ => Err("match: unknown kind (pci, pci-class, usb, usb-class, platform, i2c)"),
         }
     }
 
@@ -135,6 +144,7 @@ impl<'a> MatchRule<'a> {
                 class_score((dev.class, dev.subclass, dev.prog_if), class, subclass, protocol)
             }
             MatchRule::Platform(id) => (dev.bus == BUS_PLATFORM && dev.name() == id).then_some(100),
+            MatchRule::I2c(id) => (dev.bus == BUS_I2C && dev.name() == id).then_some(100),
         }
     }
 }

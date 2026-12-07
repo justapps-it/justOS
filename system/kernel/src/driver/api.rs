@@ -323,6 +323,28 @@ unsafe extern "C" fn api_firmware_read(name: Str, buf: *mut u8, cap: usize) -> S
     data.len() as Status
 }
 
+unsafe extern "C" fn api_i2c_bus(device: u32, bus: *mut justdk::i2c::I2cBus, slaves: *mut justdk::i2c::I2cSlave, cap: usize) -> Status {
+    let Some(info) = dev::info(device) else { return justdk::E_NODEV };
+    let found = match crate::acpi::i2c::bus_of(&info) {
+        // Not read yet: soon, unless there is no AML to read.
+        None if crate::time::uptime_ms() < 60_000 => return justdk::E_BUSY,
+        None | Some(None) => return justdk::E_NODEV,
+        Some(Some(b)) => b,
+    };
+    let (timings, list) = found;
+    if !bus.is_null() {
+        // SAFETY: the module passes a valid I2cBus.
+        unsafe { *bus = timings };
+    }
+    if !slaves.is_null() {
+        for (i, s) in list.iter().take(cap).enumerate() {
+            // SAFETY: the module passes room for `cap` slaves.
+            unsafe { *slaves.add(i) = *s };
+        }
+    }
+    list.len() as Status
+}
+
 pub static KERNEL_API: KernelApi = KernelApi {
     abi_version: ABI_VERSION,
     size: core::mem::size_of::<KernelApi>() as u32,
@@ -366,4 +388,5 @@ pub static KERNEL_API: KernelApi = KernelApi {
     firmware_read: api_firmware_read,
     wifi_register: api_wifi_register,
     wifi_receive: api_wifi_receive,
+    i2c_bus: api_i2c_bus,
 };

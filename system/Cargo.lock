@@ -139,6 +139,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "i2cdw"
+version = "1.0.0"
+dependencies = [
+ "justdrv",
+ "justi2c",
+]
+
+[[package]]
+name = "i2chid"
+version = "1.0.0"
+dependencies = [
+ "justdrv",
+ "justi2c",
+]
+
+[[package]]
 name = "igb"
 version = "1.1.0"
 dependencies = [
@@ -225,6 +241,13 @@ version = "0.15.0"
 [[package]]
 name = "justgfx"
 version = "0.15.0"
+
+[[package]]
+name = "justi2c"
+version = "0.15.0"
+dependencies = [
+ "justdk",
+]
 
 [[package]]
 name = "justimage"

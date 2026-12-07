@@ -1,0 +1,19 @@
+# The I2C buses of laptops, where touchpads and touch screens sit: the
+# Synopsys DesignWare controllers of Intel chipsets (LPSS, from Skylake on
+# as PCI functions, before as ACPI devices) and of AMD ones. The devices on
+# the buses come from the firmware (ACPI); i2chid drives them.
+name        = i2cdw
+version     = 1.0.0
+class       = bus
+description = I2C controller (DesignWare)
+author      = justOS
+boot        = yes
+match       = pci-class 0C:80     # Intel LPSS (serial bus, other)
+match       = platform INT33C2    # Haswell
+match       = platform INT33C3
+match       = platform INT3432    # Broadwell
+match       = platform INT3433
+match       = platform 80860F41   # Bay Trail
+match       = platform 808622C1   # Cherry Trail
+match       = platform AMDI0010   # AMD Ryzen
+match       = platform AMD0010

@@ -1,0 +1,20 @@
+[package]
+name = "i2cdw"
+description = "justOS driver: DesignWare I2C controllers (Intel LPSS, AMD)"
+version = "1.0.0"
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "i2cdw"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+justdrv.workspace = true
+justi2c.workspace = true
+
+[lints]
+workspace = true

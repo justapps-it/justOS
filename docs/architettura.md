@@ -284,6 +284,10 @@ centro di controllo, in Info sistema e con `acpi` nel Terminale
 «portatile»: QEMU con la SSDT di `scripts/acpi/laptop.asl` (batteria,
 alimentatore, coperchio, zona termica), di cui scarica la batteria.
 
+`acpi/i2c.rs` trova i dispositivi HID su I²C (`PNP0C50`) e il loro
+controller, e li consegna al driver `i2cdw` (vedi
+[i driver](driver.md#touchpad-dei-portatili-i2c)).
+
 ### Sospensione
 
 La sospensione in RAM (S3) spegne tutto tranne la memoria; al risveglio

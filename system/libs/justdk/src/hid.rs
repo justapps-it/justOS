@@ -1,8 +1,11 @@
 //! HID report descriptors: which fields an input device's reports carry,
 //! where they sit and what they mean.
 //!
-//! Only the input reports are described, and only what the justOS input
-//! layer uses: keys (keyboard page), pointer axes (X, Y, wheel), buttons.
+//! [`parse`] gives the input reports, and [`decode`] reads what the justOS
+//! input layer uses from them: keys (keyboard page), pointer axes (X, Y,
+//! wheel), buttons. [`parse_all`] gives the feature reports too, with the
+//! collections every field sits in: what a touchpad's driver needs to find
+//! its fingers and to switch it from mouse to touchpad mode.
 
 use alloc::vec::Vec;
 
@@ -10,6 +13,31 @@ pub const PAGE_DESKTOP: u16 = 0x01;
 pub const PAGE_KEYBOARD: u16 = 0x07;
 pub const PAGE_BUTTON: u16 = 0x09;
 pub const PAGE_CONSUMER: u16 = 0x0C;
+pub const PAGE_DIGITIZER: u16 = 0x0D;
+
+/// Digitizer usages (page 0x0D).
+pub const USAGE_TOUCH_SCREEN: u16 = 0x04;
+pub const USAGE_TOUCH_PAD: u16 = 0x05;
+pub const USAGE_CONFIGURATION: u16 = 0x0E;
+pub const USAGE_FINGER: u16 = 0x22;
+pub const USAGE_TIP_SWITCH: u16 = 0x42;
+pub const USAGE_CONFIDENCE: u16 = 0x47;
+pub const USAGE_CONTACT_ID: u16 = 0x51;
+pub const USAGE_INPUT_MODE: u16 = 0x52;
+pub const USAGE_CONTACT_COUNT: u16 = 0x54;
+pub const USAGE_CONTACT_MAX: u16 = 0x55;
+pub const USAGE_SCAN_TIME: u16 = 0x56;
+pub const USAGE_SURFACE_SWITCH: u16 = 0x57;
+pub const USAGE_BUTTON_SWITCH: u16 = 0x58;
+
+/// Desktop usages of application collections.
+pub const USAGE_MOUSE: u16 = 0x02;
+pub const USAGE_KEYBOARD: u16 = 0x06;
+
+/// What kind of report a field belongs to.
+pub const INPUT: u8 = 0;
+pub const OUTPUT: u8 = 1;
+pub const FEATURE: u8 = 2;
 
 pub const USAGE_X: u16 = 0x30;
 pub const USAGE_Y: u16 = 0x31;
@@ -37,6 +65,21 @@ pub struct Field {
     pub variable: bool,
     pub relative: bool,
     pub constant: bool,
+    /// [`INPUT`], [`OUTPUT`] or [`FEATURE`].
+    pub kind: u8,
+    /// The application collection the field is in: page << 16 | usage
+    /// (0x000D_0005 for a touchpad, 0x0001_0002 for a mouse).
+    pub app: u32,
+    /// The innermost collection the field is in, numbered in the order
+    /// the collections begin (0: none): the fields of one finger share it.
+    pub collection: u16,
+    /// Physical range and unit (a touchpad's size), when the device
+    /// gives them: the unit as HID codes it (0x11 centimetres, 0x13
+    /// inches), the exponent of ten from -8 to 7.
+    pub physical_min: i32,
+    pub physical_max: i32,
+    pub unit: u32,
+    pub unit_exponent: i8,
 }
 
 impl Field {
@@ -65,6 +108,43 @@ impl Field {
     }
 }
 
+impl Field {
+    /// Writes value `i` into a report (without the id byte), for output and
+    /// feature reports. False if the report is too short.
+    pub fn set_value(&self, report: &mut [u8], i: u32, value: i32) -> bool {
+        let start = self.offset + i * self.size as u32;
+        let len = self.size as u32;
+        if len == 0 || len > 32 || (start + len).div_ceil(8) as usize > report.len() {
+            return false;
+        }
+        for b in 0..len {
+            let bit = start + b;
+            let byte = &mut report[(bit / 8) as usize];
+            if (value as u32 >> b) & 1 != 0 {
+                *byte |= 1 << (bit % 8);
+            } else {
+                *byte &= !(1 << (bit % 8));
+            }
+        }
+        true
+    }
+
+    /// Whether value `i` of the field is (page, usage).
+    pub fn is(&self, page: u16, usage: u16) -> bool {
+        self.variable && self.usage(0) == (page, usage)
+    }
+}
+
+/// The length in bytes of report `id` of `kind` (without the id byte).
+pub fn report_len(fields: &[Field], kind: u8, id: u8) -> usize {
+    fields
+        .iter()
+        .filter(|f| f.kind == kind && f.report_id == id)
+        .map(|f| (f.offset + f.size as u32 * f.count as u32).div_ceil(8) as usize)
+        .max()
+        .unwrap_or(0)
+}
+
 fn bits(data: &[u8], start: u32, len: u32) -> Option<u32> {
     if len == 0 || len > 32 || (start + len).div_ceil(8) as usize > data.len() {
         return None;
@@ -84,6 +164,10 @@ struct Globals {
     page: u16,
     logical_min: i32,
     logical_max: i32,
+    physical_min: i32,
+    physical_max: i32,
+    unit: u32,
+    unit_exponent: i8,
     size: u8,
     count: u16,
     report_id: u8,
@@ -91,13 +175,26 @@ struct Globals {
 
 /// The input fields of a report descriptor.
 pub fn parse(desc: &[u8]) -> Vec<Field> {
+    parse_kinds(desc, false)
+}
+
+/// The input, output and feature fields of a report descriptor (see
+/// [`Field::kind`]); constant fields (padding) are left out of all.
+pub fn parse_all(desc: &[u8]) -> Vec<Field> {
+    parse_kinds(desc, true)
+}
+
+fn parse_kinds(desc: &[u8], all: bool) -> Vec<Field> {
     let mut fields = Vec::new();
     let mut g = Globals::default();
     let mut stack: Vec<Globals> = Vec::new();
     let mut usages: Vec<u32> = Vec::new();
     let (mut umin, mut umax) = (0u32, 0u32);
-    // Bit offset reached in every report id.
-    let mut offsets: Vec<(u8, u32)> = Vec::new();
+    // Bit offset reached in every report (kind, id).
+    let mut offsets: Vec<(u8, u8, u32)> = Vec::new();
+    // Open collections: (number, usage); the first is the application.
+    let mut open: Vec<(u16, u32)> = Vec::new();
+    let mut collections = 0u16;
     let mut i = 0;
     while i < desc.len() {
         let b = desc[i];
@@ -125,13 +222,18 @@ pub fn parse(desc: &[u8]) -> Vec<Field> {
         let kind = (b >> 2) & 3;
         let tag = b >> 4;
         match (kind, tag) {
-            // Main items
-            (0, 8) => {
-                let at = match offsets.iter_mut().find(|(id, _)| *id == g.report_id) {
-                    Some((_, off)) => off,
+            // Main items: Input (8), Output (9), Feature (11)
+            (0, 8 | 9 | 11) => {
+                let report = match tag {
+                    8 => INPUT,
+                    9 => OUTPUT,
+                    _ => FEATURE,
+                };
+                let at = match offsets.iter_mut().find(|(k, id, _)| *k == report && *id == g.report_id) {
+                    Some((_, _, off)) => off,
                     None => {
-                        offsets.push((g.report_id, 0));
-                        &mut offsets.last_mut().unwrap().1
+                        offsets.push((report, g.report_id, 0));
+                        &mut offsets.last_mut().unwrap().2
                     }
                 };
                 let field = Field {
@@ -148,16 +250,36 @@ pub fn parse(desc: &[u8]) -> Vec<Field> {
                     variable: unsigned & 2 != 0,
                     relative: unsigned & 4 != 0,
                     constant: unsigned & 1 != 0,
+                    kind: report,
+                    app: open.first().map_or(0, |c| c.1),
+                    collection: open.last().map_or(0, |c| c.0),
+                    physical_min: g.physical_min,
+                    physical_max: g.physical_max,
+                    unit: g.unit,
+                    unit_exponent: g.unit_exponent,
                 };
                 *at += g.size as u32 * g.count as u32;
-                if !field.constant && g.size > 0 && g.size <= 32 {
+                if !field.constant && g.size > 0 && g.size <= 32 && (all || report == INPUT) {
                     fields.push(field);
                 }
                 umin = 0;
                 umax = 0;
             }
+            (0, 10) => {
+                // Collection: its usage is the first local one.
+                let raw = usages.first().copied().unwrap_or(umin);
+                let usage = if raw > 0xFFFF { raw } else { (g.page as u32) << 16 | raw };
+                collections = collections.wrapping_add(1);
+                open.push((collections, usage));
+                usages.clear();
+                umin = 0;
+                umax = 0;
+            }
             (0, _) => {
-                // Output, feature, collections: local state ends here.
+                // End collection: local state ends here, too.
+                if tag == 12 {
+                    open.pop();
+                }
                 usages.clear();
                 umin = 0;
                 umax = 0;
@@ -165,6 +287,14 @@ pub fn parse(desc: &[u8]) -> Vec<Field> {
             // Global items
             (1, 0) => g.page = unsigned as u16,
             (1, 1) => g.logical_min = signed,
+            (1, 3) => g.physical_min = signed,
+            (1, 4) => g.physical_max = if signed < g.physical_min { unsigned as i32 } else { signed },
+            (1, 5) => {
+                // A 4-bit signed exponent.
+                let e = (unsigned & 0xF) as i8;
+                g.unit_exponent = if e > 7 { e - 16 } else { e };
+            }
+            (1, 6) => g.unit = unsigned,
             (1, 2) => {
                 // A maximum that only fits unsigned (0..255 in one byte).
                 g.logical_max = if signed < g.logical_min { unsigned as i32 } else { signed }
@@ -328,6 +458,74 @@ mod tests {
         assert_eq!(r.buttons, 1);
         assert_eq!(r.abs_x, Some(0x3FFF));
         assert_eq!(r.abs_y, Some(0x7FFF));
+    }
+
+    /// A Windows Precision Touchpad (as an ELAN one describes itself,
+    /// shortened to two fingers): a touchpad collection with fingers, a
+    /// mouse collection for mouse mode and a configuration collection with
+    /// the input mode.
+    pub const PTP: &[u8] = &[
+        0x05, 0x0d, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x04, // touch pad, report 4
+        0x09, 0x22, 0xa1, 0x02, // finger
+        0x09, 0x47, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81, 0x02, // confidence, tip
+        0x95, 0x06, 0x81, 0x03, // padding
+        0x09, 0x51, 0x25, 0x0f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, // contact id
+        0x05, 0x01, 0x15, 0x00, 0x26, 0x00, 0x0c, 0x75, 0x10, 0x55, 0x0e, 0x65, 0x11, // x: 0..3072, cm, 10^-2
+        0x09, 0x30, 0x35, 0x00, 0x46, 0x2c, 0x01, 0x95, 0x01, 0x81, 0x02, // 3.00 cm... 0x12c = 300
+        0x26, 0x00, 0x08, 0x46, 0xc8, 0x00, 0x09, 0x31, 0x81, 0x02, // y: 0..2048, 200
+        0xc0, //
+        0x05, 0x0d, 0x09, 0x22, 0xa1, 0x02, // second finger
+        0x09, 0x47, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81, 0x02, //
+        0x95, 0x06, 0x81, 0x03, //
+        0x09, 0x51, 0x25, 0x0f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, //
+        0x05, 0x01, 0x15, 0x00, 0x26, 0x00, 0x0c, 0x75, 0x10, 0x55, 0x0e, 0x65, 0x11, //
+        0x09, 0x30, 0x35, 0x00, 0x46, 0x2c, 0x01, 0x95, 0x01, 0x81, 0x02, //
+        0x26, 0x00, 0x08, 0x46, 0xc8, 0x00, 0x09, 0x31, 0x81, 0x02, //
+        0xc0, //
+        0x05, 0x0d, 0x55, 0x0c, 0x66, 0x01, 0x10, 0x47, 0xff, 0xff, 0x00, 0x00, 0x27, 0xff, 0xff, 0x00, 0x00, // scan time
+        0x75, 0x10, 0x95, 0x01, 0x09, 0x56, 0x81, 0x02, //
+        0x09, 0x54, 0x25, 0x7f, 0x95, 0x01, 0x75, 0x08, 0x81, 0x02, // contact count
+        0x05, 0x09, 0x09, 0x01, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, // button 1
+        0x95, 0x07, 0x81, 0x03, //
+        0x05, 0x0d, 0x85, 0x02, 0x09, 0x55, 0x09, 0x59, 0x75, 0x04, 0x95, 0x02, 0x25, 0x0f, 0xb1, 0x02, // contact max, pad type
+        0xc0, //
+        0x05, 0x0d, 0x09, 0x0e, 0xa1, 0x01, 0x85, 0x03, 0x09, 0x22, 0xa1, 0x02, // configuration, report 3
+        0x09, 0x52, 0x15, 0x00, 0x25, 0x0a, 0x75, 0x08, 0x95, 0x01, 0xb1, 0x02, // input mode
+        0xc0, 0xc0, //
+        0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x01, 0xa1, 0x00, // mouse, report 1
+        0x05, 0x09, 0x19, 0x01, 0x29, 0x02, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x02, 0x81, 0x02, //
+        0x95, 0x06, 0x81, 0x03, //
+        0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06, //
+        0xc0, 0xc0,
+    ];
+
+    #[test]
+    fn touchpad() {
+        let all = parse_all(PTP);
+        let tp = (PAGE_DIGITIZER as u32) << 16 | USAGE_TOUCH_PAD as u32;
+        let fingers: Vec<&Field> = all.iter().filter(|f| f.app == tp && f.is(PAGE_DIGITIZER, USAGE_CONTACT_ID)).collect();
+        assert_eq!(fingers.len(), 2);
+        assert_ne!(fingers[0].collection, fingers[1].collection);
+        let x = all.iter().find(|f| f.app == tp && f.is(PAGE_DESKTOP, USAGE_X)).unwrap();
+        assert_eq!((x.report_id, x.offset, x.logical_max, x.physical_max, x.unit, x.unit_exponent), (4, 16, 3072, 300, 0x11, -2));
+        let y = all.iter().find(|f| f.app == tp && f.is(PAGE_DESKTOP, USAGE_Y)).unwrap();
+        assert_eq!((y.offset, y.physical_max), (32, 200));
+        let count = all.iter().find(|f| f.is(PAGE_DIGITIZER, USAGE_CONTACT_COUNT)).unwrap();
+        assert_eq!(count.offset, 2 * 48 + 16);
+        assert_eq!(report_len(&all, INPUT, 4), 2 * 6 + 2 + 1 + 1);
+        let mode = all.iter().find(|f| f.is(PAGE_DIGITIZER, USAGE_INPUT_MODE)).unwrap();
+        assert_eq!((mode.kind, mode.report_id, mode.offset), (FEATURE, 3, 0));
+        assert_eq!(mode.app, (PAGE_DIGITIZER as u32) << 16 | USAGE_CONFIGURATION as u32);
+        let mut r = [0u8; 1];
+        assert!(mode.set_value(&mut r, 0, 3));
+        assert_eq!(r, [3]);
+        let max = all.iter().find(|f| f.is(PAGE_DIGITIZER, USAGE_CONTACT_MAX)).unwrap();
+        assert_eq!((max.kind, max.report_id, max.size), (FEATURE, 2, 4));
+        // The input fields alone, as before: the mouse mode still decodes.
+        let inputs = parse(PTP);
+        assert!(inputs.iter().all(|f| f.kind == INPUT));
+        let r = decode(&inputs, &[1, 1, 5, 0xFD], 100);
+        assert_eq!((r.buttons, r.dx, r.dy), (1, 5, -3));
     }
 
     #[test]

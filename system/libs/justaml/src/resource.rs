@@ -1,6 +1,7 @@
 //! Resource templates: the buffers `_CRS` and `_PRS` give, which say which
 //! I/O ports, memory ranges and interrupts a device uses (ACPI 6.5, 6.4).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +18,11 @@ pub enum Resource {
     Address { kind: u8, min: u64, max: u64, translation: u64, len: u64 },
     /// A Generic Register descriptor.
     Register { space: u8, bit_width: u8, bit_offset: u8, access: u8, address: u64 },
+    /// A device on an I²C bus: its address and speed, and the bus's
+    /// controller (an ACPI path, `\\_SB.PCI0.I2C1`).
+    I2c { address: u16, speed_hz: u32, ten_bit: bool, controller: String },
+    /// An interrupt through a GPIO controller's pins (`GpioInt`).
+    GpioInt { pins: Vec<u16>, edge: bool, active_low: bool, controller: String },
     /// Something else, by its descriptor type.
     Other(u8),
 }
@@ -108,12 +114,43 @@ pub fn parse(b: &[u8]) -> Vec<Resource> {
                         shared: flags & 8 != 0,
                     });
                 }
+                0x0C => {
+                    // Offsets count from the descriptor's start.
+                    let full = &b[at..at + 3 + len];
+                    let off = |i: usize| le(d, i, 2) as usize;
+                    let (pins_at, name_at, vendor_at) = (off(11), off(14), off(16));
+                    let flags = le(d, 4, 2);
+                    let pins = full.get(pins_at..name_at.max(pins_at)).unwrap_or(&[]).as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes(*p)).collect();
+                    let controller = c_string(full.get(name_at..vendor_at.max(name_at)).unwrap_or(&[]));
+                    if g(1) == 0 {
+                        out.push(Resource::GpioInt { pins, edge: flags & 1 != 0, active_low: flags >> 1 & 3 == 1, controller });
+                    } else {
+                        out.push(Resource::Other(0x8C));
+                    }
+                }
+                0x0E if g(2) == 1 => {
+                    // Serial bus type 1 is I²C; the type's data after its
+                    // length, the controller's path after the data.
+                    let data_len = le(d, 7, 2) as usize;
+                    out.push(Resource::I2c {
+                        address: le(d, 13, 2) as u16,
+                        speed_hz: le(d, 9, 4) as u32,
+                        ten_bit: le(d, 4, 2) & 1 != 0,
+                        controller: c_string(d.get(9 + data_len..).unwrap_or(&[])),
+                    });
+                }
                 k => out.push(Resource::Other(0x80 | k)),
             }
             at += 3 + len;
         }
     }
     out
+}
+
+/// Text up to its NUL.
+fn c_string(b: &[u8]) -> String {
+    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    b[..end].iter().map(|&c| c as char).collect()
 }
 
 /// The I/O ports of a template, fixed ranges first in their order.

@@ -355,6 +355,26 @@ fn resource_templates() {
     assert_eq!(resource::parse(&t[..12]).len(), 2);
 }
 
+#[test]
+fn i2c_and_gpio_resources() {
+    // I2cSerialBusV2(0x15, ControllerInitiated, 400000, AddressingMode7Bit,
+    // "\_SB.PCI0.I2C1") and GpioInt(Level, ActiveLow, ExclusiveAndWake,
+    // PullUp, 0, "\_SB.GPI0") {0x55}, as iasl writes them for a touchpad.
+    let mut t = vec![0x8E, 30, 0, 2, 0, 1, 0x02, 0, 0, 1, 6, 0, 0x80, 0x1A, 0x06, 0x00, 0x15, 0x00];
+    t.extend(b"\\_SB.PCI0.I2C1\0");
+    t.extend([0x8C, 32, 0, 1, 0, 0, 0, 0x12, 0, 1, 0, 0, 0, 0, 23, 0, 0, 25, 0, 35, 0, 0, 0, 0x55, 0]);
+    t.extend(b"\\_SB.GPI0\0");
+    t.extend([0x79, 0]);
+    let r = resource::parse(&t);
+    assert_eq!(
+        r,
+        [
+            Resource::I2c { address: 0x15, speed_hz: 400_000, ten_bit: false, controller: "\\_SB.PCI0.I2C1".into() },
+            Resource::GpioInt { pins: vec![0x55], edge: false, active_low: true, controller: "\\_SB.GPI0".into() },
+        ]
+    );
+}
+
 /// Loads the tables of real computers if JUSTAML_TABLES names a folder with
 /// one folder per computer (dsdt.dat, ssdt*.dat as acpixtract makes them),
 /// and shows what it finds. Nothing to do otherwise.

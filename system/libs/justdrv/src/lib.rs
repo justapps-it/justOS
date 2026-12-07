@@ -868,6 +868,14 @@ pub fn firmware(name: &str) -> Option<alloc::vec::Vec<u8>> {
     (got == size).then_some(buf)
 }
 
+/// The I²C bus a controller drives, as the firmware describes it: its
+/// timings and as many of its devices as `slaves` holds. Returns how many
+/// devices there are; `E_BUSY` while the firmware is still being read.
+pub fn i2c_bus(device: u32, bus: &mut justdk::i2c::I2cBus, slaves: &mut [justdk::i2c::I2cSlave]) -> Status {
+    // SAFETY: kernel call with valid pointers for the call's duration.
+    unsafe { (api().i2c_bus)(device, bus, slaves.as_mut_ptr(), slaves.len()) }
+}
+
 pub fn display_register(device: u32, desc: &'static DisplayDesc) -> Status {
     // SAFETY: kernel call with a valid descriptor.
     unsafe { (api().display_register)(device, desc) }

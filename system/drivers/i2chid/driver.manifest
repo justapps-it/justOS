@@ -1,0 +1,11 @@
+# Touchpads, touch screens and keyboards inside laptops, on an I2C bus:
+# the HID over I2C protocol (ACPI PNP0C50). Precision touchpads get
+# Windows' gestures: tap to click, two fingers to scroll and for the
+# right button.
+name        = i2chid
+version     = 1.0.0
+class       = input
+description = I2C touchpad, touch screen and keyboard (HID over I2C)
+author      = justOS
+boot        = yes
+match       = i2c PNP0C50

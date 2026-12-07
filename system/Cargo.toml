@@ -34,6 +34,7 @@ arcc-core = { path = "libs/arcc-core" }
 arc-vm = { path = "libs/arc-vm" }
 justfat = { path = "libs/justfat" }
 justntfs = { path = "libs/justntfs" }
+justi2c = { path = "libs/justi2c" }
 
 [workspace.lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }

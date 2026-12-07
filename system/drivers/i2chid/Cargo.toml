@@ -1,0 +1,20 @@
+[package]
+name = "i2chid"
+description = "justOS driver: touchpads, touch screens and keyboards on I2C (HID over I2C)"
+version = "1.0.0"
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "i2chid"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+justdrv.workspace = true
+justi2c.workspace = true
+
+[lints]
+workspace = true

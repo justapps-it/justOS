@@ -114,7 +114,7 @@ llvmpipe lavora a 128 bit.
 | Ricerca globale (app, file, impostazioni, calcoli) con Ctrl+Spazio | ✅ |
 | Snap delle finestre (metà, quarti, tutto schermo) da mouse e tastiera | ✅ |
 | Desktop virtuali e vista d'insieme (F3) | ✅ fino a sei, con trascinamento delle finestre |
-| Gesti del touchpad | ⬜ (manca un driver touchpad multi-touch) |
+| Gesti del touchpad | 🟡 touchpad I²C di precisione (`i2chid`): tocco, due e tre dita, scorrimento, trascinamento; mancano tre dita per desktop e vista d'insieme, scorrimento orizzontale |
 
 **Librerie e interfacce.** `justgfx` (disegno), `gui/wm.rs` (`App`,
 `Window`), `gui/desktop.rs` (compositore e shell); per i programmi le
@@ -144,8 +144,10 @@ chiamate `WIN_CREATE`/`WIN_PRESENT`/`WIN_EVENT`.
    Su hardware vero l'unica strada realistica è portare i driver DRM di
    Linux (i915/amdgpu: milioni di righe) dietro uno strato di compatibilità,
    oppure Mesa con un backend per justOS. È il lavoro più grande della lista.
-5. **Gesti** (3–4 settimane dopo un driver I²C-HID/PS/2 multi-touch): tre
-   dita per Mission Control e per cambiare desktop, due per scorrere.
+5. **Gesti**: ~~driver I²C-HID multi-touch~~ fatto (`i2cdw`, `i2chid`,
+   `libs/justi2c`), con tocchi, due dita per scorrere e clickpad. Restano
+   tre dita per la vista d'insieme e per cambiare desktop, e lo
+   scorrimento orizzontale.
 
 ## 2. Compatibilità con le app
 

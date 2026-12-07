@@ -162,6 +162,8 @@ pub fn describe(name: &str) -> &'static str {
         "acpi" => "ACPI events (power button, battery, lid)",
         "ps2-keyboard" => "PS/2 keyboard",
         "ps2-mouse" => "PS/2 mouse",
+        "INT33C2" | "INT33C3" | "INT3432" | "INT3433" | "80860F41" | "808622C1" => "Intel I2C controller",
+        "AMDI0010" | "AMD0010" => "AMD I2C controller",
         _ => "platform device",
     }
 }

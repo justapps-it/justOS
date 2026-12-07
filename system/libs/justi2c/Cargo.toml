@@ -1,0 +1,13 @@
+[package]
+name = "justi2c"
+description = "justOS: I2C controllers (DesignWare), HID over I2C and touchpad gestures"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+justdk.workspace = true
+
+[lints]
+workspace = true

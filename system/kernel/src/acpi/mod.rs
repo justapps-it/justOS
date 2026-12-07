@@ -5,6 +5,7 @@
 mod aml;
 pub mod ec;
 mod gpe;
+pub mod i2c;
 pub mod power;
 pub mod sleep;
 

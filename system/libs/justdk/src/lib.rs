@@ -13,7 +13,9 @@
 //! * [`package`] — the `.jdp` driver package: header, manifest and module image.
 //! * [`usb`] — what USB host controller drivers offer device drivers, and
 //!   descriptor parsing.
-//! * [`hid`] — HID report descriptors (USB keyboards, mice, tablets).
+//! * [`hid`] — HID report descriptors (keyboards, mice, tablets, touchpads).
+//! * [`i2c`] — what I²C controller drivers offer the drivers of the
+//!   touchpads and touch screens on their buses.
 //!
 //! For user programs:
 //!
@@ -32,6 +34,7 @@ extern crate alloc;
 pub mod abi;
 pub mod crc32;
 pub mod hid;
+pub mod i2c;
 pub mod manifest;
 pub mod package;
 pub mod syscall;
