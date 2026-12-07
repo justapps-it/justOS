@@ -1,0 +1,5 @@
+[package]
+name = "justchords"
+title = "Just Chords"
+app_id = "it.justapps.chords"
+version = "1.0.0"

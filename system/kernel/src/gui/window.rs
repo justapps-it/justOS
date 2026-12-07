@@ -93,13 +93,17 @@ pub fn create(pid: u32, title: &str, w: i32, h: i32, flags: u64) -> Result<u64, 
     if w < 1 || h < 1 || w > MAX_W || h > MAX_H {
         return Err(sys::Error::BadAddress);
     }
-    // A justScript program's windows have the code icon, unless it is
-    // installed with one of its own.
+    // A justScript program's windows have the code icon, unless it is a
+    // just app or installed with one of its own.
     let name = crate::user::current_name();
-    let icon = match crate::store::icon(&name) {
-        Some(icon) => icon,
-        None if crate::user::current_is_script() => String::from("code"),
-        None => String::from("window"),
+    let script = crate::user::current_is_script();
+    // A just app runs as justscript itself, with its project's folder.
+    let just = (name == "justscript").then(|| super::apps::just_app_icon(title)).flatten();
+    let icon = match (just, crate::store::icon(&name)) {
+        (Some(icon), _) => String::from(icon),
+        (None, Some(icon)) => icon,
+        (None, None) if script => String::from("code"),
+        (None, None) => String::from("window"),
     };
     let handle = {
         let mut n = NEXT.lock();

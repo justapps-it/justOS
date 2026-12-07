@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A2A2A"/><stop offset="1" stop-color="#141414"/></linearGradient>
+    <linearGradient id="topRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.25" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="bottomRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0.75" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.18"/></linearGradient>
+    <linearGradient id="innerShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.7" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
+    <linearGradient id="q1" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="800"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E6ECF5"/></linearGradient>
+    
+  </defs>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#bg)"/>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#innerShade)"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#topRim)" stroke-width="6"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#bottomRim)" stroke-width="6"/>
+  <g><g transform="translate(100 100) scale(8.24)"><path fill="#f2efe6" d="M44.48 24.24H55.52A2.15 2.15 0 0 1 57.67 26.39V37.43A2.15 2.15 0 0 1 55.52 39.57H44.48A2.15 2.15 0 0 1 42.33 37.43V26.39A2.15 2.15 0 0 1 44.48 24.24ZM62.57 24.24H73.61A2.15 2.15 0 0 1 75.76 26.39V26.39A13.19 13.19 0 0 1 62.57 39.57H62.57A2.15 2.15 0 0 1 60.43 37.43V26.39A2.15 2.15 0 0 1 62.57 24.24ZM44.48 42.33H55.52A2.15 2.15 0 0 1 57.67 44.48V55.52A2.15 2.15 0 0 1 55.52 57.67H44.48A2.15 2.15 0 0 1 42.33 55.52V44.48A2.15 2.15 0 0 1 44.48 42.33ZM44.48 60.43H55.52A2.15 2.15 0 0 1 57.67 62.57V73.61A2.15 2.15 0 0 1 55.52 75.76H44.48A2.15 2.15 0 0 1 42.33 73.61V62.57A2.15 2.15 0 0 1 44.48 60.43Z"/><path fill="#ff5a1f" d="M24.24 68.09A7.67 7.67 0 1 0 39.57 68.09A7.67 7.67 0 1 0 24.24 68.09Z"/></g></g>
+</svg>

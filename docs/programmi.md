@@ -81,6 +81,13 @@ programma), orologio, programmi (`os.run`), notifiche e rete: `http.get`,
 `http.post` e `http.request` vanno in HTTP e HTTPS attraverso il kernel
 (`HTTP`), e la prima volta un'app chiede il permesso «Rete».
 
+Le Just Apps sono preinstallate come progetti justScript in
+`sys:/system/just/<nome>` (`Arc.toml` e `src/`): il launchpad le mostra con
+la loro icona (`JUST_APPS` in `system/kernel/src/gui/apps/mod.rs`) e le apre
+con `justscript`. Per ora c'è Just Chords (`chords`): cerca gli accordi con
+l'API di chords.justapps.it, li traspone e tiene la libreria in
+`sys:/home/.just/chords.json`.
+
 Nella home del sistema la cartella `justScript` ha alcuni esempi
 (`ricette.as` è fatto come un'app di sistema, con la barra laterale).
 `scripts/sync-justscript.sh` aggiorna il compilatore e la macchina virtuale

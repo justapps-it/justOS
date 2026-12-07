@@ -14,9 +14,10 @@ con Chromium, su fondo trasparente.
 (`rootfs/system/gui/icons.qoi`) con i nomi di justOS; la tabella è `ICONS`
 in quello script.
 
-Quattro icone non vengono dal tema ma sono di justOS, disegnate con le stesse
+Cinque icone non vengono dal tema ma sono di justOS, disegnate con le stesse
 regole (tessera di 824 su 1024 con angoli da 225, sfumatura e bordi chiari e
 scuri): `justos-files.png` (File, una cartella), `justos-music.png` (Musica, un equalizzatore), `justos-calculator.png`
-(Calcolatrice, i simboli con l'uguale arancione) e `justos-link.png` (Link, con il
-simbolo dell'app del telefono). I sorgenti SVG sono in
-`tools/assets/src/icone-justos/app` (`gestore-file.svg`, `musica-equalizzatore.svg`, `calcolatrice-simboli.svg` e `link.svg`).
+(Calcolatrice, i simboli con l'uguale arancione), `justos-link.png` (Link, con il
+simbolo dell'app del telefono) e `just-chords.png` (Just Chords, la
+chitarra delle Just Apps su fondo scuro). I sorgenti SVG sono in
+`tools/assets/src/icone-justos/app` (`gestore-file.svg`, `musica-equalizzatore.svg`, `calcolatrice-simboli.svg`, `link.svg` e `just-chords.svg`).

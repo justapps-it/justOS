@@ -75,6 +75,16 @@ pub const BUILT_IN: [(&str, &str, &str); 17] = [
     ("viewer", "Anteprima", "image-viewer"),
 ];
 
+/// The just apps, written in justScript and installed with the system:
+/// folder in `JUST_DIR` (a justScript project), name, icon.
+pub const JUST_APPS: [(&str, &str, &str); 1] = [("chords", "Just Chords", "just-chords")];
+pub const JUST_DIR: &str = "sys:/system/just";
+
+/// The icon of a just app's windows, by the window's title.
+pub fn just_app_icon(title: &str) -> Option<&'static str> {
+    JUST_APPS.iter().find(|a| a.1 == title).map(|a| a.2)
+}
+
 /// Opens an app by id.
 pub fn open(id: &str) -> Option<Box<dyn App>> {
     Some(match id {
@@ -175,6 +185,9 @@ pub fn catalog() -> Vec<Entry> {
         .filter(|(id, _, _)| *id != "viewer")
         .map(|&(id, name, icon)| Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::App(id) })
         .collect();
+    for (dir, name, icon) in JUST_APPS {
+        v.push(Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::Spawn(alloc::format!("{JUST_DIR}/{dir}")) });
+    }
     // Programs of Debian's archive the store installed go by the store's
     // name ("GIMP", not "GNU Image Manipulation Program"); their .desktop
     // entries below are left out.
@@ -423,6 +436,22 @@ fn tell(path: &str, text: &str, icon: &str) -> Opener {
 /// How a program the desktop starts by its path (a launcher entry, a
 /// double click on a program with a window) is started.
 pub fn start_for(path: &str) -> Start {
+    // A just app: its justScript project, run by justscript.
+    if let Some(&(_, name, icon)) = JUST_APPS.iter().find(|a| path == alloc::format!("{JUST_DIR}/{}", a.0)) {
+        return Start {
+            program: String::from(crate::user::SCRIPT_RUNNER),
+            args: quote(path),
+            cwd: String::from(HOME),
+            terminal: false,
+            key: String::from(path),
+            name: String::from(name),
+            icon: Some(String::from(icon)),
+            note: None,
+            fail: None,
+            slow: false,
+            env: Vec::new(),
+        };
+    }
     // A Windows program installed in Wine, by its shortcut.
     if winapps::is_link(path) && winprep::needed().is_none() {
         if let Some(Opener::Start(s)) = wine(path, "lnk") {

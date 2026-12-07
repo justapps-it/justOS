@@ -601,6 +601,7 @@ ICONS = [
     ("l-restart", L_RESTART),
     ("l-bluetooth", L_BLUETOOTH),
     ("connect", ticly("justos-link")),
+    ("just-chords", ticly("just-chords")),
 ]
 
 

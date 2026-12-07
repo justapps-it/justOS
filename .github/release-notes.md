@@ -11,6 +11,9 @@ Nelle build di main, e nella prossima versione:
 - **Finestre divise**: le app con la barra laterale (File, Impostazioni, Negozio) la staccano in un pannello suo, con gli angoli che seguono quelli della finestra, così sembrano un pezzo solo.
 - **Notifiche a pillola**: una notifica esce dalla barra come una pillola piccola sopra il dock, che resta visibile e usabile; con un clic la pillola si apre e prende il posto della barra.
 - **La barra si sdoppia con la musica**: mentre suona un brano, accanto al dock compare una capsula con la copertina, l'equalizzatore e il tasto play/pausa.
+- **Just Chords preinstallata**: la prima delle Just Apps, scritta in justScript. Cerca gli accordi su Ultimate Guitar e Accordi e Spartiti, li traspone (tono e capo), li scrive in C D E o in Do Re Mi, e tiene una libreria di canzoni salvate o incollate a mano.
+- **Rete per i programmi justScript**: `http.get` e `http.post` funzionano anche su justOS, in HTTP e HTTPS, se l'app ha il permesso della rete.
+- **Icone nuove**: File (una cartella), Musica (un equalizzatore), Calcolatrice (i simboli), Negozio e Link (Connect ora si chiama così).
 
 ### Correzioni
 
