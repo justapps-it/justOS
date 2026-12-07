@@ -12,18 +12,7 @@
   <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#topRim)" stroke-width="6"/>
   <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#bottomRim)" stroke-width="6"/>
   <g>
-  <path d="M236 330a64 64 0 0 1 64-64h150a50 50 0 0 1 36 15l40 41h228a64 64 0 0 1 64 64v290H236z" fill="#FFFFFF" fill-opacity="0.45"/>
-  <g transform="rotate(-7 470 430)">
-    <rect x="300" y="300" width="330" height="300" rx="34" fill="#F2F7FF"/>
-    <rect x="350" y="360" width="190" height="22" rx="11" fill="#2C6BEB" fill-opacity="0.35"/>
-    <rect x="350" y="410" width="230" height="22" rx="11" fill="#2C6BEB" fill-opacity="0.22"/>
-  </g>
-  <g transform="rotate(6 590 420)">
-    <rect x="420" y="296" width="320" height="300" rx="34" fill="#FFFFFF"/>
-    <circle cx="510" cy="380" r="34" fill="#FF9F1A"/>
-    <path d="M450 520l90-90 70 70 40-40 70 70v12H450z" fill="#2C6BEB" fill-opacity="0.45"/>
-  </g>
-  <path d="M200 520a64 64 0 0 1 64-64h496a64 64 0 0 1 64 64v178a90 90 0 0 1-90 90H290a90 90 0 0 1-90-90z" fill="url(#q1)" fill-opacity="0.94"/>
-  <rect x="452" y="500" width="120" height="26" rx="13" fill="#2C6BEB" fill-opacity="0.3"/>
-</g>
+  <path d="M220 330a70 70 0 0 1 70-70h150a56 56 0 0 1 40 17l46 46h208a70 70 0 0 1 70 70v20H220z" fill="#FFFFFF" fill-opacity="0.55"/>
+  <rect x="220" y="380" width="584" height="384" rx="70" fill="url(#q1)"/>
+  <rect x="300" y="660" width="170" height="30" rx="15" fill="#2C6BEB" fill-opacity="0.3"/></g>
 </svg>

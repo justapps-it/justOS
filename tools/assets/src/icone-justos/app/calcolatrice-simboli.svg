@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E9ECF1"/></linearGradient>
+    <linearGradient id="topRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.25" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="bottomRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0.75" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.18"/></linearGradient>
+    <linearGradient id="innerShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.7" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
+    <linearGradient id="q1" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="800"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E6ECF5"/></linearGradient>
+    
+  </defs>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#bg)"/>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#innerShade)"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#topRim)" stroke-width="6"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#bottomRim)" stroke-width="6"/>
+  <g><path d="M362 304v116M304 362h116" stroke="#2B2F36" stroke-width="40" stroke-linecap="round"/><path d="M604 362h116" stroke="#2B2F36" stroke-width="40" stroke-linecap="round"/><path d="M318 618l88 88M406 618l-88 88" stroke="#2B2F36" stroke-width="40" stroke-linecap="round"/>
+  <circle cx="662" cy="662" r="118" fill="#FF5A1F"/><path d="M612 630h100M612 694h100" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round"/></g>
+</svg>

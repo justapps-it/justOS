@@ -523,7 +523,7 @@ ICONS = [
     ("screenshot", ticly("applets-screenshooter")),
     ("search", ticly("system-search")),
     ("mail", ticly("internet-mail")),
-    ("calculator", ticly("accessories-calculator")),
+    ("calculator", ticly("justos-calculator")),
     ("music", ticly("justos-music")),
     ("photos", ticly("applications-graphics")),
     ("store", ticly("org.kde.discover")),
