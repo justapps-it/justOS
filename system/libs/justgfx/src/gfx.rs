@@ -730,6 +730,60 @@ impl Canvas {
         self.blit_round_from(src, r.x, r.y, r, rad, tint);
     }
 
+    /// [`blit_round`](Self::blit_round) with its own radius at each corner
+    /// (top left, top right, bottom right, bottom left): the glass of the
+    /// two panels of a split window.
+    pub fn blit_round_corners(&mut self, src: &Canvas, r: Rect, rads: [i32; 4], tint: u32) {
+        let (sx, sy) = (r.x, r.y);
+        let r = self.up(r);
+        let rads = rads.map(|v| (v * self.scale).min(r.w / 2).min(r.h / 2).max(0));
+        let big = rads.iter().copied().max().unwrap_or(0);
+        let area = r.intersect(&self.clip);
+        let ta = tint >> 24;
+        for y in area.y..area.bottom() {
+            let syy = self.source(src, sy, r.y, y);
+            if syy < 0 || syy >= src.ph {
+                continue;
+            }
+            let corner_row = y < r.y + big || y >= r.bottom() - big;
+            for x in area.x..area.right() {
+                let sxx = self.source(src, sx, r.x, x);
+                if sxx < 0 || sxx >= src.pw {
+                    continue;
+                }
+                let cov = if corner_row { corners_cover(&r, rads, x, y) } else { 16 };
+                if cov == 0 {
+                    continue;
+                }
+                let px = src.pixel(sxx, syy);
+                let s = blend(px, tint, ta);
+                self.put(x, y, s, (px >> 24) * cov / 16);
+            }
+        }
+    }
+
+    /// [`sheen_round`](Self::sheen_round) with its own radius at each corner.
+    pub fn sheen_round_corners(&mut self, r: Rect, rads: [i32; 4], width: i32, c: u32) {
+        let s = self.scale;
+        let r = self.up(r);
+        let width = (width * s).max(1);
+        let rads = rads.map(|v| (v * s).min(r.w / 2).min(r.h / 2).max(0));
+        let below = r.offset(0, width);
+        let top = rads[0].max(rads[1]);
+        let area = Rect::new(r.x, r.y, r.w, (top + width).min(r.h)).intersect(&self.clip);
+        let a = c >> 24;
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let outer = corners_cover(&r, rads, x, y);
+                let inner = if below.contains(x, y) { corners_cover(&below, rads, x, y) } else { 0 };
+                let cov = outer.saturating_sub(inner);
+                if cov > 0 {
+                    self.put(x, y, c, a * cov / 16);
+                }
+            }
+        }
+    }
+
     /// Copies `src` from (`sx`, `sy`) into the rounded rectangle `r`.
     pub fn blit_round_from(&mut self, src: &Canvas, sx: i32, sy: i32, r: Rect, rad: i32, tint: u32) {
         let r = self.up(r);

@@ -3,9 +3,11 @@
 //! with the app's name at the top left and three round buttons at the top
 //! right in a pill with a thin outline (minimise, full screen, and close,
 //! always orange; as ArcBase's window decoration); the content
-//! sits in a darker pane inside the frame, two panes for an app with a
-//! sidebar, their inner corners small where they meet (just UI's corner
-//! game). The frame's line is the only one: the panes have none. Eight
+//! sits in a darker pane inside the frame. An app with a sidebar is a split
+//! window instead (just UI's SplitWindow): two panels of glass a gap apart,
+//! big corners outside and small ones where they face each other (just
+//! UI's corner game), so they still read as one window; in full screen it
+//! goes back to two panes in one frame. The panes have no line of their own. Eight
 //! handles resize it; maximised it fills the desktop above the bar, in full
 //! screen all of the screen (square corners, the bar hides). Their content
 //! is an [`App`].
@@ -57,6 +59,18 @@ const TITLE_INK_DIM: u32 = 0xFF88_8888;
 /// own (the frame has one).
 const PANE_FILL: u32 = 0x4D00_0000;
 const SIDE_FILL: u32 = 0x06FF_FFFF;
+/// A window with a sidebar is split in two panels of glass of its own, as
+/// just UI's SplitWindow: big corners outside, small ones (10) where they
+/// face each other across the gap, so the two still read as one window.
+const SPLIT_JOIN: i32 = 10;
+const SIDE_RADS: [i32; 4] = [FRAME_RAD, SPLIT_JOIN, SPLIT_JOIN, FRAME_RAD];
+const MAIN_RADS: [i32; 4] = [SPLIT_JOIN, FRAME_RAD, FRAME_RAD, SPLIT_JOIN];
+/// Their glass: rgba(16,18,26,.68) and the content's darker rgba(12,14,20),
+/// a little more opaque behind other windows.
+const SIDE_TINT: u32 = 0xB010_121A;
+const SIDE_TINT_IDLE: u32 = 0xD010_121A;
+const MAIN_TINT: u32 = 0xC80C_0E14;
+const MAIN_TINT_IDLE: u32 = 0xDE0C_0E14;
 
 /// What an app asks the desktop to do after an event.
 pub enum Action {
@@ -355,22 +369,47 @@ impl Window {
         }
     }
 
+    /// The two panels of a split window with a sidebar `side` units wide:
+    /// the sidebar's (with the title) and the content's (with the buttons),
+    /// a pane's gap apart.
+    pub fn split_panels(&self, side: i32) -> (Rect, Rect) {
+        let (f, b) = (self.rect, self.body());
+        let x = b.x + side + GAP;
+        (Rect::new(f.x, f.y, b.x + side - f.x, f.h), Rect::new(x, f.y, f.right() - x, f.h))
+    }
+
     pub fn draw(&mut self, c: &mut Canvas, blur: &Canvas, focused: bool, clip: Rect) {
         let body = self.body();
         let full = self.full();
         let frame = self.rect;
         let rad = if full { 0 } else { FRAME_RAD };
+        let side = self.app.sidebar().min(body.w / 2);
+        let split = (side > 0 && !full).then(|| self.split_panels(side));
         if clip.overlaps(&self.bounds()) {
             // Dark glass: the blurred wallpaper under the tint, a white
-            // line inside the edge and a lighter one along the top.
-            if !full {
-                c.shadow(frame, rad, 40, if focused { 140 } else { 90 });
-                c.shadow(frame, rad, 8, if focused { 80 } else { 50 });
-            }
-            c.blit_round(blur, frame, rad, if focused { FRAME_TINT } else { FRAME_TINT_IDLE });
-            if !full {
-                c.stroke_round(frame, rad, 1, FRAME_EDGE);
-                c.sheen_round(frame, rad, 1, FRAME_SHEEN);
+            // line inside the edge and a lighter one along the top; for a
+            // split window, two panels of it.
+            if let Some((sp, mp)) = split {
+                for r in [sp, mp] {
+                    c.shadow(r, FRAME_RAD, 40, if focused { 120 } else { 80 });
+                    c.shadow(r, FRAME_RAD, 8, if focused { 70 } else { 45 });
+                }
+                let tints = if focused { (SIDE_TINT, MAIN_TINT) } else { (SIDE_TINT_IDLE, MAIN_TINT_IDLE) };
+                for (r, rads, tint) in [(sp, SIDE_RADS, tints.0), (mp, MAIN_RADS, tints.1)] {
+                    c.blit_round_corners(blur, r, rads, tint);
+                    c.stroke_round_corners(r, rads, 1, FRAME_EDGE);
+                    c.sheen_round_corners(r, rads, 1, FRAME_SHEEN);
+                }
+            } else {
+                if !full {
+                    c.shadow(frame, rad, 40, if focused { 140 } else { 90 });
+                    c.shadow(frame, rad, 8, if focused { 80 } else { 50 });
+                }
+                c.blit_round(blur, frame, rad, if focused { FRAME_TINT } else { FRAME_TINT_IDLE });
+                if !full {
+                    c.stroke_round(frame, rad, 1, FRAME_EDGE);
+                    c.sheen_round(frame, rad, 1, FRAME_SHEEN);
+                }
             }
             let t = self.title_rect();
             let (lh, _) = text::metrics(Font::Strong15);
@@ -384,7 +423,8 @@ impl Window {
             if clip.intersect(&shown) == shown {
                 self.drawn_title = title.clone();
             }
-            let name = text::fit(Font::Strong15, &title, pill.x - t.x - 40);
+            let room = split.map_or(pill.x, |(sp, _)| sp.right()) - t.x - 40;
+            let name = text::fit(Font::Strong15, &title, room);
             let fg = if focused { TITLE_INK } else { TITLE_INK_DIM };
             text::draw(c, Font::Strong15, t.x + 22, t.y + (TITLE_H - lh) / 2, &name, fg);
             let full_icon = if full { "minimize-2" } else { "maximize-2" };
@@ -406,8 +446,9 @@ impl Window {
             }
         }
         if clip.overlaps(&body) {
-            let side = self.app.sidebar().min(body.w / 2);
-            if side > 0 {
+            if split.is_some() {
+                // The panels are the panes.
+            } else if side > 0 {
                 let sb = Rect::new(body.x, body.y, side, body.h);
                 let main = Rect::new(body.x + side + GAP, body.y, body.w - side - GAP, body.h);
                 pane(c, sb, true, false);

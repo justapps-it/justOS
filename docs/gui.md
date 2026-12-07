@@ -213,6 +213,12 @@ tramite `justui::ui`.
   menu): lo sfondo sfocato sotto una tinta scura, una linea bianca sottile
   tutt'intorno e un riflesso lungo il bordo superiore, con un'ombra morbida.
   Il contenuto di una finestra sta su un pannello nero al 35 %.
+- **Finestra divisa** (la SplitWindow di just UI): le finestre con una
+  barra laterale (File, Impostazioni, Negozio, Note, i programmi justScript
+  che la chiedono) sono due pannelli di vetro staccati da un piccolo
+  spazio, la barra laterale con il titolo e il contenuto con i pulsanti.
+  Angoli grandi verso l'esterno (26) e piccoli dove si guardano (10): con
+  il gioco degli angoli sembrano ancora una finestra sola.
 - **Righe e schede**: bianco al 3,5 % con una linea bianca all'8 %
   (`Kit::row_box`, `Kit::modular` per le schede che si sollevano sotto il
   puntatore). Le righe di un elenco si toccano quasi (4 unità) e si
