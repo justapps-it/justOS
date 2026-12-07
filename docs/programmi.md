@@ -48,6 +48,37 @@ per x86-64: un eseguibile ELF collegato staticamente è un programma Linux, un
 programmi liberi già pronti dal negozio `sys:/store` (per esempio BusyBox e
 Lua). Tutto questo è descritto in [compat.md](compat.md).
 
+### Programmi justScript
+
+I programmi scritti in [justScript](https://github.com/justapps-it/justScript)
+girano su justOS senza compilarli prima: li avvia `justscript`
+(`system/apps/justscript`), che contiene il compilatore e la macchina
+virtuale del linguaggio. Partono da un file sorgente `.as` (anche il vecchio
+`.arcs`), da un pacchetto `.arc` (un file che comincia con `ARC\0`, il carico
+di un'app costruita) o dalla cartella di un progetto con `Arc.toml`:
+
+```
+hello.as                 dalla cartella del file, come un programma
+justscript hello.as uno due
+justscript counter       un progetto: il suo src/main.as, col suo titolo
+```
+
+Un doppio clic su un `.as` nei File lo avvia con una finestra. Un programma
+con una `view` apre la sua finestra, disegnata con i componenti di
+[just UI](https://github.com/justapps-it/justUi) (bottoni, gruppi, liste,
+interruttori, campi, avvisi, calendario, pannello laterale...) e le icone di
+Lucide; quello che stampa e i dati che chiede con `input` vanno nel
+Terminale da cui è partito, o, se è partito dal desktop, in una finestra
+d'uscita che resta aperta finché la si chiude e dice com'è finito il
+programma. I moduli che importa si cercano accanto al file. La libreria
+standard usa il sistema: file (i percorsi relativi partono dalla cartella del
+programma), orologio, programmi (`os.run`) e notifiche; la rete non c'è
+ancora.
+
+Nella home del sistema la cartella `justScript` ha alcuni esempi.
+`scripts/sync-justscript.sh` aggiorna il compilatore e la macchina virtuale
+(`system/libs/arcc-core`, `system/libs/arc-vm`) da una copia di justScript.
+
 ## Scriverne uno
 
 Ogni cartella in `system/apps/` è un programma. Il `Makefile` la compila e

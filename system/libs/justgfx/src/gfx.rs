@@ -147,6 +147,20 @@ fn round_cover(r: &Rect, rad: i32, px: i32, py: i32) -> u32 {
 }
 
 
+/// How much of pixel (`px`, `py`) a rectangle with a radius of its own at
+/// each corner (top left, top right, bottom right, bottom left, in pixels)
+/// covers, in sixteenths.
+fn corners_cover(r: &Rect, rads: [i32; 4], px: i32, py: i32) -> u32 {
+    let left = px < r.x + r.w / 2;
+    let rad = match (py < r.y + r.h / 2, left) {
+        (true, true) => rads[0],
+        (true, false) => rads[1],
+        (false, false) => rads[2],
+        (false, true) => rads[3],
+    };
+    round_cover(r, rad, px, py)
+}
+
 /// A picture to draw on: the screen, a window, an icon.
 ///
 /// Sizes and every drawing call are in *units*; a canvas has `scale` pixels
@@ -484,6 +498,34 @@ impl Canvas {
             for x in area.x..area.right() {
                 let outer = round_cover(&r, rad, x, y);
                 let inn = if inner.contains(x, y) { round_cover(&inner, irad, x, y) } else { 0 };
+                let cov = outer.saturating_sub(inn);
+                if cov > 0 {
+                    self.put(x, y, c, a * cov / 16);
+                }
+            }
+        }
+    }
+
+    /// The outline of a rectangle with its own radius at each corner (top
+    /// left, top right, bottom right, bottom left), `width` units wide: the
+    /// border of joined panels and segments.
+    pub fn stroke_round_corners(&mut self, r: Rect, rads: [i32; 4], width: i32, c: u32) {
+        let s = self.scale;
+        let r = self.up(r);
+        let width = width * s;
+        let inner = r.grow(-width);
+        let lim = |v: i32, r: &Rect| (v * s).min(r.w / 2).min(r.h / 2).max(0);
+        let outer_rads = rads.map(|v| lim(v, &r));
+        let inner_rads = outer_rads.map(|v| (v - width).max(0));
+        let area = r.intersect(&self.clip);
+        let a = c >> 24;
+        if area.is_empty() || a == 0 {
+            return;
+        }
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let outer = corners_cover(&r, outer_rads, x, y);
+                let inn = if inner.contains(x, y) { corners_cover(&inner, inner_rads, x, y) } else { 0 };
                 let cov = outer.saturating_sub(inn);
                 if cov > 0 {
                     self.put(x, y, c, a * cov / 16);
@@ -996,6 +1038,30 @@ impl Canvas {
                 let d = isqrt((dx * dx + dy * dy) as u32) as i32;
                 let cov = ((ro - d + 8).clamp(0, 16)).min((d - ri + 8).clamp(0, 16)) as u32;
                 if cov == 0 || (permille < 1000 && angle_permille(dx, dy) >= permille) {
+                    continue;
+                }
+                self.put(x, y, c, a * cov / 16);
+            }
+        }
+    }
+
+    /// Part of a ring (centre, outer radius, thickness) from `start` to
+    /// `start + len`, in thousandths of a turn clockwise from straight up:
+    /// the turning arc of a spinner.
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc_span(&mut self, cx: i32, cy: i32, rad: i32, thick: i32, start: u32, len: u32, c: u32) {
+        let s = self.scale;
+        let (cx, cy, rad, thick) = (cx * s, cy * s, rad * s, thick * s);
+        let area = Rect::new(cx - rad - 1, cy - rad - 1, 2 * rad + 2, 2 * rad + 2).intersect(&self.clip);
+        let a = c >> 24;
+        let (ro, ri) = (rad * 16, (rad - thick) * 16);
+        let start = start % 1000;
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                let (dx, dy) = ((x - cx) * 16 + 8, (y - cy) * 16 + 8);
+                let d = isqrt((dx * dx + dy * dy) as u32) as i32;
+                let cov = ((ro - d + 8).clamp(0, 16)).min((d - ri + 8).clamp(0, 16)) as u32;
+                if cov == 0 || (angle_permille(dx, dy) + 1000 - start) % 1000 >= len {
                     continue;
                 }
                 self.put(x, y, c, a * cov / 16);

@@ -1,0 +1,278 @@
+//! justscript: runs justScript programs on justOS.
+//!
+//! ```text
+//! justscript [--window] <program.as | project folder | package> [args...]
+//! ```
+//!
+//! A source file (`.as`, the old `.arcs` too) is compiled here, with the
+//! modules it imports from its folder; a project folder (with `Arc.toml`)
+//! runs its `src/main.as` under the project's title; a package (an
+//! `ARC\0` file, the payload of a built app) runs as it is, with its
+//! pictures. A program with a `view` gets a window drawn in just UI
+//! ([`view`]); what a program prints goes to the terminal it was started
+//! from, or, with `--window` (how the desktop and Files start it: the
+//! kernel's runner for `.as` files adds it), to an output window
+//! ([`console`]).
+
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod console;
+mod system;
+mod view;
+
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use arc_vm::ui::{Attr, UiKind, UiNode};
+use arc_vm::{Host, Vm};
+use arcc_core::{ArcPackage, CompileOptions, Program};
+use console::{Console, Status};
+use core::cell::RefCell;
+use justkit::Kit;
+use justui::Window;
+use system::{absolute, JustSystem};
+
+justrt::main!(main);
+
+/// A program ready to run.
+struct Loaded {
+    program: Program,
+    title: String,
+    app_id: String,
+    /// The folder its relative paths start from.
+    base: String,
+    /// A package's pictures and files.
+    assets: Vec<(String, Vec<u8>)>,
+}
+
+fn main(args: &str) -> i32 {
+    let mut gui = false;
+    let mut words = Vec::new();
+    for w in justrt::split_args(args) {
+        match w.as_str() {
+            "--window" if words.is_empty() => gui = true,
+            "--console" if words.is_empty() => gui = false,
+            _ => words.push(w),
+        }
+    }
+    let Some(first) = words.first() else {
+        justrt::println!("uso: justscript [--window] <programma.as | cartella del progetto> [argomenti...]");
+        return 2;
+    };
+    let path = absolute(&justrt::fs::current_dir(), first);
+    let stem = path.rsplit('/').next().unwrap_or(&path);
+    let stem = stem.split('.').next().unwrap_or(stem).to_string();
+    let out = Rc::new(RefCell::new(Console::new(gui, &stem)));
+    let loaded = match load(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            out.borrow_mut().title = stem;
+            out.borrow_mut().finish(Status::Failed(e));
+            return 1;
+        }
+    };
+    out.borrow_mut().title = loaded.title.clone();
+    let mut vm = match Vm::with_host(loaded.program, Box::new(Output(out.clone()))) {
+        Ok(vm) => vm,
+        Err(e) => {
+            out.borrow_mut().finish(Status::Failed(alloc::format!("il programma non è valido: {e:?}")));
+            return 1;
+        }
+    };
+    vm.set_system(Box::new(JustSystem { base: loaded.base.clone() }));
+    vm.set_args(words[1..].to_vec());
+    vm.set_app(&loaded.title, &loaded.app_id);
+    let result = vm.run_main();
+    if let Some(code) = vm.exit_code() {
+        out.borrow_mut().finish(Status::Done(code));
+        return code;
+    }
+    if let Err(e) = result {
+        out.borrow_mut().finish(Status::Failed(e.to_string()));
+        return 1;
+    }
+    if !vm.has_view() {
+        out.borrow_mut().finish(Status::Done(0));
+        return 0;
+    }
+    out.borrow_mut().close();
+    show(vm, loaded.title, loaded.base, loaded.assets)
+}
+
+/// The program's view in a window, until it closes.
+fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>) -> i32 {
+    let mut error = None;
+    let mut nodes = match vm.render_view() {
+        Ok(n) => n,
+        Err(e) => {
+            error = Some(e.to_string());
+            Vec::new()
+        }
+    };
+    let window = nodes.iter().find(|n| n.kind == UiKind::Window);
+    let size = |a: Attr, d: f32| window.and_then(|w| w.number(a)).unwrap_or(d).clamp(200.0, 4000.0) as i32;
+    let (w, h) = (size(Attr::Width, 520.0), size(Attr::Height, 420.0));
+    let mut shown_title = UiNode::window_title(&nodes).unwrap_or(&title).to_string();
+    let Ok(mut win) = Window::with_flags(&shown_title, w, h, justui::RESIZABLE) else {
+        justrt::eprintln!("justscript: impossibile aprire la finestra");
+        return 1;
+    };
+    let symbols = console::symbols();
+    let loader: view::Loader = Box::new(move |name: &str| {
+        if let Some((_, data)) = assets.iter().find(|(n, _)| n == name || n.rsplit('/').next() == Some(name)) {
+            return Some(data.clone());
+        }
+        justrt::fs::read(&absolute(&base, name)).ok()
+    });
+    let mut v = view::View::new(Kit::new(win.fonts, symbols), loader);
+    v.error = error;
+    v.load_images(&nodes);
+    let mut dirty = true;
+    loop {
+        if dirty {
+            v.frame(&mut win.canvas, &nodes);
+            win.present();
+            dirty = false;
+        }
+        let wait = if v.animating {
+            40
+        } else if v.editing() {
+            530
+        } else {
+            3_600_000
+        };
+        let Some(ev) = win.event(wait) else {
+            if v.animating || v.blink() {
+                dirty = true;
+            }
+            continue;
+        };
+        if let justui::Event::Resize { .. } = ev {
+            v.set_kit(Kit::new(win.fonts, symbols));
+        }
+        let out = v.handle(ev);
+        if out.close {
+            return 0;
+        }
+        if let Some(e) = out.event {
+            match vm.dispatch(e) {
+                Ok(()) => v.error = None,
+                Err(e) => v.error = Some(e.to_string()),
+            }
+            if let Some(code) = vm.exit_code() {
+                return code;
+            }
+            match vm.render_view() {
+                Ok(n) => {
+                    nodes = n;
+                    v.load_images(&nodes);
+                }
+                Err(e) => v.error = Some(e.to_string()),
+            }
+            let t = UiNode::window_title(&nodes).unwrap_or(&title).to_string();
+            if t != shown_title {
+                win.set_title(&t);
+                shown_title = t;
+            }
+            dirty = true;
+        }
+        dirty |= out.redraw;
+    }
+}
+
+/// The program's `print` and `input`.
+struct Output(Rc<RefCell<Console>>);
+
+impl Host for Output {
+    fn print(&mut self, text: &str) {
+        self.0.borrow_mut().print(text);
+    }
+
+    fn read_line(&mut self, prompt: Option<&str>) -> Option<String> {
+        self.0.borrow_mut().read_line(prompt)
+    }
+}
+
+/// The folder of a path.
+fn parent(path: &str) -> String {
+    match path.rfind('/') {
+        Some(i) if path[..i].ends_with(':') => path[..=i].to_string(),
+        Some(i) => path[..i].to_string(),
+        None => String::new(),
+    }
+}
+
+/// A value of `key` in the `[package]` table of an `Arc.toml`.
+fn toml_value(text: &str, key: &str) -> Option<String> {
+    let mut in_package = true;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        if k.trim() != key {
+            continue;
+        }
+        let v = v.trim();
+        let v = v.split_once(" #").map_or(v, |(a, _)| a).trim();
+        return Some(v.trim_matches('"').to_string());
+    }
+    None
+}
+
+fn load(path: &str) -> Result<Loaded, String> {
+    // A project folder.
+    if justrt::fs::list_dir(path).is_ok() {
+        let toml = justrt::fs::read_to_string(&alloc::format!("{path}/Arc.toml")).unwrap_or_default();
+        let name = toml_value(&toml, "name").unwrap_or_else(|| path.rsplit('/').next().unwrap_or("app").to_string());
+        let title = toml_value(&toml, "title").unwrap_or_else(|| name.clone());
+        let app_id = toml_value(&toml, "app_id").unwrap_or_else(|| arcc_core::package::app_id(&name));
+        let main = ["src/main.as", "main.as", "src/main.arcs"]
+            .iter()
+            .map(|m| alloc::format!("{path}/{m}"))
+            .find(|p| justrt::fs::File::open(p).is_ok())
+            .ok_or_else(|| alloc::format!("{path}: nessun src/main.as nel progetto"))?;
+        let mut l = compile(&main)?;
+        (l.title, l.app_id, l.base) = (title, app_id, path.to_string());
+        return Ok(l);
+    }
+    let data = justrt::fs::read(path).map_err(|e| alloc::format!("{path}: {e:?}"))?;
+    if data.starts_with(&arcc_core::package::MAGIC) {
+        let pkg = ArcPackage::from_bytes(&data).map_err(|e| alloc::format!("{path}: pacchetto non valido ({e:?})"))?;
+        let name = pkg.manifest.get("name").unwrap_or("justScript").to_string();
+        let title = pkg.manifest.get("title").unwrap_or(&name).to_string();
+        let app_id = pkg.manifest.get("app_id").map_or_else(|| arcc_core::package::app_id(&name), str::to_string);
+        let assets = pkg.assets.into_iter().map(|a| (a.name, a.data)).collect();
+        return Ok(Loaded { program: pkg.program, title, app_id, base: parent(path), assets });
+    }
+    compile(path)
+}
+
+/// Compiles a source file and the modules it imports from its folder.
+fn compile(path: &str) -> Result<Loaded, String> {
+    let src = justrt::fs::read_to_string(path).map_err(|e| alloc::format!("{path}: {e:?}"))?;
+    let base = parent(path);
+    let file = path.rsplit('/').next().unwrap_or(path).to_string();
+    let mut load_module = |name: &str| -> Result<(String, String), String> {
+        for ext in ["as", "arcs"] {
+            let p = alloc::format!("{base}/{name}.{ext}");
+            if let Ok(text) = justrt::fs::read_to_string(&p) {
+                return Ok((alloc::format!("{name}.{ext}"), text));
+            }
+        }
+        Err(alloc::format!("modulo `{name}` non trovato accanto a {file}"))
+    };
+    let out = arcc_core::compile_with_modules(&file, &src, CompileOptions::DEBUG, &mut load_module).map_err(|f| f.render())?;
+    let title = file.split('.').next().unwrap_or(&file).to_string();
+    let app_id = arcc_core::package::app_id(&title);
+    Ok(Loaded { program: out.program, title, app_id, base, assets: Vec::new() })
+}

@@ -201,3 +201,10 @@ LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
+
+## Lucide
+
+`rootfs/system/gui/symbols.bin` (da `tools/assets/gen_symbols.py`) contiene le
+icone Lucide (https://lucide.dev), le icone di just UI — Copyright Lucide
+Contributors e Cole Bemis. ISC License (testo completo in
+`tools/assets/fonts/LICENSE-Lucide.txt`).

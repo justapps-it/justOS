@@ -442,6 +442,11 @@ pub fn start_for(path: &str) -> Start {
         // A Linux program's windows: the icon of the process, which is
         // named after its file.
         None if head(path, 4) == b"\x7fELF" => Some(super::window::icon_for(file)),
+        // A justScript program's windows (see `window::create`).
+        None if crate::user::is_script(file) || head(path, 4) == b"ARC\0" => {
+            let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+            Some(crate::store::icon(stem).unwrap_or_else(|| String::from("code")))
+        }
         None => None,
     };
     Start {
@@ -974,6 +979,8 @@ pub fn for_file(path: &str) -> Opener {
         "msix" | "appx" | "msixbundle" | "appxbundle" => tell(path, "I pacchetti .msix non funzionano su justOS.", "file-exe"),
         // Android apps get a window; Java programs (DEX) a terminal.
         "apk" => Opener::Spawn(String::from(path)),
+        // justScript programs: justscript runs them, with a window.
+        "as" | "arcs" | "arc" => Opener::Spawn(String::from(path)),
         "dex" | "jar" => Opener::Run(quoted),
         // Anything else by its first bytes: a program runs (a Linux one
         // with a window by itself), a macOS one cannot, and a file with no
@@ -984,6 +991,8 @@ pub fn for_file(path: &str) -> Opener {
                 linux(path)
             } else if h.starts_with(b"MZ") || h.starts_with(b"dex\n") {
                 Opener::Run(quoted)
+            } else if h.starts_with(b"ARC\0") {
+                Opener::Spawn(String::from(path))
             } else if mach_o(&h) {
                 tell(path, MAC, "file")
             } else if ext.is_empty() && !h.is_empty() && text_like(&h) {

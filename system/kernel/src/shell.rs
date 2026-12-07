@@ -1409,6 +1409,9 @@ impl Shell {
             println!("{ERR}{name}: no such program{RESET}");
             return;
         };
+        if crate::user::is_script(name) {
+            return self.report(name, crate::user::run_script_foreground(&path, args, self.cwd.clone()));
+        }
         self.report(name, crate::user::run_foreground(&path, args, self.cwd.clone()));
     }
 

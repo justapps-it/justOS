@@ -17,6 +17,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-vm"
+version = "0.6.0"
+dependencies = [
+ "arcc-core",
+]
+
+[[package]]
+name = "arcc-core"
+version = "0.6.0"
+
+[[package]]
 name = "ata"
 version = "1.2.1"
 dependencies = [
@@ -217,6 +228,14 @@ name = "justjson"
 version = "0.15.0"
 
 [[package]]
+name = "justkit"
+version = "0.15.0"
+dependencies = [
+ "justgfx",
+ "justzip",
+]
+
+[[package]]
 name = "justmath"
 version = "0.15.0"
 
@@ -230,6 +249,19 @@ dependencies = [
 [[package]]
 name = "justsbc"
 version = "0.15.0"
+
+[[package]]
+name = "justscript"
+version = "0.6.0"
+dependencies = [
+ "arc-vm",
+ "arcc-core",
+ "justgfx",
+ "justimage",
+ "justkit",
+ "justrt",
+ "justui",
+]
 
 [[package]]
 name = "justshell"

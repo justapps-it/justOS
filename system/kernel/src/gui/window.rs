@@ -91,7 +91,14 @@ pub fn create(pid: u32, title: &str, w: i32, h: i32, flags: u64) -> Result<u64, 
     if w < 1 || h < 1 || w > MAX_W || h > MAX_H {
         return Err(sys::Error::BadAddress);
     }
-    let icon = super::apps::package_icon(&crate::user::current_name());
+    // A justScript program's windows have the code icon, unless it is
+    // installed with one of its own.
+    let name = crate::user::current_name();
+    let icon = match crate::store::icon(&name) {
+        Some(icon) => icon,
+        None if crate::user::current_is_script() => String::from("code"),
+        None => String::from("window"),
+    };
     let handle = {
         let mut n = NEXT.lock();
         let h = *n;

@@ -13,3 +13,8 @@ Le tue cose stanno nella home: Documenti, Immagini, Musica, Note...
 La cartella Musica ha già tre brani da ascoltare.
 
 Per chi programma: il Terminale (tra le applicazioni) ha la shell di justOS.
+
+La cartella justScript ha dei programmi di esempio in justScript: un
+doppio clic su un file .as lo avvia (quelli con una vista aprono una
+finestra in just UI); nel Terminale si avviano con il loro nome
+(hello.as) o con justscript (justscript counter, per un progetto).

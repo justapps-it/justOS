@@ -1,0 +1,21 @@
+[package]
+name = "arcc-core"
+description = "justScript's compiler: lexer, parser, bytecode compiler and program format (from github.com/justapps-it/justScript, scripts/sync-justscript.sh)"
+version = "0.6.0"
+edition.workspace = true
+publish.workspace = true
+license = "AGPL-3.0-or-later"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[features]
+# The upstream features: in justOS the crate builds without them (core and
+# alloc only; packages are read with its own DEFLATE decoder and written
+# uncompressed). They are declared so that the sources' `cfg`s are known.
+std = []
+deflate = []
+
+[lints]
+workspace = true

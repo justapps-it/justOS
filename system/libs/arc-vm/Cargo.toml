@@ -1,0 +1,28 @@
+[package]
+name = "arc-vm"
+description = "justScript's virtual machine and standard library (from github.com/justapps-it/justScript, scripts/sync-justscript.sh)"
+version = "0.6.0"
+edition.workspace = true
+publish.workspace = true
+license = "AGPL-3.0-or-later"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[features]
+# The upstream features (the standard library, the egui window, the network
+# through ureq): in justOS the runtime builds without them, and the program
+# that runs justScript (system/apps/justscript) gives it the system and
+# draws the views. They are declared so that the sources' `cfg`s are known.
+std = []
+gui = []
+glow = []
+wgpu = []
+net = []
+
+[dependencies]
+arcc-core.workspace = true
+
+[lints]
+workspace = true

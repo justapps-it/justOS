@@ -1,0 +1,169 @@
+//! What justScript's standard library asks of the system, done with justOS's
+//! calls: files, the clock, programs, notifications. The network is not
+//! offered (`http` answers with an error the program can handle).
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use arc_vm::system::{FileKind, Output, System};
+use justrt::fs;
+
+/// Seconds from 1970-01-01 to 2000-01-01, where justOS's clock starts.
+const EPOCH_2000: u64 = 946_684_800;
+
+/// justOS under a running program. Relative paths are taken from the
+/// program's folder.
+pub struct JustSystem {
+    /// The folder of the program's file.
+    pub base: String,
+}
+
+impl JustSystem {
+    fn path(&self, p: &str) -> String {
+        absolute(&self.base, p)
+    }
+}
+
+/// `p` as an absolute justOS path (`sys:/home/a.txt`), from `base` when relative.
+pub fn absolute(base: &str, p: &str) -> String {
+    if p.contains(":/") || base.is_empty() {
+        return p.to_string();
+    }
+    let mut parts: Vec<&str> = base.split('/').collect();
+    for seg in p.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if parts.len() > 1 {
+                    parts.pop();
+                }
+            }
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+fn err(e: justrt::Error) -> String {
+    format!("{e:?}")
+}
+
+impl System for JustSystem {
+    fn os_name(&self) -> &str {
+        "justos"
+    }
+
+    fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        fs::read(&self.path(path)).map_err(|e| format!("{path}: {}", err(e)))
+    }
+
+    fn write(&mut self, path: &str, data: &[u8], append: bool) -> Result<(), String> {
+        let p = self.path(path);
+        if append {
+            let mut f = fs::File::append(&p).or_else(|_| fs::File::create(&p)).map_err(|e| format!("{path}: {}", err(e)))?;
+            f.write(data).map(|_| ()).map_err(|e| format!("{path}: {}", err(e)))
+        } else {
+            fs::write(&p, data).map_err(|e| format!("{path}: {}", err(e)))
+        }
+    }
+
+    fn kind(&mut self, path: &str) -> Option<FileKind> {
+        let p = self.path(path);
+        if fs::list_dir(&p).is_ok() {
+            return Some(FileKind::Dir);
+        }
+        fs::File::open(&p).ok().map(|_| FileKind::File)
+    }
+
+    fn list(&mut self, path: &str) -> Result<Vec<String>, String> {
+        fs::list_dir(&self.path(path)).map(|v| v.into_iter().map(|e| e.name).collect()).map_err(|e| format!("{path}: {}", err(e)))
+    }
+
+    fn make_dir(&mut self, path: &str) -> Result<(), String> {
+        let p = self.path(path);
+        // The folders above it first.
+        let mut at = String::new();
+        for (i, seg) in p.split('/').enumerate() {
+            if i > 0 {
+                at.push('/');
+            }
+            at.push_str(seg);
+            if i > 0 && !seg.is_empty() && fs::list_dir(&at).is_err() {
+                fs::make_dir(&at).map_err(|e| format!("{path}: {}", err(e)))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, path: &str) -> Result<(), String> {
+        fs::remove(&self.path(path)).map_err(|e| format!("{path}: {}", err(e)))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        fs::rename(&self.path(from), &self.path(to)).map_err(|e| format!("{from}: {}", err(e)))
+    }
+
+    fn copy(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let data = self.read(from)?;
+        self.write(to, &data, false)
+    }
+
+    fn cwd(&mut self) -> Result<String, String> {
+        Ok(fs::current_dir())
+    }
+
+    fn run(&mut self, program: &str, args: &[String]) -> Result<Output, String> {
+        let quoted: Vec<String> = args.iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() }).collect();
+        let pid = justrt::process::spawn(program, &quoted.join(" ")).map_err(|e| format!("{program}: {}", err(e)))?;
+        let code = justrt::process::wait(pid).map_err(|e| format!("{program}: {}", err(e)))?;
+        Ok(Output { code, stdout: String::new(), stderr: String::new() })
+    }
+
+    fn notify(&mut self, app_title: &str, _app_id: &str, summary: &str, body: &str) -> Result<u32, String> {
+        let title = if summary.is_empty() { app_title } else { summary };
+        let msg = format!("{{\"title\":{},\"text\":{}}}", json(title), json(body));
+        let port = justrt::ipc::Port::lookup("just.notify").map_err(|e| format!("notifications: {}", err(e)))?;
+        let answer = port.call(msg.as_bytes()).map_err(|e| format!("notifications: {}", err(e)))?;
+        let digits: String = String::from_utf8_lossy(&answer).chars().filter(char::is_ascii_digit).collect();
+        Ok(digits.parse().unwrap_or(0))
+    }
+
+    fn now(&mut self) -> f64 {
+        (justrt::time::now() + EPOCH_2000) as f64 + (justrt::time::uptime_ms() % 1000) as f64 / 1000.0
+    }
+
+    fn clock_ms(&mut self) -> u64 {
+        justrt::time::uptime_ms()
+    }
+
+    fn sleep_ms(&mut self, ms: u64) {
+        justrt::time::sleep_ms(ms);
+    }
+
+    fn random_seed(&mut self) -> u64 {
+        let t = justrt::time::uptime_ms() ^ justrt::time::now().rotate_left(32);
+        // SplitMix64 of the time: different seeds for close times.
+        let mut z = t.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+/// `s` as a JSON string.
+fn json(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}

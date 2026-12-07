@@ -28,6 +28,10 @@ justdeb = { path = "libs/justdeb" }
 justwifi = { path = "libs/justwifi" }
 justshell = { path = "libs/justshell" }
 justsbc = { path = "libs/justsbc" }
+justkit = { path = "libs/justkit" }
+# justScript (scripts/sync-justscript.sh).
+arcc-core = { path = "libs/arcc-core" }
+arc-vm = { path = "libs/arc-vm" }
 
 [workspace.lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }

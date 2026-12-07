@@ -166,7 +166,7 @@ pub(crate) fn fs_error(e: fs::Error) -> Error {
 /// paths are taken as they are.
 pub fn find_program(name: &str, cwd: &Path) -> Option<Path> {
     let lower = name.to_ascii_lowercase();
-    if name.contains(':') || name.contains('/') || lower.ends_with(".app") || lower.ends_with(".exe") || is_android(name) {
+    if name.contains(':') || name.contains('/') || lower.ends_with(".app") || lower.ends_with(".exe") || is_android(name) || is_script(name) {
         let p = Path::parse(name, cwd).ok()?;
         return fs::stat(&p).ok().filter(|s| s.kind == justfs::Kind::File).map(|_| p);
     }
@@ -199,6 +199,15 @@ fn is_android(name: &str) -> bool {
     lower.ends_with(".apk") || lower.ends_with(".dex") || lower.ends_with(".jar")
 }
 
+/// justScript programs: sources (`.as`, the old `.arcs`) and packages
+/// (`.arc`, or a file that starts with `ARC\0`), which `justscript` runs.
+pub fn is_script(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".as") || lower.ends_with(".arcs") || lower.ends_with(".arc")
+}
+
+/// The program that runs justScript programs (system/apps/justscript).
+pub const SCRIPT_RUNNER: &str = "sys:/apps/justscript.app";
 const WINDOWS_RUNNER: &str = "sys:/apps/winrun.app";
 const ANDROID_RUNNER: &str = "sys:/apps/dalvik.app";
 /// The Android Translation Layer, once the store has installed it: real
@@ -274,16 +283,22 @@ fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>) -> Result<u3
         Some(WINDOWS_RUNNER)
     } else if magic == *b"dex\n" || is_android(name) {
         Some(ANDROID_RUNNER)
+    } else if magic == *b"ARC\0" || is_script(name) {
+        Some(SCRIPT_RUNNER)
     } else {
         None
     };
     if let Some(runner) = runner {
         // `winrun <file> <args>` or `dalvik <file> <args>`, under the
-        // program's own name.
+        // program's own name. A justScript program started this way (from
+        // the desktop or Files) has no terminal: `justscript --window`
+        // writes what it prints in a window of its own (the shell runs it
+        // with [`run_script_foreground`]).
         let runner = fs::abs(runner).map_err(fs_error)?;
         let image = fs::read_file(&runner).map_err(fs_error)?;
         let shown = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        return start(image, String::from(shown), &alloc::format!("{} {args}", quoted(path)), cwd, Kind::Native, path, app, env);
+        let flag = if runner.name() == "justscript.app" { "--window " } else { "" };
+        return start(image, String::from(shown), &alloc::format!("{flag}{} {args}", quoted(path)), cwd, Kind::Native, path, app, env);
     }
     let image = fs::read_file(path).map_err(fs_error)?;
     let kind = if name.to_ascii_lowercase().ends_with(".app") { Kind::Native } else { Kind::Linux };
@@ -823,6 +838,13 @@ pub(crate) fn current_name() -> String {
     PROCS.lock().get(&pid).map(|p| p.name.clone()).unwrap_or_default()
 }
 
+/// Whether the calling process runs a justScript program (its file is the
+/// program, run by [`SCRIPT_RUNNER`]).
+pub(crate) fn current_is_script() -> bool {
+    let pid = task::current_pid();
+    PROCS.lock().get(&pid).is_some_and(|p| is_script(p.exe.name()))
+}
+
 /// Ends the calling process. With other threads still running, they are
 /// told to stop; the last one out frees the address space.
 pub(crate) fn terminate(code: i64) -> ! {
@@ -1084,6 +1106,18 @@ pub fn wait_foreground(pid: u32) -> Ran {
 /// programs) suspends it.
 pub fn run_foreground(path: &Path, args: &str, cwd: Path) -> Result<Ran, Error> {
     let pid = spawn(path, args, cwd)?;
+    Ok(wait_foreground(pid))
+}
+
+/// Runs a justScript program in the foreground of the terminal: what it
+/// prints goes there, and it reads the lines typed there.
+pub fn run_script_foreground(path: &Path, args: &str, cwd: Path) -> Result<Ran, Error> {
+    let runner = fs::abs(SCRIPT_RUNNER).map_err(fs_error)?;
+    let image = fs::read_file(&runner).map_err(fs_error)?;
+    let name = path.name();
+    let shown = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let (app, cwd) = app_for(path, cwd);
+    let pid = start(image, String::from(shown), &alloc::format!("{} {args}", quoted(path)), cwd, Kind::Native, path, app, Vec::new())?;
     Ok(wait_foreground(pid))
 }
 
