@@ -2,6 +2,18 @@ justOS: un sistema operativo per PC x86-64 scritto da zero in Rust, su cui giran
 
 ![La scrivania di justOS](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/scrivania.png)
 
+## Novità della 0.16.0
+
+- **Dischi di Windows**: le chiavette e i dischi in FAT12, FAT16, FAT32 ed exFAT si leggono e si scrivono (nomi lunghi, maiuscole e minuscole come su Windows); i dischi NTFS si leggono, anche con i file compressi e sparsi.
+- **Touchpad dei portatili**: i touchpad I²C (HID over I2C, controller Intel e AMD) funzionano con i gesti di Windows: tocco per il clic, due dita per scorrere e per il tasto destro, tre dita, tocco e trascina, clickpad, palmi ignorati e accelerazione.
+- **Avvio sicuro**: justOS parte con Secure Boot acceso, tramite shim firmato da Microsoft; la prima volta MokManager chiede di registrare la chiave di justOS (JUSTOS.CER). JustBoot, il kernel e i driver d'avvio sono firmati e verificati. Lo stato si vede in Informazioni sul sistema.
+- **Wi-Fi Intel**: driver per le schede AX200, AX201, AX210 e AX211, con il firmware ufficiale di Intel; e il driver Realtek RTL8852BE ha ricezione e trasmissione. Non sono ancora stati provati su schede vere: se ne hai una, raccontaci com'è andata.
+- **Cuffie e casse Bluetooth**: l'audio va verso le cuffie e le casse Bluetooth (A2DP).
+- **just UI ovunque**: File, Negozio, Impostazioni e la shell hanno il nuovo aspetto di [just UI](https://github.com/justapps-it/justUi), con le icone nuove; i bottoni delle finestre stanno in una pillola, e anche i programmi GTK prendono il tema.
+- **Programmi justScript**: i file `.as` di [justScript](https://github.com/justapps-it/justScript) partono con un doppio clic o dal Terminale, senza compilarli; con una vista aprono una finestra di just UI, con la barra laterale come le app del sistema.
+- **Programmi Windows**: Wine verifica le firme dei pacchetti MSIX con la marca temporale e legge gli hive del registro di Windows; il servizio CER di AutoCAD parte (services.exe nella sessione 0).
+- **Programmi Linux più compatibili**: i file aperti seguono il rename, anche della loro cartella; i thread e i processi nuovi ereditano lo stato della FPU. JustFS regge i file che crescono insieme.
+
 ## Novità della 0.15.0
 
 - **Installazione accanto a Windows**: se il disco del PC ha spazio libero, l'installatore propone «Accanto a quello che c'è» (consigliato) oltre a «Su tutto il disco». justOS va in una partizione sua, Windows non si tocca, e il suo loader entra nel menu di avvio UEFI. Al primo riavvio parte justOS; poi si sceglie dal menu di avvio del PC (F12, F11 o Esc).

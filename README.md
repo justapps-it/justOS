@@ -204,8 +204,8 @@ justOS can be installed on.
 | A/B system updates | Works | Tested in QEMU (`make test-update`), including rollback. |
 | Real hardware | Partly | Many drivers are tested only in QEMU; details in [docs/driver.md](docs/driver.md#hardware-supportato). |
 | Android apps | In progress | Dalvik interpreter for simple programs and a binder driver; real apps don't run. |
-| Wi-Fi | In progress | WPA2 and WPA3, network scanning and automatic connection tested with a simulated access point (`make test-wifi`); the Realtek RTL8852BE driver isn't finished yet, so it doesn't work on a real card. |
-| Bluetooth | Partly | Keyboards and mice (BR/EDR and LE), with pairing; drivers for USB adapters and Realtek chips such as the RTL8852BE. Tested on an emulated controller, not yet on a real one; no audio. |
+| Wi-Fi | In progress | WPA2 and WPA3, network scanning and automatic connection tested with a simulated access point (`make test-wifi`). Drivers for Intel AX200, AX201, AX210 and AX211 (`iwlwifi`, with the firmware from linux-firmware) and Realtek RTL8852BE, not yet tried on a real card. |
+| Bluetooth | Partly | Keyboards and mice (BR/EDR and LE), with pairing; drivers for USB adapters and Realtek chips such as the RTL8852BE. Audio to Bluetooth headphones and speakers (A2DP, SBC). Tested on an emulated controller, not yet on a real one. |
 | Phone (JustOS Connect) | Works | Tested in QEMU against a simulated phone (`scripts/test-connect.py`); the Android app hasn't been tested on a real phone yet. |
 | Multiple monitors | Partly | With virtio-gpu (virtual machines), at the same resolution and side by side; on real graphics cards, a single monitor. |
 | Graphics acceleration | Not yet | The desktop is rendered by the CPU. |
