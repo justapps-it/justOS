@@ -1,13 +1,13 @@
 //! The first start: a short guided setup shown until it has been completed
 //! once. Nine steps: welcome, keyboard, network, account, the
 //! computer's name, date and time, privacy and updates, wallpaper, done.
-//! Nothing is kept until the last step ("Inizia"); an interrupted setup
-//! starts again from the beginning.
+//! The justOS logo (`res::draw_logo`) tops a sidebar that lists the steps
+//! (a just UI ButtonGroup) with a progress bar. Nothing is kept until the last step
+//! ("Inizia"); an interrupted setup starts again from the beginning.
 
 use super::gfx::{Canvas, Rect};
 use super::res;
 use super::settings;
-use super::splash::draw_logo;
 use super::text::{self, Font};
 use super::ui::{self, Anim, Event, Looper, View};
 use super::Display;
@@ -32,6 +32,26 @@ const CLOCK: usize = 5;
 const PRIVACY: usize = 6;
 const WALL: usize = 7;
 const DONE: usize = 8;
+
+/// The steps in the sidebar: name and Lucide icon.
+const NAMES: [(&str, &str); STEPS] = [
+    ("Benvenuto", "hand"),
+    ("Tastiera", "keyboard"),
+    ("Rete", "wifi"),
+    ("Account", "user-round"),
+    ("Dispositivo", "laptop"),
+    ("Data e ora", "clock"),
+    ("Privacy", "shield-check"),
+    ("Sfondo", "image"),
+    ("Fine", "sparkles"),
+];
+
+/// The sidebar: its width, where its first step is, a step's height and
+/// pitch (as in the Settings' sidebar).
+const SIDEBAR: i32 = 240;
+const SIDE_TOP: i32 = 104;
+const SIDE_ROW: i32 = 36;
+const SIDE_STEP: i32 = 39;
 
 /// How long a step takes to slide in.
 const SLIDE_MS: u64 = 200;
@@ -160,9 +180,28 @@ fn start_check() {
 }
 
 impl Setup {
+    /// The whole window: the sidebar with the steps, then the page.
+    fn frame(&self) -> Rect {
+        let (fw, fh) = ((SIDEBAR + 660).min(self.w - 40), 540.min(self.h - 40));
+        Rect::new((self.w - fw) / 2, (self.h - fh) / 2, fw, fh)
+    }
+
+    /// The page of the step, right of the sidebar.
     fn card(&self) -> Rect {
-        let (cw, ch) = (660.min(self.w - 40), 540.min(self.h - 40));
-        Rect::new((self.w - cw) / 2, (self.h - ch) / 2, cw, ch)
+        let f = self.frame();
+        Rect::new(f.x + SIDEBAR, f.y, f.w - SIDEBAR, f.h)
+    }
+
+    /// Step `i` in the sidebar.
+    fn side_rect(&self, i: usize) -> Rect {
+        let f = self.frame();
+        Rect::new(f.x + 14, f.y + SIDE_TOP + i as i32 * SIDE_STEP, SIDEBAR - 28, SIDE_ROW)
+    }
+
+    /// The step of the sidebar under (`x`, `y`) that can be opened: one
+    /// already done.
+    fn side_hit(&self, x: i32, y: i32) -> Option<usize> {
+        (0..self.step).find(|&i| self.side_rect(i).contains(x, y))
     }
 
     fn cx(&self) -> i32 {
@@ -182,7 +221,7 @@ impl Setup {
 
     fn primary_label(&self) -> &'static str {
         match self.step {
-            WELCOME => "INIZIA",
+            WELCOME => "Iniziamo",
             DONE => "Inizia",
             NET if !net::online() => "Continua senza rete",
             _ => "Avanti",
@@ -450,6 +489,9 @@ impl Setup {
     }
 
     fn press(&mut self, x: i32, y: i32) {
+        if let Some(i) = self.side_hit(x, y) {
+            return self.go(i);
+        }
         let (primary, back) = self.buttons();
         if primary.contains(x, y) {
             return self.next();
@@ -481,7 +523,7 @@ impl Setup {
     }
 
     fn damage(&self, l: &mut Looper) {
-        l.damage(ui::with_shadow(self.card()));
+        l.damage(ui::with_shadow(self.frame()));
     }
 
     /// Whether the retry button of the network page shows.
@@ -508,10 +550,12 @@ impl View for Setup {
         match ev {
             Event::Move { x, y, .. } => {
                 let (primary, back) = self.buttons();
-                let hit = |p: (i32, i32)| (primary.contains(p.0, p.1), back.is_some_and(|b| b.contains(p.0, p.1)));
-                let was = hit(self.mouse);
+                let hit = |s: &Self, p: (i32, i32)| {
+                    (primary.contains(p.0, p.1), back.is_some_and(|b| b.contains(p.0, p.1)), s.side_hit(p.0, p.1))
+                };
+                let was = hit(self, self.mouse);
                 self.mouse = (x, y);
-                if was != hit(self.mouse) {
+                if was != hit(self, self.mouse) {
                     self.damage(l);
                 }
             }
@@ -560,11 +604,13 @@ impl View for Setup {
         // The wallpaper, softened and darkened, behind the card.
         c.blit(&self.blur, r.x, r.y, r);
         c.fill(r, 0x5014_0E1C);
+        let frame = self.frame();
         let card = self.card();
-        if !r.overlaps(&ui::with_shadow(card)) {
+        if !r.overlaps(&ui::with_shadow(frame)) {
             return;
         }
-        ui::glass(c, &self.blur, card, 30, 0xB023_1A2E);
+        ui::glass(c, &self.blur, frame, 30, 0xB023_1A2E);
+        self.draw_sidebar(c);
         let saved = c.clip();
         c.set_clip(saved.intersect(&Rect::new(card.x + 2, card.y + 2, card.w - 4, card.h - 4)));
         match self.trans {
@@ -598,7 +644,9 @@ impl Setup {
         let top = card.y + 142;
         let parts: Vec<Rect> = self.parts(step).into_iter().map(|r| sh(r, ox)).collect();
         if matches!(step, WELCOME | DONE) {
-            draw_logo(c, cx, card.y + 96, 35, ui::knob_glyph());
+            let h = 52;
+            let w = res::logo_width(h);
+            res::draw_logo(c, cx - w / 2, card.y + 92, h);
         } else {
             let (title, sub) = HEADS[step];
             text::draw_centered(c, Font::Title, cx, card.y + 34, title, ui::text());
@@ -798,10 +846,43 @@ impl Setup {
         self.note(c, cx, ny, card.w - 100, "Puoi continuare anche senza rete: la colleghi più tardi.", ui::text_faint());
     }
 
-    /// The buttons and the dots: the same for every step.
+    /// The sidebar: the justOS mark and name, the steps as a just UI
+    /// ButtonGroup (done ones with a check, and they can be opened again;
+    /// the current one the pill; the ones to come dimmed), and how far
+    /// along the setup is.
+    fn draw_sidebar(&self, c: &mut Canvas) {
+        let f = self.frame();
+        let side = Rect::new(f.x, f.y, SIDEBAR, f.h);
+        c.fill_round_corners(side, [30, 0, 0, 30], 0x2E00_0000);
+        c.fill(Rect::new(side.right() - 1, f.y + 1, 1, f.h - 2), ui::line());
+        res::draw_logo(c, f.x + 26, f.y + 50, 30);
+        ui::caps(c, f.x + 26, f.y + SIDE_TOP - 26, "Configurazione", ui::text_faint());
+        let k = ui::kit();
+        let (mx, my) = self.mouse;
+        for (i, (name, icon)) in NAMES.iter().enumerate() {
+            let r = self.side_rect(i);
+            let radii = justkit::group_corners(i, STEPS, Some(self.step), 20, justkit::kit::size::SEGMENT_RADIUS, false);
+            let done = i < self.step;
+            let icon = if done { "circle-check" } else { icon };
+            let hover = done && r.contains(mx, my);
+            k.segment(c, r, radii, name, ui::symbol(icon), i == self.step, hover, i > self.step, false);
+        }
+        // How far along: the bar fills step by step.
+        let y = f.bottom() - 58;
+        let line = format!("Passo {} di {}", self.step + 1, STEPS);
+        text::draw(c, Font::Small, f.x + 26, y, &line, ui::text_dim());
+        let pct = format!("{}%", self.step * 100 / (STEPS - 1));
+        text::draw_right(c, Font::Small, side.right() - 26, y, &pct, ui::text_faint());
+        let bar = Rect::new(f.x + 26, y + 26, SIDEBAR - 52, 6);
+        c.fill_round(bar, 3, ui::cell());
+        let w = bar.w * self.step as i32 / (STEPS as i32 - 1);
+        if w > 0 {
+            c.fill_round(Rect::new(bar.x, bar.y, w.max(6), 6), 3, ui::ACCENT);
+        }
+    }
+
+    /// The buttons: the same for every step.
     fn draw_chrome(&self, c: &mut Canvas) {
-        let card = self.card();
-        let cx = self.cx();
         let (primary, back) = self.buttons();
         let (mx, my) = self.mouse;
         if let Some(b) = back {
@@ -820,15 +901,6 @@ impl Setup {
                 self.primary_label(),
                 ui::text_faint(),
             );
-        }
-        // Where we are: a dot per step, the current one wider.
-        let total = STEPS as i32 * 14 + 14;
-        let mut dx = cx - total / 2;
-        for i in 0..STEPS {
-            let wide = i == self.step;
-            let w = if wide { 26 } else { 8 };
-            c.fill_round(Rect::new(dx, card.bottom() - 30, w, 8), 4, if wide { ui::ACCENT } else { ui::cell() });
-            dx += w + 6;
         }
     }
 }

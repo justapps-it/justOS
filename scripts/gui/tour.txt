@@ -16,7 +16,7 @@ wait 3
 shot 02d-rete
 key ret
 wait 1
-type Arc
+type Alex
 shot 02e-account
 key ret
 wait 1

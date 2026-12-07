@@ -82,13 +82,18 @@ pub fn draw_logo(c: &mut Canvas, cx: i32, cy: i32, h: i32, color: u32) {
 /// `color`), bottom left an orange disc. On a grid of 98: cells of 46, a
 /// gap of 6, corners of 5, outer corners of 40.
 pub fn draw_mark(c: &mut Canvas, cx: i32, cy: i32, h: i32, color: u32) {
-    let orange = cursor_in(color);
     let size = h * c.scale();
+    mark_at(c, cx * c.scale() - size / 2, cy * c.scale() - size / 2, size, color);
+}
+
+/// The symbol `size` pixels square with its top left corner at (`x0`,
+/// `y0`) in pixels.
+fn mark_at(c: &mut Canvas, x0: i32, y0: i32, size: i32, color: u32) {
+    let orange = cursor_in(color);
     let cellp = size * 46 / 98;
     let gap = size - 2 * cellp;
     let small = (size * 5 / 98).max(1);
     let big = size * 40 / 98;
-    let (x0, y0) = (cx * c.scale() - size / 2, cy * c.scale() - size / 2);
     let (x1, y1) = (x0 + cellp + gap, y0 + cellp + gap);
     let cell = |x, y| Rect::new(x, y, cellp, cellp);
     fill_cell(c, cell(x0, y0), [big, small, small, small], color);

@@ -99,6 +99,43 @@ pub fn with_icon_at<T>(name: &str, size: i32, k: i32, f: impl FnOnce(&Canvas) ->
     Some(f(&icons.cache[&(id, size, k)]))
 }
 
+/// The justOS logo (`logo.qoi`: the symbol and the wordmark, from the
+/// brand banner), read once; and its last size, by height and scale.
+static LOGO: IrqLock<Option<(Canvas, Option<(i32, i32, Canvas)>)>> = IrqLock::new(None);
+
+/// Draws the justOS logo `h` units tall with its left edge at `x`, centred
+/// on `cy`; returns its width in units (0 if the file is missing).
+pub fn draw_logo(c: &mut Canvas, x: i32, cy: i32, h: i32) -> i32 {
+    let k = c.scale();
+    load_logo();
+    let mut guard = LOGO.lock();
+    let Some((full, sized)) = guard.as_mut() else { return 0 };
+    let w = (full.w * h + full.h / 2) / full.h;
+    if !sized.as_ref().is_some_and(|s| s.0 == h && s.1 == k) {
+        *sized = Some((h, k, full.scaled_at(w, h, k)));
+    }
+    if let Some((_, _, img)) = sized.as_ref() {
+        c.draw_image(img, x, cy - h / 2, 255);
+    }
+    w
+}
+
+/// Reads the logo the first time.
+fn load_logo() {
+    if LOGO.lock().is_none() {
+        // Read outside the lock: the file system may sleep.
+        if let Some(img) = read(&alloc::format!("{DIR}/logo.qoi")).and_then(|d| qoi::decode(&d)) {
+            *LOGO.lock() = Some((img, None));
+        }
+    }
+}
+
+/// The width of the justOS logo `h` units tall (0 if the file is missing).
+pub fn logo_width(h: i32) -> i32 {
+    load_logo();
+    LOGO.lock().as_ref().map_or(0, |(full, _)| (full.w * h + full.h / 2) / full.h)
+}
+
 /// Draws an icon; a plain rounded square if it is missing.
 pub fn draw_icon(c: &mut Canvas, name: &str, size: i32, x: i32, y: i32) {
     draw_icon_faded(c, name, size, x, y, 255);
