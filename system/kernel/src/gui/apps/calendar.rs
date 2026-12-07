@@ -86,6 +86,48 @@ fn holiday(y: u64, m: u64, d: u64) -> Option<&'static str> {
     None
 }
 
+/// The next event of the week, for the lock screen: when ("Oggi alle
+/// 17:30", "Domani", "Giovedì alle 9:00") and its text. Today's events
+/// whose time has passed are skipped; one without a time lasts all day.
+pub fn next_event() -> Option<(String, String)> {
+    let bytes = fs::abs(FILE).and_then(|p| fs::read_file(&p)).ok()?;
+    let now = time::now();
+    let today = time::from_epoch(now);
+    let mut best: Option<(u64, String, String)> = None;
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        let mut it = line.splitn(3, '\t');
+        let (Some(date), Some(t), Some(text)) = (it.next(), it.next(), it.next()) else { continue };
+        let mut d = date.split('-').filter_map(|p| p.parse::<u64>().ok());
+        let (Some(y), Some(m), Some(day)) = (d.next(), d.next(), d.next()) else { continue };
+        let mut hm = t.split(':').filter_map(|p| p.trim().parse::<u64>().ok());
+        let at = match (hm.next(), hm.next()) {
+            (Some(h), mi) => Some((h.min(23), mi.unwrap_or(0).min(59))),
+            _ => None,
+        };
+        let start = time::to_epoch(y, m, day, 0, 0, 0);
+        let when = start + at.map_or(0, |(h, mi)| h * 3600 + mi * 60);
+        // Gone: an earlier day, or today at a time that has passed.
+        if start + 86400 <= now || (at.is_some() && when < now) || start > now + 7 * 86400 {
+            continue;
+        }
+        if best.as_ref().is_some_and(|b| b.0 <= when) {
+            continue;
+        }
+        let days = (start / 86400).saturating_sub(time::to_epoch(today.year, today.month, today.day, 0, 0, 0) / 86400);
+        let dayname = match days {
+            0 => String::from("Oggi"),
+            1 => String::from("Domani"),
+            _ => String::from(WEEKDAYS[weekday(y, m, day)]),
+        };
+        let label = match at {
+            Some((h, mi)) => format!("{dayname} alle {h}:{mi:02}"),
+            None => dayname,
+        };
+        best = Some((when, label, String::from(text)));
+    }
+    best.map(|(_, l, t)| (l, t))
+}
+
 fn weekday(y: u64, m: u64, d: u64) -> usize {
     time::from_epoch(time::to_epoch(y, m, d, 12, 0, 0)).weekday as usize % 7
 }

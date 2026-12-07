@@ -61,6 +61,11 @@ const WORDMARK_H: i32 = 21;
 static UNMUTE: AtomicU32 = AtomicU32::new(50);
 
 const PIN_OK_MS: u64 = 600;
+/// Unlocking with no key for this long goes back to the lock screen.
+const UNLOCK_IDLE_MS: u64 = 30_000;
+/// The field of the unlocking bar, in its view's units.
+const UNLOCK_FIELD_X: i32 = 168;
+const UNLOCK_FIELD_W: i32 = 322;
 const PIN_BAD_MS: u64 = 550;
 const POWER_OFF_MS: u64 = 1600;
 const RESTART_MS: u64 = 1500;
@@ -146,8 +151,8 @@ pub(super) enum Part {
     App(usize),
     NowPlaying,
     Status,
-    Key(u8),
-    KeyBack,
+    /// The arrow that sends the password.
+    Submit,
     Field,
     Wifi,
     WifiMore,
@@ -244,6 +249,17 @@ pub(super) struct Shell {
     typed: String,
     wrong_at: u64,
     ok_at: u64,
+    /// Unlocking since the last key (back to the lock screen after a while).
+    typed_at: u64,
+    /// The wallpaper blurred under the password (0 at rest, 1 unlocking).
+    veil: Tween,
+    /// The notifications there were when the computer locked, the next
+    /// event of the calendar and when it was read, and what the lock screen
+    /// last showed (notifications, the song).
+    seen_notes: usize,
+    event: Option<(String, String)>,
+    event_at: u64,
+    lock_shown: (usize, Option<(u32, bool)>),
     // The launchpad: the query, the apps, the page, the files found.
     query: String,
     entries: Vec<apps::Entry>,
@@ -293,6 +309,12 @@ impl Shell {
             typed: String::new(),
             wrong_at: 0,
             ok_at: 0,
+            typed_at: 0,
+            veil: Tween::at(0.0, 320, EASE),
+            seen_notes: 0,
+            event: None,
+            event_at: 0,
+            lock_shown: (0, None),
             query: String::new(),
             entries: Vec::new(),
             page: 0,
@@ -454,18 +476,12 @@ impl Desktop {
                 }
                 v.push((Part::Status, lay.status));
             }
-            BarState::Lock => {
-                if self.sh.pin_len > 0 {
-                    for (i, key) in [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 11].iter().enumerate() {
-                        let r = Rect::new(55 + (i % 3) as i32 * 84, 234 + (i / 3) as i32 * 74, 62, 62);
-                        match key {
-                            0..=9 => v.push((Part::Key(*key), r)),
-                            11 => v.push((Part::KeyBack, r)),
-                            _ => {}
-                        }
-                    }
-                } else {
-                    v.push((Part::Field, Rect::new(40, 262, 260, 46)));
+            BarState::Lock => v.push((Part::Field, Rect::new(0, 0, jbar::LOCK_W as i32, 64))),
+            BarState::Unlock => {
+                let pin = self.sh.pin_len > 0;
+                v.push((Part::Field, Rect::new(UNLOCK_FIELD_X, 10, if pin { UNLOCK_FIELD_W + 52 } else { UNLOCK_FIELD_W }, 44)));
+                if !pin {
+                    v.push((Part::Submit, Rect::new(UNLOCK_FIELD_X + UNLOCK_FIELD_W + 8, 10, 44, 44)));
                 }
             }
             BarState::Control => {
@@ -748,12 +764,47 @@ impl Desktop {
         self.sh.ok_at = 0;
         self.sh.wrong_at = 0;
         self.sh.locked = true;
+        self.sh.seen_notes = self.history.len();
+        // The keys that locked it (Ctrl Shift L) must not wake it again.
+        self.sh.typed_at = ms();
+        self.sh.event = crate::gui::apps::calendar::next_event();
+        self.sh.event_at = ms();
+        self.sh.veil.set(ms(), 0.0);
+        self.go(l, BarState::Lock);
+        l.damage(self.screen());
+    }
+
+    /// From the lock screen to the password or the PIN (an account with
+    /// no password just unlocks).
+    fn open_unlock(&mut self, l: &mut Looper) {
+        if !settings::has_password() {
+            self.unlock(l);
+            return;
+        }
+        let s = settings::get();
+        self.sh.pin_len = if s.password.is_empty() { 0 } else { s.pin };
+        self.sh.typed.clear();
+        self.sh.wrong_at = 0;
+        self.sh.typed_at = ms();
+        self.sh.veil.set(ms(), 1.0);
+        self.go(l, BarState::Unlock);
+        l.damage(self.screen());
+    }
+
+    /// Back to the lock screen at rest (Esc, or no key for a while).
+    fn back_to_lock(&mut self, l: &mut Looper) {
+        self.sh.typed.clear();
+        self.sh.wrong_at = 0;
+        self.sh.event = crate::gui::apps::calendar::next_event();
+        self.sh.event_at = ms();
+        self.sh.veil.set(ms(), 0.0);
         self.go(l, BarState::Lock);
         l.damage(self.screen());
     }
 
     fn unlock(&mut self, l: &mut Looper) {
         self.sh.locked = false;
+        self.sh.veil.set(ms(), 0.0);
         self.sh.typed.clear();
         self.sh.ok_at = 0;
         self.sh.wrong_at = 0;
@@ -790,14 +841,31 @@ impl Desktop {
     }
 
     fn lock_key(&mut self, l: &mut Looper, k: KeyEvent) {
+        if self.sh.bar.state == BarState::Lock {
+            let settling = ms().saturating_sub(self.sh.typed_at) < 600;
+            if settling || k.key == Key::Escape || k.key == Key::Lock || k.ctrl || k.alt {
+                return;
+            }
+            self.open_unlock(l);
+            // The key that woke it is the first of the PIN or the password.
+            if self.sh.bar.state != BarState::Unlock || !matches!(k.key, Key::Char(_)) {
+                return;
+            }
+        }
+        self.sh.typed_at = ms();
+        if k.key == Key::Escape {
+            if self.sh.typed.is_empty() {
+                self.back_to_lock(l);
+            } else {
+                self.sh.typed.clear();
+                self.damage_bar(l);
+            }
+            return;
+        }
         if self.sh.pin_len > 0 {
             match k.key {
                 Key::Char(c) if c.is_ascii_digit() => self.pin_digit(l, Some(c as u8 - b'0')),
                 Key::Backspace => self.pin_digit(l, None),
-                Key::Escape => {
-                    self.sh.typed.clear();
-                    self.damage_bar(l);
-                }
                 _ => {}
             }
             return;
@@ -807,7 +875,6 @@ impl Desktop {
         }
         match k.key {
             Key::Enter => self.try_unlock(l),
-            Key::Escape => self.sh.typed.clear(),
             _ => {
                 ui::edit_text(&mut self.sh.typed, &k, 64);
             }
@@ -1064,6 +1131,17 @@ impl Desktop {
             return true;
         }
         let s = self.sh.bar.state;
+        if self.sh.locked && s == BarState::Lock {
+            self.open_unlock(l);
+            return true;
+        }
+        if self.sh.locked && s == BarState::Unlock && self.part_at(x, y).is_none() && !self.bar_rest().contains(x, y) {
+            // A click on the picture: back to the lock screen.
+            if self.sh.typed.is_empty() {
+                self.back_to_lock(l);
+            }
+            return true;
+        }
         if let Some(p) = self.part_at(x, y) {
             self.press_part(l, p, x, y);
             return true;
@@ -1089,7 +1167,7 @@ impl Desktop {
                 self.go(l, BarState::Idle);
                 false
             }
-            BarState::Lock | BarState::Spin | BarState::Boot | BarState::Off => true,
+            BarState::Lock | BarState::Unlock | BarState::Spin | BarState::Boot | BarState::Off => true,
             _ => false,
         }
     }
@@ -1109,8 +1187,12 @@ impl Desktop {
                 self.refresh_lists();
                 self.go(l, BarState::Control);
             }
-            Part::Key(d) => self.pin_digit(l, Some(d)),
-            Part::KeyBack => self.pin_digit(l, None),
+            Part::Submit => {
+                if self.sh.ok_at == 0 && self.sh.wrong_at == 0 {
+                    self.sh.typed_at = ms();
+                    self.try_unlock(l);
+                }
+            }
             Part::Field => {}
             Part::Wifi => {
                 if Self::wifi_connected() {
@@ -1457,6 +1539,21 @@ impl Desktop {
 
     pub(super) fn shell_tick(&mut self, l: &mut Looper) {
         let now = ms();
+        if self.sh.locked {
+            let shown = (self.history.len(), self.sh.song.as_ref().map(|s| (s.id, s.playing)));
+            if shown != self.sh.lock_shown {
+                self.sh.lock_shown = shown;
+                l.damage(self.screen());
+            }
+            if now.saturating_sub(self.sh.event_at) >= 60_000 {
+                self.sh.event_at = now;
+                let e = crate::gui::apps::calendar::next_event();
+                if e != self.sh.event {
+                    self.sh.event = e;
+                    l.damage(self.screen());
+                }
+            }
+        }
         if self.sh.bar.tick(now) {
             let was = self.sh.bar.prev;
             self.after_go(l, was, now);
@@ -1507,6 +1604,9 @@ impl Desktop {
 
     fn pin_timers(&mut self, l: &mut Looper) {
         let now = ms();
+        if self.sh.locked && self.sh.bar.state == BarState::Unlock && self.sh.ok_at == 0 && now.saturating_sub(self.sh.typed_at) >= UNLOCK_IDLE_MS {
+            self.back_to_lock(l);
+        }
         if self.sh.ok_at != 0 && now.saturating_sub(self.sh.ok_at) >= PIN_OK_MS {
             self.unlock(l);
         }
@@ -1530,7 +1630,7 @@ impl Desktop {
         if self.sh.ok_at != 0 || self.sh.wrong_at != 0 {
             self.damage_bar(l);
         }
-        if self.sh.dim.moving(now) || self.sh.lp.moving(now) || self.sh.black.moving(now) {
+        if self.sh.dim.moving(now) || self.sh.lp.moving(now) || self.sh.black.moving(now) || self.sh.veil.moving(now) {
             l.damage(self.screen());
         }
         if self.sh.bar.state == BarState::Launch && apps::search::searching(&self.sh.index) {
@@ -1555,6 +1655,7 @@ impl Desktop {
             || self.sh.dim.moving(now)
             || self.sh.lp.moving(now)
             || self.sh.black.moving(now)
+            || self.sh.veil.moving(now)
             || matches!(s, BarState::Spin | BarState::Boot | BarState::Notify | BarState::Prep)
             || self.sh.ok_at != 0
             || self.sh.wrong_at != 0
@@ -1643,11 +1744,16 @@ impl Desktop {
         }
     }
 
-    /// The lock screen behind the keypad: the blurred wallpaper and the big
-    /// clock.
+    /// The lock screen behind the bar: the wallpaper (blurred while
+    /// unlocking), the big clock, and at rest what is new: the next event,
+    /// the song, the notifications that came.
     pub(super) fn draw_lock_screen(&self, c: &mut Canvas, r: Rect) {
-        c.blit(&self.blur, r.x, r.y, r);
-        c.fill(r, 0x2600_0000);
+        let v = self.sh.veil.value(ms());
+        c.blit(&self.sharp, r.x, r.y, r);
+        if v > 0.0 {
+            c.blit_faded(&self.blur, r.x, r.y, r, (v * 255.0) as u32);
+        }
+        c.fill(r, fade(0x4D00_0000, (90.0 + 110.0 * v) as u32));
         let m = self.main_mon();
         let d = now();
         let clock = format!("{}:{:02}", d.hour, d.min);
@@ -1657,6 +1763,71 @@ impl Desktop {
         let (_, ascent) = text::metrics(Font::LockClock);
         let date = format!("{} {} {}", WEEKDAYS[d.weekday as usize % 7], d.day, MONTHS[(d.month as usize + 11) % 12]);
         text::draw_centered(c, Font::Text20, m.x + m.w / 2, top + ascent + 10, &date, 0xD9FF_FFFF);
+        let a = ((1.0 - v) * 255.0) as u32;
+        if a > 8 {
+            self.draw_lock_widgets(c, m, a);
+        }
+    }
+
+    /// The cards under the clock and the notifications over the bar, at
+    /// opacity `a` (they go while unlocking).
+    fn draw_lock_widgets(&self, c: &mut Canvas, m: Rect, a: u32) {
+        const CARD_W: i32 = 320;
+        const CARD_H: i32 = 68;
+        let glass = |c: &mut Canvas, r: Rect, rad: i32| {
+            c.fill_round(r, rad, fade(0x8C14_1620, a));
+            c.stroke_round(r, rad, 1, fade(0x24FF_FFFF, a));
+        };
+        let mut cards: Vec<(u32, u32, &'static str, String, String, bool)> = Vec::new();
+        if let Some((when, what)) = &self.sh.event {
+            cards.push((0x40FF_5A1F, 0x40FF_5A1F, "calendar", what.clone(), when.clone(), false));
+        }
+        if let Some(song) = &self.sh.song {
+            let (g0, g1) = art_of(&song.title);
+            let sub = if song.playing { song.album.clone() } else { String::from("In pausa") };
+            cards.push((g0, g1, "note", song.title.clone(), sub, song.playing));
+        }
+        let n = cards.len() as i32;
+        if n > 0 {
+            let total = n * CARD_W + (n - 1) * 12;
+            let y = m.y + jbar::clock_bottom(m.h as f32) as i32 + 18;
+            let mut x = m.x + (m.w - total) / 2;
+            let (th, _) = text::metrics(Font::Strong15);
+            for (g0, g1, icon, title, sub, playing) in cards {
+                let r = Rect::new(x, y, CARD_W, CARD_H);
+                glass(c, r, 22);
+                let t = Rect::new(r.x + 14, r.y + 14, 40, 40);
+                if icon == "calendar" {
+                    c.fill_round(t, 12, fade(g0, a));
+                    icons::centered(c, icon, 20, t.x + 20, t.y + 20, fade(0xFFFF_7A45, a));
+                } else {
+                    c.fill_round_grad(t, 12, fade(g0, a), fade(g1, a));
+                    icons::centered(c, icon, 18, t.x + 20, t.y + 20, fade(WHITE, a));
+                }
+                let tx = t.right() + 14;
+                let tw = r.right() - 16 - tx - if icon == "note" { 26 } else { 0 };
+                text::draw(c, Font::Strong15, tx, r.y + 14, &text::fit(Font::Strong15, &title, tw), fade(WHITE, a));
+                text::draw(c, Font::Label13, tx, r.y + 18 + th, &text::fit(Font::Label13, &sub, tw), fade(0xB3FF_FFFF, a));
+                if icon == "note" && a > 200 {
+                    self.draw_eq(c, r.right() - 34, r.y + 27, playing);
+                }
+                x += CARD_W + 12;
+            }
+        }
+        // What came while it was locked, over the bar.
+        let new = self.history.len().saturating_sub(self.sh.seen_notes);
+        if new > 0 {
+            let last = self.history.last().map(|h| h.0.clone()).unwrap_or_default();
+            let label = if new == 1 { format!("1 notifica · {last}") } else { format!("{new} notifiche · {last}") };
+            let label = text::fit(Font::Label13, &label, 420);
+            let w = 16 + 16 + 8 + text::width(Font::Label13, &label) + 16;
+            let bar = self.bar_rest();
+            let r = Rect::new(m.x + (m.w - w) / 2, bar.y - 16 - 36, w, 36);
+            glass(c, r, 18);
+            icons::draw(c, "bell", 16, r.x + 16, r.y + 10, fade(WHITE, a));
+            let (h, _) = text::metrics(Font::Label13);
+            text::draw(c, Font::Label13, r.x + 40, r.y + (36 - h) / 2, &label, fade(WHITE, a));
+        }
     }
 
     /// The bar, its head over the control centre, and what they show.
@@ -1773,6 +1944,7 @@ impl Desktop {
             BarState::Idle => self.draw_idle(c, o),
             BarState::Launch => self.draw_search(c, o),
             BarState::Lock => self.draw_lock(c, o),
+            BarState::Unlock => self.draw_unlock(c, o),
             BarState::Control => self.draw_control(c, o),
             BarState::CcWifi | BarState::CcBt => self.draw_sub(c, o, s == BarState::CcWifi),
             BarState::Hud => self.draw_hud(c, o),
@@ -1898,27 +2070,61 @@ impl Desktop {
         text::draw_centered(c, Font::Small, kr.x + kr.w / 2, kr.y + (kr.h - sh) / 2, "esc", T2);
     }
 
+    /// The lock screen's bar at rest: the account, a hint, the status.
     fn draw_lock(&self, c: &mut Canvas, o: (i32, i32)) {
+        let name = self.account_name();
+        let w = jbar::LOCK_W as i32;
+        Self::avatar(c, Rect::new(o.0 + 10, o.1 + 10, 44, 44), &name, Font::Strong18);
+        icons::draw(c, "lock", 18, o.0 + 68, o.1 + 23, WHITE);
+        let hint = if settings::has_password() { "premi un tasto per sbloccare" } else { "premi un tasto per entrare" };
+        let sep = self.draw_lock_status(c, o, w);
+        let (h, _) = text::metrics(Font::Text17);
+        let line = format!("{name} · {hint}");
+        let shown = text::fit(Font::Text17, &line, sep - 96 - 16);
+        text::draw(c, Font::Text17, o.0 + 96, o.1 + (64 - h) / 2, &shown, WHITE);
+    }
+
+    /// The Wi-Fi and the battery at the right end of a lock bar `w` wide,
+    /// after a separator; returns where the separator is (view units).
+    fn draw_lock_status(&self, c: &mut Canvas, o: (i32, i32), w: i32) -> i32 {
+        let (wifi, on) = wifi_icon();
+        let pct = self.sh.battery.map(|b| format!("{}%", b.0));
+        let pw = pct.as_ref().map_or(0, |p| 6 + text::width(Font::Label13, p));
+        let right = w - 22;
+        let x = right - 18 - pw;
+        icons::draw(c, if on { wifi } else { "wifi-off" }, 18, o.0 + x, o.1 + 23, if on { WHITE } else { T2 });
+        if let Some(p) = &pct {
+            let (h, _) = text::metrics(Font::Label13);
+            text::draw(c, Font::Label13, o.0 + x + 24, o.1 + (64 - h) / 2, p, T2);
+        }
+        let sep = x - 14;
+        c.fill(Rect::new(o.0 + sep, o.1 + 18, 1, 28), 0x29FF_FFFF);
+        sep
+    }
+
+    /// Unlocking: the account, the password field (or the PIN's dots), the
+    /// arrow, the status.
+    fn draw_unlock(&self, c: &mut Canvas, o: (i32, i32)) {
         let now = ms();
         let pin = self.sh.pin_len > 0;
         let name = self.account_name();
-        let top = if pin { 30 } else { 90 };
-        let cx = o.0 + 170;
-        Self::avatar(c, Rect::new(cx - 42, o.1 + top, 84, 84), &name, Font::Text30);
-        text::draw_centered(c, Font::Strong22, cx, o.1 + top + 96, &name, WHITE);
+        let w = jbar::UNLOCK_W as i32;
+        Self::avatar(c, Rect::new(o.0 + 10, o.1 + 10, 44, 44), &name, Font::Strong18);
         let (msg, col) = if self.sh.ok_at != 0 {
-            ("Bentornato", T2)
+            ("Bentornato", GREEN)
         } else if self.sh.wrong_at != 0 {
-            (if pin { "PIN errato, riprova" } else { "Password errata, riprova" }, RED)
-        } else if !pin && !settings::has_password() {
-            ("Premi Invio per sbloccare", T2)
+            (if pin { "PIN errato" } else { "Password errata" }, RED)
         } else if pin {
-            ("Inserisci il PIN", T2)
+            ("PIN", T2)
         } else {
-            ("Inserisci la password", T2)
+            ("Password", T2)
         };
-        text::draw_centered(c, Font::Body, cx, o.1 + top + 130, msg, col);
-        // The shake of a wrong PIN.
+        let nx = o.0 + 66;
+        let nw = UNLOCK_FIELD_X - 66 - 10;
+        text::draw(c, Font::Strong15, nx, o.1 + 13, &text::fit(Font::Strong15, &name, nw), WHITE);
+        text::draw(c, Font::Label13, nx, o.1 + 34, &text::fit(Font::Label13, msg, nw), col);
+        self.draw_lock_status(c, o, w);
+        // The shake of a wrong PIN or password.
         let shake = if self.sh.wrong_at != 0 {
             let t = now.saturating_sub(self.sh.wrong_at) as i32;
             if t < 400 {
@@ -1931,66 +2137,51 @@ impl Desktop {
         } else {
             0
         };
+        let fw = if pin { UNLOCK_FIELD_W + 52 } else { UNLOCK_FIELD_W };
+        let f = Rect::new(o.0 + UNLOCK_FIELD_X + shake, o.1 + 10, fw, 44);
+        c.fill_round(f, 22, 0x5900_0000);
+        let edge = if self.sh.wrong_at != 0 { fade(RED, 200) } else { 0x73FF_FFFF };
+        c.stroke_round(f, 22, 1, edge);
         if pin {
             let n = self.sh.pin_len as i32;
-            let w = n * 13 + (n - 1) * 16;
-            let x0 = cx - w / 2 + shake;
-            for i in 0..n {
-                let r = Rect::new(x0 + i * 29, o.1 + 199, 13, 13);
-                let filled = (i as usize) < self.sh.typed.len();
-                let col = if self.sh.ok_at != 0 {
-                    GREEN
-                } else if self.sh.wrong_at != 0 {
-                    RED
-                } else {
-                    WHITE
-                };
-                if filled || self.sh.ok_at != 0 || self.sh.wrong_at != 0 {
-                    c.fill_circle(r.x + 6, r.y + 6, 7, col);
-                } else {
-                    c.stroke_round(r.grow(1), 7, 1, fade(WHITE, 128));
-                }
-            }
-            let (kh, _) = text::metrics(Font::Key26);
-            for (p, r) in self.parts(BarState::Lock) {
-                let r = at(o, r);
-                match p {
-                    Part::Key(d) => {
-                        let bg = if self.sh.hover == Some(p) { 0x29FF_FFFF } else { FILL_H };
-                        c.fill_circle(r.x + 31, r.y + 31, 31, bg);
-                        let s = format!("{d}");
-                        text::draw_centered(c, Font::Key26, r.x + 31, r.y + (62 - kh) / 2, &s, WHITE);
-                    }
-                    Part::KeyBack => {
-                        if self.sh.hover == Some(p) {
-                            c.fill_circle(r.x + 31, r.y + 31, 31, FILL);
-                        }
-                        icons::centered(c, "back", 24, r.x + 31, r.y + 31, WHITE);
-                    }
-                    _ => {}
-                }
-            }
-        } else {
-            let f = at(o, Rect::new(40, 262, 260, 46)).offset(shake, 0);
-            c.fill_round(f, 23, FILL_H);
-            c.stroke_round(f, 23, 1, LINE);
-            let dots: String = self.sh.typed.chars().map(|_| '•').collect();
-            let (h, _) = text::metrics(Font::Text17);
-            let shown = text::fit(Font::Text17, &dots, f.w - 40);
-            let w = if dots.is_empty() {
-                if settings::has_password() {
-                    text::draw_centered(c, Font::Body, f.x + f.w / 2, f.y + (f.h - text::metrics(Font::Body).0) / 2, "Password", T3);
-                }
-                0
+            let dw = n * 12 + (n - 1) * 14;
+            let x0 = f.x + (f.w - dw) / 2;
+            let dot_col = if self.sh.ok_at != 0 {
+                GREEN
+            } else if self.sh.wrong_at != 0 {
+                RED
             } else {
-                text::draw_centered(c, Font::Text17, f.x + f.w / 2, f.y + (f.h - h) / 2, &shown, WHITE);
-                text::width(Font::Text17, &shown)
+                WHITE
             };
-            if !dots.is_empty() || settings::has_password() {
-                let cx = if dots.is_empty() { f.x + 20 } else { f.x + f.w / 2 + w / 2 + 2 };
-                c.fill(Rect::new(cx, f.y + 12, 2, 22), BRAND);
+            for i in 0..n {
+                let (cx, cy) = (x0 + i * 26 + 6, f.y + 22);
+                let filled = (i as usize) < self.sh.typed.len() || self.sh.ok_at != 0 || self.sh.wrong_at != 0;
+                if filled {
+                    c.fill_circle(cx, cy, 6, dot_col);
+                } else {
+                    c.stroke_round(Rect::new(cx - 6, cy - 6, 12, 12), 6, 1, fade(WHITE, 140));
+                }
             }
+            return;
         }
+        let dots: String = self.sh.typed.chars().map(|_| '•').collect();
+        let (h, _) = text::metrics(Font::Text17);
+        let tx = f.x + 20;
+        let w = if dots.is_empty() {
+            text::draw(c, Font::Body, tx, f.y + (f.h - text::metrics(Font::Body).0) / 2, "Scrivi la password", T3);
+            0
+        } else {
+            let shown = text::fit(Font::Text17, &dots, f.w - 40);
+            text::draw(c, Font::Text17, tx, f.y + (f.h - h) / 2, &shown, WHITE)
+        };
+        if self.sh.ok_at == 0 {
+            c.fill(Rect::new(tx + w + if w > 0 { 2 } else { -2 }, f.y + 12, 2, 20), WHITE);
+        }
+        // The arrow.
+        let a = Rect::new(o.0 + UNLOCK_FIELD_X + UNLOCK_FIELD_W + 8, o.1 + 10, 44, 44);
+        let hot = self.sh.hover == Some(Part::Submit);
+        c.fill_circle(a.x + 22, a.y + 22, 22, if hot { 0xFFE6_E6EA } else { WHITE });
+        icons::centered(c, "arrow-r", 20, a.x + 22, a.y + 22, INK);
     }
 
     /// A box of the control centre: radius 8, 16 at the panel's corners.

@@ -24,12 +24,19 @@ pub const HUD_MS: u32 = 1600;
 pub const NOTIFY_MS: u32 = 4600;
 pub const SILENT_MS: u32 = 1600;
 pub const CHARGE_MS: u32 = 2600;
+/// The lock screen's bar at rest, and with the password or the PIN.
+pub const LOCK_W: f32 = 560.0;
+pub const UNLOCK_W: f32 = 640.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BarState {
     Idle,
     Launch,
+    /// The lock screen at rest: the account and a hint, over the clock
+    /// and what is new.
     Lock,
+    /// Unlocking: the password or the PIN's dots in the bar.
+    Unlock,
     Control,
     CcWifi,
     CcBt,
@@ -60,7 +67,8 @@ impl BarState {
         let (w, h, r) = match self {
             Idle => (if music_active { 760.0 } else { 690.0 }, IDLE_H, 20.0),
             Launch => (540.0, 60.0, 30.0),
-            Lock => (340.0, 540.0, 32.0),
+            Lock => (LOCK_W, 64.0, 32.0),
+            Unlock => (UNLOCK_W, 64.0, 32.0),
             Control => (712.0, 316.0, 28.0),
             CcWifi | CcBt => (440.0, 384.0, 28.0),
             Hud => (400.0, 68.0, 34.0),
@@ -93,7 +101,7 @@ impl BarState {
 
     /// The windows fade out and take no input.
     pub fn hides_windows(self) -> bool {
-        matches!(self, Self::Lock | Self::Launch | Self::Off | Self::Boot)
+        matches!(self, Self::Lock | Self::Unlock | Self::Launch | Self::Off | Self::Boot)
     }
 
     /// How long a transient state stays.
@@ -112,6 +120,7 @@ impl BarState {
     pub fn back(self) -> Option<BarState> {
         match self {
             Self::CcWifi | Self::CcBt => Some(Self::Control),
+            Self::Unlock => Some(Self::Lock),
             Self::Control | Self::Music | Self::Power | Self::Hud | Self::Notify | Self::Silent | Self::Charge | Self::Prep => Some(Self::Idle),
             _ => None,
         }
@@ -133,11 +142,6 @@ pub fn clock_bottom(sh: f32) -> f32 {
 pub fn placement(s: BarState, h: f32, sw: f32, sh: f32) -> (f32, f32) {
     let k = scale(sw, sh);
     match s {
-        BarState::Lock => {
-            let avail = sh - clock_bottom(sh) - 24.0;
-            let k = k.min(avail / h).max(0.2);
-            (k, 24.0f32.max((avail - h * k) / 2.0 + 24.0))
-        }
         BarState::Off | BarState::Boot | BarState::Spin => (k, BOTTOM.max((sh - h * k) / 2.0)),
         _ => (k, BOTTOM),
     }
@@ -254,7 +258,7 @@ impl Bar {
     /// bar is busy with something the user is doing.
     pub fn transient(&mut self, s: BarState, ms: u32, now: u64) -> bool {
         use BarState::*;
-        if matches!(self.state, Lock | Off | Boot | Spin | Power | Launch) {
+        if matches!(self.state, Lock | Unlock | Off | Boot | Spin | Power | Launch) {
             return false;
         }
         if self.state.is_cc() && s == Hud {
@@ -370,7 +374,7 @@ mod tests {
     use crate::fabs;
     use BarState::*;
 
-    const ALL: [BarState; 16] = [Idle, Launch, Lock, Control, CcWifi, CcBt, Hud, Notify, Silent, Music, Power, Spin, Boot, Off, Charge, Prep];
+    const ALL: [BarState; 17] = [Idle, Launch, Lock, Unlock, Control, CcWifi, CcBt, Hud, Notify, Silent, Music, Power, Spin, Boot, Off, Charge, Prep];
 
     #[test]
     fn shapes_match_the_table() {
@@ -381,7 +385,7 @@ mod tests {
         assert_eq!(t(Idle), (690.0, 68.0, 20.0));
         assert_eq!(Idle.shape(true).w, 760.0);
         assert_eq!(t(Launch), (540.0, 60.0, 30.0));
-        assert_eq!(t(Lock), (340.0, 540.0, 32.0));
+        assert_eq!(t(Lock), (LOCK_W, 64.0, 32.0));
         assert_eq!(t(Control), (712.0, 316.0, 28.0));
         assert_eq!(t(CcWifi), (440.0, 384.0, 28.0));
         assert_eq!(t(CcBt), (440.0, 384.0, 28.0));
@@ -408,7 +412,7 @@ mod tests {
 
     #[test]
     fn transient_refused_while_busy() {
-        for s in [Lock, Off, Boot, Spin, Power, Launch] {
+        for s in [Lock, Unlock, Off, Boot, Spin, Power, Launch] {
             let mut b = Bar::new(s, 1440.0, 1024.0);
             assert!(!b.transient(Notify, NOTIFY_MS, 10));
             assert!(!b.transient(Hud, HUD_MS, 10));
@@ -481,15 +485,12 @@ mod tests {
     }
 
     #[test]
-    fn lock_sits_under_the_clock() {
-        let (sw, sh) = (1440.0, 1024.0);
-        let (k, bottom) = placement(Lock, 540.0, sw, sh);
-        let cb = clock_bottom(sh);
-        let avail = sh - cb - 24.0;
-        assert_eq!(k, 1.0f32.min(avail / 540.0));
-        assert!(sh - bottom - 540.0 * k >= cb - 0.01, "the keypad does not cover the clock");
-        let (k, _) = placement(Lock, 540.0, 1024.0, 600.0);
-        assert!(k < 1.0);
+    fn lock_sits_where_the_dock_does() {
+        for s in [Lock, Unlock] {
+            assert_eq!(placement(s, 64.0, 1440.0, 1024.0), placement(Idle, 64.0, 1440.0, 1024.0));
+        }
+        assert_eq!(Unlock.back(), Some(Lock));
+        assert!(Unlock.hides_windows() && Lock.hides_windows());
     }
 
     #[test]

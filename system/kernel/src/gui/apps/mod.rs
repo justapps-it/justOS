@@ -4,7 +4,7 @@
 mod about;
 pub mod btpair;
 mod calculator;
-mod calendar;
+pub(crate) mod calendar;
 mod clock;
 mod connect;
 pub mod debinst;
