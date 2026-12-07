@@ -309,7 +309,7 @@ Read the [roadmap](docs/roadmap.md) to see what is needed most.
 
 ## License
 
-Copyright (C) 2026 Matthias Peterlini <https://matthiaspeterlini.tech>
+Copyright (C) 2026 Matthias Peterlini <https://matthiaspeterlini.tech>\
 Copyright (C) 2026 Andrea Di Giorgi <https://andreadigiorgi.tech>
 
 justOS is free software: you can redistribute it and/or modify it under the
