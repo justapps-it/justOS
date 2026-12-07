@@ -1,11 +1,11 @@
 #!/bin/sh
 # Checks a GTK 3 program on the desktop: Debian's gtk3-widget-factory (in
 # the image, from LINUX_PKGS) is started from the serial console; its window
-# has to appear, drawn with the justOS theme (the orange of checks, switches
-# and bars, none of Adwaita's blue), and go away with Ctrl+Q.
+# has to appear, drawn with the justOS theme (just UI: the body colour of
+# justOS's windows, none of Adwaita's blue), and go away with Ctrl+Q.
 # The GUI is driven with scripts/gui-shots.py, through the ten-step setup (keys) as in
-# scripts/gui/tour.txt. The wallpaper has the same orange, so the window's
-# orange is what a screenshot before it does not have.
+# scripts/gui/tour.txt. The taskbar can have the same colour, so the window's
+# pixels are those a screenshot before it does not have.
 #
 # Usage: scripts/test-gtk.sh <image>    (VERBOSE=1 prints the log,
 # SHOTS=<folder> keeps the screenshots)
@@ -79,14 +79,16 @@ try:
     before, window, closed = (pixels(f"{out}/{s}.png") for s in ("before", "window", "closed"))
 except OSError as e:
     print(f"  missing: a screenshot ({e.filename})"); sys.exit(1)
-orange = bytes.fromhex("ff5a1f")
+# The theme's window body (gtk.css), which Adwaita does not have.
+body = bytes.fromhex("12141b")
+near = lambda p: all(abs(a - b) <= 3 for a, b in zip(p, body))
 # Adwaita's accent: its checks, radios, switches, bars and links.
 blue = {bytes.fromhex(c) for c in ("1f76e1", "1b6acb", "3584e4", "15539e")}
-added = sum(1 for b, w in zip(before, window) if w == orange and b != orange)
-left = sum(1 for b, c in zip(before, closed) if c == orange and b != orange)
+added = sum(1 for b, w in zip(before, window) if near(w) and not near(b))
+left = sum(1 for b, c in zip(before, closed) if near(c) and not near(b))
 adwaita = sum(1 for w in window if w in blue)
-for what, n, good in (("orange of the window", added, added >= 2000), ("Adwaita blue", adwaita, adwaita < 50),
-                      ("orange left after Ctrl+Q", left, left < 300)):
+for what, n, good in (("theme of the window", added, added >= 2000), ("Adwaita blue", adwaita, adwaita < 50),
+                      ("window left after Ctrl+Q", left, left < 300)):
     print(f"  {what}: {n}" + ("" if good else "  <- wrong"))
     ok &= good
 sys.exit(0 if ok else 1)
