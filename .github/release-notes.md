@@ -2,6 +2,23 @@ justOS: un sistema operativo per PC x86-64 scritto da zero in Rust, su cui giran
 
 ![La scrivania di justOS](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/scrivania.png)
 
+## Dopo la 0.16.0
+
+Nelle build di main, e nella prossima versione:
+
+- **Schermata di blocco nuova**: a riposo c'è l'orologio grande e, nella barra, il prossimo evento del Calendario, la musica che suona e le notifiche arrivate. Basta premere un tasto per sbloccare: il PIN (di 4 o 6 cifre) o la password si scrivono con la tastiera, senza tastierino, sopra lo sfondo sfocato.
+- **Prima configurazione con just UI**: a sinistra la colonna dei passaggi fa da barra di avanzamento (quelli fatti si possono riaprire), e c'è il logo di justOS.
+- **Finestre divise**: le app con la barra laterale (File, Impostazioni, Negozio) la staccano in un pannello suo, con gli angoli che seguono quelli della finestra, così sembrano un pezzo solo.
+- **Notifiche a pillola**: una notifica esce dalla barra come una pillola piccola sopra il dock, che resta visibile e usabile; con un clic la pillola si apre e prende il posto della barra.
+- **La barra si sdoppia con la musica**: mentre suona un brano, accanto al dock compare una capsula con la copertina, l'equalizzatore e il tasto play/pausa.
+
+### Correzioni
+
+- Ctrl+Shift+L blocca lo schermo senza aprire subito il campo del PIN, e i tasti premuti nel primo istante non vengono scritti nella password.
+- Il logo durante la configurazione è quello di justOS, non il marchio dell'azienda.
+- Le notifiche non coprono più il dock: la barra resta raggiungibile anche mentre ne arriva una.
+- Nella capsula della musica l'equalizzatore non si sovrappone più al tasto play/pausa.
+
 ## Novità della 0.16.0
 
 - **Dischi di Windows**: le chiavette e i dischi in FAT12, FAT16, FAT32 ed exFAT si leggono e si scrivono (nomi lunghi, maiuscole e minuscole come su Windows); i dischi NTFS si leggono, anche con i file compressi e sparsi.
@@ -11,20 +28,8 @@ justOS: un sistema operativo per PC x86-64 scritto da zero in Rust, su cui giran
 - **Cuffie e casse Bluetooth**: l'audio va verso le cuffie e le casse Bluetooth (A2DP).
 - **just UI ovunque**: File, Negozio, Impostazioni e la shell hanno il nuovo aspetto di [just UI](https://github.com/justapps-it/justUi), con le icone nuove; i bottoni delle finestre stanno in una pillola, e anche i programmi GTK prendono il tema.
 - **Programmi justScript**: i file `.as` di [justScript](https://github.com/justapps-it/justScript) partono con un doppio clic o dal Terminale, senza compilarli; con una vista aprono una finestra di just UI, con la barra laterale come le app del sistema.
-- **Schermata di blocco nuova**: a riposo c'è l'orologio grande e, nella barra, il prossimo evento del Calendario, la musica che suona e le notifiche arrivate. Basta premere un tasto per sbloccare: il PIN (di 4 o 6 cifre) o la password si scrivono con la tastiera, senza tastierino, sopra lo sfondo sfocato.
-- **Prima configurazione con just UI**: a sinistra la colonna dei passaggi fa da barra di avanzamento (quelli fatti si possono riaprire), e c'è il logo di justOS.
-- **Finestre divise**: le app con la barra laterale (File, Impostazioni, Negozio) la staccano in un pannello suo, con gli angoli che seguono quelli della finestra, così sembrano un pezzo solo.
-- **Notifiche a pillola**: una notifica esce dalla barra come una pillola piccola sopra il dock, che resta visibile e usabile; con un clic la pillola si apre e prende il posto della barra.
-- **La barra si sdoppia con la musica**: mentre suona un brano, accanto al dock compare una capsula con la copertina, l'equalizzatore e il tasto play/pausa.
 - **Programmi Windows**: Wine verifica le firme dei pacchetti MSIX con la marca temporale e legge gli hive del registro di Windows; il servizio CER di AutoCAD parte (services.exe nella sessione 0).
 - **Programmi Linux più compatibili**: i file aperti seguono il rename, anche della loro cartella; i thread e i processi nuovi ereditano lo stato della FPU. JustFS regge i file che crescono insieme.
-
-### Correzioni
-
-- Ctrl+Shift+L blocca lo schermo senza aprire subito il campo del PIN, e i tasti premuti nel primo istante non vengono scritti nella password.
-- Il logo durante la configurazione è quello di justOS, non il marchio dell'azienda.
-- Le notifiche non coprono più il dock: la barra resta raggiungibile anche mentre ne arriva una.
-- Nella capsula della musica l'equalizzatore non si sovrappone più al tasto play/pausa.
 
 ## Novità della 0.15.0
 
