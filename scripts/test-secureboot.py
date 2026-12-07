@@ -33,6 +33,8 @@ KEYS = os.environ.get("SB_KEYS", os.path.expanduser("~/.justos-keys"))
 OVMF = os.environ.get("OVMF_DIR", "/usr/share/OVMF")
 SNAKEOIL = os.environ.get("SNAKEOIL_DIR", "/usr/share/ovmf")
 BUILD = os.path.join(ROOT, "build")
+# The size of the live CD, as in the Makefile (the firmware of the drivers is in it).
+LIVE_SIZE = os.environ.get("LIVE_SIZE", "64M")
 os.makedirs(WORK, exist_ok=True)
 
 DOWN, ENTER = b"\x1b[B", b"\r"
@@ -138,7 +140,7 @@ class Machine:
 def iso(name, efi, key, shim):
     """A live CD from the build's pieces."""
     out = os.path.join(WORK, name)
-    args = [JUSTTOOL, "iso", out, "--size", "48M", "--stage1", f"{BUILD}/stage1.bin", "--stage2", f"{BUILD}/stage2.bin",
+    args = [JUSTTOOL, "iso", out, "--size", LIVE_SIZE, "--stage1", f"{BUILD}/stage1.bin", "--stage2", f"{BUILD}/stage2.bin",
             "--efi", efi, "--kernel-key", key, "--kernel", os.path.join(ROOT, "system/target/x86_64-unknown-none/release/just-kernel"),
             "--drivers", f"{BUILD}/drivers", "--files", f"{BUILD}/liveroot"]
     if shim:
