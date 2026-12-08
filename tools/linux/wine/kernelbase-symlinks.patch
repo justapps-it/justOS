@@ -1,0 +1,161 @@
+description: CreateSymbolicLinkW and cmd's mklink /J make Unix symbolic links
+
+Wine 10.0 has no reparse points: CreateSymbolicLinkW is a stub that answers
+TRUE and makes nothing, and cmd's mklink /J fails ("Junction links currently
+not supported"). AutoCAD's Identity Manager runs mklink /J for its Current
+folder after its install, and its failure rolls back all of AutoCAD. Here
+the link is a Unix symbolic link made by /usr/bin/ln (Wine starts Unix
+programs given as \\?\unix\ paths), which Wine's file functions follow.
+
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -975,13 +975,136 @@
+ }
+ 
+ 
++/* The Unix name of a DOS path; its last element need not exist. */
++static char *symlink_unix_name( const WCHAR *dos )
++{
++    UNICODE_STRING nt_name;
++    OBJECT_ATTRIBUTES attr;
++    NTSTATUS status;
++    ULONG size = 256;
++    char *buffer;
++
++    if (!RtlDosPathNameToNtPathName_U( dos, &nt_name, NULL, NULL ))
++    {
++        SetLastError( ERROR_PATH_NOT_FOUND );
++        return NULL;
++    }
++    InitializeObjectAttributes( &attr, &nt_name, 0, 0, NULL );
++    for (;;)
++    {
++        if (!(buffer = HeapAlloc( GetProcessHeap(), 0, size )))
++        {
++            RtlFreeUnicodeString( &nt_name );
++            SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++            return NULL;
++        }
++        status = wine_nt_to_unix_file_name( &attr, buffer, &size, FILE_OPEN_IF );
++        if (status != STATUS_BUFFER_TOO_SMALL) break;
++        HeapFree( GetProcessHeap(), 0, buffer );
++    }
++    RtlFreeUnicodeString( &nt_name );
++    if (status && status != STATUS_NO_SUCH_FILE)
++    {
++        HeapFree( GetProcessHeap(), 0, buffer );
++        SetLastError( RtlNtStatusToDosError( status ) );
++        return NULL;
++    }
++    return buffer;
++}
++
++/* Appends a Unix path (UTF-8) to a command line, in double quotes. */
++static WCHAR *symlink_append_quoted( WCHAR *p, const char *unix_name )
++{
++    *p++ = '"';
++    p += MultiByteToWideChar( CP_UTF8, 0, unix_name, -1, p, MAX_PATH * 3 ) - 1;
++    *p++ = '"';
++    return p;
++}
++
+ /*************************************************************************
+  *	CreateSymbolicLinkW   (kernelbase.@)
++ *
++ * Wine 10.0 has no reparse points: the link is a Unix symbolic link, made
++ * by the system's ln (/usr/bin/ln, started as a Unix program), which Wine's
++ * file functions follow as the target itself. Directory junctions
++ * (cmd's mklink /J) are made the same way.
+  */
+ BOOLEAN WINAPI /* DECLSPEC_HOTPATCH */ CreateSymbolicLinkW( LPCWSTR link, LPCWSTR target, DWORD flags )
+ {
+-    FIXME( "(%s %s %ld): stub\n", debugstr_w(link), debugstr_w(target), flags );
+-    return TRUE;
++    static const WCHAR lnW[] = L"\\\\?\\unix\\usr\\bin\\ln";
++    char *unix_link = NULL, *unix_target = NULL;
++    WCHAR *cmdline = NULL, *p;
++    BOOL target_exists, ret = FALSE;
++    STARTUPINFOW si = { sizeof(si) };
++    PROCESS_INFORMATION pi;
++    DWORD i;
++
++    TRACE( "(%s %s %ld)\n", debugstr_w(link), debugstr_w(target), flags );
++
++    if (!link || !target || !*link || !*target)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    if (GetFileAttributesW( link ) != INVALID_FILE_ATTRIBUTES)
++    {
++        SetLastError( ERROR_ALREADY_EXISTS );
++        return FALSE;
++    }
++    if (!(unix_link = symlink_unix_name( link ))) goto done;
++
++    if (RtlDetermineDosPathNameType_U( target ) == RELATIVE_PATH)
++    {
++        /* a relative target stays relative to the link's folder */
++        int len = WideCharToMultiByte( CP_UTF8, 0, target, -1, NULL, 0, NULL, NULL );
++        if (!(unix_target = HeapAlloc( GetProcessHeap(), 0, len ))) goto done;
++        WideCharToMultiByte( CP_UTF8, 0, target, -1, unix_target, len, NULL, NULL );
++        for (i = 0; unix_target[i]; i++) if (unix_target[i] == '\\') unix_target[i] = '/';
++    }
++    else if (!(unix_target = symlink_unix_name( target ))) goto done;
++
++    if (!(cmdline = HeapAlloc( GetProcessHeap(), 0,
++                               (strlen( unix_link ) + strlen( unix_target ) + 64) * sizeof(WCHAR) )))
++    {
++        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++        goto done;
++    }
++    p = cmdline;
++    wcscpy( p, L"ln -s -- " );
++    p += wcslen( p );
++    p = symlink_append_quoted( p, unix_target );
++    *p++ = ' ';
++    p = symlink_append_quoted( p, unix_link );
++    *p = 0;
++
++    target_exists = GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES;
++    if (!CreateProcessW( lnW, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi ))
++    {
++        WARN( "cannot start /usr/bin/ln: %lu\n", GetLastError() );
++        goto done;
++    }
++    if (pi.hThread) CloseHandle( pi.hThread );
++    if (pi.hProcess) CloseHandle( pi.hProcess );
++
++    /* Wine starts a Unix program detached: wait until the link is there */
++    for (i = 0; i < 200; i++)
++    {
++        if (GetFileAttributesW( link ) != INVALID_FILE_ATTRIBUTES) break;
++        if (!target_exists && i >= 20) break;  /* a dangling link cannot be seen */
++        Sleep( 10 );
++    }
++    if (target_exists && i == 200)
++    {
++        SetLastError( ERROR_ACCESS_DENIED );
++        goto done;
++    }
++    ret = TRUE;
++
++done:
++    HeapFree( GetProcessHeap(), 0, unix_link );
++    HeapFree( GetProcessHeap(), 0, unix_target );
++    HeapFree( GetProcessHeap(), 0, cmdline );
++    return ret;
+ }
+ 
+ 
+--- a/programs/cmd/builtins.c
++++ b/programs/cmd/builtins.c
+@@ -4021,7 +4021,7 @@
+         else if(!junction)
+             ret = CreateSymbolicLinkW(file1, file2, isdir);
+         else
+-            TRACE("Junction links currently not supported.\n");
++            ret = CreateSymbolicLinkW(file1, file2, SYMBOLIC_LINK_FLAG_DIRECTORY);
+     }
+ 
+     if (ret) return errorlevel = NO_ERROR;

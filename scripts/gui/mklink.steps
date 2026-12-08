@@ -1,0 +1,28 @@
+# cmd's mklink /J and CreateSymbolicLinkW (tools/linux/wine/kernelbase-symlinks.patch):
+# a junction for a folder, as AutoCAD's Identity Manager makes, in a path
+# with spaces; the file inside must be read through the link.
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial ./wine64 cmd /c mkdir "C:\Program Files\T x\1.0"
+wait 15
+serial ./wine64 cmd /c "echo ciao-dal-link> C:\v.txt"
+wait 15
+serial ./wine64 cmd /c copy C:\v.txt "C:\Program Files\T x\1.0\v.txt"
+wait 15
+serial ./wine64 cmd /c mklink /J "C:\Program Files\T x\Current" "C:\Program Files\T x\1.0"
+wait 20
+serial ./wine64 cmd /c "echo mklink-exit=%errorlevel%"
+wait 15
+serial ./wine64 cmd /c type "C:\Program Files\T x\Current\v.txt"
+wait 15
+serial ./wine64 cmd /c mklink /J "C:\Program Files\T x\Current" "C:\Program Files\T x\1.0"
+wait 20
+serial cd sys:/usr/bin
+serial ./sh -c "ls -la '/home/.wine/drive_c/Program Files/T x'"
+wait 10
+serial shutdown
+wait 20
