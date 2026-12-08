@@ -525,7 +525,7 @@ ICONS = [
     ("mail", ticly("internet-mail")),
     ("calculator", ticly("justos-calculator")),
     ("music", ticly("justos-music")),
-    ("photos", ticly("applications-graphics")),
+    ("photos", ticly("justos-photos")),
     ("store", ticly("org.kde.discover")),
     ("text-editor", ticly("accessories-text-editor")),
     ("settings", ticly("preferences-system")),

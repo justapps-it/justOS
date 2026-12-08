@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E9EBEF"/></linearGradient>
+    <linearGradient id="topRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="0.25" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="bottomRim" x1="0" y1="0" x2="0" y2="1"><stop offset="0.75" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.18"/></linearGradient>
+    <linearGradient id="innerShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0.7" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
+    <linearGradient id="q1" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="800"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E6ECF5"/></linearGradient>
+    
+  </defs>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#bg)"/>
+  <rect width="824" height="824" x="100" y="100" rx="225" fill="url(#innerShade)"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#topRim)" stroke-width="6"/>
+  <rect width="818" height="818" x="103" y="103" rx="222" fill="none" stroke="url(#bottomRim)" stroke-width="6"/>
+  <g><g transform="translate(96 96) scale(4)"><ellipse cx="104.00" cy="74.00" rx="22" ry="36" transform="rotate(0 104.00 74.00)" fill="#ff9f43" fill-opacity=".85"/><ellipse cx="129.98" cy="89.00" rx="22" ry="36" transform="rotate(60 129.98 89.00)" fill="#ff5a5f" fill-opacity=".85"/><ellipse cx="129.98" cy="119.00" rx="22" ry="36" transform="rotate(120 129.98 119.00)" fill="#c56cf0" fill-opacity=".85"/><ellipse cx="104.00" cy="134.00" rx="22" ry="36" transform="rotate(180 104.00 134.00)" fill="#4b7bec" fill-opacity=".85"/><ellipse cx="78.02" cy="119.00" rx="22" ry="36" transform="rotate(240 78.02 119.00)" fill="#26de81" fill-opacity=".85"/><ellipse cx="78.02" cy="89.00" rx="22" ry="36" transform="rotate(300 78.02 89.00)" fill="#fed330" fill-opacity=".85"/></g></g>
+</svg>
