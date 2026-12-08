@@ -6,13 +6,15 @@
 //! ([`input`]) and the timers ([`timers`], from the network thread) change
 //! it and produce the segments to send; those go out once the table's lock
 //! is released. Callers block on [`super::EVENTS`], which is signalled on
-//! every change.
+//! every change. Segments for 127.0.0.0/8 or our own address never reach
+//! the wire: they go straight back to [`input`] (loopback).
 
 use super::{checksum_with, local_ip, send_ipv4, Ip, EVENTS};
 use crate::sync::IrqLock;
 use crate::time;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// What we advertise and buffer per connection.
 const RECV_BUF: usize = 256 * 1024;
@@ -467,20 +469,69 @@ fn parse(body: &[u8]) -> Option<Seg<'_>> {
     })
 }
 
+/// Whether a destination is this machine: 127.0.0.0/8 or our own address.
+fn is_local(dst: Ip) -> bool {
+    dst.0[0] == 127 || local_ip() == Some(dst)
+}
+
+/// Segments for this machine, waiting to be handed to [`input`].
+static LOOPBACK: IrqLock<VecDeque<(Ip, Vec<u8>)>> = IrqLock::new(VecDeque::new());
+/// Someone is handing them over: [`input`] sends its answers through
+/// [`send_all`] again, and they join the queue instead of nesting.
+static LOOPING: AtomicBool = AtomicBool::new(false);
+
 fn send_all(out: Vec<Out>) {
     if out.is_empty() {
         return;
     }
+    let mut looped = false;
     for o in out {
-        let Some(src) = local_ip() else { continue };
         let mut seg = o.seg;
+        // Loopback: from the address it was sent to, never on the wire.
+        let src = if is_local(o.dst) {
+            o.dst
+        } else {
+            match local_ip() {
+                Some(ip) => ip,
+                None => continue,
+            }
+        };
         let c = checksum_with(src, o.dst, 6, &seg);
         seg[16..18].copy_from_slice(&c.to_be_bytes());
-        let _ = send_ipv4(o.dst, 6, &seg);
+        if is_local(o.dst) {
+            LOOPBACK.lock().push_back((o.dst, seg));
+            looped = true;
+        } else {
+            let _ = send_ipv4(o.dst, 6, &seg);
+        }
+    }
+    if looped {
+        deliver_loopback();
     }
     // What was sent may have set a retransmission timer the network thread
     // does not know of yet.
     super::kick();
+}
+
+/// Hands the loopback queue to [`input`], one segment at a time, until it
+/// is empty (what [`input`] answers is queued and handed over too).
+fn deliver_loopback() {
+    loop {
+        if LOOPING.swap(true, Ordering::Acquire) {
+            return;
+        }
+        loop {
+            let next = LOOPBACK.lock().pop_front();
+            let Some((ip, seg)) = next else { break };
+            input(ip, ip, &seg);
+        }
+        LOOPING.store(false, Ordering::Release);
+        // A segment queued after the last look and before the flag went
+        // down would wait for the next one: look again.
+        if LOOPBACK.lock().is_empty() {
+            return;
+        }
+    }
 }
 
 /// The window this side advertised is nearly shut and the application has
@@ -805,7 +856,7 @@ pub type Conn = u32;
 /// Starts opening a connection to `ip`:`port` from `local_port` (0: any),
 /// without waiting: [`status`] tells how it goes.
 pub fn open(ip: Ip, port: u16, local_port: u16) -> Result<Conn, &'static str> {
-    if local_ip().is_none() {
+    if local_ip().is_none() && !is_local(ip) {
         return Err("the network is not configured");
     }
     let mut out = Vec::new();
@@ -859,7 +910,7 @@ pub fn pending(id: Conn) -> usize {
 
 /// Opens a connection to `ip`:`port`; waits up to `timeout_ms`.
 pub fn connect(ip: Ip, port: u16, timeout_ms: u64) -> Result<Conn, &'static str> {
-    if local_ip().is_none() {
+    if local_ip().is_none() && !is_local(ip) {
         return Err("the network is not configured");
     }
     let mut out = Vec::new();
