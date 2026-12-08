@@ -1,15 +1,19 @@
-description: CreateSymbolicLinkW and cmd's mklink /J make Unix symbolic links
+description: junctions and symbolic links as Unix symbolic links
 
 Wine 10.0 has no reparse points: CreateSymbolicLinkW is a stub that answers
-TRUE and makes nothing, and cmd's mklink /J fails ("Junction links currently
-not supported"). AutoCAD's Identity Manager runs mklink /J for its Current
-folder after its install, and its failure rolls back all of AutoCAD. Here
-the link is a Unix symbolic link made by /usr/bin/ln (Wine starts Unix
-programs given as \\?\unix\ paths), which Wine's file functions follow.
+TRUE and makes nothing, cmd's mklink /J fails ("Junction links currently not
+supported") and FSCTL_SET_REPARSE_POINT answers "not supported". AutoCAD's
+Identity Manager runs mklink /J for its Current folder, and its Licensing
+Service (AdskLicensingInstHelper makelink) makes the junction with
+FSCTL_SET_REPARSE_POINT on an empty folder; either failure rolls back all of
+AutoCAD. Here the link is a Unix symbolic link made by /usr/bin/ln (Wine
+starts Unix programs given as \\?\unix\ paths), which Wine's file functions
+follow; FSCTL_SET_REPARSE_POINT, in kernelbase's DeviceIoControl, replaces
+the empty folder or file of its handle with the link (rm -d, then ln).
 
 --- a/dlls/kernelbase/file.c
 +++ b/dlls/kernelbase/file.c
-@@ -975,13 +975,136 @@
+@@ -975,13 +975,274 @@
  }
  
  
@@ -53,32 +57,223 @@ programs given as \\?\unix\ paths), which Wine's file functions follow.
 +/* Appends a Unix path (UTF-8) to a command line, in double quotes. */
 +static WCHAR *symlink_append_quoted( WCHAR *p, const char *unix_name )
 +{
++    *p++ = ' ';
 +    *p++ = '"';
-+    p += MultiByteToWideChar( CP_UTF8, 0, unix_name, -1, p, MAX_PATH * 3 ) - 1;
++    p += MultiByteToWideChar( CP_UTF8, 0, unix_name, -1, p, strlen( unix_name ) + 1 ) - 1;
 +    *p++ = '"';
 +    return p;
++}
++
++/* The file index of what a path opens (a link opens its target). */
++static BOOL symlink_file_index( const WCHAR *path, ULONGLONG *index )
++{
++    BY_HANDLE_FILE_INFORMATION info;
++    HANDLE file;
++    BOOL ret;
++
++    file = CreateFileW( path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
++    if (file == INVALID_HANDLE_VALUE) return FALSE;
++    ret = GetFileInformationByHandle( file, &info );
++    CloseHandle( file );
++    if (ret) *index = ((ULONGLONG)info.nFileIndexHigh << 32) | info.nFileIndexLow;
++    return ret;
++}
++
++/*
++ * Wine 10.0 has no reparse points: a symbolic link or a junction is a Unix
++ * symbolic link, which Wine's file functions follow as the target itself.
++ * It is made by the system's /usr/bin/ln (Wine starts Unix programs given
++ * as \\?\unix\ paths). With replace set, the link takes the place of the
++ * empty folder or file at its path, as FSCTL_SET_REPARSE_POINT does: that
++ * one is removed first (rm -d, by /usr/bin/sh).
++ */
++static BOOL make_unix_symlink( const WCHAR *link, const WCHAR *target, BOOL relative, BOOL replace )
++{
++    char *unix_link = NULL, *unix_target = NULL;
++    WCHAR *cmdline = NULL, *p;
++    const WCHAR *app;
++    STARTUPINFOW si = { sizeof(si) };
++    PROCESS_INFORMATION pi;
++    ULONGLONG target_index = 0, index;
++    BOOL target_exists, ret = FALSE;
++    DWORD i;
++
++    if (!(unix_link = symlink_unix_name( link ))) goto done;
++    if (relative)
++    {
++        /* a relative target stays relative to the link's folder */
++        int len = WideCharToMultiByte( CP_UTF8, 0, target, -1, NULL, 0, NULL, NULL );
++        if (!(unix_target = HeapAlloc( GetProcessHeap(), 0, len ))) goto done;
++        WideCharToMultiByte( CP_UTF8, 0, target, -1, unix_target, len, NULL, NULL );
++        for (i = 0; unix_target[i]; i++) if (unix_target[i] == '\\') unix_target[i] = '/';
++        target_exists = FALSE;  /* not seen from here */
++    }
++    else
++    {
++        if (!(unix_target = symlink_unix_name( target ))) goto done;
++        target_exists = symlink_file_index( target, &target_index );
++    }
++
++    if (!(cmdline = HeapAlloc( GetProcessHeap(), 0,
++                               (strlen( unix_link ) + strlen( unix_target ) + 128) * sizeof(WCHAR) )))
++    {
++        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++        goto done;
++    }
++    if (replace)
++    {
++        app = L"\\\\?\\unix\\usr\\bin\\sh";
++        wcscpy( cmdline, L"sh -c \"rm -d -- \\\"$1\\\" && exec ln -s -- \\\"$2\\\" \\\"$1\\\"\" sh" );
++        p = cmdline + wcslen( cmdline );
++        p = symlink_append_quoted( p, unix_link );
++        p = symlink_append_quoted( p, unix_target );
++    }
++    else
++    {
++        app = L"\\\\?\\unix\\usr\\bin\\ln";
++        wcscpy( cmdline, L"ln -s --" );
++        p = cmdline + wcslen( cmdline );
++        p = symlink_append_quoted( p, unix_target );
++        p = symlink_append_quoted( p, unix_link );
++    }
++    *p = 0;
++
++    TRACE( "%s\n", debugstr_w(cmdline) );
++    if (!CreateProcessW( app, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi ))
++    {
++        WARN( "cannot start %s: %lu\n", debugstr_w(app), GetLastError() );
++        goto done;
++    }
++    if (pi.hThread) CloseHandle( pi.hThread );
++    if (pi.hProcess) CloseHandle( pi.hProcess );
++
++    /* Wine starts a Unix program detached: wait until the link leads to the target */
++    for (i = 0; i < 300; i++)
++    {
++        if (target_exists)
++        {
++            if (symlink_file_index( link, &index ) && index == target_index) break;
++        }
++        else if (i >= 30) break;  /* a dangling or relative link: give ln the time */
++        Sleep( 10 );
++    }
++    if (target_exists && i == 300)
++    {
++        WARN( "the link %s did not appear\n", debugstr_w(link) );
++        SetLastError( ERROR_ACCESS_DENIED );
++        goto done;
++    }
++    ret = TRUE;
++
++done:
++    HeapFree( GetProcessHeap(), 0, unix_link );
++    HeapFree( GetProcessHeap(), 0, unix_target );
++    HeapFree( GetProcessHeap(), 0, cmdline );
++    return ret;
++}
++
++/* The layout of REPARSE_DATA_BUFFER (ddk/ntifs.h) for the two tags made here. */
++struct symlink_reparse_buffer
++{
++    ULONG  ReparseTag;
++    USHORT ReparseDataLength;
++    USHORT Reserved;
++    USHORT SubstituteNameOffset;
++    USHORT SubstituteNameLength;
++    USHORT PrintNameOffset;
++    USHORT PrintNameLength;
++    union
++    {
++        WCHAR PathBuffer[1];                         /* IO_REPARSE_TAG_MOUNT_POINT */
++        struct { ULONG Flags; WCHAR PathBuffer[1]; } link;  /* IO_REPARSE_TAG_SYMLINK */
++    };
++};
++
++/* FSCTL_SET_REPARSE_POINT for a junction or a symbolic link, on the handle
++ * of the empty folder or file it replaces. Other tags go to ntdll. */
++static BOOL set_reparse_point( HANDLE handle, const struct symlink_reparse_buffer *buf, DWORD size,
++                               BOOL *handled )
++{
++    const WCHAR *names;
++    WCHAR *target = NULL, *link = NULL;
++    BOOL relative = FALSE, ret = FALSE;
++    DWORD len, header;
++
++    *handled = FALSE;
++    if (size < offsetof( struct symlink_reparse_buffer, PathBuffer )) return FALSE;
++    if (buf->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
++    {
++        header = offsetof( struct symlink_reparse_buffer, PathBuffer );
++        names = buf->PathBuffer;
++    }
++    else if (buf->ReparseTag == IO_REPARSE_TAG_SYMLINK)
++    {
++        header = offsetof( struct symlink_reparse_buffer, link.PathBuffer );
++        if (size < header) return FALSE;
++        names = buf->link.PathBuffer;
++        relative = (buf->link.Flags & 1) != 0;  /* SYMLINK_FLAG_RELATIVE */
++    }
++    else return FALSE;
++
++    *handled = TRUE;
++    if ((DWORD)buf->SubstituteNameOffset + buf->SubstituteNameLength > size - header ||
++        (DWORD)buf->PrintNameOffset + buf->PrintNameLength > size - header)
++    {
++        SetLastError( ERROR_INVALID_REPARSE_DATA );
++        return FALSE;
++    }
++
++    /* the target: the substitute name without its \??\ prefix, or the print name */
++    len = buf->SubstituteNameLength / sizeof(WCHAR);
++    if (!(target = HeapAlloc( GetProcessHeap(), 0, (max( len, buf->PrintNameLength / sizeof(WCHAR) ) + 1) * sizeof(WCHAR) )))
++        goto nomem;
++    if (len)
++    {
++        memcpy( target, (const char *)names + buf->SubstituteNameOffset, len * sizeof(WCHAR) );
++        target[len] = 0;
++        if (len > 4 && !wcsncmp( target, L"\\??\\", 4 )) memmove( target, target + 4, (len - 3) * sizeof(WCHAR) );
++    }
++    else
++    {
++        len = buf->PrintNameLength / sizeof(WCHAR);
++        memcpy( target, (const char *)names + buf->PrintNameOffset, len * sizeof(WCHAR) );
++        target[len] = 0;
++    }
++    if (!*target)
++    {
++        SetLastError( ERROR_INVALID_REPARSE_DATA );
++        goto done;
++    }
++
++    /* the link: the path of the handle */
++    len = GetFinalPathNameByHandleW( handle, NULL, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS );
++    if (!len) goto done;
++    if (!(link = HeapAlloc( GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR) ))) goto nomem;
++    if (!GetFinalPathNameByHandleW( handle, link, len + 1, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS )) goto done;
++
++    TRACE( "%s -> %s (tag %#lx)\n", debugstr_w(link), debugstr_w(target), buf->ReparseTag );
++    ret = make_unix_symlink( link, target, relative, TRUE );
++    goto done;
++
++nomem:
++    SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++done:
++    HeapFree( GetProcessHeap(), 0, target );
++    HeapFree( GetProcessHeap(), 0, link );
++    return ret;
 +}
 +
  /*************************************************************************
   *	CreateSymbolicLinkW   (kernelbase.@)
 + *
-+ * Wine 10.0 has no reparse points: the link is a Unix symbolic link, made
-+ * by the system's ln (/usr/bin/ln, started as a Unix program), which Wine's
-+ * file functions follow as the target itself. Directory junctions
-+ * (cmd's mklink /J) are made the same way.
++ * A Unix symbolic link (see make_unix_symlink): Wine 10.0 has no reparse
++ * points. cmd's mklink /J makes directory junctions through here too.
   */
  BOOLEAN WINAPI /* DECLSPEC_HOTPATCH */ CreateSymbolicLinkW( LPCWSTR link, LPCWSTR target, DWORD flags )
  {
 -    FIXME( "(%s %s %ld): stub\n", debugstr_w(link), debugstr_w(target), flags );
 -    return TRUE;
-+    static const WCHAR lnW[] = L"\\\\?\\unix\\usr\\bin\\ln";
-+    char *unix_link = NULL, *unix_target = NULL;
-+    WCHAR *cmdline = NULL, *p;
-+    BOOL target_exists, ret = FALSE;
-+    STARTUPINFOW si = { sizeof(si) };
-+    PROCESS_INFORMATION pi;
-+    DWORD i;
-+
 +    TRACE( "(%s %s %ld)\n", debugstr_w(link), debugstr_w(target), flags );
 +
 +    if (!link || !target || !*link || !*target)
@@ -91,63 +286,34 @@ programs given as \\?\unix\ paths), which Wine's file functions follow.
 +        SetLastError( ERROR_ALREADY_EXISTS );
 +        return FALSE;
 +    }
-+    if (!(unix_link = symlink_unix_name( link ))) goto done;
-+
-+    if (RtlDetermineDosPathNameType_U( target ) == RELATIVE_PATH)
-+    {
-+        /* a relative target stays relative to the link's folder */
-+        int len = WideCharToMultiByte( CP_UTF8, 0, target, -1, NULL, 0, NULL, NULL );
-+        if (!(unix_target = HeapAlloc( GetProcessHeap(), 0, len ))) goto done;
-+        WideCharToMultiByte( CP_UTF8, 0, target, -1, unix_target, len, NULL, NULL );
-+        for (i = 0; unix_target[i]; i++) if (unix_target[i] == '\\') unix_target[i] = '/';
-+    }
-+    else if (!(unix_target = symlink_unix_name( target ))) goto done;
-+
-+    if (!(cmdline = HeapAlloc( GetProcessHeap(), 0,
-+                               (strlen( unix_link ) + strlen( unix_target ) + 64) * sizeof(WCHAR) )))
-+    {
-+        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
-+        goto done;
-+    }
-+    p = cmdline;
-+    wcscpy( p, L"ln -s -- " );
-+    p += wcslen( p );
-+    p = symlink_append_quoted( p, unix_target );
-+    *p++ = ' ';
-+    p = symlink_append_quoted( p, unix_link );
-+    *p = 0;
-+
-+    target_exists = GetFileAttributesW( target ) != INVALID_FILE_ATTRIBUTES;
-+    if (!CreateProcessW( lnW, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi ))
-+    {
-+        WARN( "cannot start /usr/bin/ln: %lu\n", GetLastError() );
-+        goto done;
-+    }
-+    if (pi.hThread) CloseHandle( pi.hThread );
-+    if (pi.hProcess) CloseHandle( pi.hProcess );
-+
-+    /* Wine starts a Unix program detached: wait until the link is there */
-+    for (i = 0; i < 200; i++)
-+    {
-+        if (GetFileAttributesW( link ) != INVALID_FILE_ATTRIBUTES) break;
-+        if (!target_exists && i >= 20) break;  /* a dangling link cannot be seen */
-+        Sleep( 10 );
-+    }
-+    if (target_exists && i == 200)
-+    {
-+        SetLastError( ERROR_ACCESS_DENIED );
-+        goto done;
-+    }
-+    ret = TRUE;
-+
-+done:
-+    HeapFree( GetProcessHeap(), 0, unix_link );
-+    HeapFree( GetProcessHeap(), 0, unix_target );
-+    HeapFree( GetProcessHeap(), 0, cmdline );
-+    return ret;
++    return make_unix_symlink( link, target, RtlDetermineDosPathNameType_U( target ) == RELATIVE_PATH, FALSE );
  }
  
  
+@@ -4255,6 +4516,23 @@
+     TRACE( "(%p,%lx,%p,%ld,%p,%ld,%p,%p)\n",
+            handle, code, in_buff, in_count, out_buff, out_count, returned, overlapped );
+ 
++    /* junctions and symbolic links: Unix symbolic links (see set_reparse_point) */
++    if (code == FSCTL_SET_REPARSE_POINT && in_buff)
++    {
++        BOOL handled, ret = set_reparse_point( handle, in_buff, in_count, &handled );
++        if (handled)
++        {
++            if (returned) *returned = 0;
++            if (overlapped)
++            {
++                overlapped->Internal = ret ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
++                overlapped->InternalHigh = 0;
++                if (overlapped->hEvent) SetEvent( overlapped->hEvent );
++            }
++            return ret;
++        }
++    }
++
+     if (overlapped)
+     {
+         piosb = (IO_STATUS_BLOCK *)overlapped;
 --- a/programs/cmd/builtins.c
 +++ b/programs/cmd/builtins.c
 @@ -4021,7 +4021,7 @@

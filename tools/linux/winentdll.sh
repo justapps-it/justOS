@@ -34,10 +34,11 @@
 #    in Wine every process is in session 1, so they ran as console
 #    programs and their installers failed (error 1053, then MSI 1627);
 #  - kernelbase-symlinks.patch (with cmd.exe, also built here):
-#    CreateSymbolicLinkW (a stub in Wine 10.0) and cmd's mklink /J make a
-#    Unix symbolic link with /usr/bin/ln. AutoCAD's Identity Manager makes
-#    a junction for its Current folder, and without it all of AutoCAD's
-#    install rolls back.
+#    CreateSymbolicLinkW (a stub in Wine 10.0), cmd's mklink /J and
+#    FSCTL_SET_REPARSE_POINT (junctions and symbolic links) make a Unix
+#    symbolic link with /usr/bin/ln. AutoCAD's Identity Manager and its
+#    Licensing Service make junctions for their Current folders, and
+#    without them all of AutoCAD's install rolls back.
 #
 # Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
 # winebuild lays out delay imports (without it the build's ntdll.dll
