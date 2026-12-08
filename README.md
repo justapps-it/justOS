@@ -4,23 +4,31 @@
 
 ### An operating system for x86-64 PCs, written from scratch in Rust.
 
+<img src="docs/screenshots/demo.gif" alt="justOS booting in QEMU: the setup assistant, the desktop, a justScript program running in the Terminal, the control centre and Firefox" width="800">
+
+[![Build](https://img.shields.io/github/actions/workflow/status/justapps-it/justOS/build.yml?branch=main&label=build&style=flat-square)](https://github.com/justapps-it/justOS/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/justapps-it/justOS?style=flat-square&color=2f6fed)](https://github.com/justapps-it/justOS/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/justapps-it/justOS/total?style=flat-square&color=2f6fed)](https://github.com/justapps-it/justOS/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-171615?style=flat-square)](LICENSE)
+[![Rust](https://img.shields.io/badge/written%20in-Rust-171615?style=flat-square&logo=rust)](https://www.rust-lang.org)
+[![Website](https://img.shields.io/badge/web-justos.dev-171615?style=flat-square)](https://justos.dev)
+
+**Try it in one line** (needs [QEMU](https://www.qemu.org/download/); the 96 MB live CD runs in memory, while
+[the full image](#try-it) also has Firefox and Wine):
+
+```sh
+curl -LO https://github.com/justapps-it/justOS/releases/latest/download/justos.iso && qemu-system-x86_64 -m 2G -cdrom justos.iso
+```
+
 Boot loader for BIOS and UEFI, kernel, file system, drivers and graphical
 interface: all designed for it. And on top of it run Firefox, Linux programs
 and Windows programs.
-
-[![Build](https://github.com/justapps-it/justOS/actions/workflows/build.yml/badge.svg)](https://github.com/justapps-it/justOS/actions/workflows/build.yml)
-[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-171615)](LICENSE)
-[![Rust](https://img.shields.io/badge/written%20in-Rust-171615?logo=rust)](https://www.rust-lang.org)
 
 [Try it](#try-it) ·
 [Features](#features) ·
 [Project status](#project-status) ·
 [Documentation](#documentation) ·
 [Roadmap](docs/roadmap.md)
-
-<br>
-
-<img src="docs/screenshots/scrivania.png" alt="The justOS desktop: the time at the top and the dynamic bar at the bottom" width="800">
 
 </div>
 
