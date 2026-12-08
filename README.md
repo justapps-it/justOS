@@ -13,7 +13,8 @@
 [![Rust](https://img.shields.io/badge/written%20in-Rust-171615?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![Website](https://img.shields.io/badge/web-justos.dev-171615?style=flat-square)](https://justos.dev)
 
-**Try it in one line** (needs [QEMU](https://www.qemu.org/download/); the 96 MB live CD runs in memory):
+**Try it in one line** (needs [QEMU](https://www.qemu.org/download/); the 96 MB live CD runs in memory, while
+[the full image](#try-it) also has Firefox and Wine):
 
 ```sh
 curl -LO https://github.com/justapps-it/justOS/releases/latest/download/justos.iso && qemu-system-x86_64 -m 2G -cdrom justos.iso
