@@ -109,6 +109,29 @@ struct Table {
 
 static TABLE: IrqLock<Table> = IrqLock::new(Table { conns: BTreeMap::new(), next_id: 1, next_port: 49152 });
 
+impl Table {
+    /// The next ephemeral port (49152 and up) that no connection uses.
+    fn free_port(&mut self) -> u16 {
+        let mut lport = self.next_port;
+        for _ in 0..16384 {
+            lport = if lport == u16::MAX { 49152 } else { lport + 1 };
+            if !self.conns.values().any(|c| c.local_port == lport) {
+                break;
+            }
+        }
+        self.next_port = lport;
+        lport
+    }
+}
+
+/// An ephemeral port for a socket bound to port 0, chosen at bind time so
+/// that getsockname tells it before listen or connect (Wine reads the
+/// address right after bind and keeps it: a Windows service that listens
+/// on 127.0.0.1:0 and hands its port to a helper needs the real one).
+pub fn ephemeral_port() -> u16 {
+    TABLE.lock().free_port()
+}
+
 fn seq_lt(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) < 0
 }
@@ -789,16 +812,7 @@ pub fn open(ip: Ip, port: u16, local_port: u16) -> Result<Conn, &'static str> {
     let id = {
         let mut t = TABLE.lock();
         let tab = &mut *t;
-        let mut lport = if local_port != 0 { local_port } else { tab.next_port };
-        if local_port == 0 {
-            for _ in 0..16384 {
-                lport = if lport == u16::MAX { 49152 } else { lport + 1 };
-                if !tab.conns.values().any(|c| c.local_port == lport) {
-                    break;
-                }
-            }
-            tab.next_port = lport;
-        }
+        let lport = if local_port != 0 { local_port } else { tab.free_port() };
         let mut c = Tcb::new(lport, (ip, port), State::SynSent);
         let opts = c.syn_options();
         let seq = c.snd_nxt;
@@ -852,14 +866,7 @@ pub fn connect(ip: Ip, port: u16, timeout_ms: u64) -> Result<Conn, &'static str>
     let id = {
         let mut t = TABLE.lock();
         let tab = &mut *t;
-        let mut lport = tab.next_port;
-        for _ in 0..16384 {
-            lport = if lport == u16::MAX { 49152 } else { lport + 1 };
-            if !tab.conns.values().any(|c| c.local_port == lport) {
-                break;
-            }
-        }
-        tab.next_port = lport;
+        let lport = tab.free_port();
         let mut c = Tcb::new(lport, (ip, port), State::SynSent);
         let opts = c.syn_options();
         let seq = c.snd_nxt;

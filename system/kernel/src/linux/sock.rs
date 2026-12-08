@@ -400,6 +400,9 @@ pub fn sys_bind(fd: i32, addr: u64, len: u64) -> i64 {
     };
     // An isolated socket's port is its namespace's, not the system's.
     if s.stream || s.isolated {
+        // Port 0: one is chosen now, so getsockname right after bind gives
+        // it (an isolated socket keeps 0: it never reaches the network).
+        let port = if port == 0 && s.stream && !s.isolated { tcp::ephemeral_port() } else { port };
         *s.state.lock() = State::Fresh { port };
         return 0;
     }
@@ -433,7 +436,7 @@ pub fn sys_listen(fd: i32, backlog: u64) -> i64 {
     if s.isolated {
         return -err::EADDRNOTAVAIL;
     }
-    let port = if port == 0 { 40000 + (crate::time::uptime_ms() % 20000) as u16 } else { port };
+    let port = if port == 0 { tcp::ephemeral_port() } else { port };
     match tcp::listen(port) {
         Ok(c) => {
             *s.state.lock() = State::Listening(c, port);
