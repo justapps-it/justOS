@@ -240,6 +240,20 @@ fn udp_datagram(src_port: u16, dst_port: u16, data: &[u8]) -> Vec<u8> {
 }
 
 pub fn send_udp(dst: Ip, src_port: u16, dst_port: u16, data: &[u8]) -> Result<(), &'static str> {
+    // For this machine (127.0.0.0/8 or its own address): straight into the
+    // port's queue, as the network card would never bring it back. A port
+    // nobody opened loses it, as on the wire.
+    if tcp::is_local(dst) {
+        let mut s = STACK.lock();
+        if let Some(q) = s.udp.get_mut(&dst_port) {
+            if q.len() < 32 {
+                q.push((dst, src_port, data.to_vec()));
+            }
+        }
+        drop(s);
+        EVENTS.notify_all();
+        return Ok(());
+    }
     send_ipv4(dst, 17, &udp_datagram(src_port, dst_port, data))
 }
 

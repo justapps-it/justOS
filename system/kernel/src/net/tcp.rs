@@ -470,7 +470,7 @@ fn parse(body: &[u8]) -> Option<Seg<'_>> {
 }
 
 /// Whether a destination is this machine: 127.0.0.0/8 or our own address.
-fn is_local(dst: Ip) -> bool {
+pub fn is_local(dst: Ip) -> bool {
     dst.0[0] == 127 || local_ip() == Some(dst)
 }
 
