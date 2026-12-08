@@ -48,6 +48,14 @@ wait 600
 serial ./wine64 cmd /c dir c:
 shot inst5
 serial ./wine64 cmd /c dir "c:\Program Files\Autodesk\AutoCAD 2027\acad.exe"
+# The licensing agent alone, with Wine's trace (timestamps, threads, waits,
+# sockets) for almost seven minutes: started by the service it took five
+# to eight minutes to connect, past the service's 30 seconds. The trace goes
+# to /home/agentlog/trace.log.gz (the workflow's collect input).
+serial cd sys:/usr/bin
+serial ./sh -c "mkdir -p /home/agentlog; cd /usr/lib/wine; WINEDEBUG=err+all,fixme-all,+timestamp,+pid,+process,+thread,+sync,+winsock,+loaddll ./wine64 '/home/.wine/drive_c/Program Files (x86)/Common Files/Autodesk Shared/AdskLicensing/Current/AdskLicensingAgent/AdskLicensingAgent.exe' -i diag-1 --no-gui -c 2 2>/home/agentlog/trace.log & sleep 400; gzip -6 /home/agentlog/trace.log; ls -la /home/agentlog; echo agent-trace-done"
+wait 420
+serial cd sys:/usr/lib/wine
 # Off, so that what the installer wrote is on the disk (its logs, for the
 # workflow's collect input).
 serial shutdown
