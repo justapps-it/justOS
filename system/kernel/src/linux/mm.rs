@@ -251,17 +251,19 @@ impl Drop for FileData {
     }
 }
 
-/// Files mapped MAP_SHARED by a mapping that may write, see [`SharedFile`].
+/// Files mapped MAP_SHARED by a mapping that may write (or of a file open
+/// to write), see [`SharedFile`].
 /// One stays here after its last mapping goes, until [`sweep_shared`]
 /// writes it back.
 static SHARED_FILES: IrqLock<Vec<Arc<SharedFile>>> = IrqLock::new(Vec::new());
 /// How many there are: reads and writes of files only look when some are.
 static SHARED_COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// A file mapped MAP_SHARED with write access: its pages in frames that
-/// every shared mapping of it maps (writable where the mapping may write),
-/// so that processes see each other's stores, as Android's property areas
-/// and SQLite's -shm files expect. While it is here, read() and write() of
+/// A file mapped MAP_SHARED with write access (or read-only, by a process
+/// that opened it to write): its pages in frames that every shared mapping
+/// of it maps (writable where the mapping may write), so that processes see
+/// each other's stores, as Android's property areas and SQLite's -shm files
+/// expect, and a read-only mapping sees what write() puts in the file (bbolt). While it is here, read() and write() of
 /// the file go through its frames; they go back to the file at msync and
 /// fsync, and when no mapping is left.
 pub struct SharedFile {
@@ -369,9 +371,9 @@ impl Drop for SharedFile {
 }
 
 /// The shared file open as `fd`, for a MAP_SHARED mapping: the one already
-/// here, or (for a mapping that may write) a new one. None: map the file
-/// as private mappings do.
-fn shared_file(fd: i32, write: bool) -> Result<Option<Arc<SharedFile>>, i64> {
+/// here, or (for a mapping that may write, or one of a file open to write:
+/// `writer`) a new one. None: map the file as private mappings do.
+fn shared_file(fd: i32, write: bool, writer: bool) -> Result<Option<Arc<SharedFile>>, i64> {
     let path = super::fd::file_path(fd).ok_or(-err::EBADF)?;
     let key = map_key(&path);
     let mut all = SHARED_FILES.lock();
@@ -381,7 +383,7 @@ fn shared_file(fd: i32, write: bool) -> Result<Option<Arc<SharedFile>>, i64> {
         }
         return Ok(Some(f.clone()));
     }
-    if !write {
+    if !write && !writer {
         return Ok(None);
     }
     let name = super::show_path(&path);
@@ -391,7 +393,8 @@ fn shared_file(fd: i32, write: bool) -> Result<Option<Arc<SharedFile>>, i64> {
         name,
         pages: IrqLock::new(BTreeMap::new()),
         writes: AtomicU64::new(0),
-        written: AtomicBool::new(true),
+        // Only a mapping that may write has anything to give back.
+        written: AtomicBool::new(write),
         detached: AtomicBool::new(false),
     });
     all.push(f.clone());
@@ -612,7 +615,11 @@ pub fn sys_mmap(addr: u64, len: u64, prot: u32, flags: u32, fd: i32, off: u64) -
             _ => None,
         };
         let file = if memfd.is_none() && shared {
-            match shared_file(fd, prot & PROT_WRITE != 0) {
+            // A read-only view of a file this process opened to write also
+            // shares the pages: databases such as bbolt and LMDB write with
+            // write() and read through the mapping, which must see it.
+            let writer = d.flags.load(Ordering::Relaxed) & (super::fd::O_WRONLY | super::fd::O_RDWR) != 0;
+            match shared_file(fd, prot & PROT_WRITE != 0, writer) {
                 Ok(f) => f,
                 Err(e) => return e,
             }
