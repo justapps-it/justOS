@@ -1,7 +1,8 @@
 # The README's demo (docs/screenshots/demo.gif, made by scripts/demo-gif.py):
 # a new image from power on, the setup assistant, the desktop, the Terminal
-# running a justScript program, the control centre. Run with setup=empty;
-# one shot a second while it boots.
+# running a justScript program, the control centre and Firefox. Run with
+# setup=empty and the default 1600x900 screen; one shot a second at boot.
+# No "/" typed: with the Italian keyboard QEMU's slash key is "-".
 shot b00
 wait 1
 shot b01
@@ -78,8 +79,8 @@ shot s4
 key ret
 wait 3
 shot d1
-wait 3
-move 512 394
+until 120 winprep: ready
+move 800 450
 wait 1
 shot d2
 key ctrl-spc
@@ -93,12 +94,22 @@ wait 1
 shot l3
 key ret
 wait 3
+type cd home
+key ret
+wait 0.5
+type cd justScript
+key ret
+wait 0.5
+type clear
+key ret
+wait 1
 shot t1
-type justscript 
+type justscript
 shot t2
-type justScript/
+key spc
+type hello
 shot t3
-type hello.as
+type .as
 shot t4
 key ret
 wait 1
@@ -109,7 +120,7 @@ wait 3
 shot t7
 key ctrl-q
 wait 1.5
-click 792 706
+click 1080 838
 wait 1.5
 shot c1
 key esc
