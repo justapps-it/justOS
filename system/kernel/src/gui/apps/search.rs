@@ -30,8 +30,8 @@ const STEP_NS: u64 = 4_000_000;
 const MIN_CONTENT_QUERY: usize = 3;
 /// The extensions of the files looked into.
 const TEXT: &[&str] = &[
-    "txt", "md", "markdown", "rst", "rs", "c", "h", "cc", "cpp", "hpp", "py", "js", "ts", "css", "json", "csv", "tsv", "html", "htm", "xml", "svg", "conf", "cfg", "ini", "toml",
-    "yaml", "yml", "sh", "log", "tex", "srt",
+    "txt", "md", "markdown", "rst", "rs", "c", "h", "cc", "cpp", "hpp", "py", "js", "ts", "css", "json", "csv", "tsv", "html", "htm",
+    "xml", "svg", "conf", "cfg", "ini", "toml", "yaml", "yml", "sh", "log", "tex", "srt",
 ];
 /// Characters of the matching line shown before the match, at most.
 const LEAD: usize = 24;
@@ -97,9 +97,23 @@ pub struct Index {
 /// A text file's words: as written, and folded for comparing.
 struct Text {
     body: String,
-    /// `body` in lower case, every letter the same number of bytes as in
-    /// `body` (see [`fold`]): a match here is at the same place there.
+    /// `body` in lower case and without accents (see [`fold`]).
     folded: String,
+    /// Where each byte of `folded` is in `body` (and the end), when a
+    /// letter folded takes fewer bytes ("é" to "e"); empty when they are
+    /// in the same places.
+    map: Vec<u32>,
+}
+
+impl Text {
+    /// A match in `folded` (from `at`, `len` bytes): where it is in `body`.
+    fn place(&self, at: usize, len: usize) -> (usize, usize) {
+        if self.map.is_empty() {
+            return (at, len);
+        }
+        let (a, b) = (self.map[at] as usize, self.map[at + len] as usize);
+        (a, b - a)
+    }
 }
 
 /// The search inside files for one query.
@@ -209,7 +223,7 @@ pub fn step(index: &mut Index) -> Vec<Found> {
                 let text = read_text(&it.path);
                 let found = text.as_ref().and_then(|t| content_hit(it, t, &s.query));
                 // Kept for the next letters while there is room.
-                let size = text.as_ref().map_or(0, |t| t.body.len() + t.folded.len());
+                let size = text.as_ref().map_or(0, |t| t.body.len() + t.folded.len() + t.map.len() * 4);
                 if *kept + size <= MAX_KEPT {
                     *kept += size;
                     texts.insert(i, text);
@@ -229,6 +243,37 @@ pub fn step(index: &mut Index) -> Vec<Found> {
     out
 }
 
+/// File's search inside files: what a text file of `size` bytes says
+/// about the query's `words` (folded with [`fold`]), if it says them all:
+/// the line around the first, with it marked. The words together, as
+/// typed (`phrase`), are looked for first.
+pub(crate) fn file_says(path: &str, size: u64, phrase: &str, words: &[String]) -> Option<(String, (usize, usize))> {
+    if size > MAX_TEXT || words.is_empty() || !is_text(&path.to_lowercase()) {
+        return None;
+    }
+    let t = read_text(path)?;
+    if let Some(at) = t.folded.find(phrase) {
+        let (at, len) = t.place(at, phrase.len());
+        return Some(snippet(&t.body, at, len));
+    }
+    if !words.iter().all(|w| t.folded.contains(w.as_str())) {
+        return None;
+    }
+    let at = t.folded.find(words[0].as_str())?;
+    let (at, len) = t.place(at, words[0].len());
+    Some(snippet(&t.body, at, len))
+}
+
+/// Can [`file_says`] look into a file with this name?
+pub(crate) fn readable(name: &str, size: u64) -> bool {
+    size <= MAX_TEXT && is_text(&name.to_lowercase())
+}
+
+/// [`fold`], for File's search.
+pub(crate) fn fold_text(s: &str) -> String {
+    fold(s)
+}
+
 /// Is a file with this name (in lower case) one that is looked into?
 fn is_text(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| TEXT.contains(&ext))
@@ -241,15 +286,16 @@ fn read_text(path: &str) -> Option<Text> {
         return None;
     }
     let body = String::from(String::from_utf8_lossy(&data));
-    let folded = fold(&body);
-    Some(Text { body, folded })
+    let (folded, map) = fold_mapped(&body);
+    Some(Text { body, folded, map })
 }
 
 /// The result for a text file that says `query` (folded), if it does: the
 /// file, and the line around the first match with the match brighter.
 fn content_hit(it: &Item, t: &Text, query: &str) -> Option<Found> {
     let at = t.folded.find(query)?;
-    let (line, mark) = snippet(&t.body, at, query.len());
+    let (at, len) = t.place(at, query.len());
+    let (line, mark) = snippet(&t.body, at, len);
     let name = String::from(it.path.rsplit('/').next().unwrap_or(&it.path));
     Some(Found {
         section: "Contenuto",
@@ -285,24 +331,34 @@ fn snippet(text: &str, at: usize, len: usize) -> (String, (usize, usize)) {
     (out, (from, to))
 }
 
-/// `s` in lower case for comparing, letter by letter: a letter whose lower
-/// case takes a different number of bytes stays as it is, so that a place
-/// in the result is the same place in `s` (Italian letters, accented ones
-/// included, all fold).
+/// `s` in lower case and without accents, for comparing ("Perché" and
+/// "perche" are the same): see `justshell::filesearch::fold_char`.
 fn fold(s: &str) -> String {
+    s.chars().map(justshell::filesearch::fold_char).collect()
+}
+
+/// [`fold`], and where each of its bytes is in `s` (with the end of `s`
+/// last), unless every letter stays as long as it was (then empty).
+fn fold_mapped(s: &str) -> (String, Vec<u32>) {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c.is_ascii() {
-            out.push(c.to_ascii_lowercase());
-            continue;
+    let mut map = Vec::new();
+    let mut same = true;
+    for (at, c) in s.char_indices() {
+        let f = justshell::filesearch::fold_char(c);
+        if same && f.len_utf8() != c.len_utf8() {
+            // From here on the places differ: those before were the same.
+            same = false;
+            map.extend((0..out.len()).map(|i| i as u32));
         }
-        let mut low = c.to_lowercase();
-        match (low.next(), low.next()) {
-            (Some(l), None) if l.len_utf8() == c.len_utf8() => out.push(l),
-            _ => out.push(c),
+        out.push(f);
+        if !same {
+            map.extend(core::iter::repeat_n(at as u32, f.len_utf8()));
         }
     }
-    out
+    if !same {
+        map.push(s.len() as u32);
+    }
+    (out, map)
 }
 
 /// The files and folders under the home, nearer ones first.

@@ -15,8 +15,8 @@ Format (little-endian):
                u32 offset of the mask in the data area
     data area: one byte of coverage (0-255) per mask pixel, row by row
 
-Fonts: Google Sans Flex (SIL Open Font License, in tools/assets/fonts, the
-typeface of the justOS design; a variable font, rendered at the weight and
+Fonts: Allo by Josh Puckett (SIL Open Font License, in tools/assets/fonts,
+the typeface of just UI; a variable font, rendered at the weight and
 optical size each use asks for) and DejaVu Sans Mono (Bitstream Vera
 licence); see system/kernel/assets/LICENSES.md.
 
@@ -29,14 +29,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 import os
 
-SANS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "GoogleSansFlex.ttf")
+SANS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Allo.ttf")
 DEJAVU = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 
 TEXT = [chr(c) for c in range(0x20, 0x7F)] + list("àèéìòùÀÈÉÌÒÙçÇ°·…–—€«»‘’“”×÷±²³•©−★→›")
 DIGITS = list(" 0123456789:.,-")
 
 # (file, pixel size, characters, weight) — the order is the font id in the
-# kernel. The weight applies to the variable Google Sans Flex only.
+# kernel. The weight applies to the variable Allo only.
 FONTS = [
     (SANS, 14, TEXT, 400),                  # 0 body
     (SANS, 14, TEXT, 560),                  # 1 body, strong

@@ -8,8 +8,10 @@ use super::gfx::{blend, Canvas, Rect};
 use super::Display;
 use crate::dev::input;
 
-const W: i32 = 16;
-const H: i32 = 24;
+const W: i32 = 23;
+const H: i32 = 23;
+/// Where the tip is in the picture: the room round it is for the shadow.
+const HOT: i32 = 2;
 
 pub struct Cursor {
     pub x: i32,
@@ -38,45 +40,120 @@ fn inside(poly: &[(i32, i32)], x: i32, y: i32) -> bool {
     odd
 }
 
+/// The arrow: a head pointing up and to the left with a notch at the
+/// back, every corner rounded wide, white inside a thick black edge. In tenths of a unit, the tip
+/// near (`HOT`, `HOT`).
+const ARROW: [(i32, i32); 76] = [(21, 52), (20, 49), (19, 46), (19, 42), (19, 38), (20, 35), (22, 32), (24, 29), (26, 26), (29, 24), (32, 22), (35, 20), (38, 19), (42, 19), (46, 19), (49, 20), (52, 21), (169, 66), (172, 67), (175, 69), (178, 71), (183, 76), (185, 79), (186, 82), (188, 86), (188, 89), (189, 93), (189, 96), (189, 100), (188, 103), (187, 107), (185, 110), (183, 113), (181, 116), (179, 119), (176, 121), (173, 123), (170, 124), (166, 126), (161, 127), (158, 129), (155, 130), (152, 132), (149, 134), (146, 136), (143, 138), (141, 141), (138, 143), (136, 146), (134, 149), (132, 152), (130, 155), (129, 158), (127, 161), (126, 165), (124, 170), (123, 173), (121, 176), (119, 179), (116, 181), (113, 183), (110, 185), (107, 187), (103, 188), (100, 189), (96, 189), (93, 189), (89, 188), (86, 188), (82, 186), (79, 185), (76, 183), (73, 180), (69, 175), (67, 172), (66, 169)];
+/// How thick the edge is, outside the shape, in tenths of a unit.
+const EDGE: i64 = 17;
+/// The edge's black.
+const INK: u32 = 0x0E;
+
+/// The shadow: how far down it falls and how soft it is, in pixels per
+/// unit; how dark.
+const SHADOW_DY: i32 = 1;
+const SHADOW_BLUR: i32 = 1;
+const SHADOW_ALPHA: u32 = 110;
+
+/// Is (`x`, `y`) within `d` of the outline `poly`?
+fn near(poly: &[(i32, i32)], x: i32, y: i32, d: i64) -> bool {
+    let (x, y) = (x as i64, y as i64);
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (ax, ay) = (poly[j].0 as i64, poly[j].1 as i64);
+        let (bx, by) = (poly[i].0 as i64, poly[i].1 as i64);
+        j = i;
+        let (dx, dy) = (bx - ax, by - ay);
+        let len = dx * dx + dy * dy;
+        // The nearest point of the side, as a fraction of it in 1/1024.
+        let t = if len == 0 { 0 } else { (((x - ax) * dx + (y - ay) * dy) * 1024 / len).clamp(0, 1024) };
+        let (px, py) = (ax + dx * t / 1024 - x, ay + dy * t / 1024 - y);
+        if px * px + py * py <= d * d {
+            return true;
+        }
+    }
+    false
+}
+
 /// The arrow at `scale` pixels per unit, anti-aliased with 4x4 samples per
-/// pixel: white with a dark outline.
+/// pixel, over its shadow.
 fn arrow(scale: i32) -> Canvas {
-    let shape: [(i32, i32); 7] = [(1, 1), (1, 18), (5, 14), (8, 21), (11, 20), (8, 13), (13, 13)];
-    // Quarter pixels per unit.
     let q = 4 * scale;
-    let p = |pts: &[(i32, i32)], grow: i32| -> alloc::vec::Vec<(i32, i32)> {
-        // Grow the shape around its middle by `grow` quarter units.
-        let (cx, cy) = (6 * q, 11 * q);
-        pts.iter()
-            .map(|&(x, y)| {
-                let (x, y) = (x * q, y * q);
-                (x + (x - cx).signum() * grow * scale, y + (y - cy).signum() * grow * scale)
-            })
-            .collect()
-    };
-    let outer = p(&shape, 5);
-    let inner = p(&shape, 0);
+    let shape: alloc::vec::Vec<(i32, i32)> = ARROW.iter().map(|&(x, y)| (x * q, y * q)).collect();
     let mut c = Canvas::new_at(W, H, 0, scale);
-    let stride = c.pixel_width();
-    for y in 0..c.pixel_height() {
-        for x in 0..stride {
-            let (mut o, mut i) = (0u32, 0u32);
+    let (pw, ph) = (c.pixel_width(), c.pixel_height());
+    // How much of each pixel the arrow with its edge covers, and its white
+    // inside (0 to 255).
+    let mut cover = alloc::vec![0u32; (pw * ph) as usize];
+    let mut white = alloc::vec![0u32; (pw * ph) as usize];
+    for y in 0..ph {
+        for x in 0..pw {
+            let (mut n, mut e) = (0, 0);
             for sy in 0..4 {
                 for sx in 0..4 {
-                    let (px, py) = (x * 4 + sx, y * 4 + sy);
-                    o += inside(&outer, px, py) as u32;
-                    i += inside(&inner, px, py) as u32;
+                    // The sample's middle, in tenths of a quarter pixel.
+                    let (px, py) = ((x * 4 + sx) * 10 + 5, (y * 4 + sy) * 10 + 5);
+                    let i = inside(&shape, px, py);
+                    n += i as u32;
+                    e += (i || near(&shape, px, py, EDGE * q as i64)) as u32;
                 }
             }
-            if o == 0 {
-                continue;
-            }
-            // Dark edge, white inside.
-            let a = o * 255 / 16;
-            let white = i * 255 / 16;
-            let v = 0x20 + (white * (0xFF - 0x20) / 255);
-            c.px[(y * stride + x) as usize] = (a << 24) | (v << 16) | (v << 8) | v;
+            cover[(y * pw + x) as usize] = e * 255 / 16;
+            white[(y * pw + x) as usize] = n * 255 / 16;
         }
+    }
+    // The shadow: the cover moved down and blurred, twice across and down
+    // with a box as wide as the blur.
+    let r = SHADOW_BLUR * scale;
+    let dy = SHADOW_DY * scale;
+    let mut shadow = alloc::vec![0u32; (pw * ph) as usize];
+    for y in 0..ph {
+        for x in 0..pw {
+            if y >= dy {
+                shadow[(y * pw + x) as usize] = cover[((y - dy) * pw + x) as usize];
+            }
+        }
+    }
+    for _ in 0..2 {
+        let src = shadow.clone();
+        for y in 0..ph {
+            for x in 0..pw {
+                let (mut sum, mut n) = (0, 0);
+                for k in -r..=r {
+                    let xx = x + k;
+                    if (0..pw).contains(&xx) {
+                        sum += src[(y * pw + xx) as usize];
+                    }
+                    n += 1;
+                }
+                shadow[(y * pw + x) as usize] = sum / n;
+            }
+        }
+        let src = shadow.clone();
+        for y in 0..ph {
+            for x in 0..pw {
+                let (mut sum, mut n) = (0, 0);
+                for k in -r..=r {
+                    let yy = y + k;
+                    if (0..ph).contains(&yy) {
+                        sum += src[(yy * pw + x) as usize];
+                    }
+                    n += 1;
+                }
+                shadow[(y * pw + x) as usize] = sum / n;
+            }
+        }
+    }
+    for i in 0..(pw * ph) as usize {
+        let (f, sh) = (cover[i], shadow[i] * SHADOW_ALPHA / 255);
+        // The arrow (black, white within) over the black shadow.
+        let a = f + sh * (255 - f) / 255;
+        if a == 0 {
+            continue;
+        }
+        let light = INK + white[i].min(f) * (255 - INK) / f.max(1);
+        let v = (light * f / a).min(255);
+        c.px[i] = (a << 24) | (v << 16) | (v << 8) | v;
     }
     c
 }
@@ -149,12 +226,12 @@ impl Cursor {
     }
 
     pub fn show(&mut self, d: &Display) {
-        let r = Rect::new(self.x, self.y, W, H).intersect(&d.scene.bounds());
+        let r = self.rect().intersect(&d.scene.bounds());
         let k = d.scene.scale();
         if k != self.img.scale() {
             self.img = arrow(k);
         }
-        let (ox, oy) = (self.x * k, self.y * k);
+        let (ox, oy) = ((self.x - HOT) * k, (self.y - HOT) * k);
         for y in r.y * k..r.bottom() * k {
             for x in r.x * k..r.right() * k {
                 let p = self.img.pixel(x - ox, y - oy);
@@ -169,6 +246,6 @@ impl Cursor {
     }
 
     pub fn rect(&self) -> Rect {
-        Rect::new(self.x, self.y, W, H)
+        Rect::new(self.x - HOT, self.y - HOT, W, H)
     }
 }

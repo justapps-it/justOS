@@ -39,6 +39,8 @@ pub struct Shared {
     size: (i32, i32),
     /// The sidebar's pane, in units (0: one pane; `WIN_SIDEBAR`).
     sidebar: i32,
+    /// The menus of its title row (`WIN_MENU`).
+    menus: Vec<super::wm::Menu>,
     resizable: bool,
     /// The last frame, and a number that changes with each one.
     frame: Canvas,
@@ -68,18 +70,6 @@ static EVENTS: WaitQueue = WaitQueue::new();
 /// The [`App::ident`] of programs' windows: their handle with this bit,
 /// apart from the keys of Linux programs' windows, which count from 1.
 const IDENT: u64 = 1 << 48;
-
-/// The ident of a window of one of the processes `pids` (the first that
-/// has one), for a dialog of the system that belongs to it.
-pub fn ident_for(pids: &[u32]) -> Option<u64> {
-    let list: Vec<Handle> = WINDOWS.lock().iter().map(|(_, w)| w.clone()).collect();
-    pids.iter().find_map(|pid| {
-        list.iter().find_map(|w| {
-            let s = w.lock();
-            (s.pid == *pid && !s.closed && !s.ended).then_some(IDENT | s.handle)
-        })
-    })
-}
 
 fn get(handle: u64, pid: u32) -> Option<Handle> {
     WINDOWS.lock().iter().find(|(h, w)| *h == handle && w.lock().pid == pid).map(|(_, w)| w.clone())
@@ -118,6 +108,7 @@ pub fn create(pid: u32, title: &str, w: i32, h: i32, flags: u64) -> Result<u64, 
         icon,
         size: (w, h),
         sidebar: 0,
+        menus: Vec::new(),
         resizable: flags & sys::WIN_RESIZABLE != 0,
         frame: Canvas::new_layer(w, h),
         generation: 0,
@@ -204,7 +195,11 @@ pub fn scale(pid: u32, handle: u64) -> Result<u64, sys::Error> {
 /// just UI's, dark (programs built for the light theme of older versions
 /// ask too).
 pub fn theme() -> u64 {
-    sys::THEME_DARK
+    if justkit::color::light_chosen() {
+        sys::THEME_LIGHT
+    } else {
+        sys::THEME_DARK
+    }
 }
 
 pub fn set_title(pid: u32, handle: u64, title: &str) -> Result<(), sys::Error> {
@@ -222,6 +217,39 @@ pub fn set_sidebar(pid: u32, handle: u64, width: u64) -> Result<(), sys::Error> 
     // Drawn again with the next frame.
     s.generation += 1;
     drop(s);
+    crate::dev::input::wake_gui_soon();
+    Ok(())
+}
+
+/// `WIN_MENU`: the menus of the window's title row, from their text (see
+/// the call's description).
+pub fn set_menus(pid: u32, handle: u64, text: &str) -> Result<(), sys::Error> {
+    let win = get(handle, pid).ok_or(sys::Error::BadHandle)?;
+    let mut menus: Vec<super::wm::Menu> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        if let Some(title) = line.strip_prefix("# ") {
+            if menus.len() >= 8 {
+                break;
+            }
+            menus.push(super::wm::Menu::new(intern(title.trim()), Vec::new()));
+            continue;
+        }
+        let Some(m) = menus.last_mut() else { continue };
+        if m.items.len() >= 40 || line.is_empty() {
+            continue;
+        }
+        if line == "-" {
+            m.items.push(super::wm::line());
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let label = parts.next().unwrap_or("");
+        let keys = parts.next().and_then(super::wm::parse_keys);
+        let icon = parts.next().map(str::trim).filter(|i| !i.is_empty()).map_or("", intern);
+        m.items.push(super::wm::MenuItem { label: String::from(label), icon, keys });
+    }
+    win.lock().menus = menus;
     crate::dev::input::wake_gui_soon();
     Ok(())
 }
@@ -417,6 +445,16 @@ impl App for UserWindow {
         Action::None
     }
 
+    /// What the program gave with `WIN_MENU`.
+    fn menus(&self) -> Vec<super::wm::Menu> {
+        self.shared.lock().menus.iter().map(|m| super::wm::Menu::new(m.title, m.items.clone())).collect()
+    }
+
+    fn command(&mut self, menu: usize, item: usize) -> Action {
+        self.push([sys::WIN_EV_MENU, menu as u64, item as u64, 0]);
+        Action::None
+    }
+
     fn scroll(&mut self, lines: i32) -> bool {
         self.push([sys::WIN_EV_SCROLL, lines as i64 as u64, 0, 0]);
         false
@@ -434,7 +472,9 @@ impl App for UserWindow {
         };
         let files: Vec<String> = paths
             .iter()
-            .filter_map(|p| crate::fs::abs(p).ok().filter(|q| crate::fs::exists(q) && !crate::fs::is_dir(q)).map(|q| (alloc::format!("{q}"), q)))
+            .filter_map(|p| {
+                crate::fs::abs(p).ok().filter(|q| crate::fs::exists(q) && !crate::fs::is_dir(q)).map(|q| (alloc::format!("{q}"), q))
+            })
             .map(|(text, path)| {
                 crate::user::grant(pid, path, false);
                 text
@@ -473,5 +513,9 @@ impl App for UserWindow {
 
     fn alive(&self) -> bool {
         !self.shared.lock().ended
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(self.shared.lock().pid)
     }
 }

@@ -8,6 +8,8 @@ A script is a list of steps, one per line:
     wait <seconds>
     until <seconds> <text>      wait until the serial log has that text (terminal
                                 codes left out), at most that long
+    burst <name> <n> [ms]       n screens in a row, as fast as possible or one
+                                every ms milliseconds: <name>-000.png onwards
     shot <name>                 save <out>/<name>.png (with HEADS=n, each
                                 head in <out>/<name>-h<i>.png too, and all
                                 of them side by side in <name>.png)
@@ -307,15 +309,20 @@ def main():
                     write_png(os.path.join(out, a[0] + ".png"), *side_by_side(shots))
                 print("shot", a[0], flush=True)
             elif op == "burst":
-                # burst NAME COUNT: COUNT screens as fast as QEMU gives them
-                # (an animation, frame by frame), NAME-00.png onwards, with
-                # the time each was taken.
+                # burst NAME COUNT [GAP]: COUNT screens as fast as QEMU gives
+                # them, or one every GAP ms (an animation, frame by frame),
+                # NAME-000.png onwards, with the time each was taken.
                 times = []
+                gap = float(a[2]) / 1000 if len(a) > 2 else 0.0
                 for i in range(int(a[1])):
+                    # With a gap (in ms): one screen every that long.
+                    if gap and times:
+                        time.sleep(max(0.0, times[0] + i * gap - time.time()))
                     times.append(time.time())
                     q.cmd("screendump", filename=os.path.join(work, f"burst{i}.ppm"))
                 for i, t in enumerate(times):
-                    ppm_to_png(os.path.join(work, f"burst{i}.ppm"), os.path.join(out, f"{a[0]}-{i:02}.png"))
+                    ppm_to_png(os.path.join(work, f"burst{i}.ppm"), os.path.join(out, f"{a[0]}-{i:03}.png"))
+                    os.remove(os.path.join(work, f"burst{i}.ppm"))
                 print("burst", a[0], " ".join(f"{(t - times[0]) * 1000:.0f}" for t in times), flush=True)
             elif op in ("click", "double", "right"):
                 x, y = int(a[0]), int(a[1])

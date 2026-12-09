@@ -132,9 +132,9 @@ pub const WIN_DROPPED: u64 = 40;
 /// high-density screen (where a frame drawn with twice the pixels each way
 /// is sharp). `WIN_EV_RESIZE` says when it changes.
 pub const WIN_SCALE: u64 = 41;
-/// () -> the theme of windows: `THEME_DARK` (just UI has one look, dark
-/// glass; `THEME_LIGHT` is kept for an older system). Programs draw their
-/// content in its colours (justui's `ui` does).
+/// () -> the theme of windows chosen in Impostazioni: `THEME_DARK` (just
+/// UI's dark glass) or `THEME_LIGHT`. Programs draw their content in its
+/// colours (justui's `ui` does, asking at every event).
 pub const THEME: u64 = 42;
 pub const THEME_DARK: u64 = 0;
 pub const THEME_LIGHT: u64 = 1;
@@ -144,6 +144,15 @@ pub const THEME_LIGHT: u64 = 1;
 /// still draws all of the content area; what it leaves transparent shows the
 /// panes.
 pub const WIN_SIDEBAR: u64 = 43;
+/// (handle, text, len) -> 0: the menus of the window's title row, after the
+/// program's name, as the system's apps have them ("File", "Modifica"...;
+/// the system adds "Finestra"). The text has a line per thing: `# Title`
+/// starts a menu, `-` is a line between items, any other line is an item:
+/// `label`, then optionally a tab and its keys ("Ctrl+S", "Ctrl+Maiusc+Z",
+/// "F5"), then a tab and the name of its symbol (lucide.dev). Choosing an
+/// item with keys sends the program those keys (`WIN_EV_KEY`); one without
+/// sends `WIN_EV_MENU`. An empty text takes the menus away.
+pub const WIN_MENU: u64 = 46;
 /// The gap between a window's sidebar and its content (`WIN_SIDEBAR`).
 pub const WIN_PANE_GAP: i32 = 9;
 
@@ -192,6 +201,9 @@ pub const WIN_EV_RESIZE: u64 = 7;
 pub const WIN_EV_LEAVE: u64 = 8;
 /// x, y, count: files were dropped there (`WIN_DROPPED` says which).
 pub const WIN_EV_DROP: u64 = 9;
+/// menu, item: an item without keys chosen in the window's menus
+/// (`WIN_MENU`), both counted from 0 (lines between items count).
+pub const WIN_EV_MENU: u64 = 10;
 
 pub const TLS_FS: u64 = 0;
 pub const TLS_GS: u64 = 1;

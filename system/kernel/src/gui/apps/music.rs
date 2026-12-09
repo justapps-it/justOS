@@ -1,22 +1,40 @@
 //! Musica: plays the WAV files in `sys:/home/Musica` (and the system's
-//! sounds), one after the other: play and pause, previous and next, a bar to
-//! move through the song, the volume.
+//! sounds).
+//!
+//! On the left the library: all the songs, yours, the system's sounds and
+//! the favourites, each with how many. On the right the songs, with a
+//! search, buttons to play them all or at random, and each one's length;
+//! under them the player: the song, shuffle, previous, play, next, repeat,
+//! a bar to move through the song and the volume.
+//!
+//! - Spazio plays and pauses, Su and Giù choose a song, Invio plays it.
+//! - Sinistra and Destra go ten seconds back and on, Ctrl+Sinistra and
+//!   Ctrl+Destra the song before and after.
+//! - Ctrl+F searches, Ctrl+Su and Ctrl+Giù the volume, S shuffle, R
+//!   repeat, L a favourite.
 
 use crate::dev::audio::{self, Sound};
 use crate::dev::input::{Key, KeyEvent};
 use crate::fs;
 use crate::gui::gfx::{Canvas, Rect};
-use crate::gui::res;
 use crate::gui::text::{self, Font};
 use crate::gui::ui;
-use crate::gui::wm::{Action, App, Live, Media};
+use crate::gui::wm::{self, Action, App, Live, Media};
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-const ROW: i32 = 46;
-const BAR: i32 = 96;
+const SIDEBAR: i32 = 230;
+const HEADER: i32 = 70;
+const ROW: i32 = 50;
+const PLAYER: i32 = 112;
+const LIB_H: i32 = 42;
+const LIB_STEP: i32 = 45;
+const FAVS: &str = "sys:/home/.cache/music-favorites";
+const MINE: &str = "La mia musica";
+const SYSTEM: &str = "Suoni di justOS";
+const LIBRARY: [(&str, &str); 4] = [("Tutti i brani", "list-music"), (MINE, "music"), (SYSTEM, "audio-lines"), ("Preferiti", "heart")];
 
 struct Song {
     path: String,
@@ -24,24 +42,56 @@ struct Song {
     album: String,
     /// Length in seconds.
     secs: u64,
+    favorite: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Btn {
+    PlayAll,
+    Shuffle,
+    Prev,
+    Play,
+    Next,
+    Repeat,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hot {
+    Lib(usize),
+    Row(usize),
+    Heart(usize),
+    Btn(Btn),
+    Search,
+    Seek,
+    Volume,
+    /// The player's shuffle toggle (the header's Casuale plays at random).
+    ShuffleToggle,
 }
 
 pub struct Music {
     songs: Vec<Song>,
+    lib: usize,
+    search: String,
+    searching: bool,
+    /// The song chosen in the list (by the keyboard or a click).
+    sel: Option<usize>,
     /// The song loaded, its sound and the track number the player gave it.
     current: Option<(usize, Arc<Sound>, u64)>,
     /// Where a paused song stopped (frames).
     paused_at: Option<u64>,
     scroll: i32,
-    hover: Option<usize>,
-    dragging: Option<&'static str>,
+    hot: Option<Hot>,
+    /// Dragging the song's bar (where, 0..1000: it seeks on release) or the
+    /// volume.
+    seeking: Option<u32>,
+    volume_drag: bool,
     note: String,
     last_shown: u64,
-    /// The bar's player: the next song at random, the same song again.
     shuffle: bool,
     repeat: bool,
     /// For the random order (no allocation of a generator).
     seed: u64,
+    last: Rect,
 }
 
 fn mmss(s: u64) -> String {
@@ -55,12 +105,26 @@ fn pretty(stem: &str) -> String {
     ch.next().map(|f| f.to_uppercase().chain(ch).collect()).unwrap_or_default()
 }
 
+fn minutes(secs: u64) -> String {
+    match secs.div_ceil(60) {
+        1 => String::from("1 minuto"),
+        m if m >= 120 => format!("{} ore e {} minuti", m / 60, m % 60),
+        m => format!("{m} minuti"),
+    }
+}
+
 impl Music {
     pub fn new() -> Music {
+        let favs: Vec<String> = fs::abs(FAVS)
+            .and_then(|p| fs::read_file(&p))
+            .map(|b| String::from_utf8_lossy(&b).lines().filter(|l| !l.is_empty()).map(String::from).collect())
+            .unwrap_or_default();
         let mut songs = Vec::new();
         let mut add = |dir: &str, album: &str| {
             let Ok(d) = fs::abs(dir) else { return };
-            for (e, _) in fs::list_dir(&d).unwrap_or_default() {
+            let mut list = fs::list_dir(&d).unwrap_or_default();
+            list.sort_by_key(|a| a.0.name.to_lowercase());
+            for (e, _) in list {
                 if !e.name.to_ascii_lowercase().ends_with(".wav") {
                     continue;
                 }
@@ -69,12 +133,32 @@ impl Music {
                 let n = fs::read_at(&p, 0, &mut head).unwrap_or(0);
                 let secs = audio::wav_info(&head[..n]).map_or(0, |(rate, _, frames)| frames / rate.max(1) as u64);
                 let stem = e.name.rsplit_once('.').map_or(e.name.as_str(), |(s, _)| s);
-                songs.push(Song { path: format!("{p}"), title: pretty(stem), album: String::from(album), secs });
+                let path = format!("{dir}/{}", e.name);
+                let favorite = favs.contains(&path);
+                songs.push(Song { path, title: pretty(stem), album: String::from(album), secs, favorite });
             }
         };
-        add("sys:/home/Musica", "La mia musica");
-        add("sys:/system/sounds", "Suoni di justOS");
-        Music { songs, current: None, paused_at: None, scroll: 0, hover: None, dragging: None, note: String::new(), last_shown: u64::MAX, shuffle: false, repeat: false, seed: crate::time::uptime_ms() | 1 }
+        add("sys:/home/Musica", MINE);
+        add("sys:/system/sounds", SYSTEM);
+        Music {
+            songs,
+            lib: 0,
+            search: String::new(),
+            searching: false,
+            sel: None,
+            current: None,
+            paused_at: None,
+            scroll: 0,
+            hot: None,
+            seeking: None,
+            volume_drag: false,
+            note: String::new(),
+            last_shown: u64::MAX,
+            shuffle: false,
+            repeat: false,
+            seed: crate::time::uptime_ms() | 1,
+            last: Rect::new(0, 0, 940, 600),
+        }
     }
 
     pub fn with_file(path: &str) -> Music {
@@ -84,13 +168,51 @@ impl Music {
             None => {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
-                m.songs.insert(0, Song { path: String::from(path), title: pretty(stem), album: String::new(), secs: 0 });
+                m.songs.insert(0, Song { path: String::from(path), title: pretty(stem), album: String::new(), secs: 0, favorite: false });
                 0
             }
         };
         m.play(i, 0);
         m
     }
+
+    fn write_favs(&self) {
+        let mut out = String::new();
+        for s in self.songs.iter().filter(|s| s.favorite) {
+            out.push_str(&s.path);
+            out.push('\n');
+        }
+        if let Ok(dir) = fs::abs("sys:/home/.cache") {
+            if !fs::exists(&dir) {
+                let _ = fs::make_dir(&dir);
+            }
+        }
+        if let Ok(p) = fs::abs(FAVS) {
+            let _ = fs::write_file(&p, out.as_bytes());
+        }
+    }
+
+    fn in_lib(&self, lib: usize, s: &Song) -> bool {
+        match lib {
+            1 => s.album == MINE,
+            2 => s.album == SYSTEM,
+            3 => s.favorite,
+            _ => true,
+        }
+    }
+
+    /// The songs shown: the library's, those the search lets through.
+    fn shown(&self) -> Vec<usize> {
+        let q = self.search.trim().to_lowercase();
+        (0..self.songs.len())
+            .filter(|&i| {
+                self.in_lib(self.lib, &self.songs[i])
+                    && (q.is_empty() || self.songs[i].title.to_lowercase().contains(&q) || self.songs[i].album.to_lowercase().contains(&q))
+            })
+            .collect()
+    }
+
+    // ---- Playing ------------------------------------------------------
 
     fn play(&mut self, i: usize, from: u64) {
         let Some(song) = self.songs.get(i) else { return };
@@ -121,17 +243,18 @@ impl Music {
             }
             Err(_) => {
                 self.current = Some((i, sound, 0));
+                self.paused_at = Some(from);
                 self.note = String::from("Nessuna scheda audio: collegane una per ascoltare");
             }
         }
     }
 
-    /// (position, length) in frames, and whether it plays.
+    /// (position, length) in frames, whether it plays, and the rate.
     fn state(&self) -> Option<(u64, u64, bool, u32)> {
         let (_, sound, track) = self.current.as_ref()?;
         let len = sound.samples.len() as u64 / sound.channels.max(1) as u64;
         if let Some(at) = self.paused_at {
-            return Some((at, len, false, sound.rate));
+            return Some((at.min(len), len, false, sound.rate));
         }
         let (now, pos, _, playing) = audio::progress();
         if now == *track && *track != 0 {
@@ -139,6 +262,10 @@ impl Music {
         } else {
             Some((0, len, false, sound.rate))
         }
+    }
+
+    fn playing(&self) -> bool {
+        self.state().is_some_and(|s| s.2)
     }
 
     fn toggle(&mut self) {
@@ -152,24 +279,32 @@ impl Music {
                 self.play(i, if pos >= len { 0 } else { pos });
             }
             None => {
-                if !self.songs.is_empty() {
-                    self.play(0, 0);
+                let first = self.sel.and_then(|k| self.shown().get(k).copied()).or_else(|| self.shown().first().copied());
+                if let Some(i) = first {
+                    self.play(i, 0);
                 }
             }
         }
     }
 
+    /// The song `by` places on (in the list shown, or the whole library if
+    /// the song playing is not in it).
     fn skip(&mut self, by: i32) {
-        let n = self.songs.len() as i32;
+        let mut order = self.shown();
+        let i = self.current.as_ref().map_or(0, |c| c.0);
+        if !order.contains(&i) {
+            order = (0..self.songs.len()).collect();
+        }
+        let n = order.len() as i32;
         if n == 0 {
             return;
         }
-        let i = self.current.as_ref().map_or(0, |c| c.0 as i32);
+        let at = order.iter().position(|&j| j == i).unwrap_or(0) as i32;
         // Back to the start of the song first, as players do.
         if by < 0 {
             if let Some((pos, _, _, rate)) = self.state() {
                 if pos > rate as u64 * 3 {
-                    self.play(i as usize, 0);
+                    self.play(i, 0);
                     return;
                 }
             }
@@ -180,41 +315,16 @@ impl Music {
             self.seed ^= self.seed >> 7;
             self.seed ^= self.seed << 17;
             let step = 1 + (self.seed % (n as u64 - 1)) as i32;
-            self.play((i + step).rem_euclid(n) as usize, 0);
+            self.play(order[(at + step).rem_euclid(n) as usize], 0);
             return;
         }
-        self.play((i + by).rem_euclid(n) as usize, 0);
+        self.play(order[(at + by).rem_euclid(n) as usize], 0);
     }
 
-    fn list(area: Rect) -> Rect {
-        Rect::new(area.x + 12, area.y + 64, area.w - 24, area.h - 64 - BAR - 8)
-    }
-
-    fn bar(area: Rect) -> Rect {
-        Rect::new(area.x + 8, area.bottom() - BAR - 4, area.w - 16, BAR)
-    }
-
-    fn controls(area: Rect) -> [Rect; 3] {
-        let b = Self::bar(area);
-        let cx = b.x + b.w / 2;
-        let y = b.y + 12;
-        [Rect::new(cx - 76, y + 6, 36, 36), Rect::new(cx - 24, y, 48, 48), Rect::new(cx + 40, y + 6, 36, 36)]
-    }
-
-    fn seek_rect(area: Rect) -> Rect {
-        let b = Self::bar(area);
-        Rect::new(b.x + b.w / 2 - 170, b.y + 70, 340, 12)
-    }
-
-    fn volume_rect(area: Rect) -> Rect {
-        let b = Self::bar(area);
-        Rect::new(b.right() - 150, b.y + 40, 120, 20)
-    }
-
-    fn seek_to(&mut self, area: Rect, x: i32) {
+    /// To `v` (0..1000) of the song.
+    fn seek(&mut self, v: u32) {
         let Some((_, len, playing, _)) = self.state() else { return };
-        let v = ui::slider_value(Self::seek_rect(area), x) as u64;
-        let at = len * v / 1000;
+        let at = len * v.min(1000) as u64 / 1000;
         let i = self.current.as_ref().map_or(0, |c| c.0);
         if playing {
             self.play(i, at);
@@ -222,9 +332,352 @@ impl Music {
             self.paused_at = Some(at);
         }
     }
+
+    fn seek_by(&mut self, secs: i64) {
+        let Some((pos, len, _, rate)) = self.state() else { return };
+        let at = (pos as i64 + secs * rate as i64).clamp(0, len as i64) as u64;
+        self.seek((at * 1000 / len.max(1)) as u32);
+    }
+
+    fn toggle_fav(&mut self, i: usize) {
+        self.songs[i].favorite = !self.songs[i].favorite;
+        self.write_favs();
+    }
+
+    fn set_volume(&mut self, v: i32) {
+        crate::gui::change_volume(v.clamp(0, 100) as u32);
+    }
+
+    // ---- Where things are ---------------------------------------------
+
+    fn main(area: Rect) -> Rect {
+        Rect::new(area.x + SIDEBAR + wm::GAP, area.y, area.w - SIDEBAR - wm::GAP, area.h)
+    }
+
+    fn lib_rect(area: Rect, i: usize) -> Rect {
+        Rect::new(area.x + 12, area.y + 48 + i as i32 * LIB_STEP, SIDEBAR - 24, LIB_H)
+    }
+
+    fn btn(area: Rect, b: Btn) -> Rect {
+        let m = Self::main(area);
+        let p = Self::player(area);
+        // The controls a bit right of the middle: the song's name has room.
+        let cx = p.x + p.w * 57 / 100;
+        let y = p.y + 16;
+        match b {
+            Btn::PlayAll => Rect::new(m.right() - 18 - 236, m.y + 18, 120, 36),
+            Btn::Shuffle => Rect::new(m.right() - 18 - 110, m.y + 18, 110, 36),
+            Btn::Prev => Rect::new(cx - 72, y + 4, 40, 40),
+            Btn::Play => Rect::new(cx - 24, y, 48, 48),
+            Btn::Next => Rect::new(cx + 32, y + 4, 40, 40),
+            Btn::Repeat => Rect::new(cx + 84, y + 6, 36, 36),
+        }
+    }
+
+    /// The shuffle toggle in the player (the header's button plays at
+    /// random).
+    fn shuffle_toggle(area: Rect) -> Rect {
+        let p = Self::player(area);
+        Rect::new(p.x + p.w * 57 / 100 - 120, p.y + 22, 36, 36)
+    }
+
+    fn search_rect(area: Rect) -> Rect {
+        let m = Self::main(area);
+        Rect::new(m.x + 16, m.y + HEADER, (m.w - 32).min(320), 36)
+    }
+
+    fn list(area: Rect) -> Rect {
+        let m = Self::main(area);
+        let top = m.y + HEADER + 48;
+        Rect::new(m.x + 12, top, m.w - 24, Self::player(area).y - 10 - top)
+    }
+
+    fn player(area: Rect) -> Rect {
+        let m = Self::main(area);
+        Rect::new(m.x + 12, m.bottom() - 12 - PLAYER, m.w - 24, PLAYER)
+    }
+
+    fn seek_rect(area: Rect) -> Rect {
+        let p = Self::player(area);
+        let w = (p.w - 380).clamp(200, 420);
+        Rect::new(p.x + p.w * 57 / 100 - w / 2, p.y + 84, w, 12)
+    }
+
+    fn volume_rect(area: Rect) -> Rect {
+        let p = Self::player(area);
+        Rect::new(p.right() - 22 - 110, p.y + 36, 110, 16)
+    }
+
+    fn heart_rect(row: Rect) -> Rect {
+        Rect::new(row.right() - 96, row.y + (row.h - 32) / 2, 32, 32)
+    }
+
+    fn row_rect(&self, area: Rect, k: usize) -> Rect {
+        let lr = Self::list(area);
+        Rect::new(lr.x, lr.y + k as i32 * ROW - self.scroll, lr.w, ROW - 2)
+    }
+
+    fn max_scroll(&self, area: Rect) -> i32 {
+        (self.shown().len() as i32 * ROW - Self::list(area).h).max(0)
+    }
+
+    fn hot_at(&self, area: Rect, ax: i32, ay: i32) -> Option<Hot> {
+        if let Some(i) = (0..LIBRARY.len()).find(|&i| Self::lib_rect(area, i).contains(ax, ay)) {
+            return Some(Hot::Lib(i));
+        }
+        let btns = alloc::vec![Btn::PlayAll, Btn::Shuffle, Btn::Prev, Btn::Play, Btn::Next, Btn::Repeat];
+        if let Some(b) = btns.into_iter().find(|&b| Self::btn(area, b).contains(ax, ay)) {
+            return Some(Hot::Btn(b));
+        }
+        if Self::shuffle_toggle(area).contains(ax, ay) {
+            return Some(Hot::ShuffleToggle);
+        }
+        if Self::search_rect(area).contains(ax, ay) {
+            return Some(Hot::Search);
+        }
+        if Self::seek_rect(area).grow(8).contains(ax, ay) && self.current.is_some() {
+            return Some(Hot::Seek);
+        }
+        if Self::volume_rect(area).grow(8).contains(ax, ay) {
+            return Some(Hot::Volume);
+        }
+        let lr = Self::list(area);
+        if !lr.contains(ax, ay) {
+            return None;
+        }
+        let k = ((ay - lr.y + self.scroll) / ROW) as usize;
+        let shown = self.shown();
+        let &i = shown.get(k)?;
+        if Self::heart_rect(self.row_rect(area, k)).contains(ax, ay) {
+            return Some(Hot::Heart(i));
+        }
+        Some(Hot::Row(k))
+    }
+
+    /// Keeps the chosen row in view.
+    fn reveal(&mut self, area: Rect) {
+        let Some(k) = self.sel else { return };
+        let lr = Self::list(area);
+        let top = k as i32 * ROW;
+        if top < self.scroll {
+            self.scroll = top;
+        } else if top + ROW > self.scroll + lr.h {
+            self.scroll = top + ROW - lr.h;
+        }
+        self.scroll = self.scroll.clamp(0, self.max_scroll(area));
+    }
+
+    // ---- Drawing ------------------------------------------------------
+
+    fn draw_sidebar(&self, c: &mut Canvas, area: Rect) {
+        let k = ui::kit();
+        k.caps(c, Font::Caps, area.x + 26, area.y + 18, "Libreria", 2, ui::text_faint());
+        for (i, (name, icon)) in LIBRARY.iter().enumerate() {
+            let r = Self::lib_rect(area, i);
+            let on = self.lib == i;
+            let radii = justkit::group_corners(i, LIBRARY.len(), Some(self.lib), 20, 6, false);
+            k.segment(c, r, radii, "", None, on, self.hot == Some(Hot::Lib(i)), false, false);
+            let ink = if on { ui::text() } else { ui::text_dim() };
+            k.icon(c, icon, 16, r.x + 14, r.y + r.h / 2 - 8, ink);
+            k.text_fit(c, if on { Font::Strong } else { Font::Body }, r.x + 40, r.y + r.h / 2, r.w - 80, name, ink);
+            let n = self.songs.iter().filter(|s| self.in_lib(i, s)).count();
+            text::draw_right(
+                c,
+                Font::Small,
+                r.right() - 14,
+                r.y + r.h / 2 - 8,
+                &format!("{n}"),
+                if on { ui::text_dim() } else { ui::text_faint() },
+            );
+        }
+        // What plays, small, at the bottom.
+        if let Some((i, _, _)) = &self.current {
+            let s = &self.songs[*i];
+            let y = area.bottom() - 70;
+            c.fill(Rect::new(area.x + 20, y - 12, SIDEBAR - 40, 1), ui::line());
+            k.caps(c, Font::Caps, area.x + 22, y + 6, if self.playing() { "In riproduzione" } else { "In pausa" }, 2, ui::text_faint());
+            k.text_fit(c, Font::Strong, area.x + 22, y + 28, SIDEBAR - 44, &s.title, ui::text());
+            k.text_fit(c, Font::Small, area.x + 22, y + 47, SIDEBAR - 44, &s.album, ui::text_dim());
+        }
+    }
+
+    fn draw_header(&self, c: &mut Canvas, area: Rect, focused: bool) {
+        let k = ui::kit();
+        let m = Self::main(area);
+        let shown = self.shown();
+        let all = Self::btn(area, Btn::PlayAll);
+        k.text_fit(c, Font::Strong22, m.x + 22, m.y + 30, all.x - 16 - (m.x + 22), LIBRARY[self.lib].0, ui::text());
+        let secs: u64 = shown.iter().map(|&i| self.songs[i].secs).sum();
+        let count = format!("{} {} · {}", shown.len(), if shown.len() == 1 { "brano" } else { "brani" }, minutes(secs));
+        k.text_mid(c, Font::Small, m.x + 22, m.y + 52, &count, ui::text_dim());
+        let hot = |b: Btn| self.hot == Some(Hot::Btn(b));
+        ui::button(c, all, "Riproduci", true, hot(Btn::PlayAll));
+        ui::button(c, Self::btn(area, Btn::Shuffle), "Casuale", false, hot(Btn::Shuffle));
+        ui::search_field(c, Self::search_rect(area), &self.search, "Cerca un brano", self.searching && focused);
+    }
+
+    fn draw_list(&self, c: &mut Canvas, area: Rect) {
+        let k = ui::kit();
+        let lr = Self::list(area);
+        let shown = self.shown();
+        if shown.is_empty() {
+            let (title, body) = if !self.search.trim().is_empty() {
+                ("Nessun brano", format!("Nessun brano contiene «{}».", self.search.trim()))
+            } else if self.lib == 3 {
+                ("Nessun preferito", String::from("Premi il cuore accanto a un brano (o L)."))
+            } else {
+                ("Nessun brano", String::from("Metti i file WAV nella cartella Musica."))
+            };
+            k.empty(c, Rect::new(lr.x + 30, lr.y + lr.h / 2 - 90, lr.w - 60, 170), ui::symbol(LIBRARY[self.lib].1), title, Some(&body));
+            return;
+        }
+        let saved = c.clip();
+        c.set_clip(saved.intersect(&lr));
+        let cur = self.current.as_ref().map(|c| c.0);
+        let playing = self.playing();
+        let beat = (crate::time::uptime_ms() / 180) as usize;
+        for (n, &i) in shown.iter().enumerate() {
+            let r = self.row_rect(area, n);
+            if r.bottom() < lr.y || r.y > lr.bottom() {
+                continue;
+            }
+            let s = &self.songs[i];
+            let now = cur == Some(i);
+            if self.sel == Some(n) || now {
+                c.fill_round(r, 14, ui::sel());
+            } else if matches!(self.hot, Some(Hot::Row(k)) if k == n) || self.hot == Some(Hot::Heart(i)) {
+                c.fill_round(r, 14, ui::hover());
+            }
+            let mid = r.y + r.h / 2;
+            if now && playing {
+                // Three bars, as a level meter.
+                for (k_, base) in [10, 16, 7].iter().enumerate() {
+                    let h = 4 + (base + (beat + k_ * 3) * 7) % 14;
+                    c.fill_round(Rect::new(r.x + 16 + k_ as i32 * 6, mid + 8 - h as i32, 4, h as i32), 2, ui::text());
+                }
+            } else if now {
+                k.icon_mid(c, "pause", 14, r.x + 24, mid, ui::text());
+            } else {
+                k.text_center(c, Font::Body, r.x + 24, mid, &format!("{}", n + 1), ui::text_faint());
+            }
+            k.text_fit(c, Font::Strong, r.x + 56, mid - 9, r.w - 200, &s.title, ui::text());
+            k.text_fit(c, Font::Small, r.x + 56, mid + 10, r.w - 200, &s.album, ui::text_dim());
+            let h = Self::heart_rect(r);
+            if s.favorite || self.hot == Some(Hot::Heart(i)) || matches!(self.hot, Some(Hot::Row(k)) if k == n) {
+                if self.hot == Some(Hot::Heart(i)) {
+                    c.fill_circle(h.x + h.w / 2, h.y + h.h / 2, 16, ui::hover());
+                }
+                let col = if s.favorite { ui::RED } else { ui::text_faint() };
+                k.icon_mid(c, "heart", 16, h.x + h.w / 2, h.y + h.h / 2, col);
+            }
+            text::draw_right(c, Font::Body, r.right() - 18, mid - 9, &mmss(s.secs), ui::text_dim());
+        }
+        c.set_clip(saved);
+    }
+
+    fn draw_player(&self, c: &mut Canvas, area: Rect) {
+        let k = ui::kit();
+        let p = Self::player(area);
+        ui::well_pane(c, p, 20);
+        let art = Rect::new(p.x + 16, p.y + 16, 80, 80);
+        c.fill_round_grad(art, 14, 0xFFFF_5E7E, 0xFFB0_2BD9);
+        k.icon_mid(c, "music", 34, art.x + art.w / 2, art.y + art.h / 2, ui::WHITE);
+        let state = self.state();
+        let cur = self.current.as_ref().map(|c| c.0);
+        let tw = Self::shuffle_toggle(area).x - 12 - (art.right() + 14);
+        match cur {
+            Some(i) => {
+                let s = &self.songs[i];
+                k.text_fit(c, Font::Strong, art.right() + 14, p.y + 36, tw, &s.title, ui::text());
+                k.text_fit(c, Font::Small, art.right() + 14, p.y + 56, tw, &s.album, ui::text_dim());
+            }
+            None => {
+                k.text_fit(c, Font::Body, art.right() + 14, p.y + 46, tw, "Scegli un brano", ui::text_dim());
+            }
+        }
+        let hot = |b: Btn| self.hot == Some(Hot::Btn(b));
+        let toggle = |c: &mut Canvas, r: Rect, icon: &str, on: bool, hover: bool| {
+            if on {
+                c.fill_round(r, r.h / 2, ui::sel());
+            } else if hover {
+                c.fill_round(r, r.h / 2, ui::hover());
+            }
+            k.icon_mid(c, icon, 16, r.x + r.w / 2, r.y + r.h / 2, if on { ui::text() } else { ui::text_dim() });
+        };
+        toggle(c, Self::shuffle_toggle(area), "shuffle", self.shuffle, self.hot == Some(Hot::ShuffleToggle));
+        ui::icon_button(c, Self::btn(area, Btn::Prev), "skip-back", hot(Btn::Prev));
+        let play = Self::btn(area, Btn::Play);
+        let playing = state.is_some_and(|s| s.2);
+        c.fill_circle(
+            play.x + play.w / 2,
+            play.y + play.h / 2,
+            play.w / 2,
+            if hot(Btn::Play) {
+                if ui::is_light() {
+                    0xFF3A_3A3C
+                } else {
+                    0xFFE6_E6EA
+                }
+            } else {
+                ui::accent()
+            },
+        );
+        k.icon_mid(c, if playing { "pause" } else { "play" }, 22, play.x + play.w / 2, play.y + play.h / 2, ui::ink());
+        ui::icon_button(c, Self::btn(area, Btn::Next), "skip-forward", hot(Btn::Next));
+        toggle(c, Self::btn(area, Btn::Repeat), "repeat", self.repeat, hot(Btn::Repeat));
+        // The song's bar: where the pointer holds it, while it is dragged.
+        let sr = Self::seek_rect(area);
+        let (pos, len, rate) = state.map_or((0, 1, 1), |s| (s.0, s.1.max(1), s.3.max(1) as u64));
+        let v = self.seeking.unwrap_or((pos * 1000 / len) as u32);
+        ui::slider(c, sr, v);
+        if state.is_some() {
+            let at = len * v as u64 / 1000;
+            text::draw_right(c, Font::Small, sr.x - 12, sr.y - 3, &mmss(at / rate), ui::text_dim());
+            text::draw(c, Font::Small, sr.right() + 12, sr.y - 3, &format!("-{}", mmss((len - at.min(len)) / rate)), ui::text_dim());
+        }
+        // The volume.
+        let vr = Self::volume_rect(area);
+        let vol = audio::volume();
+        k.icon_mid(c, if vol == 0 { "volume-x" } else { "volume-2" }, 16, vr.x - 18, vr.y + vr.h / 2, ui::text_dim());
+        ui::slider(c, vr, vol * 10);
+        if !self.note.is_empty() {
+            k.text_fit(c, Font::Small, p.right() - 22 - 220, p.y + 84, 220, &self.note, ui::WARNING);
+        }
+    }
 }
 
 impl App for Music {
+    fn menus(&self) -> alloc::vec::Vec<crate::gui::wm::Menu> {
+        use crate::dev::input::Key as K;
+        use crate::gui::wm as m;
+        alloc::vec![
+            m::Menu::new(
+                "Controlli",
+                alloc::vec![
+                    m::item("Riproduci o metti in pausa", "play", m::key(K::Char(' '))),
+                    m::item("Brano successivo", "skip-forward", m::ctrl(K::Right)),
+                    m::item("Brano precedente", "skip-back", m::ctrl(K::Left)),
+                    m::line(),
+                    m::item("Avanti di 10 secondi", "fast-forward", m::key(K::Right)),
+                    m::item("Indietro di 10 secondi", "rewind", m::key(K::Left)),
+                    m::line(),
+                    m::item("Alza il volume", "volume-2", m::ctrl(K::Up)),
+                    m::item("Abbassa il volume", "volume-1", m::ctrl(K::Down))
+                ]
+            ),
+            m::Menu::new(
+                "Brano",
+                alloc::vec![
+                    m::item("Casuale", "shuffle", m::key(K::Char('s'))),
+                    m::item("Ripeti", "repeat", m::key(K::Char('r'))),
+                    m::item("Aggiungi ai preferiti", "heart", m::key(K::Char('l'))),
+                    m::line(),
+                    m::item("Cerca", "search", m::ctrl(K::Char('f')))
+                ]
+            )
+        ]
+    }
+
     fn title(&self) -> String {
         String::from("Musica")
     }
@@ -238,151 +691,175 @@ impl App for Music {
     }
 
     fn size(&self) -> (i32, i32) {
-        (700, 520)
+        (940, 600)
     }
 
     fn resizable(&self) -> bool {
         true
     }
 
-    fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, _focused: bool) {
-        text::draw(c, Font::Title, area.x + 20, area.y + 14, "Brani", ui::text());
-        let total: u64 = self.songs.iter().map(|s| s.secs).sum();
-        text::draw_right(c, Font::Small, area.right() - 20, area.y + 28, &format!("{} brani, {} minuti", self.songs.len(), total.div_ceil(60)), ui::text_dim());
-        let lr = Self::list(area);
-        let saved = c.clip();
-        c.set_clip(saved.intersect(&lr));
-        if self.songs.is_empty() {
-            text::draw_centered(c, Font::Body, lr.x + lr.w / 2, lr.y + 40, "Metti i file WAV nella cartella Musica", ui::text_faint());
-        }
-        let state = self.state();
-        let cur = self.current.as_ref().map(|c| c.0);
-        for (i, s) in self.songs.iter().enumerate() {
-            let r = Rect::new(lr.x, lr.y + i as i32 * ROW - self.scroll, lr.w, ROW - 2);
-            if r.bottom() < lr.y || r.y > lr.bottom() {
-                continue;
-            }
-            if cur == Some(i) {
-                c.fill_round(r, 10, 0x40FF_2D55);
-            } else if self.hover == Some(i) {
-                c.fill_round(r, 10, ui::pane());
-            }
-            if cur == Some(i) && state.is_some_and(|s| s.2) {
-                // Three bars, as a level meter.
-                for (k, h) in [10, 16, 7].iter().enumerate() {
-                    c.fill(Rect::new(r.x + 17 + k as i32 * 5, r.y + 30 - h, 3, *h), 0xFFFF_375F);
-                }
-            } else {
-                text::draw_centered(c, Font::Body, r.x + 24, r.y + 12, &format!("{}", i + 1), if cur == Some(i) { 0xFFFF_375F } else { ui::text_faint() });
-            }
-            text::draw(c, Font::Strong, r.x + 50, r.y + 4, &text::fit(Font::Strong, &s.title, r.w - 200), ui::text());
-            text::draw(c, Font::Small, r.x + 50, r.y + 24, &s.album, ui::text_dim());
-            text::draw_right(c, Font::Body, r.right() - 16, r.y + 12, &mmss(s.secs), ui::text_dim());
-        }
-        c.set_clip(saved);
-        // The player.
-        let b = Self::bar(area);
-        ui::well_pane(c, b, 18);
-        let art = Rect::new(b.x + 14, b.y + 14, 68, 68);
-        c.fill_round_grad(art, 12, 0xFFFF_5E7E, 0xFFB0_2BD9);
-        res::draw_icon(c, "g-note", 36, art.x + 16, art.y + 16);
-        if let Some(i) = cur {
-            let s = &self.songs[i];
-            text::draw(c, Font::Strong, art.right() + 14, b.y + 22, &text::fit(Font::Strong, &s.title, b.w / 2 - 200), ui::text());
-            text::draw(c, Font::Small, art.right() + 14, b.y + 46, &s.album, ui::text_dim());
-        } else {
-            text::draw(c, Font::Body, art.right() + 14, b.y + 34, "Scegli un brano", ui::text_dim());
-        }
-        let [prev, play, next] = Self::controls(area);
-        ui::icon_button(c, prev, "g-prev", false);
-        let playing = state.is_some_and(|s| s.2);
-        ui::tile(c, play, play.w / 2, ui::ORANGE_GRAD);
-        ui::kit().icon_mid(c, if playing { "pause" } else { "play" }, 22, play.x + play.w / 2, play.y + play.h / 2, ui::INK);
-        ui::icon_button(c, next, "g-next", false);
-        let sr = Self::seek_rect(area);
-        let (pos, len, rate) = state.map_or((0, 1, 1), |s| (s.0, s.1.max(1), s.3.max(1) as u64));
-        ui::slider(c, sr, (pos * 1000 / len) as u32);
-        text::draw_right(c, Font::Small, sr.x - 12, sr.y - 3, &mmss(pos / rate), ui::text_dim());
-        text::draw(c, Font::Small, sr.right() + 12, sr.y - 3, &mmss(len / rate), ui::text_dim());
-        let vr = Self::volume_rect(area);
-        ui::glyph(c, "g-volume", 16, vr.x - 26, vr.y + 2, ui::text_dim());
-        ui::slider(c, vr, audio::volume() * 10);
-        if !self.note.is_empty() {
-            text::draw_right(c, Font::Small, b.right() - 14, b.y + 12, &text::fit(Font::Small, &self.note, b.w / 3), ui::ORANGE);
-        }
+    fn sidebar(&self) -> i32 {
+        SIDEBAR
+    }
+
+    fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, focused: bool) {
+        self.last = area;
+        self.scroll = self.scroll.clamp(0, self.max_scroll(area));
+        self.draw_sidebar(c, area);
+        self.draw_header(c, area, focused);
+        self.draw_list(c, area);
+        self.draw_player(c, area);
     }
 
     fn press(&mut self, x: i32, y: i32, double: bool, area: Rect) -> Action {
         let (ax, ay) = (area.x + x, area.y + y);
-        let [prev, play, next] = Self::controls(area);
-        if play.contains(ax, ay) {
-            self.toggle();
-        } else if prev.contains(ax, ay) {
-            self.skip(-1);
-        } else if next.contains(ax, ay) {
-            self.skip(1);
-        } else if Self::seek_rect(area).grow(8).contains(ax, ay) {
-            self.dragging = Some("seek");
-            self.seek_to(area, ax);
-        } else if Self::volume_rect(area).grow(8).contains(ax, ay) {
-            self.dragging = Some("volume");
-            crate::gui::change_volume(ui::slider_value(Self::volume_rect(area), ax) / 10);
-        } else {
-            let lr = Self::list(area);
-            if lr.contains(ax, ay) {
-                let i = ((ay - lr.y + self.scroll) / ROW) as usize;
-                if i < self.songs.len() && (double || self.current.is_none()) {
-                    self.play(i, 0);
+        let hot = self.hot_at(area, ax, ay);
+        if hot != Some(Hot::Search) {
+            self.searching = false;
+        }
+        match hot {
+            Some(Hot::ShuffleToggle) => self.shuffle = !self.shuffle,
+            Some(Hot::Lib(i)) => {
+                self.lib = i;
+                self.sel = None;
+                self.scroll = 0;
+            }
+            Some(Hot::Search) => self.searching = true,
+            Some(Hot::Btn(b)) => match b {
+                Btn::PlayAll => {
+                    self.shuffle = false;
+                    if let Some(&i) = self.shown().first() {
+                        self.play(i, 0);
+                    }
+                }
+                Btn::Shuffle => {
+                    self.shuffle = true;
+                    let shown = self.shown();
+                    if !shown.is_empty() {
+                        self.seed ^= self.seed << 13;
+                        self.seed ^= self.seed >> 7;
+                        self.seed ^= self.seed << 17;
+                        let i = shown[(self.seed % shown.len() as u64) as usize];
+                        self.play(i, 0);
+                    }
+                }
+                Btn::Prev => self.skip(-1),
+                Btn::Play => self.toggle(),
+                Btn::Next => self.skip(1),
+                Btn::Repeat => self.repeat = !self.repeat,
+            },
+            Some(Hot::Heart(i)) => self.toggle_fav(i),
+            Some(Hot::Row(k)) => {
+                self.sel = Some(k);
+                if double {
+                    if let Some(&i) = self.shown().get(k) {
+                        self.play(i, 0);
+                    }
                 }
             }
+            Some(Hot::Seek) => self.seeking = Some(ui::slider_value(Self::seek_rect(area), ax)),
+            Some(Hot::Volume) => {
+                self.volume_drag = true;
+                self.set_volume((ui::slider_value(Self::volume_rect(area), ax) / 10) as i32);
+            }
+            None => return Action::None,
         }
         Action::Redraw
     }
 
     fn drag(&mut self, x: i32, _y: i32, area: Rect) -> bool {
-        match self.dragging {
-            Some("volume") => {
-                crate::gui::change_volume(ui::slider_value(Self::volume_rect(area), area.x + x) / 10);
-                true
-            }
-            Some(_) => {
-                // Seeking restarts the sound: only on release.
-                false
-            }
-            None => false,
+        let ax = area.x + x;
+        if self.volume_drag {
+            self.set_volume((ui::slider_value(Self::volume_rect(area), ax) / 10) as i32);
+            return true;
         }
+        if self.seeking.is_some() {
+            // Seeking restarts the sound: only on release.
+            self.seeking = Some(ui::slider_value(Self::seek_rect(area), ax));
+            return true;
+        }
+        false
     }
 
     fn release(&mut self, _area: Rect) -> Action {
-        self.dragging = None;
+        self.volume_drag = false;
+        if let Some(v) = self.seeking.take() {
+            self.seek(v);
+            return Action::Redraw;
+        }
         Action::None
     }
 
     fn hover(&mut self, at: Option<(i32, i32)>, area: Rect) -> bool {
-        let lr = Self::list(area);
-        let h = at.and_then(|(x, y)| {
-            let (ax, ay) = (area.x + x, area.y + y);
-            let i = ((ay - lr.y + self.scroll) / ROW) as usize;
-            (lr.contains(ax, ay) && i < self.songs.len()).then_some(i)
-        });
-        let changed = h != self.hover;
-        self.hover = h;
+        let h = at.and_then(|(x, y)| self.hot_at(area, area.x + x, area.y + y));
+        let changed = h != self.hot;
+        self.hot = h;
         changed
     }
 
     fn key(&mut self, ev: KeyEvent) -> Action {
+        let area = self.last;
+        if ev.ctrl {
+            match ev.key {
+                Key::Char('f' | 'F') => self.searching = true,
+                Key::Left => self.skip(-1),
+                Key::Right => self.skip(1),
+                Key::Up => self.set_volume(audio::volume() as i32 + 10),
+                Key::Down => self.set_volume(audio::volume() as i32 - 10),
+                _ => return Action::None,
+            }
+            return Action::Redraw;
+        }
+        if self.searching {
+            match ev.key {
+                Key::Escape => {
+                    self.search.clear();
+                    self.searching = false;
+                }
+                Key::Enter | Key::Down => {
+                    self.searching = false;
+                    self.sel = (!self.shown().is_empty()).then_some(0);
+                }
+                _ => {
+                    if !ui::edit_text(&mut self.search, &ev, 40) {
+                        return Action::None;
+                    }
+                    self.sel = None;
+                    self.scroll = 0;
+                }
+            }
+            return Action::Redraw;
+        }
+        let n = self.shown().len();
         match ev.key {
             Key::Char(' ') => self.toggle(),
-            Key::Right => self.skip(1),
-            Key::Left => self.skip(-1),
+            Key::Left => self.seek_by(-10),
+            Key::Right => self.seek_by(10),
+            Key::Up if n > 0 => self.sel = Some(self.sel.map_or(0, |k| k.saturating_sub(1))),
+            Key::Down if n > 0 => self.sel = Some(self.sel.map_or(0, |k| (k + 1).min(n - 1))),
+            Key::Enter => {
+                if let Some(i) = self.sel.and_then(|k| self.shown().get(k).copied()) {
+                    self.play(i, 0);
+                }
+            }
+            Key::Char('s' | 'S') => self.shuffle = !self.shuffle,
+            Key::Char('r' | 'R') => self.repeat = !self.repeat,
+            Key::Char('l' | 'L') => {
+                let i = self.sel.and_then(|k| self.shown().get(k).copied()).or(self.current.as_ref().map(|c| c.0));
+                if let Some(i) = i {
+                    self.toggle_fav(i);
+                }
+            }
+            Key::Escape if !self.search.is_empty() => self.search.clear(),
             _ => return Action::None,
         }
+        self.reveal(area);
         Action::Redraw
     }
 
     fn scroll(&mut self, lines: i32) -> bool {
         let old = self.scroll;
-        self.scroll = (self.scroll + lines * ROW).clamp(0, (self.songs.len() as i32 * ROW - 200).max(0));
+        self.scroll = (self.scroll + lines * ROW).clamp(0, self.max_scroll(self.last));
         old != self.scroll
     }
 
@@ -398,6 +875,10 @@ impl App for Music {
                 }
                 return true;
             }
+            // The bars move while it plays; the times every second.
+            if playing {
+                return true;
+            }
             let shown = pos / 4000;
             if shown != self.last_shown {
                 self.last_shown = shown;
@@ -408,7 +889,7 @@ impl App for Music {
     }
 
     fn close(&mut self) {
-        if self.state().is_some_and(|s| s.2) {
+        if self.playing() {
             audio::stop();
         }
     }
@@ -437,16 +918,7 @@ impl App for Music {
             Media::Prev => self.skip(-1),
             Media::Shuffle => self.shuffle = !self.shuffle,
             Media::Repeat => self.repeat = !self.repeat,
-            Media::Seek(v) => {
-                let Some((_, len, playing, _)) = self.state() else { return false };
-                let at = len * v.min(1000) as u64 / 1000;
-                let i = self.current.as_ref().map_or(0, |c| c.0);
-                if playing {
-                    self.play(i, at);
-                } else {
-                    self.paused_at = Some(at);
-                }
-            }
+            Media::Seek(v) => self.seek(v),
         }
         true
     }

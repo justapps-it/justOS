@@ -5,18 +5,19 @@ mod about;
 pub mod btpair;
 mod calculator;
 pub(crate) mod calendar;
-mod clock;
+pub mod clock;
 mod connect;
 pub mod debinst;
+mod filefind;
 mod files;
 mod monitor;
 mod music;
-mod notes;
+pub(crate) mod notes;
 mod photos;
 mod picker;
 pub(super) mod prefs;
 pub mod prompt;
-mod reminders;
+pub(crate) mod reminders;
 pub mod search;
 pub mod store;
 mod terminal;
@@ -166,10 +167,44 @@ pub enum Launch {
     File(String),
 }
 
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub icon: String,
     pub launch: Launch,
+    /// The launchpad's folder it goes in ("Sistema", "Giochi"...).
+    pub group: String,
+}
+
+/// The folder of a built-in app.
+fn built_in_group(id: &str) -> &'static str {
+    match id {
+        "textedit" | "notes" | "reminders" | "calendar" | "clock" | "calculator" => "Produttività",
+        "photos" | "music" | "viewer" => "Multimedia",
+        _ => "Sistema",
+    }
+}
+
+/// The folder of a Linux program, from its .desktop's Categories.
+fn linux_group(categories: &str) -> &'static str {
+    let has = |c: &str| categories.split(';').any(|x| x.trim() == c);
+    if has("Game") {
+        "Giochi"
+    } else if has("Development") {
+        "Sviluppatori"
+    } else if has("Office") {
+        "Ufficio"
+    } else if has("Graphics") {
+        "Creatività"
+    } else if has("AudioVideo") || has("Audio") || has("Video") {
+        "Multimedia"
+    } else if has("Network") {
+        "Internet"
+    } else if has("Utility") || has("System") || has("Settings") {
+        "Strumenti"
+    } else {
+        "Altre"
+    }
 }
 
 /// The icon of an installed package: its own picture, if it has one.
@@ -183,10 +218,10 @@ pub fn catalog() -> Vec<Entry> {
     let mut v: Vec<Entry> = BUILT_IN
         .iter()
         .filter(|(id, _, _)| *id != "viewer")
-        .map(|&(id, name, icon)| Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::App(id) })
+        .map(|&(id, name, icon)| Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::App(id), group: built_in_group(id).to_string() })
         .collect();
     for (dir, name, icon) in JUST_APPS {
-        v.push(Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::Spawn(alloc::format!("{JUST_DIR}/{dir}")) });
+        v.push(Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::Spawn(alloc::format!("{JUST_DIR}/{dir}")), group: String::from("Just Apps") });
     }
     // Programs of Debian's archive the store installed go by the store's
     // name ("GIMP", not "GNU Image Manipulation Program"); their .desktop
@@ -197,7 +232,8 @@ pub fn catalog() -> Vec<Entry> {
         if p.removes_slowly() {
             from_store.push(crate::store::program_path(&p));
         }
-        v.push(Entry { icon: package_icon(&p.id), name: p.name, launch });
+        let group = if p.category.trim().is_empty() { String::from("Altre") } else { p.category.clone() };
+        v.push(Entry { icon: package_icon(&p.id), name: p.name, launch, group });
     }
     v.extend(linux_apps().into_iter().filter(|e| !matches!(&e.launch, Launch::Spawn(p) if from_store.contains(p))));
     v.extend(winapps::entries());
@@ -221,6 +257,7 @@ const LINUX_ICONS: [&str; 6] = [
 /// show (NoDisplay, a terminal program, a program that is not there).
 pub fn linux_app(text: &str) -> Option<Entry> {
     let (mut name, mut name_it, mut exec, mut icon) = (None, None, None, None);
+    let mut categories = "";
     let mut main = false;
     for line in text.lines() {
         let line = line.trim();
@@ -238,6 +275,7 @@ pub fn linux_app(text: &str) -> Option<Entry> {
             "Name[it]" => name_it = Some(v),
             "Exec" => exec = Some(v),
             "Icon" => icon = Some(v),
+            "Categories" => categories = v,
             "NoDisplay" | "Hidden" | "Terminal" if v == "true" => return None,
             "Type" if v != "Application" => return None,
             _ => {}
@@ -264,7 +302,7 @@ pub fn linux_app(text: &str) -> Option<Entry> {
     });
     // "Firefox ESR" is Firefox to who uses it.
     let name = name_it.or(name)?.trim_end_matches(" ESR");
-    Some(Entry { name: name.to_string(), icon: picture.unwrap_or_else(|| String::from("window")), launch: Launch::Spawn(path) })
+    Some(Entry { name: name.to_string(), icon: picture.unwrap_or_else(|| String::from("window")), launch: Launch::Spawn(path), group: linux_group(categories).to_string() })
 }
 
 /// The Linux programs with a window that are in the system (Firefox).

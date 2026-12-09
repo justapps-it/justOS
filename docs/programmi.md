@@ -231,10 +231,11 @@ File e cartelle aperti sono **handle** numerici, non descrittori Unix.
 | 39 | `PICK_FILE` | il selettore di file del sistema (`PICK_OPEN` o `PICK_SAVE`) |
 | 40 | `WIN_DROPPED` | i file dell'ultimo rilascio sulla finestra, uno per riga |
 | 41 | `WIN_SCALE` | i pixel per unità della finestra (2 su uno schermo ad alta densità) |
-| 42 | `THEME` | il tema delle finestre (oggi sempre scuro: just UI ha un solo aspetto) |
+| 42 | `THEME` | il tema delle finestre scelto nelle Impostazioni: `THEME_DARK` o `THEME_LIGHT` (justui lo chiede a ogni evento) |
 | 43 | `WIN_SIDEBAR` | il contenuto su due pannelli come le app di sistema: la barra laterale larga quanto si chiede, poi il contenuto a `WIN_PANE_GAP` (9) unità; 0 un pannello solo |
 | 44 | `HTTP` | una richiesta HTTP o HTTPS (`METODO URL`, le intestazioni, una riga vuota, il corpo) e la risposta nella stessa forma; serve il permesso «Rete» |
 | 45 | `HTTP_READ` | la risposta intera dell'ultima `HTTP` che non stava nel buffer |
+| 46 | `WIN_MENU` | i menu della riga del titolo: `# Titolo` apre un menu, `-` è una riga, ogni altra riga una voce (nome, poi dopo un tab la scorciatoia come «Ctrl+S» e dopo un altro il simbolo); una voce con la scorciatoia manda quei tasti, una senza l'evento `WIN_EV_MENU` (10) con il menu e la voce. In justui `Window::set_menus` ed `Event::Command` |
 
 Due errori riguardano la sandbox: `Denied` (permesso negato) e `Cancelled`
 (l'utente ha chiuso il selettore).

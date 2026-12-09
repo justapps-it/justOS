@@ -349,7 +349,7 @@ impl<'a> Kit<'a> {
     pub fn modular(&self, c: &mut Canvas, r: Rect, radii: [i32; 4], hover: bool) {
         let rad = radii.iter().copied().max().unwrap_or(0);
         c.shadow(r, rad, 18, if hover { 90 } else { 64 });
-        let (fill, border, sheen) = if hover { (white_permille(55), white(18), white(14)) } else { (white_permille(35), white(9), white(9)) };
+        let (fill, border, sheen) = if hover { (fg_pm(55), fg(18), fg(14)) } else { (fg_pm(35), fg(9), fg(9)) };
         c.fill_round_corners(r, radii, fill);
         c.stroke_round_corners(r, radii, 1, border);
         c.sheen_round(r, radii[0].min(radii[1]), 1, sheen);
@@ -418,25 +418,25 @@ impl<'a> Kit<'a> {
     /// A button in `r` (it rises by a unit under the pointer).
     pub fn button(&self, c: &mut Canvas, r: Rect, b: &Button<'_>) {
         let (mut bg, mut fg, mut border) = match b.style {
-            Style::Primary => (if b.hover { white(95) } else { TEXT }, INK, 0),
+            Style::Primary => (if b.hover { fg(95) } else { text() }, ink(), 0),
             Style::Danger => {
                 if b.hover {
-                    (rgba(239, 68, 68, 71), TEXT, rgba(239, 68, 68, 153))
+                    (rgba(239, 68, 68, 71), text(), rgba(239, 68, 68, 153))
                 } else {
                     (DANGER_FILL, DANGER_TEXT, DANGER_BORDER)
                 }
             }
             Style::Secondary => {
                 if b.hover {
-                    (white(12), TEXT, white(24))
+                    (fg(12), text(), fg(24))
                 } else {
-                    (white(6), TEXT, white(12))
+                    (fg(6), text(), fg(12))
                 }
             }
-            Style::Ghost => (if b.hover { white(8) } else { 0 }, if b.hover { TEXT } else { DIM }, 0),
+            Style::Ghost => (if b.hover { fg(8) } else { 0 }, if b.hover { text() } else { dim() }, 0),
         };
         if b.selected && b.style != Style::Primary {
-            (bg, fg, border) = (if b.hover { white(20) } else { SELECTED }, TEXT, 0);
+            (bg, fg, border) = (if b.hover { crate::color::fg(20) } else { selected() }, text(), 0);
         }
         if let Some(f) = b.fill {
             bg = if b.hover { mix(f, fg, 20) } else { f };
@@ -468,7 +468,7 @@ impl<'a> Kit<'a> {
             c.stroke_round_corners(r, radii, 1, border);
         }
         if b.selected {
-            c.sheen_round(r, radii[0].min(radii[1]), 1, white(20));
+            c.sheen_round(r, radii[0].min(radii[1]), 1, crate::color::fg(20));
         }
         self.content_line(c, r, self.button_font(b), b.text, b.icon, 18, 8, fg, Align::Center, 0);
     }
@@ -476,7 +476,19 @@ impl<'a> Kit<'a> {
     /// An icon and a text on one line in `r`: centred, or from `pad` at
     /// the start.
     #[allow(clippy::too_many_arguments)]
-    fn content_line(&self, c: &mut Canvas, r: Rect, f: Font, s: &str, ic: Option<char>, size: i32, gap: i32, color: u32, align: Align, pad: i32) {
+    fn content_line(
+        &self,
+        c: &mut Canvas,
+        r: Rect,
+        f: Font,
+        s: &str,
+        ic: Option<char>,
+        size: i32,
+        gap: i32,
+        color: u32,
+        align: Align,
+        pad: i32,
+    ) {
         let tw = if s.is_empty() { 0 } else { self.width(f, s) };
         let gap = if ic.is_some() && !s.is_empty() { gap } else { 0 };
         let iw = if ic.is_some() { size } else { 0 };
@@ -500,23 +512,34 @@ impl<'a> Kit<'a> {
     /// a faint segment; the active one a pill with white text. In a `row`
     /// the content is centred, else it starts 20 in.
     #[allow(clippy::too_many_arguments)]
-    pub fn segment(&self, c: &mut Canvas, r: Rect, radii: [i32; 4], s: &str, ic: Option<char>, active: bool, hover: bool, disabled: bool, row: bool) {
+    pub fn segment(
+        &self,
+        c: &mut Canvas,
+        r: Rect,
+        radii: [i32; 4],
+        s: &str,
+        ic: Option<char>,
+        active: bool,
+        hover: bool,
+        disabled: bool,
+        row: bool,
+    ) {
         let rad = radii.iter().copied().max().unwrap_or(0).min(r.h / 2);
         if active {
             c.shadow(r, rad, 10, 64);
-            c.fill_round_corners(r, radii, SELECTED);
-            c.sheen_round(r, radii[0].min(radii[1]), 1, white(20));
+            c.fill_round_corners(r, radii, selected());
+            c.sheen_round(r, radii[0].min(radii[1]), 1, fg(20));
         } else {
-            c.fill_round_corners(r, radii, if hover && !disabled { white(6) } else { white(2) });
+            c.fill_round_corners(r, radii, if hover && !disabled { fg(6) } else { fg(2) });
         }
         let ink = if disabled {
-            fade(MUTED, 50)
+            fade(muted(), 50)
         } else if active {
-            TEXT
+            text()
         } else if hover {
-            DIM
+            dim()
         } else {
-            MUTED
+            muted()
         };
         let f = if active { Font::Strong15 } else { font(14, Weight::Medium) };
         let align = if row { Align::Center } else { Align::Start };
@@ -533,10 +556,10 @@ impl<'a> Kit<'a> {
     /// A round button with an icon (back, close, toolbar), `r` square.
     pub fn round_button(&self, c: &mut Canvas, r: Rect, name: &str, hover: bool) {
         let rad = r.w / 2;
-        c.fill_round(r, rad, if hover { white(12) } else { white(6) });
-        c.stroke_round(r, rad, 1, if hover { white(24) } else { white(12) });
+        c.fill_round(r, rad, if hover { fg(12) } else { fg(6) });
+        c.stroke_round(r, rad, 1, if hover { fg(24) } else { fg(12) });
         let size = (r.w * 9 / 20).max(12);
-        self.icon_mid(c, name, size, r.x + r.w / 2, r.y + r.h / 2, if hover { TEXT } else { rgb(0xE4E4E7) });
+        self.icon_mid(c, name, size, r.x + r.w / 2, r.y + r.h / 2, if hover { text() } else { dim() });
     }
 
     /// The Fab: a white rounded square with a black icon, rounder under the
@@ -544,10 +567,10 @@ impl<'a> Kit<'a> {
     pub fn fab(&self, c: &mut Canvas, r: Rect, ic: Option<char>, hover: bool, disabled: bool) {
         let rad = if hover { 34 } else { 24 };
         c.shadow(r, rad, 22, 115);
-        c.fill_round(r, rad, if disabled { white(40) } else { TEXT });
+        c.fill_round(r, rad, if disabled { fg(40) } else { text() });
         let ch = ic.or_else(|| icon("plus"));
         if let Some(ch) = ch {
-            self.glyph_mid(c, ch, 26, r.x + r.w / 2, r.y + r.h / 2, INK);
+            self.glyph_mid(c, ch, 26, r.x + r.w / 2, r.y + r.h / 2, ink());
         }
     }
 
@@ -565,9 +588,9 @@ impl<'a> Kit<'a> {
     /// The box of a list row.
     pub fn row_box(&self, c: &mut Canvas, r: Rect, radii: [i32; 4], hover: bool, active: bool) {
         let (fill, border) = match (active, hover) {
-            (true, _) => (white(7), white(32)),
-            (false, true) => (white_permille(55), white(16)),
-            _ => (white_permille(35), white(8)),
+            (true, _) => (fg(7), fg(32)),
+            (false, true) => (fg_pm(55), fg(16)),
+            _ => (fg_pm(35), fg(8)),
         };
         c.fill_round_corners(r, radii, fill);
         c.stroke_round_corners(r, radii, 1, border);
@@ -576,8 +599,8 @@ impl<'a> Kit<'a> {
     /// A ListItem: icon, title, description, trailing text and chevron.
     pub fn row(&self, c: &mut Canvas, r: Rect, radii: [i32; 4], row: &Row<'_>) {
         if row.open {
-            c.fill_round_corners(r, radii, white_permille(55));
-            c.stroke_round_corners(r, radii, 1, white(16));
+            c.fill_round_corners(r, radii, fg_pm(55));
+            c.stroke_round_corners(r, radii, 1, fg(16));
         } else {
             self.row_box(c, r, radii, row.hover, row.active);
         }
@@ -602,22 +625,22 @@ impl<'a> Kit<'a> {
                 Chevron::Down => ("chevron-down", 0),
                 _ => ("chevron-up", 0),
             };
-            self.icon(c, name, 18, end - 18 + dx, mid - 9, FAINT);
+            self.icon(c, name, 18, end - 18 + dx, mid - 9, faint());
             right -= 18 + 12;
         }
         if let Some(t) = row.trailing {
             let f = font(12, Weight::Medium);
             let w = self.width(f, t).min((right - x) / 2);
-            self.text_fit(c, f, right - w, mid, w, t, MUTED);
+            self.text_fit(c, f, right - w, mid, w, t, muted());
             right -= w + 12;
         }
         let tf = Font::Strong16;
         let df = Font::Small;
         let block = self.line(tf) + row.description.map_or(0, |_| self.line(df) + 2);
         let top = mid - block / 2;
-        self.text_fit(c, tf, x, top + self.line(tf) / 2, right - x, row.title, TEXT);
+        self.text_fit(c, tf, x, top + self.line(tf) / 2, right - x, row.title, text());
         if let Some(d) = row.description {
-            self.text_fit(c, df, x, top + self.line(tf) + 2 + self.line(df) / 2, right - x, d, MUTED);
+            self.text_fit(c, df, x, top + self.line(tf) + 2 + self.line(df) / 2, right - x, d, muted());
         }
         right
     }
@@ -632,8 +655,8 @@ impl<'a> Kit<'a> {
             c.fill_round(track, TOGGLE_H / 2, f(highlight));
             c.fill_round(Rect::new(x + 24, y + 4, 26, 26), 13, f(crate::color::on(highlight)));
         } else {
-            c.fill_round(track, TOGGLE_H / 2, f(KNOB));
-            c.fill_round(Rect::new(x + 4, y + 4, 26, 26), 9, f(TEXT));
+            c.fill_round(track, TOGGLE_H / 2, f(knob()));
+            c.fill_round(Rect::new(x + 4, y + 4, 26, 26), 9, f(if light() { TEXT } else { text() }));
         }
     }
 
@@ -703,11 +726,11 @@ impl<'a> Kit<'a> {
     pub fn field(&self, c: &mut Canvas, r: Rect, f: &Field<'_>) {
         let search = f.kind == FieldKind::Search;
         let (fill, border, rad) = if search {
-            (if f.focused { white(7) } else { white(4) }, if f.focused { white(25) } else { white(10) }, SEARCH_RADIUS)
+            (if f.focused { fg(7) } else { fg(4) }, if f.focused { fg(25) } else { fg(10) }, SEARCH_RADIUS)
         } else {
-            (FIELD, if f.focused { white(30) } else { white(12) }, INPUT_RADIUS)
+            (field(), if f.focused { fg(30) } else { fg(12) }, INPUT_RADIUS)
         };
-        let fill = if f.disabled { white(4) } else { f.fill.unwrap_or(fill) };
+        let fill = if f.disabled { fg(4) } else { f.fill.unwrap_or(fill) };
         let border = if f.focused { border } else { f.border.unwrap_or(border) };
         if search {
             c.shadow(r, rad, 24, if f.focused { 150 } else { 100 });
@@ -715,10 +738,10 @@ impl<'a> Kit<'a> {
         c.fill_round(r, rad, fill);
         c.stroke_round(r, rad, 1, border);
         if search && f.focused {
-            c.stroke_round(r.grow(1), rad + 1, 1, white(15));
+            c.stroke_round(r.grow(1), rad + 1, 1, fg(15));
         }
         if f.hover && !f.focused && !f.disabled {
-            c.fill_round(r, rad, white(3));
+            c.fill_round(r, rad, fg(3));
         }
         let (inner, ic) = self.field_inner(r, f);
         let font = self.field_font(f.kind);
@@ -727,13 +750,13 @@ impl<'a> Kit<'a> {
         let top = if lines == 1 { r.y + (r.h - line) / 2 } else { r.y + 12 };
         if let Some(ch) = ic {
             let size = if search { 18 } else { 16 };
-            self.glyph(c, ch, size, r.x + if search { 19 } else { 16 }, top + line / 2 - size / 2, white(40));
+            self.glyph(c, ch, size, r.x + if search { 19 } else { 16 }, top + line / 2 - size / 2, fg(40));
         }
         if f.password {
             let e = self.eye_rect(r);
-            self.icon_mid(c, if f.shown { "eye-off" } else { "eye" }, 18, e.x + 13, e.y + 13, white(50));
+            self.icon_mid(c, if f.shown { "eye-off" } else { "eye" }, 18, e.x + 13, e.y + 13, fg(50));
         }
-        let ink = if f.disabled { white(38) } else { TEXT };
+        let ink = if f.disabled { fg(38) } else { text() };
         let masked: String;
         let shown = if f.password && !f.shown {
             masked = f.text.chars().map(|_| '•').collect();
@@ -744,18 +767,18 @@ impl<'a> Kit<'a> {
         let old = c.clip();
         c.set_clip(inner.intersect(&old));
         if f.kind == FieldKind::Code {
-            let (s, color) = if shown.is_empty() { (f.placeholder, white(40)) } else { (shown, ink) };
+            let (s, color) = if shown.is_empty() { (f.placeholder, fg(40)) } else { (shown, ink) };
             let w = text::spaced_width(self.fonts, font, s, 7);
             let x = inner.x + (inner.w - w) / 2;
             text::draw_spaced(self.fonts, c, font, x, top, s, 7, color);
             if f.focused && f.caret {
                 let cx = if shown.is_empty() { inner.x + inner.w / 2 } else { x + w + 2 };
-                c.fill(Rect::new(cx, top + 4, 2, line - 8), TEXT);
+                c.fill(Rect::new(cx, top + 4, 2, line - 8), text());
             }
         } else if lines > 1 {
             let wrapped = if shown.is_empty() { Vec::new() } else { self.wrap(font, shown, inner.w) };
             if wrapped.is_empty() {
-                self.text(c, font, inner.x, top, f.placeholder, white(40));
+                self.text(c, font, inner.x, top, f.placeholder, fg(40));
             }
             // The last lines when there are more than fit.
             let skip = wrapped.len().saturating_sub(lines as usize);
@@ -769,19 +792,19 @@ impl<'a> Kit<'a> {
                     Some(l) => (inner.x + self.width(font, l) + 1, y - line),
                     None => (inner.x, top),
                 };
-                c.fill(Rect::new(cx, cy + 2, 1, line - 4), TEXT);
+                c.fill(Rect::new(cx, cy + 2, 1, line - 4), text());
             }
         } else {
             let w = self.width(font, shown);
             // The end of a long text stays in sight while typing.
             let x = if w > inner.w - 2 { inner.right() - 2 - w } else { inner.x };
             if shown.is_empty() {
-                self.text(c, font, inner.x, top, f.placeholder, white(40));
+                self.text(c, font, inner.x, top, f.placeholder, fg(40));
             } else {
                 self.text(c, font, x, top, shown, ink);
             }
             if f.focused && f.caret {
-                c.fill(Rect::new(x + w + 1, top + 2, 1, line - 4), TEXT);
+                c.fill(Rect::new(x + w + 1, top + 2, 1, line - 4), text());
             }
         }
         c.set_clip(old);
@@ -791,7 +814,7 @@ impl<'a> Kit<'a> {
 
     /// A Field's label: small capitals, white 60 %.
     pub fn field_label(&self, c: &mut Canvas, x: i32, y: i32, s: &str) -> i32 {
-        self.caps(c, Font::Caps, x, y, s, 1, white(60));
+        self.caps(c, Font::Caps, x, y, s, 1, fg(60));
         self.line(Font::Caps)
     }
 
@@ -803,14 +826,14 @@ impl<'a> Kit<'a> {
         self.caps(c, Font::Caps, x, y + 2, s, 1, color);
         if let Some(t) = trailing {
             let tw = self.width(Font::Small, t);
-            self.text_mid(c, Font::Small, x + w - tw, y + h / 2, t, FAINT);
+            self.text_mid(c, Font::Small, x + w - tw, y + h / 2, t, faint());
         }
         h
     }
 
     /// A StatusPill: green when `active`, grey otherwise. Returns its width.
     pub fn pill(&self, c: &mut Canvas, x: i32, y: i32, s: &str, ic: Option<char>, active: bool) -> i32 {
-        let (fill, border, fg) = if active { (rgba(74, 222, 128, 26), rgba(74, 222, 128, 64), SUCCESS) } else { (white(5), white(8), MUTED) };
+        let (fill, border, fg) = if active { (rgba(74, 222, 128, 26), rgba(74, 222, 128, 64), SUCCESS) } else { (fg(5), fg(8), muted()) };
         let w = self.pill_width(s, ic.is_some());
         let r = Rect::new(x, y, w, 20);
         c.fill_round(r, 10, fill);
@@ -828,10 +851,10 @@ impl<'a> Kit<'a> {
     pub fn tag(&self, c: &mut Canvas, x: i32, y: i32, s: &str, ic: Option<char>, tone: &str) -> i32 {
         let (fg, fill, border, rad) = match tone {
             "warning" => (WARNING, rgba(251, 191, 36, 20), rgba(251, 191, 36, 46), 4),
-            "info" => (TEXT, white(8), white(15), 4),
+            "info" => (text(), fg(8), fg(15), 4),
             "success" => (SUCCESS, rgba(74, 222, 128, 26), rgba(74, 222, 128, 51), 99),
             "danger" => (DANGER_TEXT, rgba(239, 68, 68, 31), DANGER_BORDER, 4),
-            _ => (DIM, white(6), white(10), 4),
+            _ => (dim(), fg(6), fg(10), 4),
         };
         let (w, h) = self.tag_size(s, ic.is_some());
         let r = Rect::new(x, y, w, h);
@@ -889,8 +912,8 @@ impl<'a> Kit<'a> {
     /// A Spinner, 28 units round, centred on (`cx`, `cy`); `phase` turns
     /// it (thousandths of a turn: a full turn every 0.8 s).
     pub fn spinner(&self, c: &mut Canvas, cx: i32, cy: i32, phase: u32) {
-        c.arc(cx, cy, 14, 2, 1000, white(20));
-        c.arc_span(cx, cy, 14, 2, phase, 250, TEXT);
+        c.arc(cx, cy, 14, 2, 1000, fg(20));
+        c.arc_span(cx, cy, 14, 2, phase, 250, text());
     }
 
     /// A bar of `permille` on `track` (HealthBar, progress).
@@ -910,15 +933,15 @@ impl<'a> Kit<'a> {
 
     /// TokenBox: the caption and the percentage over a 6 unit bar, in a faint box.
     pub fn token_box(&self, c: &mut Canvas, r: Rect, caption: &str, permille: u32, color: u32) {
-        c.fill_round(r, 20, white(2));
-        c.stroke_round(r, 20, 1, white(4));
+        c.fill_round(r, 20, fg(2));
+        c.stroke_round(r, 20, 1, fg(4));
         let (x, y, w) = (r.x + 20, r.y + 16, r.w - 40);
-        self.caps(c, Font::Strong13, x, y, caption, 1, MUTED);
+        self.caps(c, Font::Strong13, x, y, caption, 1, muted());
         let pct = alloc::format!("{}%", (permille + 5) / 10);
         let pw = self.width(Font::Strong13, &pct);
-        self.text(c, Font::Strong13, x + w - pw, y, &pct, TEXT);
+        self.text(c, Font::Strong13, x + w - pw, y, &pct, text());
         let by = y + self.line(Font::Strong13) + 8;
-        self.bar(c, Rect::new(x, by, w, 6), permille, white(10), color);
+        self.bar(c, Rect::new(x, by, w, 6), permille, fg(10), color);
     }
 
     /// A Divider: a line, or "— OPPURE —" with a label. Returns its height.
@@ -935,7 +958,7 @@ impl<'a> Kit<'a> {
         let cx = x + w / 2;
         self.hline(c, x, mid, (cx - half - x).max(0), color);
         self.hline(c, cx + half, mid, (x + w - cx - half).max(0), color);
-        self.caps(c, f, cx - lw / 2, mid - self.line(f) / 2, label, 1, white(40));
+        self.caps(c, f, cx - lw / 2, mid - self.line(f) / 2, label, 1, fg(40));
         h
     }
 
@@ -966,7 +989,7 @@ impl<'a> Kit<'a> {
         self.text(c, Font::Title, x, y, value, color);
         y += self.line(Font::Title) + 4;
         if let Some(s) = sub {
-            self.text(c, Font::Body, x, y, s, MUTED);
+            self.text(c, Font::Body, x, y, s, muted());
         }
     }
 
@@ -980,11 +1003,11 @@ impl<'a> Kit<'a> {
     pub fn detail(&self, c: &mut Canvas, r: Rect, label: &str, value: Option<&str>) {
         let mid = r.y + r.h / 2;
         let vw = value.map_or(0, |v| self.width(Font::Title15, v).min(r.w * 2 / 3));
-        self.text_fit(c, Font::Body, r.x, mid, r.w - vw - 12, label, MUTED);
+        self.text_fit(c, Font::Body, r.x, mid, r.w - vw - 12, label, muted());
         if let Some(v) = value {
-            self.text_fit(c, Font::Title15, r.right() - vw, mid, vw, v, TEXT);
+            self.text_fit(c, Font::Title15, r.right() - vw, mid, vw, v, text());
         }
-        self.hline(c, r.x, r.bottom() - 1, r.w, white(4));
+        self.hline(c, r.x, r.bottom() - 1, r.w, fg(4));
     }
 
     /// The size of a Price.
@@ -996,10 +1019,10 @@ impl<'a> Kit<'a> {
     /// A Price: the amount large and heavy, the period small and grey on
     /// its baseline.
     pub fn price(&self, c: &mut Canvas, x: i32, y: i32, amount: &str, period: Option<&str>) {
-        let w = self.text(c, Font::Title, x, y, amount, TEXT);
+        let w = self.text(c, Font::Title, x, y, amount, text());
         if let Some(p) = period {
             let base = y + self.fonts.metrics(Font::Title).1;
-            self.text(c, Font::Small, x + w + 4, base - self.fonts.metrics(Font::Small).1, p, FAINT);
+            self.text(c, Font::Small, x + w + 4, base - self.fonts.metrics(Font::Small).1, p, faint());
         }
     }
 
@@ -1010,7 +1033,7 @@ impl<'a> Kit<'a> {
 
     /// A line of a CheckList: a check mark (a dash when not `ticked`).
     pub fn check(&self, c: &mut Canvas, x: i32, y: i32, w: i32, s: &str, ticked: bool) {
-        let (mark, mc, tc) = if ticked { ("check", rgb(0xA1A1AA), DIM) } else { ("minus", FAINT, FAINT) };
+        let (mark, mc, tc) = if ticked { ("check", muted(), dim()) } else { ("minus", faint(), faint()) };
         self.icon(c, mark, 14, x, y + self.line(Font::Body) / 2 - 7, mc);
         self.paragraph(c, Font::Body, x + 22, y, (w - 22).max(40), s, tc, Align::Start);
     }
@@ -1021,15 +1044,15 @@ impl<'a> Kit<'a> {
         let r = Rect::new(cx - rad, cy - rad, 2 * rad, 2 * rad);
         if large {
             c.shadow(r, rad, 24, 150);
-            c.fill_round(r, rad, white_permille(75));
-            c.stroke_round(r, rad, 2, white(16));
+            c.fill_round(r, rad, fg_pm(75));
+            c.stroke_round(r, rad, 2, fg(16));
         } else {
             c.shadow(r, rad, 8, 128);
             c.fill_round(r, rad, rgb(0x111111));
-            c.stroke_round(r, rad, 1, white(18));
+            c.stroke_round(r, rad, 1, fg(18));
         }
         let f = if large { Font::Title } else { font(rad * 4 / 5, Weight::Bold) };
-        self.text_center(c, f, cx, cy, &initial(name, '?'), TEXT);
+        self.text_center(c, f, cx, cy, &initial(name, '?'), text());
     }
 
     /// The online dot of an avatar, centred on (`cx`, `cy`).
@@ -1042,25 +1065,25 @@ impl<'a> Kit<'a> {
     /// label, the small button at the end ([`chip_button`](Self::chip_button)).
     #[allow(clippy::too_many_arguments)]
     pub fn chip(&self, c: &mut Canvas, r: Rect, name: &str, mail: Option<&str>, button: Option<&str>, hover: bool) {
-        c.fill_round(r, 20, white(5));
-        c.stroke_round(r, 20, 1, white(10));
+        c.fill_round(r, 20, fg(5));
+        c.stroke_round(r, 20, 1, fg(10));
         let (ax, mid) = (r.x + 42, r.y + r.h / 2);
         self.avatar(c, ax, mid, 22, name, false);
         let mut right = r.right() - 20;
         if let Some(label) = button {
             let b = self.chip_button(r, label);
-            c.fill_round(b, 12, if hover { white(16) } else { white(8) });
-            c.stroke_round(b, 12, 1, white(12));
-            self.text_center(c, Font::Small, b.x + b.w / 2, b.y + b.h / 2, label, SOFT);
+            c.fill_round(b, 12, if hover { fg(16) } else { fg(8) });
+            c.stroke_round(b, 12, 1, fg(12));
+            self.text_center(c, Font::Small, b.x + b.w / 2, b.y + b.h / 2, label, soft());
             right = b.x - 12;
         }
         let x = ax + 22 + 14;
         let (nf, mf) = (Font::Strong15, Font::Small);
         let block = self.line(nf) + mail.map_or(0, |_| self.line(mf));
         let top = mid - block / 2;
-        self.text_fit(c, nf, x, top + self.line(nf) / 2, right - x, name, TEXT);
+        self.text_fit(c, nf, x, top + self.line(nf) / 2, right - x, name, text());
         if let Some(m) = mail {
-            self.text_fit(c, mf, x, top + self.line(nf) + self.line(mf) / 2, right - x, m, white(55));
+            self.text_fit(c, mf, x, top + self.line(nf) + self.line(mf) / 2, right - x, m, fg(55));
         }
     }
 
@@ -1074,23 +1097,25 @@ impl<'a> Kit<'a> {
     pub fn empty_height(&self, w: i32, ic: bool, title: &str, body: Option<&str>) -> i32 {
         let wrap = (w - 40).max(40);
         let tf = if body.is_some() { Font::Strong15 } else { Font::Body };
-        40 + if ic { 28 + 12 } else { 0 } + self.paragraph_height(tf, wrap, title) + body.map_or(0, |b| self.paragraph_height(Font::Body, wrap, b) + 6)
+        40 + if ic { 28 + 12 } else { 0 }
+            + self.paragraph_height(tf, wrap, title)
+            + body.map_or(0, |b| self.paragraph_height(Font::Body, wrap, b) + 6)
     }
 
     /// ListEmpty: a dashed box with the icon, the title and the text, centred.
     pub fn empty(&self, c: &mut Canvas, r: Rect, ic: Option<char>, title: &str, body: Option<&str>) {
-        c.fill_round(r, 12, white(2));
-        self.dashed(c, r, 12, white(10));
+        c.fill_round(r, 12, fg(2));
+        self.dashed(c, r, 12, fg(10));
         let wrap = (r.w - 40).max(40);
         let mut y = r.y + 20;
         if let Some(ch) = ic {
-            self.glyph(c, ch, 28, r.x + r.w / 2 - 14, y, MUTED);
+            self.glyph(c, ch, 28, r.x + r.w / 2 - 14, y, muted());
             y += 28 + 12;
         }
-        let (tf, tc) = if body.is_some() { (Font::Strong15, SOFT) } else { (Font::Body, MUTED) };
+        let (tf, tc) = if body.is_some() { (Font::Strong15, soft()) } else { (Font::Body, muted()) };
         y += self.paragraph(c, tf, r.x + 20, y, wrap, title, tc, Align::Center);
         if let Some(b) = body {
-            self.paragraph(c, Font::Body, r.x + 20, y + 6, wrap, b, MUTED, Align::Center);
+            self.paragraph(c, Font::Body, r.x + 20, y + 6, wrap, b, muted(), Align::Center);
         }
     }
 
@@ -1104,22 +1129,22 @@ impl<'a> Kit<'a> {
     /// FeatureRow: the icon in a small tile, the title and the text, on a
     /// faint panel.
     pub fn feature(&self, c: &mut Canvas, r: Rect, ic: Option<char>, title: &str, body: Option<&str>) {
-        c.fill_round(r, 16, white(3));
-        c.stroke_round(r, 16, 1, white(7));
+        c.fill_round(r, 16, fg(3));
+        c.stroke_round(r, 16, 1, fg(7));
         let mid = r.y + r.h / 2;
         let tile = Rect::new(r.x + 18, mid - 18, 36, 36);
-        c.fill_round(tile, 10, white(6));
-        c.stroke_round(tile, 10, 1, white(10));
+        c.fill_round(tile, 10, fg(6));
+        c.stroke_round(tile, 10, 1, fg(10));
         if let Some(ch) = ic {
-            self.glyph_mid(c, ch, 18, tile.x + 18, mid, SOFT);
+            self.glyph_mid(c, ch, 18, tile.x + 18, mid, soft());
         }
         let x = r.x + 18 + 48;
         let wrap = (r.w - 18 - 48 - 18).max(40);
         let block = self.paragraph_height(Font::Title15, wrap, title) + body.map_or(0, |b| self.paragraph_height(Font::Small, wrap, b));
         let y = mid - block / 2;
-        let y = y + self.paragraph(c, Font::Title15, x, y, wrap, title, TEXT, Align::Start);
+        let y = y + self.paragraph(c, Font::Title15, x, y, wrap, title, text(), Align::Start);
         if let Some(b) = body {
-            self.paragraph(c, Font::Small, x, y, wrap, b, white(50), Align::Start);
+            self.paragraph(c, Font::Small, x, y, wrap, b, fg(50), Align::Start);
         }
     }
 
@@ -1127,10 +1152,10 @@ impl<'a> Kit<'a> {
     /// header: icon and title in capitals. Returns where its content goes.
     pub fn widget(&self, c: &mut Canvas, r: Rect, ic: Option<char>, title: &str, hover: bool) -> Rect {
         c.shadow(r, WIDGET_RADIUS, 20, 120);
-        let (top, bottom) = if hover { (white_permille(95), white_permille(50)) } else { (white_permille(78), white_permille(40)) };
+        let (top, bottom) = if hover { (fg_pm(95), fg_pm(50)) } else { (fg_pm(78), fg_pm(40)) };
         c.fill_round_grad(r, WIDGET_RADIUS, top, bottom);
-        c.stroke_round(r, WIDGET_RADIUS, 1, if hover { white(13) } else { white(9) });
-        c.sheen_round(r, WIDGET_RADIUS, 1, white(7));
+        c.stroke_round(r, WIDGET_RADIUS, 1, if hover { fg(13) } else { fg(9) });
+        c.sheen_round(r, WIDGET_RADIUS, 1, fg(7));
         let inner = r.grow(-18);
         if title.is_empty() && ic.is_none() {
             return inner;
@@ -1142,7 +1167,7 @@ impl<'a> Kit<'a> {
             self.glyph(c, ch, 16, x, inner.y + h / 2 - 8, rgb(0xD4D4D8));
             x += 16 + 8;
         }
-        self.caps(c, f, x, inner.y + (h - self.line(f)) / 2, title, 1, MUTED);
+        self.caps(c, f, x, inner.y + (h - self.line(f)) / 2, title, 1, muted());
         Rect::new(inner.x, inner.y + h + 12, inner.w, (inner.h - h - 12).max(0))
     }
 
@@ -1230,11 +1255,11 @@ impl<'a> Kit<'a> {
         let (fill, ink, rad, f) = if d.selected {
             (rgb(0xF5F5F7), rgb(0x0B0C10), r.w / 2, Font::Strong15)
         } else if d.today {
-            (white(22), TEXT, 6, Font::Strong15)
+            (fg(22), text(), 6, Font::Strong15)
         } else if d.outside {
-            (white(4), white(45), 6, font(15, Weight::Medium))
+            (fg(4), fg(45), 6, font(15, Weight::Medium))
         } else {
-            (if d.hover { white(16) } else { white(10) }, TEXT, 6, font(15, Weight::Medium))
+            (if d.hover { fg(16) } else { fg(10) }, text(), 6, font(15, Weight::Medium))
         };
         c.fill_round(r, rad, fill);
         self.text_center(c, f, r.x + r.w / 2, r.y + r.h / 2, label, ink);

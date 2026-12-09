@@ -149,7 +149,13 @@ impl System for JustSystem {
         z ^ (z >> 31)
     }
 
-    fn http(&mut self, method: &str, url: &str, body: Option<&str>, headers: &[(String, String)]) -> Result<arc_vm::system::Response, String> {
+    fn http(
+        &mut self,
+        method: &str,
+        url: &str,
+        body: Option<&str>,
+        headers: &[(String, String)],
+    ) -> Result<arc_vm::system::Response, String> {
         let pairs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let reply = justrt::net::request(method, url, &pairs, body.unwrap_or("").as_bytes()).map_err(|e| match e {
             justrt::Error::Denied => String::from("the network is not allowed for this app"),

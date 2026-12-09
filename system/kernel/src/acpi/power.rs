@@ -87,9 +87,20 @@ pub fn state() -> State {
     STATE.lock().clone()
 }
 
+/// A battery made up for the screenshots and the tests of the interface
+/// (`acpi sim`), in place of the real ones.
+static SIM: IrqLock<Option<(u8, bool)>> = IrqLock::new(None);
+
+pub fn simulate(b: Option<(u8, bool)>) {
+    *SIM.lock() = b;
+}
+
 /// The charge of the batteries together, and whether they charge (or the
 /// computer runs on mains): None without a battery.
 pub fn battery() -> Option<(u8, bool)> {
+    if let Some(b) = *SIM.lock() {
+        return Some(b);
+    }
     let s = STATE.lock();
     let present: Vec<&Battery> = s.batteries.iter().filter(|b| b.present).collect();
     if present.is_empty() {

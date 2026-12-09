@@ -120,7 +120,7 @@ struct Setup {
 const SWITCHES: [(&str, &str); 3] = [
     ("Aggiornamenti automatici", "Le app si aggiornano da sole, senza chiederti ogni volta."),
     ("Suono all'avvio", "Un breve suono quando appare la scrivania."),
-    ("Widget sulla scrivania", "Saluto, calendario e sistema accanto all'orologio."),
+    ("Widget sulla scrivania", "Saluto, calendario e sistema; li sistemi dal menu della scrivania."),
 ];
 
 fn sh(r: Rect, ox: i32) -> Rect {

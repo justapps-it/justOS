@@ -33,8 +33,11 @@ pub struct Settings {
     /// Pixels per unit: 0 chooses by the screen, 1 or 2 as the user wants
     /// (the size of the interface).
     pub scale: u32,
-    /// The widgets (greeting, month, system) on the desktop.
+    /// The widgets on the desktop.
     pub widgets: bool,
+    /// Which widgets, how big and where (see `justshell::widgets::Layout`);
+    /// None: the first ones (the greeting, the month, the system).
+    pub desk: Option<String>,
     /// The apps kept in the dock, in order (None: the usual ones): app ids,
     /// "launcher", or "spawn:" and a program's file.
     pub dock: Option<alloc::vec::Vec<String>>,
@@ -62,6 +65,10 @@ pub struct Settings {
     pub ip_manual: String,
     pub ip_gateway: String,
     pub ip_dns: String,
+    /// The light theme inside windows (the dock and the bar stay dark).
+    pub light: bool,
+    /// The theme follows the time of day: light from 7 to 19.
+    pub auto_theme: bool,
 }
 
 impl Default for Settings {
@@ -78,7 +85,8 @@ impl Default for Settings {
             pin: 0,
             lock_after: 5,
             scale: 0,
-            widgets: false,
+            widgets: true,
+            desk: None,
             dock: None,
             fluidity: 0,
             device_name: String::new(),
@@ -91,6 +99,8 @@ impl Default for Settings {
             ip_manual: String::new(),
             ip_gateway: String::new(),
             ip_dns: String::new(),
+            light: false,
+            auto_theme: false,
         }
     }
 }
@@ -106,8 +116,31 @@ pub fn changes() -> u32 {
     CHANGES.load(Ordering::Relaxed)
 }
 
+/// Whether the theme is light now: the one chosen, or by the hour when
+/// it is automatic (light from 7 to 19).
+fn light_now(s: &Settings) -> bool {
+    if !s.auto_theme {
+        return s.light;
+    }
+    let hour = crate::time::from_epoch(crate::time::now()).hour;
+    (7..19).contains(&hour)
+}
+
+/// Every minute, from the desktop: an automatic theme turns with the
+/// hour. True when it turned.
+pub fn turn_theme() -> bool {
+    let Some(light) = CURRENT.lock().as_ref().filter(|s| s.auto_theme).map(light_now) else { return false };
+    if light == justkit::color::light_chosen() {
+        return false;
+    }
+    justkit::color::set_light(light);
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
 /// What takes effect at once outside the settings.
 fn apply(s: &Settings) {
+    justkit::color::set_light(light_now(s));
     super::pace::set_choice(s.fluidity);
     crate::host::set(&s.device_name);
     crate::time::set_zone(&s.timezone, s.rtc_utc);
@@ -153,6 +186,7 @@ fn load() -> Settings {
             "lock-after" => s.lock_after = v.parse().unwrap_or(5),
             "scale" => s.scale = v.parse::<u32>().unwrap_or(0).min(2),
             "widgets" => s.widgets = v == "on",
+            "desk" => s.desk = Some(String::from(v)),
             "dock" => s.dock = Some(v.split(';').filter(|e| !e.is_empty()).map(String::from).collect()),
             "fluidity" => s.fluidity = v.parse().unwrap_or(0),
             "device-name" => s.device_name = String::from(v),
@@ -165,6 +199,10 @@ fn load() -> Settings {
             "ip" => s.ip_manual = String::from(v),
             "ip-gateway" => s.ip_gateway = String::from(v),
             "ip-dns" => s.ip_dns = String::from(v),
+            "theme" => {
+                s.light = v == "light";
+                s.auto_theme = v == "auto";
+            }
             _ => {}
         }
     }
@@ -211,8 +249,9 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     if s.scale != 0 {
         text.push_str(&format!("scale={}\n", s.scale));
     }
-    if s.widgets {
-        text.push_str("widgets=on\n");
+    text.push_str(if s.widgets { "widgets=on\n" } else { "widgets=off\n" });
+    if let Some(desk) = &s.desk {
+        text.push_str(&format!("desk={desk}\n"));
     }
     if let Some(dock) = &s.dock {
         text.push_str(&format!("dock={}\n", dock.join(";")));
@@ -229,6 +268,11 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     }
     if let Some(p) = s.primary {
         text.push_str(&format!("primary={p}\n"));
+    }
+    if s.auto_theme {
+        text.push_str("theme=auto\n");
+    } else if s.light {
+        text.push_str("theme=light\n");
     }
     if s.mirror {
         text.push_str("mirror=on\n");

@@ -162,6 +162,11 @@ impl Volume {
     pub fn space(&self) -> (u64, u64) {
         self.fs.lock().space()
     }
+
+    /// It is on a disk that can be taken out (a USB stick, a card).
+    pub fn removable(&self) -> bool {
+        self.disk.as_ref().is_some_and(|d| d.removable || d.parent.as_ref().is_some_and(|(p, _)| p.removable))
+    }
 }
 
 static VOLUMES: IrqLock<Vec<Arc<Volume>>> = IrqLock::new(Vec::new());

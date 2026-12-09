@@ -824,7 +824,8 @@ impl View {
                 let gap = fixed(n, Attr::Gap).unwrap_or(8);
                 let w = fixed(n, Attr::Width).map_or(max, |w| w.min(max));
                 let cell = ((w - gap * (cols as i32 - 1)) / cols as i32).max(0);
-                let rows: Vec<i32> = n.children.chunks(cols).map(|row| row.iter().map(|ch| self.measure(ch, cell, false).1).max().unwrap_or(0)).collect();
+                let rows: Vec<i32> =
+                    n.children.chunks(cols).map(|row| row.iter().map(|ch| self.measure(ch, cell, false).1).max().unwrap_or(0)).collect();
                 let h = rows.iter().sum::<i32>() + gap * (rows.len() as i32 - 1).max(0);
                 (w, h)
             }
@@ -1016,7 +1017,10 @@ impl View {
     }
 
     fn frame_of(&self, n: &UiNode) -> Option<(i32, i32)> {
-        let framed = n.attr(Attr::Fill).is_some() || n.attr(Attr::Border).is_some() || n.attr(Attr::Padding).is_some() || n.attr(Attr::Radius).is_some();
+        let framed = n.attr(Attr::Fill).is_some()
+            || n.attr(Attr::Border).is_some()
+            || n.attr(Attr::Padding).is_some()
+            || n.attr(Attr::Radius).is_some();
         framed.then(|| {
             let bw = if n.attr(Attr::Border).is_some() { fixed(n, Attr::BorderWidth).unwrap_or(1) } else { 0 };
             (fixed(n, Attr::Padding).unwrap_or(0), bw)
@@ -1326,7 +1330,8 @@ impl View {
         let row_h = r.h;
         for (i, ch) in children.iter().enumerate() {
             let radii = group_corners(i, count, active, outer, inner, row);
-            let (w, h) = if row { self.group_item_size(n, ch, share, true, r.w) } else { self.group_item_size(n, ch, Some(r.w), false, r.w) };
+            let (w, h) =
+                if row { self.group_item_size(n, ch, share, true, r.w) } else { self.group_item_size(n, ch, Some(r.w), false, r.w) };
             let cell = if row { Rect::new(at, r.y, w, row_h) } else { Rect::new(r.x, at, r.w, h) };
             let nav = ch.kind == UiKind::Button && ch.attr(Attr::Style).is_none();
             let id = self.id(ch);
@@ -1474,7 +1479,8 @@ impl View {
         if label.is_empty() && radii.is_none() {
             self.kit.toggle(c, r.x, r.y + (r.h - TOGGLE_H) / 2, on, highlight, !enabled);
         } else {
-            let row = Row { icon: n.icon(), title: label, description: n.text_attr(Attr::Description), hover: self.is_hot(id), ..Row::default() };
+            let row =
+                Row { icon: n.icon(), title: label, description: n.text_attr(Attr::Description), hover: self.is_hot(id), ..Row::default() };
             self.kit.setting(c, r, radii.unwrap_or([CARD_RADIUS; 4]), &row, on, highlight, !enabled);
         }
         if let (true, Some(a)) = (enabled, n.action) {
@@ -1848,7 +1854,9 @@ impl View {
         // Header: the month in bold, the two arrows joined at the right.
         let title = format!("{} {}", MONTHS[m as usize - 1], y);
         self.kit.text_mid(c, Font::Strong20, x0 + 4, r.y + 23, &title, TEXT);
-        for (i, (glyph, step, radii)) in [("chevron-left", -1, [23, 8, 8, 23]), ("chevron-right", 1, [8, 23, 23, 8])].into_iter().enumerate() {
+        for (i, (glyph, step, radii)) in
+            [("chevron-left", -1, [23, 8, 8, 23]), ("chevron-right", 1, [8, 23, 23, 8])].into_iter().enumerate()
+        {
             let piece = Rect::new(x0 + grid_w - 2 * 46 - 3 + i as i32 * 49, r.y, 46, 46);
             let pid = id | (4 + i as u64);
             let fill = if self.is_hot(pid) { rgba(40, 40, 47, 168) } else { rgba(22, 22, 27, 148) };
@@ -1971,7 +1979,8 @@ pub fn argb(c: [u8; 4]) -> u32 {
     rgba(c[0], c[1], c[2], c[3])
 }
 
-const MONTHS: [&str; 12] = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
+const MONTHS: [&str; 12] =
+    ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"];
 
 fn today() -> (i32, u32, u32) {
     let d = justrt::time::date(justrt::time::now());

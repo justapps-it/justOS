@@ -42,37 +42,6 @@ pub fn draw_stroke(c: &mut Canvas, name: &'static str, size: i32, x: i32, y: i32
     }
 }
 
-/// Rings drawn lately: (width, height, thousandths, stroke) in pixels.
-static RINGS: IrqLock<BTreeMap<(i32, i32, i32, i32), Vec<u8>>> = IrqLock::new(BTreeMap::new());
-
-/// The outline of a pill `w` x `h` units at (`x`, `y`), clockwise from the
-/// middle of its top edge, `permille` of the way round, `stroke` units wide
-/// (inside the pill): the battery ring round the bar's status.
-#[allow(clippy::too_many_arguments)]
-pub fn pill_ring(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, permille: i32, stroke: i32, color: u32) {
-    let k = c.scale();
-    let (pw, ph, sw) = (w * k, h * k, stroke * k);
-    if pw <= 0 || ph <= 0 || permille <= 0 {
-        return;
-    }
-    let key = (pw, ph, permille.min(1000), sw);
-    if !RINGS.lock().contains_key(&key) {
-        let pts = vector::pill_outline(pw as f32, ph as f32, ph as f32 / 2.0, sw as f32 / 2.0);
-        let part = vector::partial(&pts, key.2 as f32 / 1000.0);
-        let mut mask = alloc::vec![0u8; (pw * ph) as usize];
-        vector::paint(&mut mask, pw, ph, &[vector::Sub { pts: part, closed: false }], vector::Paint::Stroke, sw as f32);
-        let mut rings = RINGS.lock();
-        if rings.len() >= 16 {
-            rings.clear();
-        }
-        rings.insert(key, mask);
-    }
-    let rings = RINGS.lock();
-    if let Some(mask) = rings.get(&key) {
-        c.draw_mask_px(mask, pw, ph, x * k, y * k, color);
-    }
-}
-
 /// A spinner: a quarter of a ring `d` units across at (`x`, `y`), turned
 /// `turn` thousandths of a turn, `stroke` units wide.
 pub fn spinner(c: &mut Canvas, x: i32, y: i32, d: i32, turn: u32, stroke: i32, color: u32) {

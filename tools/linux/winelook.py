@@ -72,7 +72,7 @@ COLORS = {
 # Serif, Courier, Fixedsys) stay its own. The interface (menus, dialogs,
 # message boxes) is in MS Shell Dlg, which it has not. Arial and Courier New
 # are document typefaces: see METRIC.
-TYPEFACE = "Google Sans Flex"
+TYPEFACE = "Allo Variable Friendly"
 SUBSTITUTED = ["MS Shell Dlg", "MS Shell Dlg 2", "Segoe UI", "Microsoft Sans Serif"]
 MONO_TYPEFACE = "DejaVu Sans Mono"
 MONO_SUBSTITUTED = ["Lucida Console", "Consolas"]

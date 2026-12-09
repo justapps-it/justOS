@@ -80,7 +80,13 @@ pub fn with_icon_at<T>(name: &str, size: i32, k: i32, f: impl FnOnce(&Canvas) ->
         let known = ICONS.lock().as_ref()?.files.contains_key(&key);
         if !known {
             // Read outside the lock: the file system may sleep.
-            let img = read(path).and_then(|d| qoi::decode(&d).or_else(|| justimage::decode(&d))).map(|img| if img.w == size && k == 1 { img } else { img.scaled_at(size, size, k) });
+            let img = read(path).and_then(|d| qoi::decode(&d).or_else(|| justimage::decode(&d))).map(|img| {
+                if img.w == size && k == 1 {
+                    img
+                } else {
+                    img.scaled_at(size, size, k)
+                }
+            });
             ICONS.lock().as_mut()?.files.insert(key.clone(), img);
         }
         let guard = ICONS.lock();
@@ -147,9 +153,28 @@ pub fn draw_icon_faded(c: &mut Canvas, name: &str, size: i32, x: i32, y: i32, op
     }
 }
 
-/// Draws a glyph icon (white in the atlas) in `color`: its alpha is the mask.
-pub fn draw_icon_tinted(c: &mut Canvas, name: &str, size: i32, x: i32, y: i32, color: u32) {
-    with_icon_at(name, size, c.scale(), |img| c.draw_tinted(img, x, y, color));
+/// Draws an icon `size` units wide at (`x`, `y`), all three in 1/256 of a
+/// unit, resampled from its picture `big` units wide: the dock's icons as
+/// they grow under the pointer, without a picture for every size.
+pub fn draw_icon_resampled(c: &mut Canvas, name: &str, big: i32, x: i32, y: i32, size: i32) {
+    if with_icon_at(name, big, c.scale(), |img| c.draw_resampled(img, x, y, size, size, 255)).is_none() {
+        draw_icon(c, name, size >> 8, x >> 8, y >> 8);
+    }
+}
+
+/// A wallpaper that is a picture of one's own ("sys:/home/Immagini/x.png"),
+/// not one of the system's by name.
+fn is_path(name: &str) -> bool {
+    name.contains('/')
+}
+
+/// The wallpaper's picture: one of the system's (QOI) by name, or any
+/// picture by its path (QOI, PNG, JPEG, GIF), as Foto sets it.
+fn wallpaper_image(name: &str) -> Option<Canvas> {
+    if is_path(name) {
+        return read(name).and_then(|d| super::thumbs::decode(&d));
+    }
+    read(&alloc::format!("{DIR}/wallpapers/{name}.qoi")).and_then(|d| qoi::decode(&d))
 }
 
 /// A wallpaper scaled to cover `w` x `h` units (at the screen's scale), and
@@ -157,7 +182,7 @@ pub fn draw_icon_tinted(c: &mut Canvas, name: &str, size: i32, x: i32, y: i32, c
 /// is missing.
 pub fn wallpaper(name: &str, w: i32, h: i32) -> (Canvas, Canvas) {
     let k = super::scale();
-    let img = read(&alloc::format!("{DIR}/wallpapers/{name}.qoi")).and_then(|d| qoi::decode(&d));
+    let img = wallpaper_image(name);
     let sharp = match img {
         Some(img) => {
             // Cover: scale so both sides fill the screen, then crop the middle.
@@ -191,9 +216,13 @@ pub fn wallpaper(name: &str, w: i32, h: i32) -> (Canvas, Canvas) {
 /// units at the screen's scale: from the ready-made one in `thumbs/` if there
 /// is one, else from the full picture.
 pub fn wallpaper_thumb(name: &str, w: i32, h: i32) -> Canvas {
-    let img = read(&alloc::format!("{DIR}/wallpapers/thumbs/{name}.qoi"))
-        .or_else(|| read(&alloc::format!("{DIR}/wallpapers/{name}.qoi")))
-        .and_then(|d| qoi::decode(&d));
+    let img = if is_path(name) {
+        wallpaper_image(name)
+    } else {
+        read(&alloc::format!("{DIR}/wallpapers/thumbs/{name}.qoi"))
+            .or_else(|| read(&alloc::format!("{DIR}/wallpapers/{name}.qoi")))
+            .and_then(|d| qoi::decode(&d))
+    };
     match img {
         Some(img) => img.scaled_at(w, h, super::scale()),
         None => Canvas::new_at(w, h, 0xFF55_4466, super::scale()),

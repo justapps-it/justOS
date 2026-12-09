@@ -248,6 +248,9 @@ version = "0.16.0"
 [[package]]
 name = "justgfx"
 version = "0.16.0"
+dependencies = [
+ "justmath",
+]
 
 [[package]]
 name = "justi2c"

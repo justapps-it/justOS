@@ -175,8 +175,6 @@ fn take_requested() -> Option<Section> {
     }
 }
 
-/// The themes of windows and panels.
-
 /// The keyboard layouts.
 const LAYOUTS: [(Layout, &str); 2] = [(Layout::It, "Italiano"), (Layout::Us, "English (US)")];
 
@@ -328,6 +326,8 @@ enum Ctl {
     Password,
     /// When the screen locks by itself.
     LockAfter,
+    /// The theme of the windows: dark or light.
+    Theme,
     /// The address from DHCP (on) or by hand.
     IpAuto,
     /// Field `i` of the address by hand and "Salva".
@@ -457,6 +457,10 @@ enum Target {
 
 pub struct Prefs {
     section: Section,
+    /// The control chosen with Tab: row `i` of the page, its part `k`.
+    focus: Option<(usize, usize)>,
+    /// The area of the last drawing, for the keys.
+    last: Rect,
     /// What is typed in the search field, and whether keys go there.
     query: String,
     searching: bool,
@@ -683,6 +687,8 @@ impl Prefs {
             max_scroll: 0,
             view_h: 0,
             hot: None,
+            focus: None,
+            last: Rect::new(0, 0, 900, 620),
             flash: None,
             reveal: false,
             bt_seen: String::new(),
@@ -712,7 +718,9 @@ impl Prefs {
             self.asking = name.and_then(|ssid| nets.iter().position(|n| n.ssid == ssid));
         }
         // A wrong password: ask for it again.
-        let wrong = |s: &Option<wifi::Status>| s.as_ref().filter(|s| s.failure == Some(justwifi::sta::Failure::WrongPassword)).map(|s| s.ssid.clone());
+        let wrong = |s: &Option<wifi::Status>| {
+            s.as_ref().filter(|s| s.failure == Some(justwifi::sta::Failure::WrongPassword)).map(|s| s.ssid.clone())
+        };
         if let Some(name) = wrong(&status).filter(|_| wrong(&self.wifi).is_none()) {
             if let Some(i) = nets.iter().position(|n| n.name == name) {
                 self.asking = Some(i);
@@ -837,7 +845,14 @@ impl Prefs {
                     row("Versione", "", Ctl::Info(format!("justOS {}", crate::VERSION))),
                 ]),
             ],
-            Section::Look => vec![card(vec![row("Sfondo", "Dietro le finestre e nella schermata di blocco", Ctl::Wallpapers)])],
+            Section::Look => vec![
+                card(vec![row(
+                    "Tema",
+                    "Le finestre e i loro menu; il dock e la barra restano scuri. Automatico: chiaro dalle 7 alle 19",
+                    Ctl::Theme,
+                )]),
+                card(vec![row("Sfondo", "Dietro le finestre e nella schermata di blocco", Ctl::Wallpapers)]),
+            ],
             Section::Screen => {
                 let modes = if self.modes.is_empty() {
                     let (w, h) = crate::dev::display::monitor_size().unwrap_or((0, 0));
@@ -954,7 +969,11 @@ impl Prefs {
                 (false, _) => "non associato",
             };
             let radio = if d.le { "Bluetooth LE" } else { "Bluetooth" };
-            rows.push(row(&d.name, &format!("{} · {radio} · {state}", capital(d.kind.name())), Ctl::BtDevice(d.addr.clone(), d.paired, d.connected)));
+            rows.push(row(
+                &d.name,
+                &format!("{} · {radio} · {state}", capital(d.kind.name())),
+                Ctl::BtDevice(d.addr.clone(), d.paired, d.connected),
+            ));
         }
         if rows.is_empty() {
             rows.push(row("Nessun dispositivo.", "Quelli associati e quelli trovati compaiono qui.", Ctl::Text));
@@ -1082,6 +1101,7 @@ impl Prefs {
             Ctl::LockAfter => {
                 (LOCK_AFTER.iter().map(|(_, l)| *l).collect(), LOCK_AFTER.iter().position(|(m, _)| *m == s.lock_after).unwrap_or(2))
             }
+            Ctl::Theme => (vec!["Scuro", "Chiaro", "Automatico"], if s.auto_theme { 2 } else { s.light as usize }),
             Ctl::Fluidity => {
                 let now = crate::gui::pace::choice();
                 (FLUIDITY.to_vec(), crate::gui::pace::CHOICES.iter().position(|&hz| hz == now).unwrap_or(0))
@@ -1118,7 +1138,7 @@ impl Prefs {
                 (inner, th + 10 + bh)
             }
             Ctl::Volume => (inner.min(300), 26),
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
             Ctl::Go(..) => (CHEVRON, CHEVRON),
             Ctl::WifiState => {
                 let connected = self.wifi.as_ref().is_some_and(|s| s.state != justwifi::sta::State::Idle);
@@ -1248,7 +1268,7 @@ impl Prefs {
             Ctl::Monitors if crate::gui::monitor_choice().2 => Vec::new(),
             Ctl::Monitors => monitor_tiles(r).iter().map(|t| t.1).collect(),
             Ctl::Volume => vec![volume_bar(r).grow(8)],
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
             Ctl::Wallpapers => {
                 let (sh, _) = text::metrics(Font::Small);
                 let (cols, tw, th) = thumb_grid(r.w);
@@ -1303,6 +1323,107 @@ impl Prefs {
             }
         }
         None
+    }
+
+    // ------------------------------------------------------------------
+    // The keyboard
+
+    /// Every control part of the page, in order: what Tab goes through.
+    fn stops(&self, page: &Page) -> Vec<(usize, usize, Rect)> {
+        let mut v = Vec::new();
+        for (i, p) in page.rows.iter().enumerate() {
+            if matches!(p.row.ctl, Ctl::Go(..)) {
+                v.push((i, 0, p.r));
+                continue;
+            }
+            for (k, r) in self.parts(p).into_iter().enumerate() {
+                v.push((i, k, r));
+            }
+        }
+        v
+    }
+
+    /// Moves the focus `d` stops on (or to the first part of the next row
+    /// with `rows`), and scrolls it into sight.
+    fn move_focus(&mut self, d: i32, rows: bool) -> bool {
+        let page = self.page(self.last);
+        let stops = self.stops(&page);
+        if stops.is_empty() {
+            return false;
+        }
+        let at = self.focus.and_then(|f| stops.iter().position(|s| (s.0, s.1) == f));
+        let n = stops.len() as i32;
+        let next = match (at, rows) {
+            (None, _) => {
+                if d < 0 {
+                    n - 1
+                } else {
+                    0
+                }
+            }
+            (Some(a), false) => (a as i32 + d).rem_euclid(n),
+            (Some(a), true) => {
+                let row = stops[a].0 as i32;
+                let want = row + d.signum();
+                // The first stop of the row before or after.
+                match stops.iter().position(|s| s.0 as i32 == want) {
+                    Some(j) => j as i32,
+                    None if d > 0 => match stops.iter().position(|s| s.0 as i32 > row) {
+                        Some(j) => j as i32,
+                        None => return false,
+                    },
+                    None => match stops.iter().rposition(|s| (s.0 as i32) < row) {
+                        Some(j) => stops.iter().position(|s| s.0 == stops[j].0).unwrap_or(j) as i32,
+                        None => return false,
+                    },
+                }
+            }
+        } as usize;
+        let (i, k, r) = stops[next];
+        self.focus = Some((i, k));
+        // Into sight, the scroll as the page is now.
+        let main = Self::main(self.last);
+        let top = main.y + 12;
+        let bottom = main.bottom() - 16;
+        if r.y < top {
+            self.scroll = (self.scroll - (top - r.y)).max(0);
+        } else if r.bottom() > bottom {
+            self.scroll += r.bottom() - bottom;
+        }
+        true
+    }
+
+    /// Invio or Spazio on the focused control: what a click on it does.
+    fn press_focus(&mut self) -> Action {
+        let Some((i, k)) = self.focus else {
+            return Action::None;
+        };
+        let page = self.page(self.last);
+        let Some(p) = page.rows.get(i) else {
+            self.focus = None;
+            return Action::Redraw;
+        };
+        if let Ctl::Go(s, label) = &p.row.ctl {
+            let (s, label) = (*s, label.clone());
+            self.go(s, &label);
+            self.focus = None;
+            return Action::Redraw;
+        }
+        let parts = self.parts(p);
+        let Some(r) = parts.get(k) else {
+            return Action::None;
+        };
+        if p.row.ctl == Ctl::Volume {
+            return Action::None;
+        }
+        let ax = r.x + r.w / 2;
+        let before = (self.section, self.privacy_view.clone());
+        let a = self.act(p, k, ax);
+        self.sliding = false;
+        if (self.section, self.privacy_view.clone()) != before {
+            self.focus = None;
+        }
+        a
     }
 
     // ------------------------------------------------------------------
@@ -1427,7 +1548,7 @@ impl Prefs {
                 ui::kit().icon(c, icon, 18, r.x, r.y + (r.h - 18) / 2, ui::text_dim());
                 ui::slider(c, volume_bar(r), v * 10);
             }
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity => {
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme => {
                 let (labels, sel) = Self::choices(&p.row.ctl);
                 ui::segmented(c, r, &labels, sel);
             }
@@ -1442,9 +1563,9 @@ impl Prefs {
                 for (k, t) in self.parts(p).iter().enumerate() {
                     let (name, label) = res::WALLPAPERS[k];
                     if name == current {
-                        c.stroke_round(t.grow(4), 15, 2, ui::ACCENT);
+                        c.stroke_round(t.grow(4), 15, 2, ui::accent());
                     } else if hot(k) {
-                        c.stroke_round(t.grow(4), 15, 2, 0x3DFF_FFFF);
+                        c.stroke_round(t.grow(4), 15, 2, ui::fg(0x3D));
                     }
                     c.blit_round_from(&self.thumbs[k], 0, 0, *t, 11, 0);
                     let color = if name == current { ui::text() } else { ui::text_dim() };
@@ -1502,9 +1623,9 @@ impl Prefs {
         for (k, &(output, t)) in tiles.iter().enumerate() {
             let primary = mirror || Some(output) == main;
             if primary && !mirror {
-                c.stroke_round(t.grow(4), 15, 2, ui::ACCENT);
+                c.stroke_round(t.grow(4), 15, 2, ui::accent());
             } else if self.hot == Some(Target::Ctl(i, k)) {
-                c.stroke_round(t.grow(4), 15, 2, 0x3DFF_FFFF);
+                c.stroke_round(t.grow(4), 15, 2, ui::fg(0x3D));
             }
             match &self.screens {
                 Some((_, pic)) => c.blit_round_from(pic, 0, 0, t, 11, 0),
@@ -1513,8 +1634,8 @@ impl Prefs {
             let cx = t.x + t.w / 2;
             if primary {
                 // The clock at the top and the dock at the bottom.
-                c.fill_round(Rect::new(cx - t.w / 10, t.y + 7, t.w / 5, 6), 3, 0xB3FF_FFFF);
-                c.fill_round(Rect::new(cx - t.w / 4, t.bottom() - 14, t.w / 2, 8), 4, 0x8CFF_FFFF);
+                c.fill_round(Rect::new(cx - t.w / 10, t.y + 7, t.w / 5, 6), 3, ui::fg(0xB3));
+                c.fill_round(Rect::new(cx - t.w / 4, t.bottom() - 14, t.w / 2, 8), 4, ui::fg(0x8C));
             }
             // Its number on a dark badge, clear over any wallpaper.
             let number = format!("{}", output + 1);
@@ -1549,6 +1670,7 @@ impl Prefs {
         self.pick = 0;
         self.scroll = 0;
         self.hot = None;
+        self.focus = None;
         if s == Section::Privacy {
             self.privacy = privacy_apps();
             self.privacy_view = None;
@@ -1715,6 +1837,14 @@ impl Prefs {
                 self.note = (L_LAYOUT, "Tastiera cambiata");
             }
             Ctl::LockAfter => settings::update(|s| s.lock_after = LOCK_AFTER[k].0),
+            // Every window is drawn again in the new theme.
+            Ctl::Theme => {
+                settings::update(|s| {
+                    s.light = k == 1;
+                    s.auto_theme = k == 2;
+                });
+                return Action::Wallpaper;
+            }
             Ctl::Forget(i) => {
                 if let Some(g) = self.privacy.get(*i) {
                     crate::sandbox::forget(&g.id);
@@ -1821,6 +1951,34 @@ fn draw_bars(c: &mut Canvas, r: Rect, bars: u8) {
 }
 
 impl App for Prefs {
+    fn menus(&self) -> alloc::vec::Vec<crate::gui::wm::Menu> {
+        use crate::dev::input::Key as K;
+        use crate::gui::wm as m;
+        let sections = SECTIONS.iter().map(|s| m::command(s.name(), s.icon())).collect();
+        alloc::vec![
+            m::Menu::new("Vista", sections),
+            m::Menu::new(
+                "Modifica",
+                alloc::vec![
+                    m::item("Cerca", "search", m::ctrl(K::Char('f'))),
+                    m::line(),
+                    m::item("Sezione precedente", "chevron-up", m::ctrl(K::Up)),
+                    m::item("Sezione successiva", "chevron-down", m::ctrl(K::Down))
+                ]
+            )
+        ]
+    }
+
+    fn command(&mut self, menu: usize, item: usize) -> Action {
+        if menu == 0 {
+            if let Some(&s) = SECTIONS.get(item) {
+                self.open(s);
+                return Action::Redraw;
+            }
+        }
+        Action::None
+    }
+
     fn title(&self) -> String {
         String::from("Impostazioni")
     }
@@ -1845,7 +2003,8 @@ impl App for Prefs {
         SIDEBAR
     }
 
-    fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, _focused: bool) {
+    fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, focused: bool) {
+        self.last = area;
         self.draw_sidebar(c, area);
         let main = Self::main(area);
         let mut page = self.page(area);
@@ -1898,9 +2057,19 @@ impl App for Prefs {
             let opens = matches!(p.row.ctl, Ctl::Go(..) | Ctl::PermView(_));
             let hover = opens && (self.hot == Some(Target::Result(i)) || self.hot == Some(Target::Ctl(i, 0)));
             k.row_box(c, p.r, p.radii, hover, lit);
-            c.sheen_round(p.r, p.radii[0].min(p.radii[1]), 1, 0x0FFF_FFFF);
+            c.sheen_round(p.r, p.radii[0].min(p.radii[1]), 1, ui::fg(0x0F));
             self.draw_label(c, p);
             self.draw_ctl(c, i, p);
+        }
+        // The control Tab chose: a ring around it.
+        if let Some((fi, fk)) = self.focus.filter(|_| focused) {
+            if let Some(p) = page.rows.get(fi) {
+                let r = if matches!(p.row.ctl, Ctl::Go(..)) { Some(p.r) } else { self.parts(p).get(fk).copied() };
+                if let Some(r) = r {
+                    let r = r.grow(3);
+                    c.stroke_round(r, (r.h / 2).min(16), 2, ui::accent());
+                }
+            }
         }
         if self.max_scroll > 0 {
             // Where the view is in the page.
@@ -1918,6 +2087,7 @@ impl App for Prefs {
         let target = self.hit(&page, area, ax, ay);
         self.note = ("", "");
         self.flash = None;
+        self.focus = None;
         // A click anywhere else leaves the fields.
         self.editing = false;
         self.editing_device = false;
@@ -2103,6 +2273,57 @@ impl App for Prefs {
             return Action::Redraw;
         }
         let searching = !self.query.trim().is_empty();
+        // Ctrl+F searches; Ctrl+↑↓ change the section whatever is chosen.
+        if ev.ctrl {
+            match ev.key {
+                Key::Char('f' | 'F') => {
+                    self.searching = true;
+                    self.focus = None;
+                    return Action::Redraw;
+                }
+                Key::Up | Key::Down => {
+                    let i = SECTIONS.iter().position(|s| *s == self.section).unwrap_or(0);
+                    let j = if ev.key == Key::Up { i.saturating_sub(1) } else { (i + 1).min(SECTIONS.len() - 1) };
+                    if i != j {
+                        self.open(SECTIONS[j]);
+                    }
+                    return Action::Redraw;
+                }
+                _ => {}
+            }
+        }
+        // Tab goes through the controls; with one chosen the arrows move
+        // among them, Invio and Spazio press it, ←→ slide the volume.
+        if ev.key == Key::Tab && !searching {
+            self.searching = false;
+            return if self.move_focus(if ev.shift { -1 } else { 1 }, false) { Action::Redraw } else { Action::None };
+        }
+        if let Some((fi, _)) = self.focus.filter(|_| !searching) {
+            let volume = self.page(self.last).rows.get(fi).is_some_and(|p| p.row.ctl == Ctl::Volume);
+            match ev.key {
+                Key::Escape => {
+                    self.focus = None;
+                    return Action::Redraw;
+                }
+                Key::Enter | Key::Char(' ') => return self.press_focus(),
+                Key::Left | Key::Right if volume => {
+                    let d = if ev.key == Key::Left { -5 } else { 5 };
+                    Self::set_volume(crate::dev::audio::volume() as i32 + d);
+                    return Action::Redraw;
+                }
+                Key::Left | Key::Right => {
+                    let d = if ev.key == Key::Left { -1 } else { 1 };
+                    self.move_focus(d, false);
+                    return Action::Redraw;
+                }
+                Key::Up | Key::Down => {
+                    let d = if ev.key == Key::Up { -1 } else { 1 };
+                    self.move_focus(d, true);
+                    return Action::Redraw;
+                }
+                _ => {}
+            }
+        }
         match ev.key {
             Key::Escape if self.searching || !self.query.is_empty() => {
                 self.query.clear();

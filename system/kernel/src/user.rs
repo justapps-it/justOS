@@ -24,18 +24,25 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use justdk::syscall::{self as sys, Error};
 use core::ffi::c_void;
+use justdk::syscall::{self as sys, Error};
 
 const STACK_PAGES: u64 = 64;
 pub(crate) const USER_TOP: u64 = 0x0000_8000_0000_0000;
 const MAX_HANDLES: usize = 64;
 
 enum Handle {
-    File { path: Path, pos: u64, write: bool },
+    File {
+        path: Path,
+        pos: u64,
+        write: bool,
+    },
     /// A port of [`crate::ipc`]: one this process owns (and receives
     /// from), or a right to send to another.
-    Port { id: u32, own: bool },
+    Port {
+        id: u32,
+        own: bool,
+    },
 }
 
 impl Handle {
@@ -166,7 +173,8 @@ pub(crate) fn fs_error(e: fs::Error) -> Error {
 /// paths are taken as they are.
 pub fn find_program(name: &str, cwd: &Path) -> Option<Path> {
     let lower = name.to_ascii_lowercase();
-    if name.contains(':') || name.contains('/') || lower.ends_with(".app") || lower.ends_with(".exe") || is_android(name) || is_script(name) {
+    if name.contains(':') || name.contains('/') || lower.ends_with(".app") || lower.ends_with(".exe") || is_android(name) || is_script(name)
+    {
         let p = Path::parse(name, cwd).ok()?;
         return fs::stat(&p).ok().filter(|s| s.kind == justfs::Kind::File).map(|_| p);
     }
@@ -337,7 +345,16 @@ fn script(path: &Path, args: &str) -> Result<Option<(Path, String)>, Error> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn start(image: Vec<u8>, name: String, args: &str, cwd: Path, kind: Kind, exe: &Path, app: Option<crate::sandbox::App>, env: Vec<String>) -> Result<u32, Error> {
+fn start(
+    image: Vec<u8>,
+    name: String,
+    args: &str,
+    cwd: Path,
+    kind: Kind,
+    exe: &Path,
+    app: Option<crate::sandbox::App>,
+    env: Vec<String>,
+) -> Result<u32, Error> {
     if image.len() < 64 || &image[..4] != b"\x7fELF" {
         return Err(Error::BadProgram);
     }
@@ -486,7 +503,8 @@ pub(crate) fn write_in(pid: u32, addr: u64, data: &[u8]) {
         }
         // A page fork left to both processes gets copied first; a file's
         // page that the child still shares is left alone (unlikely there).
-        if paging::entry_in(cr3, at).is_some_and(|e| e & paging::WRITE == 0) && paging::unshare_in(cr3, at & !(PAGE_SIZE - 1)) != Some(true) {
+        if paging::entry_in(cr3, at).is_some_and(|e| e & paging::WRITE == 0) && paging::unshare_in(cr3, at & !(PAGE_SIZE - 1)) != Some(true)
+        {
             continue;
         }
         if let Some(phys) = paging::translate_in(cr3, at) {
@@ -720,10 +738,11 @@ fn settle(pid: u32, reap: bool) {
             p.orphan = true;
         }
     }
-    let gone = reap || procs.get(&pid).is_some_and(|p| {
-        // Nobody waits for an orphan: it goes as soon as it ends.
-        p.orphan || p.parent.is_some_and(|parent| !procs.get(&parent).is_some_and(|q| q.state == State::Running))
-    });
+    let gone = reap
+        || procs.get(&pid).is_some_and(|p| {
+            // Nobody waits for an orphan: it goes as soon as it ends.
+            p.orphan || p.parent.is_some_and(|parent| !procs.get(&parent).is_some_and(|q| q.state == State::Running))
+        });
     if gone {
         procs.remove(&pid);
         released.push(pid);
@@ -1546,7 +1565,15 @@ pub(crate) fn key_code(ev: crate::dev::input::KeyEvent) -> u64 {
         Key::Insert => sys::KEY_INSERT,
         Key::F(n) => sys::KEY_F + n as u32,
         // The desktop keeps these for itself.
-        Key::PrintScreen | Key::Lock | Key::Overview | Key::PrevDesktop | Key::NextDesktop | Key::VolumeUp | Key::VolumeDown | Key::Mute | Key::Super => 0,
+        Key::PrintScreen
+        | Key::Lock
+        | Key::Overview
+        | Key::PrevDesktop
+        | Key::NextDesktop
+        | Key::VolumeUp
+        | Key::VolumeDown
+        | Key::Mute
+        | Key::Super => 0,
     };
     let mut v = code as u64;
     if ev.ctrl {
@@ -2036,6 +2063,10 @@ fn call(n: u64, a: [u64; 5]) -> Result<u64, Error> {
             crate::gui::window::set_title(task::current_pid(), a[0], &title).map(|_| 0)
         }
         sys::WIN_SIDEBAR => crate::gui::window::set_sidebar(task::current_pid(), a[0], a[1]).map(|_| 0),
+        sys::WIN_MENU => {
+            let text = user_str(a[1], a[2].min(16 << 10))?.to_string();
+            crate::gui::window::set_menus(task::current_pid(), a[0], &text).map(|_| 0)
+        }
         sys::HTTP => {
             let req = user_slice(a[0], a[1])?.to_vec();
             user_slice(a[2], a[3])?;
@@ -2124,7 +2155,13 @@ pub fn fault(frame: &mut TrapFrame, what: &str) {
     // A Linux program may handle it (SIGSEGV and the like); the journal
     // says where it was all the same.
     if crate::linux::signal::fault(frame, cr2) {
-        crate::debug!("linux", "{} (process {}, thread {}): {what} at {place}{extra}, to its handler", current_name(), task::current_pid(), task::current_tid());
+        crate::debug!(
+            "linux",
+            "{} (process {}, thread {}): {what} at {place}{extra}, to its handler",
+            current_name(),
+            task::current_pid(),
+            task::current_tid()
+        );
         cpu::disable_irq();
         return;
     }
@@ -2154,14 +2191,24 @@ pub fn processes() -> Vec<ProcInfo> {
         .lock()
         .iter()
         .filter(|(_, p)| p.state == State::Running)
-        .map(|(&pid, p)| ProcInfo { pid, name: p.name.clone(), label: p.label.clone().unwrap_or_else(|| p.name.clone()), memory: 0, shared: 0 })
+        .map(|(&pid, p)| ProcInfo {
+            pid,
+            name: p.name.clone(),
+            label: p.label.clone().unwrap_or_else(|| p.name.clone()),
+            memory: 0,
+            shared: 0,
+        })
         .collect()
 }
 
 /// The memory of process `pid`: its own and what it shares, in bytes.
 pub fn memory_of(pid: u32) -> (u64, u64) {
     let cr3 = PROCS.lock().get(&pid).filter(|p| !p.shared_vm).map_or(0, |p| p.cr3);
-    if cr3 == 0 { (0, 0) } else { crate::mem::paging::resident(cr3) }
+    if cr3 == 0 {
+        (0, 0)
+    } else {
+        crate::mem::paging::resident(cr3)
+    }
 }
 
 /// The running programs and the memory each has.
@@ -2191,7 +2238,9 @@ fn http_request(req: &[u8]) -> Result<Vec<u8>, Error> {
     let head = core::str::from_utf8(&req[..split]).map_err(|_| Error::InvalidName)?;
     let mut lines = head.split('\n');
     let (method, url) = lines.next().and_then(|l| l.split_once(' ')).ok_or(Error::InvalidName)?;
-    if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD") || !(url.starts_with("http://") || url.starts_with("https://")) {
+    if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD")
+        || !(url.starts_with("http://") || url.starts_with("https://"))
+    {
         return Err(Error::InvalidName);
     }
     let pairs: Vec<(&str, &str)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim(), v.trim())).collect();

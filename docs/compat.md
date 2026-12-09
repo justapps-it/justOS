@@ -180,7 +180,7 @@ delle icone e i programmi di prova `gtk3-widget-factory` e `gtk3-demo` in
 `rootfs/etc/gtk-3.0/settings.ini`) dà alla finestra il colore del corpo
 delle finestre di justOS, e usa testo bianco, pulsanti a pillola e il
 bianco di just UI per spunte, interruttori, barre e il pulsante principale
-(con il nero sopra), e il carattere Google Sans Flex. Parte da Adwaita scuro
+(con il nero sopra), e il carattere Allo. Parte da Adwaita scuro
 (che GTK ha dentro di sé) e copre anche lo stato delle finestre che non sono
 davanti: una finestra GTK resta uguale davanti e dietro, come quelle di
 justOS.
@@ -548,7 +548,7 @@ titolo e la lascia fuori, così resta solo la cornice di justOS. Una cornice
 da finestra di dialogo, più sottile, dice che la finestra non si
 ridimensiona. `tools/linux/winelook.py` aggiunge al `wine.inf` di Wine, che
 ogni prefisso installa, l'aspetto di justOS (just UI): colori scuri con la
-selezione grigio chiaro, Google Sans Flex per l'interfaccia (menu, finestre
+selezione grigio chiaro, Allo per l'interfaccia (menu, finestre
 di dialogo, messaggi) e DejaVu Sans Mono per i caratteri a larghezza fissa e
 il Blocco note.
 
@@ -630,7 +630,7 @@ misure di Arial, Times New Roman e Courier New), Carlito (Calibri) e
 Caladea (Cambria), e `winelook.py` li sostituisce a quei nomi in ogni
 prefisso: i testi impaginati per Windows tengono le righe, e le finestre
 che mettono il testo in caselle di misura fissa non lo tagliano. Il resto
-dell'interfaccia resta in Google Sans Flex. Lucida Console e Consolas vanno
+dell'interfaccia resta in Allo. Lucida Console e Consolas vanno
 su DejaVu Sans Mono.
 
 **La rete vista dai programmi.** I socket netlink di Linux (`AF_NETLINK`,

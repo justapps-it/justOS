@@ -139,18 +139,6 @@ pub fn open(win: Arc<Mutex<Win>>, inbox: Arc<Inbox>, id: u32, icon: String, pid:
     crate::dev::input::wake_gui_soon();
 }
 
-/// The key ([`App::ident`]) of a window still open of one of the processes
-/// `pids` (the first that has one).
-pub fn ident_for(pids: &[u32]) -> Option<u64> {
-    let owners: Vec<(u32, Arc<Mutex<Win>>)> = OWNERS.lock().iter().filter_map(|(p, w)| Some((*p, w.upgrade()?))).collect();
-    pids.iter().find_map(|pid| {
-        owners.iter().find_map(|(p, w)| {
-            let w = w.lock();
-            (p == pid && !w.ended).then_some(w.key)
-        })
-    })
-}
-
 /// New windows for the desktop to open.
 pub fn take_new() -> Vec<Box<dyn App>> {
     let list = core::mem::take(&mut *NEW.lock());

@@ -14,8 +14,10 @@ extern crate alloc;
 
 pub mod anim;
 pub mod bar;
+pub mod filesearch;
 pub mod launchpad;
 pub mod vector;
+pub mod widgets;
 pub mod wm;
 
 /// |x| without std.

@@ -13,11 +13,14 @@
 //! then, at rest straight onto the screen).
 
 use super::*;
+use crate::gui::apps::prompt;
 use crate::gui::icons;
+use crate::sandbox::Choice;
 use alloc::collections::VecDeque;
 use core::sync::atomic::{AtomicU32, Ordering};
-use justshell::anim::{Tween, EASE, LINEAR};
-use justshell::bar::{self as jbar, Bar, BarState, Geometry, ViewFade, CHARGE_MS, HUD_MS, NOTIFY_MS, SILENT_MS};
+use justgfx::gfx::even;
+use justshell::anim::{Drop, Tween, DROP_MS, EASE, LINEAR};
+use justshell::bar::{self as jbar, Bar, BarState, Geometry, ViewFade, CHARGE_MS, DOWNLOAD_MS, HUD_MS, NOTIFY_MS, SILENT_MS};
 use justshell::launchpad;
 use justshell::round;
 use justshell::wm::Fullscreen;
@@ -34,8 +37,15 @@ const FILL_H: u32 = 0x1CFF_FFFF;
 const LINE: u32 = 0x1FFF_FFFF;
 const BRAND: u32 = 0xFF86_52FF;
 const GREEN: u32 = 0xFF4A_DE80;
+/// The charge's green (iOS's).
+const CHARGE_GREEN: u32 = 0xFF30_D158;
 const RED: u32 = 0xFFF8_7171;
+/// Red as just UI's danger: a soft fill and its text.
+const RED_SOFT: u32 = 0x29FF_453A;
+const RED_TEXT: u32 = 0xFFFF_6B61;
 const WHITE: u32 = 0xFFFF_FFFF;
+/// justOS's orange (the Just button, the notification's countdown).
+const ORANGE: u32 = 0xFFFF_5A14;
 const INK: u32 = 0xFF00_0000;
 /// rgba(16,18,26,.68) over the blurred wallpaper.
 const GLASS: u32 = 0xAD10_121A;
@@ -50,12 +60,7 @@ const DIM: u32 = 0x3800_0000;
 /// The launchpad's veil over the blurred wallpaper.
 const LP_VEIL: u32 = 0x4D0C_0C10;
 const VOLUME_STEP: u32 = 6;
-/// The justOS symbol (the logo: four shapes, see splash::draw_mark) on the
-/// bar's first button, a round button as tall as the bar's items, and the
-/// wordmark at boot: justOS keeps its own logo where the design has
-/// another one.
-const MARK_H: i32 = 22;
-const MARK_W: i32 = 22;
+/// The justOS wordmark at boot.
 const WORDMARK_H: i32 = 21;
 /// The volume before muting, to unmute to.
 static UNMUTE: AtomicU32 = AtomicU32::new(50);
@@ -81,16 +86,82 @@ const ARTS: [(u32, u32); 6] = [
     (0xFFFF_6B9A, 0xFF6D_3FE0),
 ];
 
-/// The notification coming out of the bar and going back in.
-const NOTE_IN_MS: u32 = 460;
-const NOTE_OUT_MS: u32 = 380;
-/// The mini pill: its height, padding and widest.
-const PILL_H: i32 = 40;
-const PILL_PAD: i32 = 12;
-const PILL_MAX_W: i32 = 360;
+/// The mini notification starts back into the bar this long after it
+/// came (it is in again at NOTIFY_MS).
+const NOTE_STAY_MS: u32 = NOTIFY_MS - DROP_MS;
+/// The mini notification over the dock: its height, the app's icon in it
+/// (8 from the edge: its corner is the icon's 7 plus 8), its widest.
+const PILL_H: i32 = 44;
+const PILL_PAD: i32 = 8;
+const PILL_ICON: i32 = 28;
+const PILL_R: i32 = 15;
+const PILL_MAX_W: i32 = 380;
+/// How much the dock and what leaves it (the pill, the capsule) give, in
+/// units: closer than about half of it, a neck of glass joins them.
+const GOO: f32 = 18.0;
+
+/// The dock: tiles of 50 with the icons' own corner (215 of 824: 13), 9
+/// from the dock's edge, whose corner is that plus 9 (see `jbar::DOCK_R`).
+const TILE: i32 = 50;
+const TILE_R: i32 = 13;
+const DOCK_PAD: i32 = 9;
+const TILE_GAP: i32 = 10;
+/// Round the lines between the Just button, the apps and the status.
+const SEP_GAP: i32 = 12;
+/// The status button: a wide squircle as tall as the tiles, with the
+/// battery round its edge.
+const STATUS_W: i32 = 96;
+const RING_W: i32 = 3;
+/// The lines between the dock's groups, white at 16%.
+const SEP: u32 = 0x29FF_FFFF;
+/// The rings' track, white at 15%.
+const TRACK: u32 = 0x26FF_FFFF;
+/// The control centre: 712 x 316, 12 inside, boxes 6 apart, their corners
+/// 16 at the panel's corners (its 28 less the 12) and 8 elsewhere.
+const CC_H: i32 = 316;
+const CC_PAD: i32 = 12;
+const CC_GAP: i32 = 6;
+const CC_OUT: i32 = 16;
+const CC_IN: i32 = 8;
+/// Its columns and rows: (start, size).
+/// A segment of the group that swaps the control centre's pages.
+const TAB_W: i32 = 124;
+/// The notification centre: rows of this height, three at a time.
+const NOTE_ROW_H: i32 = 74;
+const NOTE_ROWS: usize = 3;
+/// Where the list starts: the month takes the control centre's first column.
+const NOTE_LIST_X: i32 = 250;
+const CC_COLS: [(i32, i32); 4] = [(12, 232), (250, 96), (352, 96), (454, 246)];
+const CC_ROWS: [(i32, i32); 3] = [(12, 94), (112, 92), (210, 94)];
+/// The full notification: the icon 21 from the edge (the bar's 34 is its
+/// 13 plus 21), the countdown with its X on the right.
+const NOTE_ICON: Rect = Rect { x: 21, y: 21, w: 50, h: 50 };
+const NOTE_CLOSE: Rect = Rect { x: 490 - 21 - 34, y: 29, w: 34, h: 34 };
+/// The player (520 x 200, 16 inside): the cover, the heart and the cast
+/// buttons, the position, the volume.
+const MUSIC_COVER: Rect = Rect { x: 16, y: 16, w: 84, h: 84 };
+const MUSIC_LIKE: Rect = Rect { x: 520 - 16 - 34 - 8 - 34, y: 41, w: 34, h: 34 };
+const MUSIC_CAST: Rect = Rect { x: 520 - 16 - 34, y: 41, w: 34, h: 34 };
+const MUSIC_SEEK: Rect = Rect { x: 16 + 40, y: 120, w: 520 - 32 - 80, h: 5 };
+const MUSIC_BTN_H: i32 = 44;
+const MUSIC_BTN_Y: i32 = 200 - 16 - 44;
+const MUSIC_VOL: Rect = Rect { x: 16 + 278 + 14 + 26, y: 200 - 16 - 22 - 2, w: 520 - 16 - (16 + 278 + 14 + 26), h: 4 };
+/// The capsule's joined buttons: pause (a pill) and skip.
+const CAP_BTN_H: i32 = 36;
+const CAP_PLAY_W: i32 = 46;
+const CAP_NEXT_W: i32 = 38;
 
 fn ms() -> u64 {
-    time::uptime_ms()
+    crate::gui::anim_ms()
+}
+
+/// What a drop holds coming into focus (`a` 0..1): out of focus by up to
+/// 6 units while it is not all there.
+fn focus(layer: &mut Canvas, a: f32) {
+    let blur = round((1.0 - a.clamp(0.0, 1.0)) * 6.0);
+    if blur >= 1 {
+        layer.blur(blur);
+    }
 }
 
 fn at(o: (i32, i32), r: Rect) -> Rect {
@@ -184,6 +255,13 @@ pub(super) enum Part {
     More,
     Hud,
     Note,
+    /// The full notification's countdown with its X.
+    NoteClose,
+    /// The player's heart and its button to send the sound elsewhere.
+    Like,
+    Cast,
+    /// The player's volume.
+    MVol,
     Shuffle,
     Prev,
     MPlay,
@@ -192,9 +270,28 @@ pub(super) enum Part {
     Seek,
     Cancel,
     Confirm,
+    /// A permission's answers, left to right: no, only this time, yes.
+    Choice(usize),
+    /// An alarm's buttons: postpone (or the timer again), stop.
+    Bell(usize),
+    /// The control centre's two pages, in the group over it: the controls,
+    /// the notifications.
+    Tab(usize),
+    /// The notification centre: the month (opens Calendar), a
+    /// notification's X (newest first), the button that clears them all.
+    Month,
+    NoteDel(usize),
+    ClearAll,
     Cell(usize),
     Found(usize),
     Dot(usize),
+    /// The app library: a folder's card (opens it), the open folder's
+    /// panel, and round it (closes it).
+    Folder(usize),
+    FolderBg,
+    FolderOut,
+    /// The open folder's "on the desktop" button.
+    FolderPin,
 }
 
 pub(super) struct Note {
@@ -221,6 +318,8 @@ pub(super) struct Song {
 /// The dock at rest: where its parts are, in the view's units.
 pub(super) struct IdleLayout {
     logo: Rect,
+    /// The lines after the Just button and before the status.
+    seps: [i32; 2],
     apps: Vec<Rect>,
     np: Option<Rect>,
     status: Rect,
@@ -229,8 +328,40 @@ pub(super) struct IdleLayout {
     need: i32,
 }
 
+/// The dock's wave, as in ArcBase desktop: the icons near the pointer grow
+/// (up to `ZOOM`, over `RANGE` places each side, on a cosine's curve) and push the
+/// others apart, the dock widening with them. The wave is reckoned on the
+/// places the icons have at rest, so it holds still under the pointer.
+const ZOOM: f32 = 1.6;
+const RANGE: f32 = 2.6;
+/// How fast the wave follows the pointer and how fast it rises and sinks:
+/// the time constants, in ms, of an exponential approach (smoother than a
+/// fixed animation, and it never jumps when the pointer turns back).
+const WAVE_FOLLOW_MS: f32 = 38.0;
+const WAVE_RISE_MS: f32 = 70.0;
+
+/// The wave now: the pointer as followed (in the dock's units), where it
+/// really is, how high the wave stands (0 to 1) and when this was.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Wave {
+    px: f32,
+    target: Option<f32>,
+    amount: f32,
+    at: u64,
+}
+
+/// An icon of the dock as the wave leaves it: its place moved by `shift`
+/// and its size times `zoom`.
+#[derive(Clone, Copy)]
+struct Swell {
+    zoom: f32,
+    shift: f32,
+}
+
 pub(super) struct Shell {
     pub bar: Bar,
+    /// The dock's wave (moved on as it is drawn).
+    wave: Cell<Wave>,
     /// The dim over the desktop, the launchpad's veil, the dark screen of
     /// the power flow (0..1).
     dim: Tween,
@@ -244,8 +375,14 @@ pub(super) struct Shell {
     busy: bool,
     queue: VecDeque<Note>,
     note: Option<Note>,
-    /// When the notification over the bar came (0: none showing).
+    /// When the notification over the bar came (0: none showing)...
     note_at: u64,
+    /// ...and when it started back in, sooner than it would (0: it did not).
+    note_back: u64,
+    /// When the mini pill, clicked, began to fall back into the bar as it
+    /// grows into the whole notification (0: it is not), and where it was.
+    merge_at: u64,
+    merge_from: Drop,
     level: Level,
     /// The volume and the brightness last seen.
     pub levels: (u32, u32),
@@ -273,6 +410,20 @@ pub(super) struct Shell {
     // The launchpad: the query, the apps, the page, the files found.
     query: String,
     entries: Vec<apps::Entry>,
+    /// The app library: the folders (name, entries), the apps opened from
+    /// the launchpad lately (for "Suggerite"), the folder open, the card it
+    /// came out of, how far open (0..1) and its first row shown.
+    groups: Vec<(String, Vec<usize>)>,
+    recent: Vec<String>,
+    folder: Option<usize>,
+    folder_from: Rect,
+    fold: Tween,
+    folder_top: usize,
+    /// A folder's card pressed (the folder, where): let go, it opens;
+    /// dragged, it goes onto the desktop as a widget.
+    card_press: Option<(usize, i32, i32)>,
+    /// The folder whose menu is open (a right click on its card).
+    menu_folder: Option<String>,
     page: usize,
     found: Vec<apps::search::Found>,
     index: apps::search::Index,
@@ -280,6 +431,10 @@ pub(super) struct Shell {
     pub fs: Fullscreen,
     hover: Option<Part>,
     song: Option<Song>,
+    /// The last song, while its capsule goes back into the dock.
+    song_was: Option<Song>,
+    /// The songs given a heart in the player (by title).
+    liked: Vec<String>,
     /// A seek being dragged (thousandths).
     seek: Option<u32>,
     nets: Vec<crate::net::wifi::Network>,
@@ -294,9 +449,30 @@ pub(super) struct Shell {
     prep_hidden: bool,
     prep_failed: bool,
     prep_shown: Cell<(u32, u64)>,
+    /// The permission question in the bar, and the answer the keyboard
+    /// is on.
+    question: Option<prompt::Question>,
+    /// The alarm or timer ringing, shown in the bar ([`apps::clock::bell`]).
+    bell: Option<crate::gui::apps::clock::Bell>,
+    bell_focus: usize,
+    /// The installation shown in the bar: its name, how far (thousandths,
+    /// none when the size is not known) and whether it is over; and the
+    /// installations already shown starting (false) or ending (true).
+    download: Option<(String, Option<u32>, bool)>,
+    downloads_seen: Vec<(String, bool)>,
+    ask_focus: usize,
+    /// The notification centre: the first one shown (the wheel scrolls),
+    /// and how many came since it was last open.
+    notes_top: usize,
+    pub(super) unseen: usize,
 }
 
 impl Shell {
+    /// A launchpad folder's menu is open (it is drawn over the launchpad).
+    pub(super) fn menu_folder_open(&self) -> bool {
+        self.menu_folder.is_some() && self.bar.state == BarState::Launch
+    }
+
     pub fn new(locked: bool, w: i32, h: i32) -> Shell {
         let state = if locked { BarState::Lock } else { BarState::Idle };
         let s = settings::get();
@@ -304,12 +480,23 @@ impl Shell {
             bar: Bar::new(state, w as f32, h as f32),
             dim: Tween::at(0.0, 300, EASE),
             lp: Tween::at(0.0, 280, EASE),
+            fold: Tween::at(0.0, 260, EASE),
+            groups: Vec::new(),
+            recent: Vec::new(),
+            folder: None,
+            folder_from: Rect::EMPTY,
+            folder_top: 0,
+            card_press: None,
+            menu_folder: None,
             black: Tween::at(0.0, 500, LINEAR),
             painted: Cell::new(Rect::EMPTY),
             busy: false,
             queue: VecDeque::new(),
             note: None,
             note_at: 0,
+            note_back: 0,
+            merge_at: 0,
+            merge_from: Drop::IN,
             level: Level::Volume,
             levels: (crate::dev::audio::volume(), crate::gui::brightness()),
             battery: crate::acpi::power::battery(),
@@ -335,6 +522,8 @@ impl Shell {
             fs: Fullscreen::default(),
             hover: None,
             song: None,
+            song_was: None,
+            liked: Vec::new(),
             seek: None,
             nets: Vec::new(),
             devs: Vec::new(),
@@ -343,6 +532,15 @@ impl Shell {
             prep_hidden: false,
             prep_failed: false,
             prep_shown: Cell::new((0, 0)),
+            question: None,
+            bell: None,
+            download: None,
+            downloads_seen: Vec::new(),
+            bell_focus: 1,
+            ask_focus: 0,
+            notes_top: 0,
+            unseen: 0,
+            wave: Cell::new(Wave::default()),
             ending: None,
         }
     }
@@ -404,7 +602,7 @@ impl Desktop {
     fn status_icons(&self) -> Vec<(&'static str, i32, u32)> {
         let mut v = Vec::new();
         if self.sh.battery.is_some_and(|b| b.1) {
-            v.push(("bolt", 14, GREEN));
+            v.push(("bolt", 15, WHITE));
         }
         if self.quiet {
             v.push(("moon", 17, WHITE));
@@ -417,23 +615,26 @@ impl Desktop {
 
     pub(super) fn idle_layout(&self) -> IdleLayout {
         let items = self.bar_items();
-        let logo_w = 10 + MARK_W + 10;
         let icons = self.status_icons();
-        let status_w = 42 + icons.iter().map(|i| i.1).sum::<i32>() + 12 * (icons.len() as i32 - 1);
-        // The song is in a capsule of its own, beside the dock.
-        let fixed = 12 + logo_w + 16 + 10 + status_w + 12;
+        let icons_w = icons.iter().map(|i| i.1).sum::<i32>() + 12 * (icons.len() as i32 - 1);
+        let status_w = STATUS_W.max(icons_w + 36);
+        // The Just button, a line, the apps, a line, the status.
+        let fixed = DOCK_PAD + TILE + 2 * (SEP_GAP * 2 + 1) + status_w + DOCK_PAD;
         let m = self.main_mon();
+        // Beside the song's capsule the two shrink to fit (the bar's
+        // scale): the dock keeps all its icons.
         let room = ((m.w - 32) as f32 / self.bar_scale()) as i32;
-        let n = items.len().min(((room - fixed + 8) / 50).max(0) as usize);
-        let apps_w = if n > 0 { n as i32 * 50 - 8 } else { 0 };
+        let step = TILE + TILE_GAP;
+        let n = items.len().min(((room - fixed + TILE_GAP) / step).max(0) as usize);
+        let apps_w = if n > 0 { n as i32 * step - TILE_GAP } else { 0 };
         let need = fixed + apps_w;
         let w = need.max(round(BarState::Idle.shape(false).w));
-        let logo = Rect::new(12, 13, logo_w, 42);
-        let x0 = logo.right() + 16;
-        let apps = (0..n).map(|i| Rect::new(x0 + i as i32 * 50, 13, 42, 42)).collect();
-        let np = None;
-        let status = Rect::new(w - 12 - status_w, 11, status_w, 46);
-        IdleLayout { logo, apps, np, status, icons, need }
+        let logo = Rect::new(DOCK_PAD, DOCK_PAD, TILE, TILE);
+        let x0 = logo.right() + SEP_GAP * 2 + 1;
+        let apps = (0..n).map(|i| Rect::new(x0 + i as i32 * step, DOCK_PAD, TILE, TILE)).collect();
+        let status = Rect::new(w - DOCK_PAD - status_w, DOCK_PAD, status_w, TILE);
+        let seps = [logo.right() + SEP_GAP, status.x - SEP_GAP - 1];
+        IdleLayout { logo, seps, apps, np: None, status, icons, need }
     }
 
     /// The dock icon of window kind `kind` at rest, on the screen (the
@@ -441,14 +642,21 @@ impl Desktop {
     /// shrinks to.
     pub(super) fn dock_icon_of(&self, kind: &str) -> Rect {
         let m = self.main_mon();
-        let k = self.bar_scale();
+        // Beside the song's capsule the dock is smaller if it must be, and
+        // left of the middle.
+        let out = self.capsule_out();
+        let k = self.bar_scale() * if out { self.sh.bar.fit() } else { 1.0 };
         let lay = self.idle_layout();
         let w = lay.need.max(round(BarState::Idle.shape(false).w)) as f32 * k;
-        // Beside the song's capsule the dock sits left of the middle.
-        let shift = if self.sh.song.is_some() { (jbar::SPLIT_GAP + jbar::SPLIT_W) * k / 2.0 } else { 0.0 };
+        let shift = if out { (jbar::SPLIT_GAP + jbar::SPLIT_W) * k / 2.0 } else { 0.0 };
         let (x, y) = (m.x as f32 + (m.w as f32 - w) / 2.0 - shift, m.y as f32 + m.h as f32 - jbar::BOTTOM - jbar::IDLE_H * k);
         let items = self.bar_items();
-        let r = items.iter().position(|d| d.kind == kind).and_then(|i| lay.apps.get(i).copied()).unwrap_or(Rect::new(round(w / k) / 2 - 21, 13, 42, 42));
+        let r = items.iter().position(|d| d.kind == kind).and_then(|i| lay.apps.get(i).copied()).unwrap_or(Rect::new(
+            round(w / k) / 2 - TILE / 2,
+            DOCK_PAD,
+            TILE,
+            TILE,
+        ));
         Rect::new(round(x + r.x as f32 * k), round(y + r.y as f32 * k), round(r.w as f32 * k), round(r.h as f32 * k))
     }
 
@@ -467,7 +675,10 @@ impl Desktop {
             r = r.union(&cap);
         }
         if self.sh.note_at != 0 {
-            r = r.union(&self.toast_rect(1.0));
+            r = r.union(&self.toast_rect(Drop { lift: 1.05, widen: 1.05, show: 1.0 }).grow(8));
+        }
+        if self.sh.merge_at != 0 {
+            r = r.union(&self.toast_rect(self.sh.merge_from).grow(8));
         }
         Rect::new(r.x - 48, r.y - 110, r.w + 96, r.h + 180)
     }
@@ -484,15 +695,22 @@ impl Desktop {
         let mut v = Vec::new();
         match s {
             BarState::Idle => {
+                // Where the wave has the icons now.
                 let lay = self.idle_layout();
-                v.push((Part::Logo, lay.logo));
+                let (sw, _) = self.swells(&lay, self.sh.wave.get());
+                let at = |r: Rect, i: usize| {
+                    let (x, y, size) = Self::swollen(r, sw[i]);
+                    Rect::new(x >> 8, y >> 8, size >> 8, size >> 8)
+                };
+                v.push((Part::Logo, at(lay.logo, 0)));
                 for (i, r) in lay.apps.iter().enumerate() {
-                    v.push((Part::App(i), r.grow(4)));
+                    v.push((Part::App(i), at(*r, i + 1).grow(4)));
                 }
                 if let Some(np) = lay.np {
                     v.push((Part::NowPlaying, np));
                 }
-                v.push((Part::Status, lay.status));
+                let st = round(sw[sw.len() - 1].shift);
+                v.push((Part::Status, lay.status.offset(st, 0)));
             }
             BarState::Lock => v.push((Part::Field, Rect::new(0, 0, jbar::LOCK_W as i32, 64))),
             BarState::Unlock => {
@@ -503,20 +721,39 @@ impl Desktop {
                 }
             }
             BarState::Control => {
-                v.push((Part::WifiMore, Rect::new(12 + 236 - 10 - 30, 12 + 31, 30, 30)));
-                v.push((Part::Wifi, Rect::new(12, 12, 236, 92)));
-                v.push((Part::BtMore, Rect::new(12 + 236 - 10 - 30, 112 + 31, 30, 30)));
-                v.push((Part::Bt, Rect::new(12, 112, 236, 92)));
-                v.push((Part::Quiet, Rect::new(12, 212, 236, 92)));
-                v.push((Part::Volume, Rect::new(256, 12, 96, 292)));
-                v.push((Part::Brightness, Rect::new(360, 12, 96, 292)));
-                v.push((Part::Play, Rect::new(464 + 236 - 12 - 32 - 6 - 32, 42, 32, 32)));
-                v.push((Part::Next, Rect::new(464 + 236 - 12 - 32, 42, 32, 32)));
-                v.push((Part::Art, Rect::new(464, 12, 236, 92)));
+                let [c0, c1, c2, c3] = CC_COLS;
+                let [r0, r1, r2] = CC_ROWS;
+                v.push((Part::WifiMore, Rect::new(c0.0 + c0.1 - 40, r0.0, 40, r0.1)));
+                v.push((Part::Wifi, Rect::new(c0.0, r0.0, c0.1, r0.1)));
+                v.push((Part::BtMore, Rect::new(c0.0 + c0.1 - 40, r1.0, 40, r1.1)));
+                v.push((Part::Bt, Rect::new(c0.0, r1.0, c0.1, r1.1)));
+                v.push((Part::Quiet, Rect::new(c0.0, r2.0, c0.1, r2.1)));
+                v.push((Part::Volume, Rect::new(c1.0, r0.0, c1.1, CC_H - 2 * CC_PAD)));
+                v.push((Part::Brightness, Rect::new(c2.0, r0.0, c2.1, CC_H - 2 * CC_PAD)));
+                let [play, next] = Self::cc_buttons();
+                v.push((Part::Play, play));
+                v.push((Part::Next, next));
+                v.push((Part::Art, Rect::new(c3.0, r0.0, c3.1, r0.1)));
+                let w = (c3.1 - 2 * CC_GAP) / 3;
                 for (i, p) in [Part::Lock, Part::Restart, Part::PowerOff].iter().enumerate() {
-                    v.push((*p, Rect::new(464 + i as i32 * 81, 112, if i == 2 { 74 } else { 73 }, 92)));
+                    let x = c3.0 + i as i32 * (w + CC_GAP);
+                    let ww = if i == 2 { c3.0 + c3.1 - x } else { w };
+                    v.push((*p, Rect::new(x, r1.0, ww, r1.1)));
                 }
-                v.push((Part::Battery, Rect::new(464, 212, 236, 92)));
+                v.push((Part::Battery, Rect::new(c3.0, r2.0, c3.1, r2.1)));
+            }
+            BarState::Notes => {
+                v.push((Part::Month, Rect::new(CC_PAD, CC_PAD, NOTE_LIST_X - CC_GAP - CC_PAD, CC_H - 2 * CC_PAD)));
+                for (j, r) in Self::note_rows().iter().enumerate() {
+                    let i = self.sh.notes_top + j;
+                    if i < self.history.len() {
+                        v.push((Part::NoteDel(i), Rect::new(r.right() - 12 - 30, r.y + (r.h - 30) / 2, 30, 30)));
+                    }
+                }
+                if !self.history.is_empty() {
+                    let f = Self::note_foot();
+                    v.push((Part::ClearAll, Rect::new(f.right() - 10 - 140, f.y + (f.h - 36) / 2, 140, 36)));
+                }
             }
             BarState::CcWifi | BarState::CcBt => {
                 v.push((Part::Back, Rect::new(12, 16, 36, 36)));
@@ -527,19 +764,34 @@ impl Desktop {
                 }
                 v.push((Part::More, Rect::new(12, 384 - 12 - 48, 416, 48)));
             }
-            BarState::Hud => v.push((Part::Hud, Rect::new(52, 10, 278, 48))),
-            BarState::Notify => v.push((Part::Note, Rect::new(0, 0, 490, 92))),
+            BarState::Hud => v.push((Part::Hud, Rect::new(52, 10, 288, 48))),
+            BarState::Notify => {
+                v.push((Part::NoteClose, NOTE_CLOSE.grow(4)));
+                v.push((Part::Note, Rect::new(0, 0, 490, 92)));
+            }
             BarState::Music => {
-                v.push((Part::Seek, Rect::new(238, 100, 324, 22)));
-                v.push((Part::Shuffle, Rect::new(267, 134, 34, 34)));
-                v.push((Part::Prev, Rect::new(315, 131, 40, 40)));
-                v.push((Part::MPlay, Rect::new(369, 128, 62, 46)));
-                v.push((Part::MNext, Rect::new(445, 131, 40, 40)));
-                v.push((Part::Repeat, Rect::new(499, 134, 34, 34)));
+                v.push((Part::Like, MUSIC_LIKE));
+                v.push((Part::Cast, MUSIC_CAST));
+                v.push((Part::Seek, Rect::new(MUSIC_SEEK.x, MUSIC_SEEK.y - 8, MUSIC_SEEK.w, 22)));
+                for (p, r) in Self::music_buttons() {
+                    v.push((p, r));
+                }
+                v.push((Part::MVol, Rect::new(MUSIC_VOL.x - 4, MUSIC_VOL.y - 10, MUSIC_VOL.w + 8, 24)));
             }
             BarState::Power => {
-                v.push((Part::Cancel, Rect::new(24, 110, 181, 50)));
-                v.push((Part::Confirm, Rect::new(215, 110, 181, 50)));
+                let w = (420 - 2 * 12 - 4) / 2;
+                v.push((Part::Cancel, Rect::new(12, 146 - 12 - 46, w, 46)));
+                v.push((Part::Confirm, Rect::new(12 + w + 4, 146 - 12 - 46, w, 46)));
+            }
+            BarState::Ask => {
+                for (i, r) in ASK_BTNS.iter().enumerate() {
+                    v.push((Part::Choice(i), *r));
+                }
+            }
+            BarState::Alarm => {
+                for (i, r) in BELL_BTNS.iter().enumerate() {
+                    v.push((Part::Bell(i), *r));
+                }
             }
             BarState::Prep => {
                 for (p, r) in Self::prep_buttons(crate::gui::apps::winprep::view().is_some_and(|v| v.failed)) {
@@ -552,10 +804,25 @@ impl Desktop {
     }
 
     /// The head's parts (in its own units: the chip and the gear).
-    fn head_parts(&self, w: i32) -> [(Part, Rect); 2] {
+    /// With the control centre's two pages, the group that swaps them,
+    /// next to the gear.
+    fn head_parts(&self, s: BarState, w: i32) -> Vec<(Part, Rect)> {
         let name = self.account_name();
         let tw = text::width(Font::Strong16, &name).max(text::width(Font::Small, "Account di questo computer"));
-        [(Part::Account, Rect::new(0, 0, 6 + 44 + 12 + tw + 20, 56)), (Part::Gear, Rect::new(w - 56, 0, 56, 56))]
+        let mut v = alloc::vec![(Part::Account, Rect::new(0, 0, 6 + 44 + 12 + tw + 20, 56)), (Part::Gear, Rect::new(w - 56, 0, 56, 56))];
+        if matches!(s, BarState::Control | BarState::Notes) {
+            let g = Self::tabs_rect(w);
+            for i in 0..2 {
+                v.push((Part::Tab(i), Rect::new(g.x + 6 + i as i32 * TAB_W, 6, TAB_W, 44)));
+            }
+        }
+        v
+    }
+
+    /// The group of the two pages: glass round two segments.
+    fn tabs_rect(w: i32) -> Rect {
+        let gw = 2 * TAB_W + 12;
+        Rect::new(w - 56 - 10 - gw, 0, gw, 56)
     }
 
     fn account_name(&self) -> String {
@@ -590,24 +857,30 @@ impl Desktop {
             return self.launch_part(x, y);
         }
         if s == BarState::Idle {
-            if self.sh.note_at != 0 && self.toast_rect(self.toast_out()).contains(x, y) {
+            if self.note_drop().is_some_and(|d| self.toast_rect(d).contains(x, y)) {
                 return Some(Part::Note);
             }
             if let Some(cap) = self.capsule_rect() {
                 if cap.contains(x, y) {
-                    let k = g.k;
-                    let play = self.capsule_play(cap, k);
-                    return Some(if play.contains(x, y) { Part::Play } else { Part::NowPlaying });
+                    return Some(self.capsule_part(cap, g.k, x, y));
                 }
             }
         }
         if s.is_cc() {
             let (hx, hy, hw, k) = self.head_place(s, g);
             let (lx, ly) = (((x as f32 - hx) / k) as i32, ((y as f32 - hy) / k) as i32);
-            if let Some((p, _)) = self.head_parts(hw).into_iter().find(|(_, r)| r.contains(lx, ly)) {
+            if let Some((p, _)) = self.head_parts(s, hw).into_iter().find(|(_, r)| r.contains(lx, ly)) {
                 return Some(p);
             }
         }
+        // The dock is wider with the wave, and its icons rise above it.
+        let bar = if s == BarState::Idle {
+            let e = (self.wave_extra() * g.k) as i32;
+            let up = (TILE as f32 * (ZOOM - 1.0) * g.k) as i32;
+            Rect::new(bar.x - e / 2, bar.y - up, bar.w + e, bar.h + up)
+        } else {
+            bar
+        };
         if !bar.contains(x, y) {
             return None;
         }
@@ -707,9 +980,47 @@ impl Desktop {
                 self.system_menu(l);
                 true
             }
+            Some(Part::Folder(g)) => {
+                self.folder_menu(l, g, x, y);
+                true
+            }
             Some(_) => true,
             None => self.sh.bar.state == BarState::Launch || self.bar_rest().contains(x, y),
         }
+    }
+
+    /// A folder's menu (a right click on its card): open it, put it on the
+    /// desktop or take it off.
+    fn folder_menu(&mut self, l: &mut Looper, g: usize, x: i32, y: i32) {
+        let Some(name) = self.sh.groups.get(g).map(|g| g.0.clone()) else { return };
+        self.sh.card_press = None;
+        let pin = if self.folder_pinned(&name) {
+            ("Togli dalla scrivania", Some(MenuAct::FolderUnpin))
+        } else {
+            ("Aggiungi alla scrivania", Some(MenuAct::FolderPin))
+        };
+        let items = alloc::vec![("Apri", Some(MenuAct::FolderOpen)), ("", None), pin];
+        self.sh.menu_folder = Some(name);
+        let p = Popup::menu(x, y, items, self.main_mon());
+        self.show_popup(l, p);
+    }
+
+    /// What the folder's menu chose.
+    pub(super) fn folder_menu_act(&mut self, l: &mut Looper, act: MenuAct) {
+        let Some(name) = self.sh.menu_folder.take() else { return };
+        match act {
+            MenuAct::FolderOpen => {
+                if let Some(g) = self.sh.groups.iter().position(|g| g.0 == name) {
+                    self.open_folder(l, g);
+                }
+            }
+            MenuAct::FolderPin => {
+                self.pin_folder(l, &name);
+            }
+            MenuAct::FolderUnpin => self.unpin_folder(l, &name),
+            _ => {}
+        }
+        l.damage(self.screen());
     }
 
     /// The system's menu, over the mark.
@@ -773,6 +1084,10 @@ impl Desktop {
         self.close_popup(l);
         self.sh.query.clear();
         self.sh.entries = apps::catalog();
+        self.lp_groups();
+        self.sh.card_press = None;
+        self.sh.folder = None;
+        self.sh.fold = Tween::at(0.0, 260, EASE);
         self.sh.page = 0;
         self.sh.found.clear();
         self.sh.index = Default::default();
@@ -976,6 +1291,7 @@ impl Desktop {
         }
         self.sh.note = self.sh.queue.pop_front();
         self.sh.note_at = ms();
+        self.sh.note_back = 0;
         self.damage_bar(l);
     }
 
@@ -985,13 +1301,9 @@ impl Desktop {
             return;
         }
         let now = ms();
-        let t = now.saturating_sub(self.sh.note_at);
-        let start_out = (NOTIFY_MS - NOTE_OUT_MS) as u64;
-        if t < start_out {
-            // Out from where it is: as far in as it got coming out.
-            let p = self.toast_out();
-            let back = (p * NOTE_OUT_MS as f32) as u64;
-            self.sh.note_at = now.saturating_sub(NOTIFY_MS as u64 - back);
+        if self.sh.note_back == 0 && now < self.sh.note_at + NOTE_STAY_MS as u64 {
+            // Back in from where it is.
+            self.sh.note_back = now.max(self.sh.note_at);
         }
         self.damage_bar(l);
     }
@@ -1002,58 +1314,129 @@ impl Desktop {
         if self.sh.note.is_none() {
             return;
         }
+        // At once, on the same spring: the pill goes back into the bar, a
+        // drop into water, while the bar grows up into the notification.
+        if let Some(d) = self.note_drop() {
+            self.sh.merge_from = d;
+            self.sh.merge_at = ms().max(1);
+        }
         self.sh.note_at = 0;
         self.transient(l, BarState::Notify, NOTIFY_MS);
         self.damage_bar(l);
     }
 
-    /// How far out the notification is: 0 in the bar, 1 over it.
-    fn toast_out(&self) -> f32 {
-        if self.sh.note_at == 0 {
-            return 0.0;
+    /// The clicked pill on its way back into the bar; None once it is in.
+    fn merge_drop(&self) -> Option<Drop> {
+        if self.sh.merge_at == 0 {
+            return None;
         }
-        let t = ms().saturating_sub(self.sh.note_at) as f32;
-        let p = if t < NOTE_IN_MS as f32 {
-            t / NOTE_IN_MS as f32
-        } else {
-            ((NOTIFY_MS as f32 - t) / NOTE_OUT_MS as f32).min(1.0)
-        };
-        EASE.eval(p.clamp(0.0, 1.0))
+        let t = ms().saturating_sub(self.sh.merge_at).min(u32::MAX as u64) as u32;
+        let from = self.sh.merge_from;
+        (t < DROP_MS).then(|| Drop::back(t, from))
+    }
+
+    /// The mini notification's drop: out of the bar, then (after a while,
+    /// or sooner) back in from where it is. None while there is none.
+    fn note_drop(&self) -> Option<Drop> {
+        if self.sh.note_at == 0 {
+            return None;
+        }
+        let (now, at) = (ms(), self.sh.note_at);
+        let back = if self.sh.note_back != 0 { self.sh.note_back } else { at + NOTE_STAY_MS as u64 };
+        let out = |t: u64| Drop::out(t.saturating_sub(at).min(u32::MAX as u64) as u32);
+        if now < back {
+            return Some(out(now));
+        }
+        let from = out(back);
+        let t = (now - back).min(u32::MAX as u64) as u32;
+        (t < DROP_MS).then(|| Drop::back(t, from))
     }
 
     /// The mini pill's width in units: the app's icon and the title.
     fn pill_w(&self) -> i32 {
         let title = self.sh.note.as_ref().map_or("", |n| n.title.as_str());
-        (PILL_PAD + 24 + 10 + text::width(Font::Strong15, title) + PILL_PAD).min(PILL_MAX_W)
+        (PILL_PAD + PILL_ICON + 12 + text::width(Font::Strong15, title) + 18 + text::width(Font::Label13, "ora") + 16).min(PILL_MAX_W)
     }
 
-    /// The notification's mini pill `p` of the way out: from a sliver
-    /// behind the top of the dock to a pill over it.
-    fn toast_rect(&self, p: f32) -> Rect {
+    /// The notification's mini pill as the drop `d`, like a drop of water:
+    /// a round drop rises out of the top of the dock and parts from it and,
+    /// while it still rises, widens into the pill.
+    fn toast_rect(&self, d: Drop) -> Rect {
+        self.toast_shape(d).0
+    }
+
+    /// [`toast_rect`](Self::toast_rect), its corner, and how far it has
+    /// widened (0..1).
+    fn toast_shape(&self, d: Drop) -> (Rect, i32, f32) {
         let m = self.main_mon();
         let g = self.sh.bar.geometry(ms());
         let k = g.k;
         let cx = m.x as f32 + g.x + g.w / 2.0;
         let top = m.y as f32 + g.y;
-        let (w0, h0, y0) = (96.0 * k, 24.0 * k, top + 4.0 * k);
         let (w1, h1) = (self.pill_w() as f32 * k, PILL_H as f32 * k);
-        let y1 = top - 12.0 * k - h1;
-        let lerp = |a: f32, b: f32| a + (b - a) * p;
-        let (w, h, y) = (lerp(w0, w1), lerp(h0, h1), lerp(y0, y1));
-        Rect::new(round(cx - w / 2.0), round(y), round(w), round(h))
+        let y1 = top - 10.0 * k - h1;
+        // A drop that grows as it rises, from inside the dock's top, and
+        // widens as it goes.
+        let lift = d.lift.max(0.0);
+        let h = 24.0 * k + (h1 - 24.0 * k) * lift.min(1.0);
+        let mid = (top + 4.0 * k + h / 2.0) + (y1 + h1 / 2.0 - top - 4.0 * k - h / 2.0) * lift;
+        let w = h + (w1 - h) * d.widen;
+        let wide = d.widen.clamp(0.0, 1.0);
+        let rad = (h / 2.0 + (PILL_R as f32 * k - h / 2.0) * wide).min(w / 2.0).min(h / 2.0);
+        (Rect::new(round(cx - w / 2.0), round(mid - h / 2.0), round(w), round(h)), round(rad), wide)
     }
 
     /// The song's capsule beside the dock where it is going, on the screen
     /// (None while it is in).
     fn capsule_rect(&self) -> Option<Rect> {
-        let (cg, _) = self.sh.bar.split_geometry(u64::MAX / 2)?;
+        let (mut cg, _) = self.sh.bar.split_geometry(u64::MAX / 2)?;
+        cg.x += self.wave_extra() * cg.k / 2.0;
         Some(self.geom_rect(cg))
     }
 
-    /// The play button in the capsule `cap` (scale `k`).
-    fn capsule_play(&self, cap: Rect, k: f32) -> Rect {
-        let d = round(40.0 * k);
-        Rect::new(cap.right() - round(14.0 * k) - d, cap.y + (cap.h - d) / 2, d, d)
+    /// The capsule's pause (or play) and skip, joined, in its view's
+    /// units: pause is the group's active item, a white pill.
+    fn capsule_buttons() -> [Rect; 2] {
+        let (vw, vh) = (jbar::SPLIT_W as i32, jbar::IDLE_H as i32);
+        let next = Rect::new(vw - 16 - CAP_NEXT_W, (vh - CAP_BTN_H) / 2, CAP_NEXT_W, CAP_BTN_H);
+        let play = Rect::new(next.x - 3 - CAP_PLAY_W, next.y, CAP_PLAY_W, CAP_BTN_H);
+        [play, next]
+    }
+
+    /// The control centre's pause (or play) and skip, joined, in the
+    /// box of what plays.
+    fn cc_buttons() -> [Rect; 2] {
+        let (c3, r0) = (CC_COLS[3], CC_ROWS[0]);
+        let h = 34;
+        let y = r0.0 + (r0.1 - h) / 2;
+        let next = Rect::new(c3.0 + c3.1 - 12 - 34, y, 34, h);
+        let play = Rect::new(next.x - 3 - 42, y, 42, h);
+        [play, next]
+    }
+
+    /// The player's ButtonGroup: shuffle, back, pause (the active pill),
+    /// skip, repeat.
+    fn music_buttons() -> [(Part, Rect); 5] {
+        let ws = [(Part::Shuffle, 46), (Part::Prev, 52), (Part::MPlay, 70), (Part::MNext, 52), (Part::Repeat, 46)];
+        let mut x = 16;
+        ws.map(|(p, w)| {
+            let r = Rect::new(x, MUSIC_BTN_Y, w, MUSIC_BTN_H);
+            x += w + 3;
+            (p, r)
+        })
+    }
+
+    /// The capsule's button under (`x`, `y`) on the screen.
+    fn capsule_part(&self, cap: Rect, k: f32, x: i32, y: i32) -> Part {
+        let (lx, ly) = (((x - cap.x) as f32 / k) as i32, ((y - cap.y) as f32 / k) as i32);
+        let [play, next] = Self::capsule_buttons();
+        if play.contains(lx, ly) {
+            Part::Play
+        } else if next.contains(lx, ly) {
+            Part::Next
+        } else {
+            Part::NowPlaying
+        }
     }
 
     pub(super) fn volume_key(&mut self, l: &mut Looper, key: Key) {
@@ -1096,7 +1479,11 @@ impl Desktop {
     pub(super) fn slide(&mut self, l: &mut Looper, x: i32, y: i32) {
         match self.drag {
             Some(Drag::Volume) | Some(Drag::Brightness) => {
-                let (p, lv) = if matches!(self.drag, Some(Drag::Volume)) { (Part::Volume, Level::Volume) } else { (Part::Brightness, Level::Brightness) };
+                let (p, lv) = if matches!(self.drag, Some(Drag::Volume)) {
+                    (Part::Volume, Level::Volume)
+                } else {
+                    (Part::Brightness, Level::Brightness)
+                };
                 if let Some(r) = self.part_rect(p) {
                     let v = ((r.bottom() - y) * 100 / r.h.max(1)).clamp(0, 100) as u32;
                     self.set_level(l, lv, v);
@@ -1105,12 +1492,20 @@ impl Desktop {
             Some(Drag::Hud) => {
                 if let Some(r) = self.part_rect(Part::Hud) {
                     let k = self.sh.bar.final_geometry().k;
-                    let (x0, w) = (r.x + round(6.0 * k), round(266.0 * k).max(1));
+                    let (x0, w) = (r.x + round(6.0 * k), round(276.0 * k).max(1));
                     let v = ((x - x0) * 100 / w).clamp(0, 100) as u32;
                     let lv = self.sh.level;
                     self.set_level(l, lv, v);
                     // Still being moved: it stays.
                     self.transient(l, BarState::Hud, HUD_MS);
+                }
+            }
+            Some(Drag::MVol) => {
+                let k = self.sh.bar.final_geometry().k;
+                if let Some(r) = self.part_rect(Part::MVol) {
+                    let (x0, w) = (r.x + round(4.0 * k), (r.w - round(8.0 * k)).max(1));
+                    let v = ((x - x0) * 100 / w).clamp(0, 100) as u32;
+                    self.set_level(l, Level::Volume, v);
                 }
             }
             Some(Drag::Seek) => {
@@ -1125,8 +1520,14 @@ impl Desktop {
 
     /// The button went up: true if it was a drag of the bar's.
     pub(super) fn shell_release(&mut self, l: &mut Looper) -> bool {
+        if let Some((g, _, _)) = self.sh.card_press.take() {
+            if self.sh.bar.state == BarState::Launch {
+                self.open_folder(l, g);
+            }
+            return true;
+        }
         match self.drag {
-            Some(Drag::Volume) | Some(Drag::Brightness) | Some(Drag::Hud) => {
+            Some(Drag::Volume) | Some(Drag::Brightness) | Some(Drag::Hud) | Some(Drag::MVol) => {
                 self.drag = None;
                 true
             }
@@ -1141,7 +1542,7 @@ impl Desktop {
         }
     }
 
-    fn media(&mut self, l: &mut Looper, m: wm::Media) {
+    pub(super) fn media(&mut self, l: &mut Looper, m: wm::Media) {
         let Some(id) = self.sh.song.as_ref().map(|s| s.id) else { return };
         if let Some(w) = self.window_mut(id) {
             if w.app.media(m) {
@@ -1149,6 +1550,19 @@ impl Desktop {
             }
         }
         self.refresh_song(l);
+    }
+
+    /// The song loaded, for the desktop's widget: its title, its album,
+    /// whether it plays, where it is and how long it is (seconds), and its
+    /// window.
+    pub(super) fn playing(&self) -> Option<(&str, &str, bool, u32, u32, u32)> {
+        self.sh.song.as_ref().map(|s| (s.title.as_str(), s.album.as_str(), s.playing, s.pos, s.len, s.id))
+    }
+
+    /// Whether the song's capsule is beside the dock, or on its way back
+    /// into it.
+    fn capsule_out(&self) -> bool {
+        self.sh.song.is_some() || self.sh.song_was.is_some()
     }
 
     fn refresh_song(&mut self, l: &mut Looper) {
@@ -1161,6 +1575,7 @@ impl Desktop {
         }
         if song != self.sh.song {
             let shape = song.is_some() != self.sh.song.is_some();
+            self.sh.song_was = if song.is_none() { self.sh.song.take() } else { None };
             self.sh.song = song;
             self.sh.bar.set_music(self.sh.song.is_some(), ms());
             if shape {
@@ -1262,6 +1677,8 @@ impl Desktop {
                 self.go(l, BarState::Idle);
                 true
             }
+            // The question waits for an answer, the alarm too.
+            BarState::Ask | BarState::Alarm => true,
             s if s.dims_desktop() => {
                 self.go(l, BarState::Idle);
                 true
@@ -1356,6 +1773,29 @@ impl Desktop {
                 self.open_id(l, "settings");
             }
             Part::Back => self.go(l, BarState::Control),
+            Part::Tab(0) => {
+                self.refresh_lists();
+                self.go(l, BarState::Control);
+            }
+            Part::Tab(_) => self.open_notes(l),
+            Part::Month => {
+                self.go(l, BarState::Idle);
+                self.open_id(l, "calendar");
+            }
+            Part::NoteDel(i) => {
+                // Newest first on the screen, newest last in the list.
+                if i < self.history.len() {
+                    let at = self.history.len() - 1 - i;
+                    self.history.remove(at);
+                }
+                self.clamp_notes();
+                self.damage_bar(l);
+            }
+            Part::ClearAll => {
+                self.history.clear();
+                self.sh.notes_top = 0;
+                self.damage_bar(l);
+            }
             Part::Switch => {
                 if self.sh.bar.state == BarState::CcWifi {
                     if Self::wifi_connected() {
@@ -1387,7 +1827,24 @@ impl Desktop {
             }
             // The mini pill: the bar takes it in and becomes the
             // notification; a click on that puts it away.
-            Part::Note if self.sh.bar.state == BarState::Notify => self.go(l, BarState::Idle),
+            Part::Note | Part::NoteClose if self.sh.bar.state == BarState::Notify => self.go(l, BarState::Idle),
+            Part::NoteClose => {}
+            Part::Like => {
+                if let Some(t) = self.sh.song.as_ref().map(|s| s.title.clone()) {
+                    match self.sh.liked.iter().position(|x| *x == t) {
+                        Some(i) => {
+                            self.sh.liked.remove(i);
+                        }
+                        None => self.sh.liked.push(t),
+                    }
+                }
+            }
+            // Where the sound goes: the Bluetooth devices.
+            Part::Cast => self.open_sub(l, BarState::CcBt),
+            Part::MVol => {
+                self.drag = Some(Drag::MVol);
+                self.slide(l, x, y);
+            }
             Part::Note => self.expand_note(l),
             Part::Shuffle => self.media(l, wm::Media::Shuffle),
             Part::Prev => self.media(l, wm::Media::Prev),
@@ -1402,11 +1859,27 @@ impl Desktop {
             Part::Confirm if self.sh.bar.state == BarState::Prep => crate::gui::apps::winprep::again(),
             Part::Cancel => self.go(l, BarState::Control),
             Part::Confirm => self.start_ending(l, Ending::PowerOff),
+            Part::Choice(i) => self.answer_ask(l, i),
+            Part::Bell(i) => self.answer_bell(l, i),
             Part::Cell(i) => self.lp_open(l, i),
             Part::Found(i) => self.choose_found(l, i),
             Part::Dot(p) => {
                 self.sh.page = p;
                 l.damage(self.screen());
+            }
+            // It opens when let go: dragged, it goes onto the desktop.
+            Part::Folder(g) => self.sh.card_press = Some((g, x, y)),
+            Part::FolderBg => {}
+            Part::FolderOut => self.close_folder(l),
+            Part::FolderPin => {
+                if let Some(name) = self.sh.folder.and_then(|g| self.sh.groups.get(g)).map(|g| g.0.clone()) {
+                    if self.folder_pinned(&name) {
+                        self.unpin_folder(l, &name);
+                    } else {
+                        self.pin_folder(l, &name);
+                    }
+                    l.damage(self.screen());
+                }
             }
         }
         if lists {
@@ -1435,6 +1908,14 @@ impl Desktop {
             self.launch_key(l, k);
             return true;
         }
+        if s == BarState::Ask {
+            self.ask_key(l, k);
+            return true;
+        }
+        if s == BarState::Alarm {
+            self.bell_key(l, k);
+            return true;
+        }
         if k.key == Key::Escape {
             if s != BarState::Idle && s != BarState::Lock {
                 if s == BarState::Prep {
@@ -1455,6 +1936,9 @@ impl Desktop {
     }
 
     fn launch_key(&mut self, l: &mut Looper, k: KeyEvent) {
+        if k.key == Key::Escape && self.sh.folder.is_some() && self.sh.fold.target() > 0.0 {
+            return self.close_folder(l);
+        }
         match k.key {
             Key::Escape => return self.go(l, BarState::Idle),
             Key::Enter => {
@@ -1471,7 +1955,11 @@ impl Desktop {
             _ => {
                 if ui::edit_text(&mut self.sh.query, &k, 40) {
                     self.sh.page = 0;
-                    self.sh.found = if self.sh.query.trim().is_empty() { Vec::new() } else { apps::search::find(&self.sh.query, &mut self.sh.index) };
+                    // A search takes the place of the folders.
+                    self.sh.folder = None;
+                    self.sh.fold = Tween::at(0.0, 260, EASE);
+                    self.sh.found =
+                        if self.sh.query.trim().is_empty() { Vec::new() } else { apps::search::find(&self.sh.query, &mut self.sh.index) };
                 }
             }
         }
@@ -1480,9 +1968,7 @@ impl Desktop {
     }
 
     fn clamp_page(&mut self) {
-        let m = self.main_mon();
-        let lay = launchpad::layout(m.w, m.h);
-        let pages = lay.pages(self.lp_list().len());
+        let pages = self.lp_pages();
         self.sh.page = self.sh.page.min(pages - 1);
     }
 
@@ -1490,6 +1976,15 @@ impl Desktop {
     pub(super) fn shell_wheel(&mut self, l: &mut Looper, lines: i32) -> bool {
         let (x, y) = self.mouse;
         match self.sh.bar.state {
+            BarState::Launch if self.sh.folder.is_some() => {
+                let rows = self.sh.folder.and_then(|g| self.sh.groups.get(g)).map_or(0, |g| g.1.len());
+                let f = self.folder_layout();
+                let max = rows.div_ceil(f.cols).saturating_sub(f.rows);
+                let top = self.sh.folder_top as i32 + lines.signum();
+                self.sh.folder_top = (top.max(0) as usize).min(max);
+                l.damage(self.screen());
+                true
+            }
             BarState::Launch => {
                 let now = ms();
                 if now.saturating_sub(self.sh.wheel_at) >= 450 && self.sh.query.is_empty() {
@@ -1505,6 +2000,13 @@ impl Desktop {
                 self.set_level(l, Level::Volume, v.clamp(0, 100) as u32);
                 self.show_hud(l, Level::Volume);
                 true
+            }
+            BarState::Notes => {
+                let top = self.sh.notes_top as i32 + lines.signum();
+                self.sh.notes_top = top.max(0) as usize;
+                self.clamp_notes();
+                self.damage_bar(l);
+                self.bar_rest().contains(x, y)
             }
             BarState::Control => match self.part_at(x, y) {
                 Some(Part::Volume) => {
@@ -1532,6 +2034,7 @@ impl Desktop {
         if self.sh.fs.pointer(y - m.y, m.h, k, ms()) {
             self.sync_hidden(l);
         }
+        self.wave_pointer(l, x, y);
         let p = self.part_at(x, y);
         if p != self.sh.hover {
             self.sh.hover = p;
@@ -1560,6 +2063,10 @@ impl Desktop {
 
     fn lp_open(&mut self, l: &mut Looper, i: usize) {
         let Some(e) = self.sh.entries.get(i).map(|e| e.launch.clone()) else { return };
+        let name = self.sh.entries[i].name.clone();
+        self.sh.recent.retain(|n| *n != name);
+        self.sh.recent.insert(0, name);
+        self.sh.recent.truncate(4);
         self.go(l, BarState::Idle);
         self.launch(l, e);
     }
@@ -1581,6 +2088,9 @@ impl Desktop {
 
     /// The cells of the page shown: (entry, rectangle on the screen).
     fn lp_cells(&self) -> Vec<(usize, Rect)> {
+        if self.lp_library() {
+            return Vec::new();
+        }
         let m = self.main_mon();
         let lay = launchpad::layout(m.w, m.h);
         let list = self.lp_list();
@@ -1622,17 +2132,265 @@ impl Desktop {
 
     fn lp_dots(&self) -> Vec<Rect> {
         let m = self.main_mon();
-        let lay = launchpad::layout(m.w, m.h);
-        let pages = lay.pages(self.lp_list().len());
+        let pages = self.lp_pages();
         if pages < 2 {
             return Vec::new();
         }
+        let dy = if self.lp_library() { launchpad::library(m.w, m.h).dots_y() } else { launchpad::layout(m.w, m.h).dots_y() };
         let w = pages as i32 * 8 + (pages as i32 - 1) * 10;
         let x0 = m.x + (m.w - w) / 2;
-        (0..pages).map(|i| Rect::new(x0 + i as i32 * 18, m.y + lay.dots_y(), 8, 8)).collect()
+        (0..pages).map(|i| Rect::new(x0 + i as i32 * 18, m.y + dy, 8, 8)).collect()
+    }
+
+    // The app library: with nothing typed the launchpad shows folders.
+
+    /// The folders: "Suggerite" (the apps opened lately, then a few to
+    /// start with), then one per kind of app, in `launchpad::GROUPS`' order.
+    fn lp_groups(&mut self) {
+        self.sh.groups = library(&self.sh.entries, &self.sh.recent);
+    }
+
+    /// A card held and moved: the launchpad goes and the folder follows the
+    /// pointer onto the desktop, as a widget. True while a card is held.
+    pub(super) fn card_drag(&mut self, l: &mut Looper, x: i32, y: i32) -> bool {
+        let Some((g, px, py)) = self.sh.card_press else { return false };
+        if (x - px).abs() + (y - py).abs() < 10 {
+            return true;
+        }
+        self.sh.card_press = None;
+        let Some(name) = self.sh.groups.get(g).map(|g| g.0.clone()) else { return true };
+        let from = self.lp_cards().into_iter().find(|(h, _)| *h == g).map_or(Rect::new(x - 40, y - 40, 80, 80), |(_, r)| r);
+        self.go(l, BarState::Idle);
+        self.desk_carry_in(l, &name, from, x, y);
+        true
+    }
+
+    /// Opens an app of the launchpad (from a folder on the desktop too).
+    pub(super) fn launch_entry(&mut self, l: &mut Looper, e: &apps::Entry) {
+        self.sh.recent.retain(|n| *n != e.name);
+        self.sh.recent.insert(0, e.name.clone());
+        self.sh.recent.truncate(4);
+        if self.sh.bar.state == BarState::Launch {
+            self.go(l, BarState::Idle);
+        }
+        self.launch(l, e.launch.clone());
+    }
+
+    /// The folders of the launchpad now, with their apps.
+    pub(super) fn library_now(&self) -> Vec<(String, Vec<apps::Entry>)> {
+        let entries = apps::catalog();
+        library(&entries, &self.sh.recent).into_iter().map(|(n, v)| (n, v.into_iter().map(|i| entries[i].clone()).collect())).collect()
+    }
+
+    /// Opens the launchpad with folder `name` open, growing out of `from`
+    /// (its widget on the desktop).
+    pub(super) fn open_folder_named(&mut self, l: &mut Looper, name: &str, from: Rect) {
+        if self.sh.bar.state != BarState::Launch {
+            self.toggle_launcher(l);
+        }
+        if let Some(g) = self.sh.groups.iter().position(|g| g.0 == name) {
+            self.open_folder(l, g);
+            self.sh.folder_from = from;
+        }
+    }
+
+    /// The open folder's "on the desktop" button.
+    fn folder_pin_rect(&self) -> Rect {
+        let to = self.folder_rect();
+        let w = self.folder_pin_w();
+        Rect::new(to.right() - launchpad::FOLDER_PAD - w, to.y + (launchpad::FOLDER_HEAD - 34) / 2 + 2, w, 34)
+    }
+
+    fn folder_pin_w(&self) -> i32 {
+        text::width(Font::Label13, "Sulla scrivania").max(text::width(Font::Label13, "Aggiungi alla scrivania")) + 46
+    }
+}
+
+/// The folders of the launchpad: "Suggerite" (the apps opened lately, then
+/// a few to start with), then one per kind of app, in `launchpad::GROUPS`'
+/// order (indices into `entries`).
+pub(super) fn library(entries: &[apps::Entry], recent: &[String]) -> Vec<(String, Vec<usize>)> {
+    {
+        let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, e) in entries.iter().enumerate() {
+            match groups.iter_mut().find(|g| g.0 == e.group) {
+                Some(g) => g.1.push(i),
+                None => groups.push((e.group.clone(), alloc::vec![i])),
+            }
+        }
+        // A folder of one app is no folder: those apps go together in
+        // "Altre" (and one left alone there stands on its own).
+        let lone: Vec<usize> = groups.iter().filter(|g| g.1.len() == 1).map(|g| g.1[0]).collect();
+        groups.retain(|g| g.1.len() > 1 && g.0 != "Altre");
+        let mut rest: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| e.group == "Altre").map(|(i, _)| i).collect();
+        for i in lone {
+            if !rest.contains(&i) {
+                rest.push(i);
+            }
+        }
+        if !rest.is_empty() {
+            groups.push((String::from("Altre"), rest));
+        }
+        groups.sort_by(|a, b| launchpad::group_rank(&a.0).cmp(&launchpad::group_rank(&b.0)).then(a.0.cmp(&b.0)));
+        let mut suggested: Vec<usize> = Vec::new();
+        let names = recent.iter().map(String::as_str).chain(["File", "Note", "Musica", "Foto", "Impostazioni"]);
+        for n in names {
+            if let Some(i) = entries.iter().position(|e| e.name == n) {
+                if !suggested.contains(&i) && suggested.len() < 4 {
+                    suggested.push(i);
+                }
+            }
+        }
+        if suggested.len() > 1 {
+            groups.insert(0, (String::from("Suggerite"), suggested));
+        }
+        groups
+    }
+}
+
+impl Desktop {
+    /// The folders are shown (nothing typed).
+    fn lp_library(&self) -> bool {
+        self.sh.query.trim().is_empty()
+    }
+
+    fn lp_pages(&self) -> usize {
+        let m = self.main_mon();
+        if self.lp_library() {
+            launchpad::library(m.w, m.h).pages(self.sh.groups.len())
+        } else {
+            launchpad::layout(m.w, m.h).pages(self.lp_list().len())
+        }
+    }
+
+    /// The cards of the page shown: (folder, card on the screen).
+    fn lp_cards(&self) -> Vec<(usize, Rect)> {
+        if !self.lp_library() {
+            return Vec::new();
+        }
+        let m = self.main_mon();
+        let lib = launchpad::library(m.w, m.h);
+        let per = lib.per_page();
+        let page = self.sh.page.min(lib.pages(self.sh.groups.len()) - 1);
+        let end = (page * per + per).min(self.sh.groups.len());
+        // A page with fewer rows sits in the middle of the room.
+        let rows = (end - page * per).div_ceil(lib.cols) as i32;
+        let row = launchpad::LIB_CARD_H + launchpad::LIB_TITLE_H + launchpad::LIB_ROW_GAP;
+        let down = if lib.pages(self.sh.groups.len()) == 1 { (lib.page_h + launchpad::LIB_ROW_GAP - rows * row) / 2 } else { 0 };
+        (page * per..end)
+            .map(|g| {
+                let (x, y) = lib.card(g);
+                (g, Rect::new(m.x + x, m.y + y + down, launchpad::LIB_CARD_W, launchpad::LIB_CARD_H))
+            })
+            .collect()
+    }
+
+    /// A card's big icons (entry, place) and its cluster's place.
+    fn card_icons(&self, g: usize, card: Rect) -> (Vec<(usize, Rect)>, Option<Rect>) {
+        let apps = &self.sh.groups[g].1;
+        if apps.len() == 1 {
+            // An app on its own: where a card's first icon is, in line
+            // with the icons of the cards above and below.
+            let n = launchpad::LIB_ICON;
+            return (alloc::vec![(apps[0], Rect::new(card.x + launchpad::LIB_PAD, card.y + launchpad::LIB_PAD, n, n))], None);
+        }
+        let (big, cluster) = launchpad::card_slots(apps.len());
+        let slot = |k: usize| {
+            Rect::new(
+                card.x + launchpad::LIB_PAD + k as i32 * (launchpad::LIB_ICON + launchpad::LIB_GAP),
+                card.y + launchpad::LIB_PAD,
+                launchpad::LIB_ICON,
+                launchpad::LIB_ICON,
+            )
+        };
+        let icons = apps.iter().take(big).enumerate().map(|(k, &i)| (i, slot(k))).collect();
+        (icons, cluster.then(|| slot(3)))
+    }
+
+    fn folder_layout(&self) -> launchpad::Folder {
+        let m = self.main_mon();
+        let n = self.sh.folder.and_then(|g| self.sh.groups.get(g)).map_or(0, |g| g.1.len());
+        let mut f = launchpad::folder(m.w, m.h, n);
+        // Wide enough for its name, how many apps, and the desktop's button.
+        let name = self.sh.folder.and_then(|g| self.sh.groups.get(g)).map_or("", |g| g.0.as_str());
+        let need = 2 * launchpad::FOLDER_PAD
+            + text::width(Font::Strong22, name)
+            + 12
+            + text::width(Font::Small, "00 app")
+            + 24
+            + self.folder_pin_w();
+        if f.w < need {
+            let d = (need - f.w).min(m.w - 32 - f.w).max(0);
+            f.x -= d / 2;
+            f.w += d;
+        }
+        f.x += m.x;
+        f.y += m.y;
+        f
+    }
+
+    fn folder_rect(&self) -> Rect {
+        let f = self.folder_layout();
+        Rect::new(f.x, f.y, f.w, f.h)
+    }
+
+    /// The open folder's apps shown: (entry, cell on the screen).
+    fn folder_cells(&self) -> Vec<(usize, Rect)> {
+        let Some(apps) = self.sh.folder.and_then(|g| self.sh.groups.get(g)) else { return Vec::new() };
+        let f = self.folder_layout();
+        let first = self.sh.folder_top * f.cols;
+        apps.1
+            .iter()
+            .skip(first)
+            .take(f.cols * f.rows)
+            .enumerate()
+            .map(|(j, &i)| {
+                let (x, y) = f.cell(j);
+                (i, Rect::new(x, y, launchpad::FOLDER_CELL_W, launchpad::FOLDER_CELL_H - 8))
+            })
+            .collect()
+    }
+
+    fn open_folder(&mut self, l: &mut Looper, g: usize) {
+        let from = self.lp_cards().into_iter().find(|(h, _)| *h == g).map_or(Rect::EMPTY, |(_, r)| r);
+        self.sh.folder = Some(g);
+        self.sh.folder_from = from;
+        self.sh.folder_top = 0;
+        self.sh.fold.set(ms(), 1.0);
+        l.damage(self.screen());
+    }
+
+    fn close_folder(&mut self, l: &mut Looper) {
+        self.sh.fold.set(ms(), 0.0);
+        l.damage(self.screen());
     }
 
     fn launch_part(&self, x: i32, y: i32) -> Option<Part> {
+        if self.sh.folder.is_some() {
+            if self.sh.fold.target() <= 0.0 {
+                return Some(Part::FolderBg);
+            }
+            if let Some((i, _)) = self.folder_cells().into_iter().find(|(_, r)| r.contains(x, y)) {
+                return Some(Part::Cell(i));
+            }
+            if self.folder_pin_rect().contains(x, y) {
+                return Some(Part::FolderPin);
+            }
+            return Some(if self.folder_rect().contains(x, y) { Part::FolderBg } else { Part::FolderOut });
+        }
+        for (g, card) in self.lp_cards() {
+            if !card.contains(x, y) {
+                continue;
+            }
+            let (icons, _) = self.card_icons(g, card);
+            if let Some((i, _)) = icons.iter().find(|(_, r)| r.contains(x, y)) {
+                return Some(Part::Cell(*i));
+            }
+            if self.sh.groups[g].1.len() == 1 {
+                return None;
+            }
+            return Some(Part::Folder(g));
+        }
         if let Some((i, _)) = self.lp_cells().into_iter().find(|(_, r)| r.contains(x, y)) {
             return Some(Part::Cell(i));
         }
@@ -1647,6 +2405,16 @@ impl Desktop {
 
     pub(super) fn shell_tick(&mut self, l: &mut Looper) {
         let now = ms();
+        if self.sh.merge_at != 0 && self.merge_drop().is_none() {
+            self.sh.merge_at = 0;
+            self.damage_bar(l);
+        }
+        // The capsule is back in the dock: the dock takes its room again.
+        if self.sh.song_was.is_some() && self.sh.bar.split_geometry(now).is_none() {
+            self.sh.song_was = None;
+            self.sync_idle(l);
+            self.damage_bar(l);
+        }
         if self.sh.locked {
             let shown = (self.history.len(), self.sh.song.as_ref().map(|s| (s.id, s.playing)));
             if shown != self.sh.lock_shown {
@@ -1670,7 +2438,7 @@ impl Desktop {
             if self.sh.bar.state != BarState::Idle || self.sh.locked {
                 self.dismiss_note(l);
             }
-            if now.saturating_sub(self.sh.note_at) >= NOTIFY_MS as u64 {
+            if now > self.sh.note_at && self.note_drop().is_none() {
                 self.sh.note_at = 0;
                 self.sh.note = None;
                 self.damage_bar(l);
@@ -1716,13 +2484,25 @@ impl Desktop {
             self.sync_hidden(l);
         }
         self.prep_step(l);
+        self.ask_step(l);
+        // The alarms ring with Orologio closed too.
+        crate::gui::apps::clock::system_tick();
+        self.bell_step(l);
+        self.download_step(l);
+        if self.wave_moving() {
+            self.damage_bar(l);
+        }
         self.pin_timers(l);
         self.ending_step(l);
     }
 
     fn pin_timers(&mut self, l: &mut Looper) {
         let now = ms();
-        if self.sh.locked && self.sh.bar.state == BarState::Unlock && self.sh.ok_at == 0 && now.saturating_sub(self.sh.typed_at) >= UNLOCK_IDLE_MS {
+        if self.sh.locked
+            && self.sh.bar.state == BarState::Unlock
+            && self.sh.ok_at == 0
+            && now.saturating_sub(self.sh.typed_at) >= UNLOCK_IDLE_MS
+        {
             self.back_to_lock(l);
         }
         if self.sh.ok_at != 0 && now.saturating_sub(self.sh.ok_at) >= PIN_OK_MS {
@@ -1742,13 +2522,26 @@ impl Desktop {
             l.damage(self.screen());
         }
         self.sh.busy = busy;
-        if self.sh.bar.moving(now) || self.sh.note_at != 0 || matches!(self.sh.bar.state, BarState::Spin | BarState::Boot | BarState::Notify | BarState::Prep) {
+        if self.sh.bar.moving(now)
+            || self.sh.note_at != 0
+            || matches!(self.sh.bar.state, BarState::Spin | BarState::Boot | BarState::Notify | BarState::Prep)
+        {
             self.damage_bar(l);
         }
         if self.sh.ok_at != 0 || self.sh.wrong_at != 0 {
             self.damage_bar(l);
         }
-        if self.sh.dim.moving(now) || self.sh.lp.moving(now) || self.sh.black.moving(now) || self.sh.veil.moving(now) {
+        if self.sh.dim.moving(now)
+            || self.sh.lp.moving(now)
+            || self.sh.black.moving(now)
+            || self.sh.veil.moving(now)
+            || self.sh.fold.moving(now)
+        {
+            l.damage(self.screen());
+        }
+        // The folder shut: gone.
+        if self.sh.folder.is_some() && self.sh.fold.target() <= 0.0 && !self.sh.fold.moving(now) {
+            self.sh.folder = None;
             l.damage(self.screen());
         }
         if self.sh.bar.state == BarState::Launch && apps::search::searching(&self.sh.index) {
@@ -1772,10 +2565,12 @@ impl Desktop {
         self.sh.bar.moving(now)
             || self.sh.dim.moving(now)
             || self.sh.lp.moving(now)
+            || self.sh.fold.moving(now)
             || self.sh.black.moving(now)
             || self.sh.veil.moving(now)
             || matches!(s, BarState::Spin | BarState::Boot | BarState::Notify | BarState::Prep)
             || self.sh.note_at != 0
+            || self.merge_drop().is_some()
             || self.sh.ok_at != 0
             || self.sh.wrong_at != 0
             || self.sh.ending.is_some()
@@ -1822,6 +2617,7 @@ impl Desktop {
             text::draw_centered(c, Font::Label13, r.x + r.w / 2, ty, &name, fade(WHITE, a8));
             let _ = lh;
         }
+        self.draw_library(c, a8);
         let (bh, _) = text::metrics(Font::Strong);
         let (sh, _) = text::metrics(Font::Small);
         for (i, r) in self.lp_found_rows().into_iter().enumerate() {
@@ -1848,11 +2644,139 @@ impl Desktop {
         for (i, d) in self.lp_dots().into_iter().enumerate() {
             c.fill_circle(d.x + 4, d.y + 4, 4, fade(if i == page { WHITE } else { 0x59FF_FFFF }, a8));
         }
-        if self.lp_cells().is_empty() && self.lp_found_rows().is_empty() {
+        if !self.lp_library() && self.lp_cells().is_empty() && self.lp_found_rows().is_empty() {
             let m = self.main_mon();
             let msg = format!("Nessun risultato per “{}”", self.sh.query.trim());
             text::draw_centered(c, Font::Text17, m.x + m.w / 2, m.y + m.h / 2 - 60, &msg, fade(T2, a8));
         }
+        self.draw_folder(c, a8);
+    }
+
+    /// The folders' cards: four big icons in a row (three and a cluster of
+    /// small ones when there are more), the folder's name under the card.
+    fn draw_library(&self, c: &mut Canvas, a8: u32) {
+        let hover = self.sh.hover;
+        let (th, _) = text::metrics(Font::Strong13);
+        let rr = even(launchpad::LIB_CARD_R);
+        for (g, card) in self.lp_cards() {
+            let open = self.sh.folder == Some(g);
+            let hot = hover == Some(Part::Folder(g));
+            let lone = self.sh.groups[g].1.len() == 1;
+            if !lone {
+                c.fill_squircle(card, rr, fade(if hot { 0x2EFF_FFFF } else { 0x1FFF_FFFF }, a8));
+                c.stroke_squircle(card, rr, 1, fade(LINE, a8));
+            }
+            if open && self.sh.fold.value(ms()) > 0.0 {
+                // It grows into the open folder.
+                continue;
+            }
+            let (icons, cluster) = self.card_icons(g, card);
+            for (i, r) in &icons {
+                let lift = if hover == Some(Part::Cell(*i)) { -2 } else { 0 };
+                res::draw_icon_faded(c, &self.sh.entries[*i].icon, r.w, r.x, r.y + lift, a8);
+            }
+            if let Some(r) = cluster {
+                let apps = &self.sh.groups[g].1;
+                let ms_ = launchpad::LIB_MINI;
+                for (k, &i) in apps.iter().skip(3).take(4).enumerate() {
+                    let (cx, cy) = ((k % 2) as i32, (k / 2) as i32);
+                    let x = r.x + cx * (ms_ + launchpad::LIB_MINI_GAP);
+                    let y = r.y + cy * (ms_ + launchpad::LIB_MINI_GAP);
+                    res::draw_icon_faded(c, &self.sh.entries[i].icon, ms_, x, y, a8);
+                }
+            }
+            // An app on its own goes by its name, a folder by the folder's.
+            let name = if lone { &self.sh.entries[self.sh.groups[g].1[0]].name } else { &self.sh.groups[g].0 };
+            let ty = card.bottom() + (launchpad::LIB_TITLE_H - th) / 2;
+            // A folder's name under the middle of its card, an app's under
+            // its icon.
+            let (mid, room) = if lone {
+                let i = self.card_icons(g, card).0[0].1;
+                (i.x + i.w / 2, card.w / 2)
+            } else {
+                (card.x + card.w / 2, card.w)
+            };
+            let name = text::fit(Font::Strong13, name, room);
+            text::draw_centered(c, Font::Strong13, mid, ty + 1, &name, fade(0x8C00_0000, a8));
+            text::draw_centered(c, Font::Strong13, mid, ty, &name, fade(WHITE, a8));
+        }
+    }
+
+    /// The open folder: it grows out of its card into a panel of glass
+    /// with the folder's name and all its apps.
+    fn draw_folder(&self, c: &mut Canvas, a8: u32) {
+        let Some(g) = self.sh.folder else { return };
+        let Some((name, apps)) = self.sh.groups.get(g) else { return };
+        let t = self.sh.fold.value(ms());
+        if t <= 0.0 {
+            return;
+        }
+        c.fill(self.screen(), fade(0x4D00_0000, (t * a8 as f32) as u32));
+        let to = self.folder_rect();
+        let from = if self.sh.folder_from.w > 0 { self.sh.folder_from } else { to };
+        let mix = |a: i32, b: i32| a + round((b - a) as f32 * t);
+        let r = Rect::new(mix(from.x, to.x), mix(from.y, to.y), mix(from.w, to.w), mix(from.h, to.h));
+        let rad = mix(launchpad::LIB_CARD_R, 34);
+        c.shadow(r, rad, 40, (110.0 * t) as u32);
+        c.blit_squircle(&self.blur, r, even(rad), fade(GLASS, a8));
+        c.stroke_squircle(r, even(rad), 1, fade(LINE, a8));
+        // The content comes in once the panel is mostly open.
+        let k = ((t - 0.45) / 0.55).clamp(0.0, 1.0);
+        let ca = (k * a8 as f32) as u32;
+        if ca == 0 {
+            return;
+        }
+        let saved = c.clip();
+        c.set_clip(saved.intersect(&r));
+        let f = self.folder_layout();
+        let (hh, _) = text::metrics(Font::Strong22);
+        let pin = self.folder_pin_rect();
+        let nx = to.x + launchpad::FOLDER_PAD;
+        let count = if apps.len() == 1 { String::from("1 app") } else { format!("{} app", apps.len()) };
+        let shown = text::fit(Font::Strong22, name, pin.x - 24 - 12 - text::width(Font::Small, &count) - nx);
+        text::draw(c, Font::Strong22, nx, to.y + (launchpad::FOLDER_HEAD - hh) / 2, &shown, fade(WHITE, ca));
+        let (sh, _) = text::metrics(Font::Small);
+        let cx = nx + text::width(Font::Strong22, &shown) + 12;
+        text::draw(c, Font::Small, cx, to.y + (launchpad::FOLDER_HEAD - sh) / 2 + 2, &count, fade(T3, ca));
+        // On the desktop or not: a pill, filled when it is.
+        let hover = self.sh.hover;
+        let on = self.folder_pinned(name);
+        let lit = hover == Some(Part::FolderPin);
+        let pr = even(pin.h / 2);
+        let fill = match (on, lit) {
+            (true, _) => 0xF2FF_FFFF,
+            (false, true) => 0x33FF_FFFF,
+            (false, false) => 0x1FFF_FFFF,
+        };
+        c.fill_squircle(pin, pr, fade(fill, ca));
+        if !on {
+            c.stroke_squircle(pin, pr, 1, fade(LINE, ca));
+        }
+        let ink = if on { 0xFF10_121A } else { WHITE };
+        let label = if on { "Sulla scrivania" } else { "Aggiungi alla scrivania" };
+        let lw = text::width(Font::Label13, label);
+        let lx = pin.x + (pin.w - lw - 22) / 2;
+        ui::kit().icon(c, if on { "check" } else { "pin" }, 16, lx, pin.y + (pin.h - 16) / 2, fade(ink, ca));
+        let (lh, _) = text::metrics(Font::Label13);
+        text::draw(c, Font::Label13, lx + 22, pin.y + (pin.h - lh) / 2, label, fade(ink, ca));
+        let icon = launchpad::FOLDER_ICON;
+        for (i, cell) in self.folder_cells() {
+            let e = &self.sh.entries[i];
+            let lift = if hover == Some(Part::Cell(i)) { -3 } else { 0 };
+            res::draw_icon_faded(c, &e.icon, icon, cell.x + (cell.w - icon) / 2, cell.y + lift, ca);
+            let label = text::fit(Font::Label13, &e.name, cell.w - 8);
+            text::draw_centered(c, Font::Label13, cell.x + cell.w / 2, cell.y + icon + 8, &label, fade(WHITE, ca));
+        }
+        // More rows than fit: where the ones shown are.
+        let rows = apps.len().div_ceil(f.cols);
+        if rows > f.rows {
+            let track = Rect::new(to.right() - 10, to.y + launchpad::FOLDER_HEAD, 4, f.rows as i32 * launchpad::FOLDER_CELL_H - 12);
+            c.fill_round(track, 2, fade(0x1AFF_FFFF, ca));
+            let h = track.h * f.rows as i32 / rows as i32;
+            let y = track.y + (track.h - h) * self.sh.folder_top as i32 / (rows - f.rows) as i32;
+            c.fill_round(Rect::new(track.x, y, 4, h), 2, fade(0x80FF_FFFF, ca));
+        }
+        c.set_clip(saved);
     }
 
     /// The dark screen of the power flow.
@@ -1954,7 +2878,23 @@ impl Desktop {
         let now = ms();
         let b = &self.sh.bar;
         let g = b.geometry(now);
-        let r = self.geom_rect(g);
+        // The wave widens the dock round its middle.
+        self.wave();
+        let extra = self.wave_extra() * g.k;
+        let mut r = self.geom_rect(g);
+        if extra > 0.0 {
+            let e = round(extra);
+            r = Rect::new(r.x - e / 2, r.y, r.w + e, r.h);
+        }
+        // The notification's drop snapping off (or falling back in): the
+        // dock's top gives a little, like water.
+        let give = self
+            .note_drop()
+            .filter(|_| self.sh.note.is_some())
+            .or_else(|| self.merge_drop())
+            .map_or(0.0, |d| ((d.lift - 0.15) / 0.5).clamp(0.0, 1.0));
+        let dip = round(4.0 * give * (1.0 - give) * 3.0 * g.k);
+        r = Rect::new(r.x, r.y + dip, r.w, r.h - dip);
         let rad = round(g.r);
         let mut painted = r.grow(48).offset(0, 24);
         let (inn, out) = b.views(now);
@@ -1973,102 +2913,177 @@ impl Desktop {
         if self.sh.note_at != 0 {
             painted = painted.union(&self.draw_toast(c));
         }
-        if let Some((cg, t)) = b.split_geometry(now) {
-            painted = painted.union(&self.draw_capsule(c, cg, t));
+        if let Some(d) = self.merge_drop() {
+            // What it says goes first: a drop falls.
+            let (t, trad, _) = self.toast_shape(d);
+            painted = painted.union(&self.draw_pill(c, t, trad, d.show));
+        }
+        let split = b.split_geometry(now).map(|(mut cg, d)| {
+            cg.x += extra / 2.0;
+            (cg, d)
+        });
+        if let Some((cg, d)) = split {
+            painted = painted.union(&self.draw_capsule(c, cg, d.show));
         }
         c.shadow(r, rad, 40, 110);
         let over_window = !self.sh.locked && self.windows.iter().any(|w| w.shown(self.space) && w.rect.overlaps(&r));
         let tint = if b.state == BarState::Music { GLASS_MUSIC } else { GLASS };
+        let rr = even(rad);
         if over_window {
-            c.fill_round(r, rad, if b.state == BarState::Music { GLASS_MUSIC | 0xFF00_0000 } else { GLASS_SOLID });
+            c.fill_squircle(r, rr, if b.state == BarState::Music { GLASS_MUSIC | 0xFF00_0000 } else { GLASS_SOLID });
         } else {
-            c.blit_round(&self.blur, r, rad, tint);
+            c.blit_squircle(&self.blur, r, rr, tint);
         }
         let dark = b.darkness(now);
         if dark > 0.0 {
-            c.fill_round(r, rad, fade(DARK, (dark * 255.0) as u32));
+            c.fill_squircle(r, rr, fade(DARK, (dark * 255.0) as u32));
         }
-        c.stroke_round(r, rad, 1, LINE);
-        c.sheen_round(r, rad, 1, 0x2EFF_FFFF);
+        c.stroke_squircle(r, rr, 1, LINE);
         let saved = c.clip();
-        c.set_clip(saved.intersect(&r));
+        // The icons the wave grows stand out over the dock.
+        let up = if inn.state == BarState::Idle && out.is_none() { round(TILE as f32 * (ZOOM - 1.0) * g.k) + 4 } else { 0 };
+        c.set_clip(saved.intersect(&Rect::new(r.x, r.y - up, r.w, r.h + up)));
         if let Some(o) = out {
             self.paint_view(c, o, g);
         }
         self.paint_view(c, inn, g);
         c.set_clip(saved);
+        // Like drops of water: the notification's pill and the song's
+        // capsule leave the dock (and come back to it) through a neck that
+        // thins until it snaps.
+        let k = round(GOO * g.k);
+        let src = (!over_window).then_some(&self.blur);
+        let drop = self.note_drop().filter(|_| self.sh.note.is_some()).or_else(|| self.merge_drop());
+        if let Some(d) = drop {
+            let (t, prad, _) = self.toast_shape(d);
+            c.goo(src, r, rad, t, prad.min(t.h / 2), k, GLASS, GLASS_SOLID, LINE, 255);
+        }
+        if let Some((cg, _)) = split {
+            if self.capsule_out() {
+                c.goo(src, r, rad, self.geom_rect(cg), round(cg.r), k, GLASS, GLASS_SOLID, LINE, 255);
+            }
+        }
         self.sh.painted.set(self.sh.painted.get().union(&painted));
     }
 
     /// Glass like the bar's, on its own (the notification, the capsule).
-    fn bar_glass(&self, c: &mut Canvas, r: Rect, rad: i32, a: u32) {
+    pub(super) fn bar_glass(&self, c: &mut Canvas, r: Rect, rad: i32, a: u32) {
         c.shadow(r, rad, 30, a * 100 / 255);
         let over_window = self.windows.iter().any(|w| w.shown(self.space) && w.rect.overlaps(&r));
+        let rr = even(rad);
         if over_window {
-            c.fill_round(r, rad, fade(GLASS_SOLID, a));
+            c.fill_squircle(r, rr, fade(GLASS_SOLID, a));
         } else {
-            c.blit_round(&self.blur, r, rad, GLASS);
+            c.blit_squircle(&self.blur, r, rr, fade(GLASS, a));
         }
-        c.stroke_round(r, rad, 1, fade(LINE, a));
-        c.sheen_round(r, rad, 1, fade(0x2EFF_FFFF, a));
+        c.stroke_squircle(r, rr, 1, fade(LINE, a));
     }
 
     /// The notification rising out of the bar; returns what it covers.
     fn draw_toast(&self, c: &mut Canvas) -> Rect {
-        let p = self.toast_out();
-        if p <= 0.0 {
-            return Rect::EMPTY;
-        }
+        let Some(d) = self.note_drop() else { return Rect::EMPTY };
+        let (r, rad, _) = self.toast_shape(d);
+        self.draw_pill(c, r, rad.min(r.h / 2), d.show)
+    }
+
+    /// The mini pill's glass at `r` and what it holds at `a` (0..1); what
+    /// it covers.
+    fn draw_pill(&self, c: &mut Canvas, r: Rect, rad: i32, a: f32) -> Rect {
         let Some(n) = &self.sh.note else { return Rect::EMPTY };
-        let r = self.toast_rect(p);
-        self.bar_glass(c, r, r.h / 2, (p.min(0.5) * 2.0 * 255.0) as u32);
-        // The icon and the title fade in once it has some room.
-        let a = ((p - 0.35) / 0.65).clamp(0.0, 1.0);
+        self.bar_glass(c, r, rad, 255);
         if a > 0.0 {
             let (w, h) = (self.pill_w(), PILL_H);
             let mut layer = Canvas::new_layer_at(w, h, c.scale());
             if self.sh.hover == Some(Part::Note) {
-                layer.fill_round(Rect::new(0, 0, w, h), h / 2, FILL_H);
+                layer.fill_squircle(Rect::new(0, 0, w, h), even(PILL_R), FILL);
             }
-            res::draw_icon(&mut layer, &n.icon, 24, PILL_PAD, (h - 24) / 2);
-            let tx = PILL_PAD + 24 + 10;
+            res::draw_icon(&mut layer, &n.icon, PILL_ICON, PILL_PAD, (h - PILL_ICON) / 2);
+            let tx = PILL_PAD + PILL_ICON + 12;
+            let ow = text::width(Font::Label13, "ora");
             let (th, _) = text::metrics(Font::Strong15);
-            let title = text::fit(Font::Strong15, &n.title, w - tx - PILL_PAD);
+            let (oh, _) = text::metrics(Font::Label13);
+            let title = text::fit(Font::Strong15, &n.title, w - tx - 18 - ow - 16);
             text::draw(&mut layer, Font::Strong15, tx, (h - th) / 2, &title, WHITE);
+            text::draw_right(&mut layer, Font::Label13, w - 16, (h - oh) / 2, "ora", T3);
+            focus(&mut layer, a);
+            // At its full size, round the middle, cut to the pill as it is.
+            let k = self.sh.bar.geometry(ms()).k;
+            let fw = round(w as f32 * k);
+            let fh = round(h as f32 * k);
+            let full = Rect::new(r.x + r.w / 2 - fw / 2, r.y + r.h / 2 - fh / 2, fw, fh);
             let saved = c.clip();
             c.set_clip(saved.intersect(&r));
-            c.draw_scaled(&layer, r, (a * 255.0) as u32);
+            c.draw_scaled(&layer, full, (a * 255.0) as u32);
             c.set_clip(saved);
         }
         r.grow(40).offset(0, 14)
     }
 
     /// The song's capsule, `t` of the way out of the dock: the cover, the
-    /// equaliser, play or pause.
-    fn draw_capsule(&self, c: &mut Canvas, cg: Geometry, t: f32) -> Rect {
-        let Some(song) = &self.sh.song else { return Rect::EMPTY };
+    /// title and the artist, pause and skip joined, and how far the song is
+    /// as a ring round its edge.
+    fn draw_capsule(&self, c: &mut Canvas, cg: Geometry, show: f32) -> Rect {
+        let Some(song) = self.sh.song.as_ref().or(self.sh.song_was.as_ref()) else { return Rect::EMPTY };
         let r = self.geom_rect(cg);
         let rad = round(cg.r);
-        self.bar_glass(c, r, rad, (t * 255.0) as u32);
-        let a = ((t - 0.4) / 0.6).clamp(0.0, 1.0);
+        self.bar_glass(c, r, rad, 255);
+        // What it holds comes into focus once it has nearly its shape (the
+        // drop is empty).
+        let a = show.clamp(0.0, 1.0);
         if a > 0.0 {
             let (vw, vh) = (jbar::SPLIT_W as i32, jbar::IDLE_H as i32);
             let mut layer = Canvas::new_layer_at(vw, vh, c.scale());
             let hot = |p: Part| self.sh.hover == Some(p);
-            let art = Rect::new(12, 12, 44, 44);
-            if hot(Part::NowPlaying) {
-                layer.fill_round(Rect::new(6, 6, 76, 56), 20, FILL_H);
+            let art = Rect::new(DOCK_PAD, DOCK_PAD, TILE, TILE);
+            Self::cover(&mut layer, art, &song.title);
+            let [play, next] = Self::capsule_buttons();
+            let tx = art.right() + 12;
+            let tw = play.x - 12 - tx;
+            let (h1, _) = text::metrics(Font::Strong15);
+            let (h2, _) = text::metrics(Font::Label13);
+            let ty = (vh - h1 - 3 - h2) / 2;
+            text::draw(
+                &mut layer,
+                Font::Strong15,
+                tx,
+                ty,
+                &text::fit(Font::Strong15, &song.title, tw),
+                if hot(Part::NowPlaying) { WHITE } else { 0xF2FF_FFFF },
+            );
+            let artist = if song.album.is_empty() { String::from("Musica") } else { song.album.clone() };
+            text::draw(&mut layer, Font::Label13, tx, ty + h1 + 3, &text::fit(Font::Label13, &artist, tw), T2);
+            // A ButtonGroup: pause is the active pill, skip turns its
+            // corners towards it.
+            layer.fill_squircle(play, even(CAP_BTN_H / 2), if hot(Part::Play) { 0xFFE6_E6EA } else { WHITE });
+            icons::centered(&mut layer, if song.playing { "pause" } else { "play" }, 16, play.x + play.w / 2, play.y + play.h / 2, INK);
+            let nc = justkit::kit::group_corners(1, 2, Some(0), CAP_BTN_H / 2, justkit::kit::size::SEGMENT_RADIUS, true);
+            layer.fill_squircle(next, nc, if hot(Part::Next) { FILL_H } else { FILL });
+            icons::centered(&mut layer, "next", 15, next.x + next.w / 2, next.y + next.h / 2, WHITE);
+            focus(&mut layer, a);
+            // At its full width from its left end, cut to it as it is.
+            let fh = round(jbar::IDLE_H * cg.k);
+            let full = Rect::new(r.x, r.y + r.h / 2 - fh / 2, round(jbar::SPLIT_W * cg.k), fh);
+            let saved = c.clip();
+            c.set_clip(saved.intersect(&r));
+            c.draw_scaled(&layer, full, (a * 255.0) as u32);
+            c.set_clip(saved);
+            let rr = even(rad);
+            let ring = (round(RING_W as f32 * cg.k)).max(1);
+            c.ring_squircle(r, rr, ring, 0, 1000, fade(TRACK, (a * 255.0) as u32));
+            if song.len > 0 {
+                let p = (song.pos.min(song.len) as u64 * 1000 / song.len as u64) as u32;
+                c.ring_squircle(r, rr, ring, 0, p, fade(WHITE, (a * 255.0) as u32));
             }
-            let (g0, g1) = art_of(&song.title);
-            layer.fill_round_grad(art, 22, g0, g1);
-            icons::centered(&mut layer, "note", 18, art.x + 22, art.y + 22, WHITE);
-            self.draw_eq(&mut layer, 68, 27, song.playing);
-            let play = Rect::new(vw - 14 - 40, (vh - 40) / 2, 40, 40);
-            layer.fill_circle(play.x + 20, play.y + 20, 20, if hot(Part::Play) { 0xFFE6_E6EA } else { WHITE });
-            icons::centered(&mut layer, if song.playing { "pause" } else { "play" }, 16, play.x + 20, play.y + 20, INK);
-            c.draw_scaled(&layer, r, (a * 255.0) as u32);
         }
         r.grow(40).offset(0, 14)
+    }
+
+    /// A song's cover: its two colours in a tile with the icons' corner.
+    pub(super) fn cover(c: &mut Canvas, r: Rect, title: &str) {
+        let (g0, g1) = art_of(title);
+        let rr = even(r.w * 215 / 824);
+        c.fill_squircle_grad(r, rr, g0, g1);
+        c.glow_round(r, r.w / 4, r.x + r.w * 7 / 10, r.y + r.h * 3 / 10, r.w * 2 / 3, 0xFFFF_D27A, 150);
     }
 
     fn paint_view(&self, c: &mut Canvas, f: ViewFade, g: Geometry) {
@@ -2097,11 +3112,17 @@ impl Desktop {
         let (hx, hy, hw, k) = self.head_place(s, g);
         let dst = Rect::new(round(hx), round(hy), round(hw as f32 * k), round(56.0 * k));
         let a = (alpha * 255.0) as u32;
-        let [(_, chip), (_, gear)] = self.head_parts(hw);
-        let on_screen = |r: Rect| Rect::new(dst.x + round(r.x as f32 * k), dst.y + round(r.y as f32 * k), round(r.w as f32 * k), round(r.h as f32 * k));
-        let (cs, gs) = (on_screen(chip), on_screen(gear));
+        let parts = self.head_parts(s, hw);
+        let find = |p: Part| parts.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let (chip, gear) = (find(Part::Account).unwrap_or_default(), find(Part::Gear).unwrap_or_default());
+        let tabs = find(Part::Tab(0)).map(|_| Self::tabs_rect(hw));
+        let on_screen =
+            |r: Rect| Rect::new(dst.x + round(r.x as f32 * k), dst.y + round(r.y as f32 * k), round(r.w as f32 * k), round(r.h as f32 * k));
         // Glass of its own, under the content.
-        for (r, rad) in [(cs, cs.h / 2), (gs, gs.h / 2)] {
+        let mut glass = alloc::vec![on_screen(chip), on_screen(gear)];
+        glass.extend(tabs.map(on_screen));
+        for r in glass {
+            let rad = r.h / 2;
             c.shadow(r, rad, 18, a * 70 / 255);
             c.blit_round(&self.blur, r, rad, fade(GLASS, a));
             c.stroke_round(r, rad, 1, fade(LINE, a));
@@ -2123,6 +3144,35 @@ impl Desktop {
         if hot(Part::Account) {
             layer.fill_round(chip, 28, 0x14FF_FFFF);
         }
+        // The two pages: the one shown white with dark ink, the count of
+        // the notifications not seen yet in orange.
+        if tabs.is_some() {
+            let (lh, _) = text::metrics(Font::Strong15);
+            for (i, (icon, label)) in [("sliders", "Controlli"), ("bell", "Notifiche")].into_iter().enumerate() {
+                let Some(r) = find(Part::Tab(i)) else { continue };
+                let on = (i == 0) == (s == BarState::Control);
+                if on {
+                    layer.fill_squircle(r, even(r.h / 2), WHITE);
+                } else if hot(Part::Tab(i)) {
+                    layer.fill_squircle(r, even(r.h / 2), FILL_H);
+                }
+                let ink = if on { INK } else { WHITE };
+                let n = if i == 1 && !on { self.sh.unseen } else { 0 };
+                let badge = if n > 0 { format!("{}", n.min(99)) } else { String::new() };
+                let bw = if n > 0 { (text::width(Font::Label13, &badge) + 10).max(18) + 6 } else { 0 };
+                let w = 16 + 7 + text::width(Font::Strong15, label) + bw;
+                let x = r.x + (r.w - w) / 2;
+                let my = r.y + r.h / 2;
+                icons::centered(&mut layer, icon, 16, x + 8, my, ink);
+                text::draw(&mut layer, Font::Strong15, x + 23, my - lh / 2, label, ink);
+                if n > 0 {
+                    let b = Rect::new(x + w - bw + 6, my - 9, bw - 6, 18);
+                    layer.fill_round(b, 9, ORANGE);
+                    let (bh, _) = text::metrics(Font::Label13);
+                    text::draw_centered(&mut layer, Font::Label13, b.x + b.w / 2, my - bh / 2, &badge, WHITE);
+                }
+            }
+        }
         c.draw_scaled(&layer, dst, a);
         dst.grow(30)
     }
@@ -2143,15 +3193,17 @@ impl Desktop {
             BarState::Lock => self.draw_lock(c, o),
             BarState::Unlock => self.draw_unlock(c, o),
             BarState::Control => self.draw_control(c, o),
+            BarState::Notes => self.draw_notes(c, o),
             BarState::CcWifi | BarState::CcBt => self.draw_sub(c, o, s == BarState::CcWifi),
             BarState::Hud => self.draw_hud(c, o),
             BarState::Notify => self.draw_note(c, o),
             BarState::Silent => {
                 let (h, _) = text::metrics(Font::Title15);
-                let w = 20 + 10 + text::width(Font::Title15, "Notifica silenziata");
+                let w = 30 + 10 + text::width(Font::Title15, "Notifica silenziata");
                 let x = o.0 + (300 - w) / 2;
-                icons::draw(c, "moon", 20, x, o.1 + 18, BRAND);
-                text::draw(c, Font::Title15, x + 30, o.1 + (56 - h) / 2, "Notifica silenziata", WHITE);
+                c.fill_circle(x + 15, o.1 + 28, 15, WHITE);
+                icons::centered(c, "moon", 16, x + 15, o.1 + 28, INK);
+                text::draw(c, Font::Title15, x + 40, o.1 + (56 - h) / 2, "Notifica silenziata", WHITE);
             }
             BarState::Music => self.draw_music(c, o),
             BarState::Power => self.draw_power(c, o),
@@ -2169,22 +3221,43 @@ impl Desktop {
             }
             BarState::Off => {}
             BarState::Charge => self.draw_charge(c, o),
+            BarState::Download => self.draw_download(c, o),
             BarState::Prep => self.draw_prep(c, o),
+            BarState::Ask => self.draw_ask(c, o),
+            BarState::Alarm => self.draw_bell(c, o),
         }
     }
 
     fn draw_idle(&self, c: &mut Canvas, o: (i32, i32)) {
         let lay = self.idle_layout();
         let hover = self.sh.hover;
-        // The justOS mark.
-        let lr = at(o, lay.logo);
-        c.fill_round(lr, 21, if hover == Some(Part::Logo) || self.sh.bar.state == BarState::Launch { 0x8C00_0000 } else { 0x6600_0000 });
-        c.stroke_round(lr, 21, 1, LINE);
-        crate::gui::splash::draw_mark(c, lr.x + lr.w / 2, lr.y + 21, MARK_H, WHITE);
+        // The wave: each icon grown and moved, its bottom on the dock's.
+        let (sw, _) = self.swells(&lay, self.sh.wave.get());
+        let big = round(TILE as f32 * ZOOM);
+        let icon = |c: &mut Canvas, name: &str, r: Rect, s: Swell, dy: i32| {
+            let (x, y, size) = Self::swollen(r, s);
+            let (x, y) = (x + o.0 * 256, y + (o.1 + dy) * 256);
+            if size == TILE * 256 && x & 255 == 0 && y & 255 == 0 {
+                res::draw_icon(c, name, TILE, x >> 8, y >> 8);
+            } else {
+                res::draw_icon_resampled(c, name, big, x, y, size);
+            }
+        };
+        let dot_x = |r: Rect, s: Swell| o.0 + r.x + TILE / 2 - 2 + round(s.shift);
+        // The Just button: the launchpad's tile, orange with the mark.
+        icon(c, "launcher", lay.logo, sw[0], 0);
+        if self.sh.bar.state == BarState::Launch {
+            c.fill_round(Rect::new(dot_x(lay.logo, sw[0]), o.1 + DOCK_PAD + TILE + 3, 4, 4), 2, WHITE);
+        }
+        // The lines move with the icons on either side of them.
+        let n = sw.len();
+        for (x, s) in lay.seps.iter().zip([(sw[0].shift + TILE as f32 * (sw[0].zoom - 1.0) / 2.0), (sw[n - 1].shift)]) {
+            c.fill(Rect::new(o.0 + x + round(s), o.1 + 16, 1, 36), SEP);
+        }
         let items = self.bar_items();
         for (i, r) in lay.apps.iter().enumerate() {
             let Some(item) = items.get(i) else { break };
-            let mut dy = if hover == Some(Part::App(i)) { -3 } else { 0 };
+            let mut dy = 0;
             if let Some((kind, a)) = &self.bounce {
                 if *kind == item.kind {
                     let t = a.t() as i32;
@@ -2196,37 +3269,43 @@ impl Desktop {
                 let t = (ms() % 650 * 1000 / 650) as i32;
                 dy = if t < 350 { -7 * t / 350 } else { -7 * (1000 - t) / 650 };
             }
-            let r = at(o, *r).offset(0, dy);
-            res::draw_icon(c, &item.icon, 42, r.x, r.y);
+            icon(c, &item.icon, *r, sw[i + 1], dy);
             let open = item.kind != "trash" && self.windows.iter().any(|w| w.app.kind() == item.kind);
             if open {
-                c.fill_round(Rect::new(r.x + 19, o.1 + 13 + 45, 4, 4), 2, WHITE);
+                c.fill_round(Rect::new(dot_x(*r, sw[i + 1]), o.1 + DOCK_PAD + TILE + 3, 4, 4), 2, WHITE);
             }
         }
-        if let (Some(np), Some(song)) = (lay.np, &self.sh.song) {
-            let np = at(o, np);
-            c.fill_round(np, 21, if hover == Some(Part::NowPlaying) { FILL_H } else { FILL });
-            let (a, b) = art_of(&song.title);
-            c.fill_round_grad(Rect::new(np.x + 5, np.y + 5, 32, 32), 16, a, b);
-            self.draw_eq(c, np.x + 47, np.y + 14, song.playing);
+        // The status: Wi-Fi and the volume in a wide squircle, the battery
+        // round its edge (white, red when low, green charging).
+        let sr = at(o, lay.status).offset(round(sw[n - 1].shift), 0);
+        let rr = even(TILE_R);
+        let bg = if self.sh.bar.state.is_cc() {
+            0x2EFF_FFFF
+        } else if hover == Some(Part::Status) {
+            0x6600_0000
+        } else {
+            0x4D00_0000
+        };
+        c.fill_squircle(sr, rr, bg);
+        match self.sh.battery {
+            Some((pct, charging)) => {
+                let col = if charging {
+                    GREEN
+                } else if pct <= 20 {
+                    RED
+                } else {
+                    WHITE
+                };
+                c.ring_squircle(sr, rr, RING_W, 0, 1000, TRACK);
+                c.ring_squircle(sr, rr, RING_W, 0, pct.min(100) as u32 * 10, col);
+            }
+            None => c.stroke_squircle(sr, rr, 1, LINE),
         }
-        let sr = at(o, lay.status);
-        c.fill_round(sr, 23, if hover == Some(Part::Status) || self.sh.bar.state.is_cc() { FILL_H } else { FILL });
-        let mut x = sr.x + 21;
+        let icons_w = lay.icons.iter().map(|i| i.1).sum::<i32>() + 12 * (lay.icons.len() as i32 - 1);
+        let mut x = sr.x + (sr.w - icons_w) / 2;
         for (name, size, col) in &lay.icons {
-            icons::draw(c, name, *size, x, sr.y + (46 - size) / 2, *col);
+            icons::draw(c, name, *size, x, sr.y + (sr.h - size) / 2, *col);
             x += size + 12;
-        }
-        if let Some((pct, charging)) = self.sh.battery {
-            icons::pill_ring(c, sr.x, sr.y, sr.w, sr.h, 1000, 3, 0x21FF_FFFF);
-            let col = if charging {
-                GREEN
-            } else if pct <= 20 {
-                RED
-            } else {
-                WHITE
-            };
-            icons::pill_ring(c, sr.x, sr.y, sr.w, sr.h, pct as i32 * 10, 3, col);
         }
     }
 
@@ -2260,9 +3339,9 @@ impl Desktop {
             let shown = text::fit(Font::Text17, q, max);
             text::draw(c, Font::Text17, x, y, &shown, WHITE)
         };
-        c.fill(Rect::new(x + w + 1, o.1 + 19, 2, 22), BRAND);
-        let kr = Rect::new(o.0 + 540 - 14 - kw, o.1 + 18, kw, 24);
-        c.fill_round(kr, 7, FILL_H);
+        c.fill(Rect::new(x + w + 1, o.1 + 20, 2, 20), WHITE);
+        let kr = Rect::new(o.0 + 540 - 18 - kw, o.1 + 18, kw, 24);
+        c.fill_round(kr, 12, FILL_H);
         let (sh, _) = text::metrics(Font::Small);
         text::draw_centered(c, Font::Small, kr.x + kr.w / 2, kr.y + (kr.h - sh) / 2, "esc", T2);
     }
@@ -2381,17 +3460,19 @@ impl Desktop {
         icons::centered(c, "arrow-r", 20, a.x + 22, a.y + 22, INK);
     }
 
-    /// A box of the control centre: radius 8, 16 at the panel's corners.
+    /// A box of the control centre: corners of 8, 16 at the panel's own
+    /// (its 28 less the 12 round the boxes).
     fn cc_box(c: &mut Canvas, r: Rect, corners: [i32; 4], col: u32) {
-        c.fill_round_corners(r, corners, col);
+        c.fill_squircle(r, corners, col);
     }
 
     fn draw_control(&self, c: &mut Canvas, o: (i32, i32)) {
         let hover = self.sh.hover;
         let hot = |p: Part| hover == Some(p);
-        let (bh, _) = text::metrics(Font::Strong15);
-        let (sh, _) = text::metrics(Font::Small);
-        // The three switches.
+        let (o_, i_) = (CC_OUT, CC_IN);
+        let [c0, c1, c2, c3] = CC_COLS;
+        let [r0, r1, r2] = CC_ROWS;
+        // The three switches: a round badge, white with a dark symbol when on.
         let wifi = crate::net::wifi::status();
         let wifi_on = wifi.as_ref().is_some_and(|s| s.state == WifiState::Connected);
         let wifi_sub = match &wifi {
@@ -2407,100 +3488,102 @@ impl Desktop {
             Some((_, _, false)) => String::from("Disattivato"),
             Some(_) => self.sh.devs.iter().find(|d| d.connected).map_or(String::from("Attivo"), |d| d.name.clone()),
         };
-        let quiet_sub = String::from(if self.quiet { "Attivo" } else { "Disattivato" });
+        let quiet_sub = String::from(if self.quiet { "Attivo" } else { "Spento" });
         let tiles = [
-            (Part::Wifi, Rect::new(12, 12, 236, 92), [16, 8, 8, 8], "wifi", "Wi-Fi", wifi_sub, wifi_on, Some(Part::WifiMore)),
-            (Part::Bt, Rect::new(12, 112, 236, 92), [8, 8, 8, 8], "bt", "Bluetooth", bt_sub, bt_on, Some(Part::BtMore)),
-            (Part::Quiet, Rect::new(12, 212, 236, 92), [8, 8, 8, 16], "moon", "Non disturbare", quiet_sub, self.quiet, None),
+            (Part::Wifi, Rect::new(c0.0, r0.0, c0.1, r0.1), [o_, i_, i_, i_], "wifi", "Wi-Fi", wifi_sub, wifi_on, Some(Part::WifiMore)),
+            (Part::Bt, Rect::new(c0.0, r1.0, c0.1, r1.1), [i_; 4], "bt", "Bluetooth", bt_sub, bt_on, Some(Part::BtMore)),
+            (Part::Quiet, Rect::new(c0.0, r2.0, c0.1, r2.1), [i_, i_, i_, o_], "moon", "Non disturbare", quiet_sub, self.quiet, None),
         ];
+        let (bh, _) = text::metrics(Font::Strong15);
         for (p, r, corners, icon, name, sub, on, more) in tiles {
             let r = at(o, r);
             Self::cc_box(c, r, corners, if hot(p) { FILL_H } else { FILL });
-            let (bx, by) = (r.x + 14 + 20, r.y + r.h / 2);
-            if on {
-                c.glow(bx, by, 34, BRAND, 70);
-            }
-            c.fill_circle(bx, by, 20, if on { BRAND } else { FILL_H });
-            icons::centered(c, icon, 20, bx, by, WHITE);
-            let tx = r.x + 14 + 40 + 12;
-            let tw = r.right() - tx - if more.is_some() { 48 } else { 12 };
+            let (bx, by) = (r.x + 12 + 18, r.y + r.h / 2);
+            c.fill_circle(bx, by, 18, if on { WHITE } else { 0x1AFF_FFFF });
+            icons::centered(c, icon, 18, bx, by, if on { INK } else { WHITE });
+            let tx = r.x + 12 + 36 + 10;
+            let tw = r.right() - tx - if more.is_some() { 36 } else { 12 };
             text::draw(c, Font::Strong15, tx, by - bh + 1, &text::fit(Font::Strong15, name, tw), WHITE);
             text::draw(c, Font::Small, tx, by + 3, &text::fit(Font::Small, &sub, tw), T2);
             if let Some(m) = more {
-                let cr = Rect::new(r.right() - 10 - 30, by - 15, 30, 30);
-                c.fill_circle(cr.x + 15, cr.y + 15, 15, if hot(m) { 0x29FF_FFFF } else { FILL });
-                icons::centered(c, "chev-r", 18, cr.x + 15, cr.y + 15, WHITE);
+                icons::centered(c, "chev-r", 16, r.right() - 12 - 8, by, if hot(m) { WHITE } else { T3 });
             }
         }
         // The sliders: white from the bottom, the value at the top, the
         // symbol at the bottom (dark where the white is).
         let (v, b) = self.sh.levels;
         let (ph, _) = text::metrics(Font::Strong13);
-        for (r, value, icon) in [(Rect::new(256, 12, 96, 292), v, vol_icon(v)), (Rect::new(360, 12, 96, 292), b, "sun")] {
-            let r = at(o, r);
-            Self::cc_box(c, r, [8, 8, 8, 8], FILL);
+        let full = CC_H - 2 * CC_PAD;
+        for (col, value, icon) in [(c1, v, vol_icon(v)), (c2, b, "sun")] {
+            let r = at(o, Rect::new(col.0, r0.0, col.1, full));
+            Self::cc_box(c, r, [i_; 4], FILL);
             let fh = r.h * value.min(100) as i32 / 100;
             if fh > 0 {
-                let top = if fh > r.h - 8 { 8 } else { 0 };
-                c.fill_round_corners(Rect::new(r.x, r.bottom() - fh, r.w, fh), [top, top, 8, 8], WHITE);
+                let saved = c.clip();
+                c.set_clip(saved.intersect(&Rect::new(r.x, r.bottom() - fh, r.w, fh)));
+                c.fill_squircle(r, [i_; 4], WHITE);
+                c.set_clip(saved);
             }
             let fill_top = r.bottom() - fh;
-            let ink = |y: i32| if y >= fill_top { INK } else { WHITE };
-            let s = format!("{value}%");
-            text::draw_centered(c, Font::Strong13, r.x + r.w / 2, r.y + 16, &s, ink(r.y + 16 + ph / 2));
-            icons::centered(c, icon, 22, r.x + r.w / 2, r.bottom() - 22 - 11, ink(r.bottom() - 33));
+            let ink = |y: i32| if y >= fill_top { INK } else { T2 };
+            text::draw_centered(c, Font::Strong13, r.x + r.w / 2, r.y + 14, &format!("{value}"), ink(r.y + 14 + ph / 2));
+            icons::centered(c, icon, 22, r.x + r.w / 2, r.bottom() - 14 - 11, if fill_top <= r.bottom() - 25 { INK } else { WHITE });
         }
-        // What plays.
-        let np = at(o, Rect::new(464, 12, 236, 92));
-        Self::cc_box(c, np, [8, 16, 8, 8], if hot(Part::Art) { FILL_H } else { FILL });
-        let art = Rect::new(np.x + 12, np.y + 19, 54, 54);
+        // What plays: the cover, the title, pause and skip joined.
+        let np = at(o, Rect::new(c3.0, r0.0, c3.1, r0.1));
+        Self::cc_box(c, np, [i_, o_, i_, i_], if hot(Part::Art) { FILL_H } else { FILL });
+        let art = Rect::new(np.x + 12, np.y + (np.h - 44) / 2, 44, 44);
         let (title, artist, playing) = match &self.sh.song {
             Some(s) => (s.title.clone(), if s.album.is_empty() { String::from("Musica") } else { s.album.clone() }, s.playing),
             None => (String::from("Nessuna musica"), String::from("Apri Musica"), false),
         };
-        let (a, bcol) = art_of(&title);
         if self.sh.song.is_some() {
-            c.fill_round_grad(art, 11, a, bcol);
+            Self::cover(c, art, &title);
         } else {
-            c.fill_round(art, 11, FILL_H);
-            icons::centered(c, "note", 22, art.x + 27, art.y + 27, T2);
+            c.fill_squircle(art, even(44 * 215 / 824), FILL_H);
+            icons::centered(c, "note", 20, art.x + 22, art.y + 22, T2);
         }
-        let tx = art.right() + 12;
-        let tw = np.right() - 12 - 70 - 8 - tx;
-        let (th, _) = text::metrics(Font::Strong);
-        text::draw(c, Font::Strong, tx, np.y + 46 - th, &text::fit(Font::Strong, &title, tw), WHITE);
-        text::draw(c, Font::Small, tx, np.y + 49, &text::fit(Font::Small, &artist, tw), T2);
-        for (p, icon) in [(Part::Play, if playing { "pause" } else { "play" }), (Part::Next, "next")] {
-            let Some(r) = self.parts(BarState::Control).into_iter().find(|(q, _)| *q == p).map(|(_, r)| at(o, r)) else { continue };
-            c.fill_circle(r.x + 16, r.y + 16, 16, if hot(p) { 0x29FF_FFFF } else { FILL_H });
-            icons::centered(c, icon, 16, r.x + 16, r.y + 16, WHITE);
-        }
-        // Lock, restart, power off.
-        for (i, (p, icon, label)) in [(Part::Lock, "lock", "Blocca"), (Part::Restart, "restart", "Riavvia"), (Part::PowerOff, "power", "Spegni")].iter().enumerate() {
-            let r = at(o, Rect::new(464 + i as i32 * 81, 112, if i == 2 { 74 } else { 73 }, 92));
-            let bg = match (hot(*p), *p == Part::PowerOff) {
-                (true, true) => fade(RED, 220),
-                (true, false) => FILL_H,
-                _ => FILL,
+        let [play, next] = Self::cc_buttons();
+        let (play, next) = (at(o, play), at(o, next));
+        let tx = art.right() + 10;
+        let tw = play.x - 8 - tx;
+        let (th, _) = text::metrics(Font::Strong15);
+        text::draw(c, Font::Strong15, tx, np.y + np.h / 2 - th, &text::fit(Font::Strong15, &title, tw), WHITE);
+        text::draw(c, Font::Small, tx, np.y + np.h / 2 + 2, &text::fit(Font::Small, &artist, tw), T2);
+        c.fill_squircle(play, even(play.h / 2), if hot(Part::Play) { 0xFFE6_E6EA } else { WHITE });
+        icons::centered(c, if playing { "pause" } else { "play" }, 15, play.x + play.w / 2, play.y + play.h / 2, INK);
+        let nc = justkit::kit::group_corners(1, 2, Some(0), next.h / 2, justkit::kit::size::SEGMENT_RADIUS, true);
+        c.fill_squircle(next, nc, if hot(Part::Next) { FILL_H } else { FILL });
+        icons::centered(c, "next", 14, next.x + next.w / 2, next.y + next.h / 2, WHITE);
+        // Lock, restart, power off (in just UI's danger red).
+        let (lh, _) = text::metrics(Font::Small);
+        for (p, r) in self.parts(BarState::Control) {
+            let (icon, label) = match p {
+                Part::Lock => ("lock", "Blocca"),
+                Part::Restart => ("restart", "Riavvia"),
+                Part::PowerOff => ("power", "Spegni"),
+                _ => continue,
             };
-            Self::cc_box(c, r, [8, 8, 8, 8], bg);
-            icons::centered(c, icon, 20, r.x + r.w / 2, r.y + 36, WHITE);
-            text::draw_centered(c, Font::Small, r.x + r.w / 2, r.y + 56, label, if hot(*p) { WHITE } else { T2 });
+            let r = at(o, r);
+            let danger = p == Part::PowerOff;
+            let bg = match (danger, hot(p)) {
+                (true, false) => RED_SOFT,
+                (true, true) => 0x3DFF_453A,
+                (false, false) => FILL,
+                (false, true) => FILL_H,
+            };
+            let ink = if danger { RED_TEXT } else { WHITE };
+            Self::cc_box(c, r, [i_; 4], bg);
+            let top = r.y + (r.h - 18 - 6 - lh) / 2;
+            icons::centered(c, icon, 18, r.x + r.w / 2, top + 9, ink);
+            text::draw_centered(c, Font::Small, r.x + r.w / 2, top + 24, label, ink);
         }
         // The battery (or the mains).
-        let br = at(o, Rect::new(464, 212, 236, 92));
-        Self::cc_box(c, br, [8, 8, 16, 8], FILL);
-        let (x0, x1) = (br.x + 16, br.right() - 16);
+        let br = at(o, Rect::new(c3.0, r2.0, c3.1, r2.1));
+        Self::cc_box(c, br, [i_, i_, o_, i_], FILL);
+        let (x0, x1) = (br.x + 14, br.right() - 14);
         match self.sh.battery {
             Some((pct, charging)) => {
-                text::draw(c, Font::Small, x0, br.y + 12, "Batteria", T2);
-                text::draw_right(c, Font::Small, x1, br.y + 12, if charging { "Alimentatore" } else { "Batteria" }, T3);
-                let mut x = x0;
-                if charging {
-                    icons::draw(c, "bolt", 16, x, br.y + 35, GREEN);
-                    x += 20;
-                }
-                text::draw(c, Font::Strong22, x, br.y + 30, &format!("{pct} %"), WHITE);
                 let sub = if charging {
                     "In carica"
                 } else if pct <= 20 {
@@ -2508,20 +3591,117 @@ impl Desktop {
                 } else {
                     "In uso"
                 };
-                text::draw_right(c, Font::Small, x1, br.y + 37, sub, T2);
-                let bar = Rect::new(x0, br.bottom() - 12 - 5, x1 - x0, 5);
-                c.fill_round(bar, 3, FILL_H);
-                let col = if pct <= 20 && !charging { RED } else { GREEN };
-                c.fill_round(Rect::new(bar.x, bar.y, bar.w * pct.min(100) as i32 / 100, 5), 3, col);
+                text::draw(c, Font::Small, x0, br.y + 12, "Batteria", T3);
+                text::draw_right(c, Font::Small, x1, br.y + 12, sub, T3);
+                let mut x = x0;
+                if charging {
+                    icons::draw(c, "bolt", 18, x, br.y + 36, CHARGE_GREEN);
+                    x += 22;
+                }
+                text::draw(c, Font::Strong22, x, br.y + 31, &format!("{pct} %"), WHITE);
+                let bar = Rect::new(x0, br.bottom() - 14 - 5, x1 - x0, 5);
+                c.fill_round(bar, 3, 0x1AFF_FFFF);
+                let col = if charging {
+                    CHARGE_GREEN
+                } else if pct <= 20 {
+                    RED_TEXT
+                } else {
+                    WHITE
+                };
+                c.fill_round(Rect::new(bar.x, bar.y, (bar.w * pct.min(100) as i32 / 100).max(5), 5), 3, col);
             }
             None => {
-                text::draw(c, Font::Small, x0, br.y + 12, "Alimentazione", T2);
-                icons::draw(c, "bolt", 16, x0, br.y + 37, GREEN);
+                text::draw(c, Font::Small, x0, br.y + 12, "Alimentazione", T3);
+                icons::draw(c, "bolt", 16, x0, br.y + 37, CHARGE_GREEN);
                 text::draw(c, Font::Strong18, x0 + 22, br.y + 34, "Corrente", WHITE);
                 text::draw(c, Font::Small, x0, br.y + 66, "Nessuna batteria", T3);
             }
         }
-        let _ = sh;
+    }
+
+    /// The notification centre: the control centre's other page.
+    pub(super) fn open_notes(&mut self, l: &mut Looper) {
+        self.sh.unseen = 0;
+        self.sh.notes_top = 0;
+        self.go(l, BarState::Notes);
+    }
+
+    fn clamp_notes(&mut self) {
+        let max = self.history.len().saturating_sub(NOTE_ROWS);
+        self.sh.notes_top = self.sh.notes_top.min(max);
+    }
+
+    /// The rows of the notification centre, top to bottom, and the strip
+    /// under them (the count, the button that clears them all).
+    fn note_rows() -> [Rect; NOTE_ROWS] {
+        let w = 712 - CC_PAD - NOTE_LIST_X;
+        core::array::from_fn(|j| Rect::new(NOTE_LIST_X, CC_PAD + j as i32 * (NOTE_ROW_H + CC_GAP), w, NOTE_ROW_H))
+    }
+
+    fn note_foot() -> Rect {
+        let y = CC_PAD + NOTE_ROWS as i32 * (NOTE_ROW_H + CC_GAP);
+        Rect::new(NOTE_LIST_X, y, 712 - CC_PAD - NOTE_LIST_X, CC_H - CC_PAD - y)
+    }
+
+    fn draw_notes(&self, c: &mut Canvas, o: (i32, i32)) {
+        let hot = |p: Part| self.sh.hover == Some(p);
+        let (o_, i_) = (CC_OUT, CC_IN);
+        // The month, like the clock's old panel (a click opens Calendar).
+        let m = at(o, Rect::new(CC_PAD, CC_PAD, NOTE_LIST_X - CC_GAP - CC_PAD, CC_H - 2 * CC_PAD));
+        Self::cc_box(c, m, [o_, i_, i_, o_], if hot(Part::Month) { FILL_H } else { FILL });
+        super::draw_month(c, Rect::new(m.x - 4, m.y - 2, m.w + 8, m.h), &super::now(), WHITE, T3);
+        let rows = Self::note_rows();
+        let foot = at(o, Self::note_foot());
+        let n = self.history.len();
+        if n == 0 {
+            let r = at(o, Rect::new(rows[0].x, rows[0].y, rows[0].w, foot.bottom() - o.1 - rows[0].y));
+            Self::cc_box(c, r, [i_, o_, o_, i_], FILL);
+            let (lh, _) = text::metrics(Font::Strong15);
+            let cy = r.y + r.h / 2;
+            c.fill_circle(r.x + r.w / 2, cy - 34, 24, FILL_H);
+            icons::centered(c, "bell", 22, r.x + r.w / 2, cy - 34, T2);
+            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, cy + 2, "Nessuna notifica", WHITE);
+            text::draw_centered(c, Font::Small, r.x + r.w / 2, cy + 6 + lh, "Le notifiche che arrivano restano qui.", T3);
+            return;
+        }
+        let (th, _) = text::metrics(Font::Strong15);
+        let (sh, _) = text::metrics(Font::Small);
+        for (j, r) in rows.iter().enumerate() {
+            let i = self.sh.notes_top + j;
+            let r = at(o, *r);
+            let corners = if j == 0 { [i_, o_, i_, i_] } else { [i_; 4] };
+            let Some((title, body, icon, when)) = (i < n).then(|| &self.history[n - 1 - i]) else {
+                Self::cc_box(c, r, corners, 0x08FF_FFFF);
+                continue;
+            };
+            Self::cc_box(c, r, corners, FILL);
+            res::draw_icon(c, icon, 40, r.x + 14, r.y + (r.h - 40) / 2);
+            let x = r.x + 14 + 40 + 12;
+            let close = Rect::new(r.right() - 12 - 30, r.y + (r.h - 30) / 2, 30, 30);
+            let right = close.x - 10;
+            let ww = text::width(Font::Small, when);
+            let top = r.y + (r.h - th - 3 - 2 * sh) / 2;
+            text::draw(c, Font::Strong15, x, top, &text::fit(Font::Strong15, title, right - x - ww - 10), WHITE);
+            text::draw_right(c, Font::Small, right, top + 2, when, T3);
+            for (k, line) in text::wrap(Font::Small, body, right - x).iter().take(2).enumerate() {
+                text::draw(c, Font::Small, x, top + th + 3 + k as i32 * sh, line, T2);
+            }
+            c.fill_circle(close.x + 15, close.y + 15, 15, if hot(Part::NoteDel(i)) { 0x29FF_FFFF } else { 0x14FF_FFFF });
+            icons::draw_stroke(c, "x", 14, close.x + 8, close.y + 8, 260, WHITE);
+        }
+        // How many, which are shown, and the button that clears them.
+        Self::cc_box(c, foot, [i_, i_, o_, i_], FILL);
+        let what = if n == 1 { String::from("1 notifica") } else { format!("{n} notifiche") };
+        let shown = if n > NOTE_ROWS {
+            format!("{what} · {}–{} (rotella per le altre)", self.sh.notes_top + 1, (self.sh.notes_top + NOTE_ROWS).min(n))
+        } else {
+            what
+        };
+        let b = at(o, Rect::new(Self::note_foot().right() - 10 - 140, Self::note_foot().y + (Self::note_foot().h - 36) / 2, 140, 36));
+        text::draw(c, Font::Small, foot.x + 16, foot.y + (foot.h - sh) / 2, &text::fit(Font::Small, &shown, b.x - foot.x - 26), T2);
+        c.fill_squircle(b, even(b.h / 2), if hot(Part::ClearAll) { 0x29FF_FFFF } else { FILL_H });
+        let (bh, _) = text::metrics(Font::Strong13);
+        text::draw_centered(c, Font::Strong13, b.x + b.w / 2, b.y + (b.h - bh) / 2, "Cancella tutto", WHITE);
     }
 
     fn draw_sub(&self, c: &mut Canvas, o: (i32, i32), wifi: bool) {
@@ -2610,7 +3790,7 @@ impl Desktop {
         for (i, (name, icon, current, trail)) in rows.iter().enumerate() {
             let r = at(o, Rect::new(12, 84 + i as i32 * 56, 416, 54));
             let top = if i == 0 { 14 } else { 6 };
-            c.fill_round_corners(r, [top, top, 6, 6], if hot(Part::Row(i)) { FILL_H } else { FILL });
+            c.fill_squircle(r, [top, top, 6, 6], if hot(Part::Row(i)) { FILL_H } else { FILL });
             let (cx, cy) = (r.x + 12 + 15, r.y + 27);
             c.fill_circle(cx, cy, 15, if *current { BRAND } else { FILL_H });
             icons::centered(c, icon, 16, cx, cy, WHITE);
@@ -2622,9 +3802,16 @@ impl Desktop {
             }
         }
         let more = at(o, Rect::new(12, 384 - 12 - 48, 416, 48));
-        c.fill_round_corners(more, [6, 6, 14, 14], if hot(Part::More) { FILL_H } else { FILL });
+        c.fill_squircle(more, [6, 6, 16, 16], if hot(Part::More) { FILL_H } else { FILL });
         let (bh, _) = text::metrics(Font::Body);
-        text::draw(c, Font::Body, more.x + 16, more.y + (48 - bh) / 2, if wifi { "Impostazioni Wi-Fi…" } else { "Impostazioni Bluetooth…" }, WHITE);
+        text::draw(
+            c,
+            Font::Body,
+            more.x + 16,
+            more.y + (48 - bh) / 2,
+            if wifi { "Impostazioni Wi-Fi…" } else { "Impostazioni Bluetooth…" },
+            WHITE,
+        );
         icons::centered(c, "chev-r", 16, more.right() - 16 - 8, more.y + 24, T2);
     }
 
@@ -2634,104 +3821,154 @@ impl Desktop {
             Level::Volume => (v, vol_icon(v)),
             Level::Brightness => (b, "sun"),
         };
-        icons::draw(c, icon, 22, o.0 + 22, o.1 + 23, WHITE);
-        let track = Rect::new(o.0 + 58, o.1 + 30, 266, 8);
-        c.fill_round(track, 4, 0x29FF_FFFF);
+        icons::draw(c, icon, 20, o.0 + 24, o.1 + 24, WHITE);
+        // just UI's slider: white on a track of white at 10%.
+        let track = Rect::new(o.0 + 58, o.1 + 31, 276, 6);
+        c.fill_round(track, 3, 0x1AFF_FFFF);
         let fw = track.w * value.min(100) as i32 / 100;
-        c.fill_round(Rect::new(track.x, track.y, fw.max(8), 8), 4, WHITE);
-        let kx = (track.x + fw).clamp(track.x + 10, track.right() - 10);
-        c.shadow(Rect::new(kx - 10, track.y - 6, 20, 20), 10, 6, 70);
-        c.fill_circle(kx, track.y + 4, 10, WHITE);
+        if fw > 0 {
+            c.fill_round(Rect::new(track.x, track.y, fw.max(6), 6), 3, WHITE);
+        }
         let (h, _) = text::metrics(Font::Strong15);
-        text::draw_right(c, Font::Strong15, o.0 + 400 - 22, o.1 + (68 - h) / 2, &format!("{value}"), WHITE);
+        text::draw_right(c, Font::Strong15, o.0 + 400 - 24, o.1 + (68 - h) / 2, &format!("{value}"), T2);
     }
 
     fn draw_note(&self, c: &mut Canvas, o: (i32, i32)) {
         let Some(n) = &self.sh.note else { return };
-        res::draw_icon(c, &n.icon, 54, o.0 + 18, o.1 + 19);
-        let x = o.0 + 86;
-        let w = 490 - 86 - 18;
-        text::draw(c, Font::Small, x, o.1 + 14, &text::fit(Font::Small, &n.app, w - 40), T3);
-        text::draw_right(c, Font::Small, o.0 + 490 - 18, o.1 + 14, "ora", T3);
-        text::draw(c, Font::Strong16, x, o.1 + 31, &text::fit(Font::Strong16, &n.title, w), WHITE);
-        text::draw(c, Font::Body, x, o.1 + 53, &text::fit(Font::Body, &n.body, w), T2);
-        let t = ms().saturating_sub(self.sh.bar.changed_at) as i32;
-        let left = (4500 - t).clamp(0, 4500);
-        let full = 490 - 48;
-        c.fill_round(Rect::new(o.0 + 24, o.1 + 92 - 7 - 3, full * left / 4500, 3), 1, BRAND);
+        let ic = at(o, NOTE_ICON);
+        res::draw_icon(c, &n.icon, ic.w, ic.x, ic.y);
+        let x = ic.right() + 14;
+        let close = at(o, NOTE_CLOSE);
+        let w = close.x - 12 - x;
+        let (h1, _) = text::metrics(Font::Label13);
+        let (h2, _) = text::metrics(Font::Strong16);
+        let (h3, _) = text::metrics(Font::Body);
+        let y = o.1 + (92 - h1 - 2 - h2 - 2 - h3) / 2;
+        text::draw(c, Font::Label13, x, y, &text::fit(Font::Label13, &n.app, w), T3);
+        text::draw(c, Font::Strong16, x, y + h1 + 2, &text::fit(Font::Strong16, &n.title, w), WHITE);
+        text::draw(c, Font::Body, x, y + h1 + h2 + 4, &text::fit(Font::Body, &n.body, w), T2);
+        // How long it stays: a ring round the X that empties.
+        let t = ms().saturating_sub(self.sh.bar.changed_at);
+        let left = 1000 - (t.min(NOTIFY_MS as u64) * 1000 / NOTIFY_MS as u64) as u32;
+        let round_ = even(close.w / 2);
+        c.fill_squircle(close, round_, if self.sh.hover == Some(Part::NoteClose) { FILL_H } else { 0x14FF_FFFF });
+        c.ring_squircle(close, round_, 3, 0, 1000, TRACK);
+        c.ring_squircle(close, round_, 3, 0, left, ORANGE);
+        icons::draw_stroke(c, "x", 14, close.x + 10, close.y + 10, 260, WHITE);
     }
 
     fn draw_music(&self, c: &mut Canvas, o: (i32, i32)) {
         let hover = self.sh.hover;
         let hot = |p: Part| hover == Some(p);
         let Some(s) = &self.sh.song else {
-            text::draw_centered(c, Font::Body, o.0 + 310, o.1 + 90, "Nessuna musica", T2);
+            text::draw_centered(c, Font::Body, o.0 + 260, o.1 + 92, "Nessuna musica", T2);
             return;
         };
-        let (a, b) = art_of(&s.title);
-        let art = Rect::new(o.0 + 18, o.1 + 18, 160, 160);
-        c.fill_round_grad(art, 16, a, b);
-        c.glow_round(art, 16, art.x + 40, art.y + 30, 160, 0xFFFF_FFFF, 60);
-        icons::centered(c, "note", 44, art.x + 80, art.y + 80, 0xB3FF_FFFF);
-        let x = o.0 + 198;
-        let right = o.0 + 620 - 18;
-        // "Musica" where the reference has its app's wordmark.
-        text::draw(c, Font::Strong15, x, o.1 + 18, "Musica", WHITE);
-        self.draw_eq(c, right - 18, o.1 + 20, s.playing);
-        text::draw(c, Font::Strong20, x, o.1 + 44, &text::fit(Font::Strong20, &s.title, right - x), WHITE);
-        let album = if s.album.is_empty() { "—" } else { s.album.as_str() };
-        text::draw(c, Font::Body, x, o.1 + 72, &text::fit(Font::Body, album, right - x), T2);
+        let cover = at(o, MUSIC_COVER);
+        Self::cover(c, cover, &s.title);
+        // What plays, with the heart and where the sound goes.
+        let like = at(o, MUSIC_LIKE);
+        let x = cover.right() + 14;
+        let tw = like.x - 12 - x;
+        let (h1, _) = text::metrics(Font::Label13);
+        let (h2, _) = text::metrics(Font::Strong20);
+        let (h3, _) = text::metrics(Font::Body);
+        let y = cover.y + (cover.h - h1 - 3 - h2 - 2 - h3) / 2;
+        text::draw(c, Font::Label13, x, y, "In riproduzione", T3);
+        text::draw(c, Font::Strong20, x, y + h1 + 3, &text::fit(Font::Strong20, &s.title, tw), WHITE);
+        let album = if s.album.is_empty() { "Musica" } else { s.album.as_str() };
+        text::draw(c, Font::Body, x, y + h1 + h2 + 5, &text::fit(Font::Body, album, tw), T2);
+        let liked = self.sh.liked.iter().any(|t| *t == s.title);
+        for (p, r, icon, on) in
+            [(Part::Like, like, if liked { "heart-on" } else { "heart" }, liked), (Part::Cast, at(o, MUSIC_CAST), "cast", false)]
+        {
+            c.fill_circle(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, if hot(p) { FILL_H } else { FILL });
+            icons::centered(c, icon, 16, r.x + r.w / 2, r.y + r.h / 2, if on || hot(p) { WHITE } else { T2 });
+        }
+        // The position: just UI's slider, the times at its ends.
         let pos = match self.sh.seek {
             Some(v) => s.len * v / 1000,
             None => s.pos,
         };
+        let track = at(o, MUSIC_SEEK);
         let (sh, _) = text::metrics(Font::Small);
-        text::draw(c, Font::Small, x, o.1 + 111 - sh / 2, &mmss(pos), T2);
-        text::draw_right(c, Font::Small, right, o.1 + 111 - sh / 2, &mmss(s.len), T2);
-        let track = Rect::new(x + 40, o.1 + 109, right - x - 80, 5);
-        c.fill_round(track, 3, 0x29FF_FFFF);
+        let ty = track.y + track.h / 2 - sh / 2;
+        text::draw(c, Font::Small, o.0 + 16, ty, &mmss(pos), T3);
+        text::draw_right(c, Font::Small, o.0 + 520 - 16, ty, &mmss(s.len), T3);
+        c.fill_round(track, 3, 0x1AFF_FFFF);
         let fw = if s.len > 0 { track.w * pos.min(s.len) as i32 / s.len as i32 } else { 0 };
-        c.fill_round(Rect::new(track.x, track.y, fw.max(5), 5), 3, WHITE);
-        if hot(Part::Seek) || self.sh.seek.is_some() {
-            c.fill_circle(track.x + fw, track.y + 2, 7, WHITE);
+        if fw > 0 {
+            c.fill_round(Rect::new(track.x, track.y, fw.max(5), track.h), 3, WHITE);
         }
-        let btn = |c: &mut Canvas, p: Part, r: Rect, icon: &'static str, size: i32, on: bool| {
-            let r = at(o, r);
-            if hot(p) {
-                c.fill_circle(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, FILL_H);
-            }
-            icons::centered(c, icon, size, r.x + r.w / 2, r.y + r.h / 2, if on { BRAND } else { WHITE });
-        };
-        btn(c, Part::Shuffle, Rect::new(267, 134, 34, 34), "shuffle", 17, s.shuffle);
-        btn(c, Part::Prev, Rect::new(315, 131, 40, 40), "prev", 20, false);
-        btn(c, Part::MNext, Rect::new(445, 131, 40, 40), "next", 20, false);
-        btn(c, Part::Repeat, Rect::new(499, 134, 34, 34), "repeat", 17, s.repeat);
-        let pr = at(o, Rect::new(369, 128, 62, 46));
-        let col = if hot(Part::MPlay) { ui::lighten(BRAND, 30) } else { BRAND };
-        c.fill_round(pr, if s.playing { 14 } else { 23 }, col);
-        icons::centered(c, if s.playing { "pause" } else { "play" }, 22, pr.x + 31, pr.y + 23, WHITE);
+        if hot(Part::Seek) || self.sh.seek.is_some() {
+            c.fill_circle(track.x + fw, track.y + track.h / 2, 7, WHITE);
+        }
+        // The controls: a ButtonGroup whose active item, pause, is a white
+        // pill, its neighbours' corners turned towards it; its ends follow
+        // the player's corner (38 less the 16 round it: half the height).
+        let buttons = Self::music_buttons();
+        let n = buttons.len();
+        for (i, (p, r)) in buttons.iter().enumerate() {
+            let r = at(o, *r);
+            let corners = justkit::kit::group_corners(i, n, Some(2), MUSIC_BTN_H / 2, justkit::kit::size::SEGMENT_RADIUS, true);
+            let active = *p == Part::MPlay;
+            let bg = match (active, hot(*p)) {
+                (true, false) => WHITE,
+                (true, true) => 0xFFE6_E6EA,
+                (false, false) => FILL,
+                (false, true) => FILL_H,
+            };
+            c.fill_squircle(r, corners.map(|v| v.min(r.h / 2)), bg);
+            let (icon, size, col) = match p {
+                Part::Shuffle => ("shuffle", 17, if s.shuffle { WHITE } else { T2 }),
+                Part::Prev => ("prev", 19, WHITE),
+                Part::MPlay => (if s.playing { "pause" } else { "play" }, 20, INK),
+                Part::MNext => ("next", 19, WHITE),
+                _ => ("repeat", 17, if s.repeat { WHITE } else { T2 }),
+            };
+            icons::centered(c, icon, size, r.x + r.w / 2, r.y + r.h / 2, col);
+        }
+        // The volume.
+        let vol = at(o, MUSIC_VOL);
+        let v = self.sh.levels.0;
+        icons::centered(c, vol_icon(v), 16, vol.x - 18, vol.y + vol.h / 2, T2);
+        c.fill_round(vol, 2, 0x1AFF_FFFF);
+        let vw = vol.w * v.min(100) as i32 / 100;
+        if vw > 0 {
+            c.fill_round(Rect::new(vol.x, vol.y, vw.max(4), vol.h), 2, WHITE);
+        }
+        if hot(Part::MVol) || matches!(self.drag, Some(Drag::MVol)) {
+            c.fill_circle(vol.x + vw, vol.y + vol.h / 2, 6, WHITE);
+        }
     }
 
     fn draw_power(&self, c: &mut Canvas, o: (i32, i32)) {
         let hover = self.sh.hover;
-        let (h, _) = text::metrics(Font::Strong20);
-        icons::draw(c, "power", 20, o.0 + 24, o.1 + 24 + (h - 20) / 2, RED);
-        text::draw(c, Font::Strong20, o.0 + 24 + 30, o.1 + 24, "Spegnere il computer?", WHITE);
-        text::draw(c, Font::Body, o.0 + 24, o.1 + 62, "Le app aperte verranno chiuse.", T2);
+        let badge = Rect::new(o.0 + 18, o.1 + 18, 40, 40);
+        c.fill_circle(badge.x + 20, badge.y + 20, 20, RED_SOFT);
+        icons::centered(c, "power", 20, badge.x + 20, badge.y + 20, RED_TEXT);
+        let (h1, _) = text::metrics(Font::Strong18);
+        let (h2, _) = text::metrics(Font::Body);
+        let ty = badge.y + (40 - h1 - 2 - h2) / 2;
+        text::draw(c, Font::Strong18, badge.right() + 12, ty, "Spegnere il computer?", WHITE);
+        text::draw(c, Font::Body, badge.right() + 12, ty + h1 + 2, "Le app aperte verranno chiuse.", T2);
         let (bh, _) = text::metrics(Font::Strong15);
-        for (p, r, corners, label) in [
-            (Part::Cancel, Rect::new(24, 110, 181, 50), [10, 10, 10, 22], "Annulla"),
-            (Part::Confirm, Rect::new(215, 110, 181, 50), [10, 10, 22, 10], "Spegni"),
-        ] {
+        let parts = self.parts(BarState::Power);
+        let n = parts.len();
+        // The buttons follow the box: 30 less the 12 round them outside,
+        // 6 where they meet.
+        for (i, (p, r)) in parts.into_iter().enumerate() {
             let r = at(o, r);
-            let bg = match (p, hover == Some(p)) {
-                (Part::Confirm, false) => RED,
-                (Part::Confirm, true) => ui::lighten(RED, 25),
-                (_, false) => FILL_H,
-                (_, true) => 0x29FF_FFFF,
+            let corners = justkit::corners(i, n, 30 - 12, 6, true);
+            let (bg, ink) = match (p, hover == Some(p)) {
+                (Part::Confirm, false) => (RED_SOFT, RED_TEXT),
+                (Part::Confirm, true) => (0x3DFF_453A, RED_TEXT),
+                (_, false) => (FILL, WHITE),
+                (_, true) => (FILL_H, WHITE),
             };
-            c.fill_round_corners(r, corners, bg);
-            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (50 - bh) / 2, label, WHITE);
+            c.fill_squircle(r, corners, bg);
+            let label = if p == Part::Confirm { "Spegni" } else { "Annulla" };
+            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (r.h - bh) / 2, label, ink);
         }
     }
 
@@ -2780,10 +4017,10 @@ impl Desktop {
     fn draw_prep(&self, c: &mut Canvas, o: (i32, i32)) {
         let Some(v) = crate::gui::apps::winprep::view() else { return };
         // The Windows logo in an orange tile.
+        // The bar's 38 is the tile's 16 plus the 22 round it.
         let tile = Rect::new(o.0 + 22, o.1 + 22, 60, 60);
         let (top, bottom) = if v.failed { (0xFF55_5260, 0xFF3A_3844) } else { ui::ORANGE_GRAD };
-        c.fill_round_grad(tile, 18, top, bottom);
-        c.sheen_round(tile, 18, 1, ui::TILE_SHEEN);
+        c.fill_squircle_grad(tile, even(60 * 215 / 824), top, bottom);
         let squares = if v.failed { WHITE } else { ui::INK };
         for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             c.fill_round(Rect::new(tile.x + 17 + i * 15, tile.y + 17 + j * 15, 12, 12), 3, squares);
@@ -2845,24 +4082,409 @@ impl Desktop {
                 Part::Confirm => (if hot { 0xF2FF_FFFF } else { WHITE }, "Riprova"),
                 _ => (if hot { 0x29FF_FFFF } else { FILL_H }, if v.failed { "Chiudi" } else { "Annulla" }),
             };
-            c.fill_round(r, r.h / 2, bg);
+            c.fill_squircle(r, even(r.h / 2), bg);
             let ink = if matches!(p, Part::Confirm) { ui::INK } else { WHITE };
             text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (r.h - bh) / 2, label, ink);
+        }
+    }
+
+    /// The Negozio's installations: the bar shows one when it starts and
+    /// when it is over, and follows it while it is shown.
+    fn download_step(&mut self, l: &mut Looper) {
+        let jobs = crate::store::jobs();
+        self.sh.downloads_seen.retain(|(id, _)| jobs.iter().any(|(j, _)| j == id));
+        for (id, j) in &jobs {
+            if j.removing || j.name.is_empty() {
+                continue;
+            }
+            let over = matches!(j.result, Some(Ok(())));
+            let failed = matches!(j.result, Some(Err(_)));
+            let far = match j.total {
+                Some(t) if t > 0 => Some((j.done.min(t) * 1000 / t) as u32),
+                _ => None,
+            };
+            // Shown already: only how far it is, while it is on the bar.
+            let seen = self.sh.downloads_seen.iter().any(|(s, end)| s == id && *end == over);
+            if seen || failed {
+                if self.sh.bar.state == BarState::Download && self.sh.download.as_ref().is_some_and(|d| d.0 == j.name) {
+                    let now = Some((j.name.clone(), if over { Some(1000) } else { far }, over));
+                    if now != self.sh.download {
+                        self.sh.download = now;
+                        self.damage_bar(l);
+                    }
+                }
+                continue;
+            }
+            if !matches!(self.sh.bar.state, BarState::Idle | BarState::Download) || self.sh.locked {
+                continue;
+            }
+            self.sh.downloads_seen.retain(|(s, _)| s != id);
+            self.sh.downloads_seen.push((id.clone(), over));
+            self.sh.download = Some((j.name.clone(), if over { Some(1000) } else { far }, over));
+            self.transient(l, BarState::Download, DOWNLOAD_MS);
+            break;
+        }
+        // The piece that moves while the size is not known.
+        if self.sh.bar.state == BarState::Download && self.sh.download.as_ref().is_some_and(|d| d.1.is_none()) {
+            self.damage_bar(l);
+        }
+    }
+
+    fn draw_download(&self, c: &mut Canvas, o: (i32, i32)) {
+        let Some((name, far, over)) = &self.sh.download else { return };
+        let (h, _) = text::metrics(Font::Strong15);
+        let (sh, _) = text::metrics(Font::Small);
+        let (cx, cy) = (o.0 + 16 + 18, o.1 + 34);
+        c.fill_circle(cx, cy, 18, if *over { CHARGE_GREEN } else { 0xFF0A_84FF });
+        icons::centered(c, if *over { "check" } else { "download" }, 18, cx, cy, if *over { INK } else { WHITE });
+        let x = o.0 + 16 + 36 + 12;
+        let what = if *over { "Installata" } else { "Download in corso" };
+        text::draw(c, Font::Strong15, x, o.1 + 34 - h, &text::fit(Font::Strong15, name, 200), WHITE);
+        text::draw(c, Font::Small, x, o.1 + 36, what, T2);
+        let bar = Rect::new(o.0 + 440 - 18 - 90, o.1 + 31, 90, 6);
+        c.fill_round(bar, 3, 0x1AFF_FFFF);
+        match far {
+            Some(p) => {
+                c.fill_round(
+                    Rect::new(bar.x, bar.y, (bar.w * *p as i32 / 1000).max(6), 6),
+                    3,
+                    if *over { CHARGE_GREEN } else { 0xFF0A_84FF },
+                );
+                let pct = format!("{} %", p / 10);
+                text::draw_right(c, Font::Small, bar.x - 10, o.1 + (68 - sh) / 2, &pct, T2);
+            }
+            // The size is not known yet: a piece that moves.
+            None => {
+                let t = (ms() % 1200) as i32;
+                let x = bar.x + (bar.w - 24) * t / 1200;
+                c.fill_round(Rect::new(x, bar.y, 24, 6), 3, 0xFF0A_84FF);
+            }
         }
     }
 
     fn draw_charge(&self, c: &mut Canvas, o: (i32, i32)) {
         let pct = self.sh.battery.map_or(100, |b| b.0) as i32;
         let (h, _) = text::metrics(Font::Strong15);
-        icons::draw(c, "bolt", 22, o.0 + 22, o.1 + 23, GREEN);
-        text::draw(c, Font::Strong15, o.0 + 22 + 22 + 12, o.1 + (68 - h) / 2, "In carica", WHITE);
-        let s = format!("{pct} %");
-        let sw = text::width(Font::Strong15, &s);
-        text::draw_right(c, Font::Strong15, o.0 + 330 - 22, o.1 + (68 - h) / 2, &s, WHITE);
-        let cell = Rect::new(o.0 + 330 - 22 - sw - 14 - 46, o.1 + 22, 46, 24);
-        c.stroke_round(cell, 7, 2, 0x80FF_FFFF);
-        c.fill_round(Rect::new(cell.right() + 1, cell.y + 8, 3, 8), 1, 0x80FF_FFFF);
-        let inner = cell.grow(-4);
-        c.fill_round(Rect::new(inner.x, inner.y, inner.w * pct.clamp(0, 100) / 100, inner.h), 3, GREEN);
+        c.fill_circle(o.0 + 16 + 18, o.1 + 34, 18, CHARGE_GREEN);
+        icons::centered(c, "bolt", 18, o.0 + 16 + 18, o.1 + 34, INK);
+        text::draw(c, Font::Strong15, o.0 + 16 + 36 + 12, o.1 + (68 - h) / 2, "In carica", WHITE);
+        let bar = Rect::new(o.0 + 330 - 18 - 56, o.1 + 31, 56, 6);
+        c.fill_round(bar, 3, 0x1AFF_FFFF);
+        c.fill_round(Rect::new(bar.x, bar.y, (bar.w * pct.clamp(0, 100) / 100).max(6), 6), 3, CHARGE_GREEN);
+        text::draw_right(c, Font::Strong15, bar.x - 12, o.1 + (68 - h) / 2, &format!("{pct} %"), T2);
+    }
+}
+
+/// The question's buttons in the bar's units: three equal ones in a row,
+/// 16 from the edges and 8 apart.
+const ASK_BTNS: [Rect; 3] = [Rect::new(16, 88, 170, 48), Rect::new(194, 88, 172, 48), Rect::new(374, 88, 170, 48)];
+/// What each button answers, and its label.
+const ASK_CHOICES: [(Choice, &str); 3] =
+    [(Choice::Deny, "Non consentire"), (Choice::Once, "Solo questa volta"), (Choice::Allow, "Consenti")];
+
+impl Desktop {
+    /// The bar follows the permission questions: it shows the first that
+    /// waits when it is free, and goes back to the dock when it is answered
+    /// (or the program that asked has gone).
+    fn ask_step(&mut self, l: &mut Looper) {
+        let q = prompt::question();
+        if q != self.sh.question {
+            if q.as_ref().map(|q| q.key) != self.sh.question.as_ref().map(|q| q.key) {
+                self.sh.ask_focus = 0;
+            }
+            self.sh.question = q;
+            self.damage_bar(l);
+        }
+        let s = self.sh.bar.state;
+        match self.sh.question {
+            None if s == BarState::Ask => self.go(l, BarState::Idle),
+            Some(_)
+                if s != BarState::Ask && !self.sh.locked && self.sh.ending.is_none() && !matches!(s, BarState::Launch | BarState::Prep) =>
+            {
+                self.go(l, BarState::Ask)
+            }
+            _ => {}
+        }
+    }
+
+    /// Answer `i` of [`ASK_CHOICES`] to the question in the bar.
+    fn answer_ask(&mut self, l: &mut Looper, i: usize) {
+        if let Some(q) = self.sh.question.take() {
+            prompt::answer_question(q.key, ASK_CHOICES[i.min(2)].0);
+        }
+        self.sh.ask_focus = 0;
+        self.go(l, BarState::Idle);
+    }
+
+    /// Keys on the question: Esc says no, the arrows and Tab move between
+    /// the answers, Enter and space give the one they are on.
+    fn ask_key(&mut self, l: &mut Looper, k: KeyEvent) {
+        match k.key {
+            Key::Escape => self.answer_ask(l, 0),
+            Key::Enter | Key::Char(' ') => self.answer_ask(l, self.sh.ask_focus),
+            Key::Left => self.sh.ask_focus = self.sh.ask_focus.saturating_sub(1),
+            Key::Right | Key::Tab => self.sh.ask_focus = (self.sh.ask_focus + 1) % 3,
+            _ => return,
+        }
+        self.damage_bar(l);
+    }
+
+    fn draw_ask(&self, c: &mut Canvas, o: (i32, i32)) {
+        let Some(q) = &self.sh.question else { return };
+        // The app's icon and the permission's symbol on a white tile, both
+        // 56: the bar's 31 is their 15 plus the 16 round them.
+        res::draw_icon(c, &q.icon, 56, o.0 + 16, o.1 + 16);
+        let tile = Rect::new(o.0 + 80, o.1 + 16, 56, 56);
+        c.fill_squircle(tile, even(15), WHITE);
+        icons::centered(c, prompt::symbol(&q.perm), 26, tile.x + 28, tile.y + 28, ui::INK);
+        let x = o.0 + 152;
+        let room = 560 - 152 - 16;
+        // The question on one line with what yes means under it; a long
+        // one on two lines alone.
+        if text::width(Font::Strong18, &q.text) <= room {
+            let (h1, _) = text::metrics(Font::Strong18);
+            let (h2, _) = text::metrics(Font::Label13);
+            let ty = o.1 + 16 + (56 - h1 - 4 - h2) / 2;
+            text::draw(c, Font::Strong18, x, ty, &q.text, WHITE);
+            text::draw(c, Font::Label13, x, ty + h1 + 4, &text::fit(Font::Label13, &q.detail, room), T2);
+        } else {
+            let lines = text::wrap(Font::Strong16, &q.text, room);
+            let (h1, _) = text::metrics(Font::Strong16);
+            let n = lines.len().min(2) as i32;
+            let ty = o.1 + 16 + (56 - n * h1 - (n - 1) * 2) / 2;
+            for (i, line) in lines.iter().take(2).enumerate() {
+                let line = if i == 1 && lines.len() > 2 {
+                    text::fit(Font::Strong16, &format!("{line} {}", lines[2..].join(" ")), room)
+                } else {
+                    line.clone()
+                };
+                text::draw(c, Font::Strong16, x, ty + i as i32 * (h1 + 2), &line, WHITE);
+            }
+        }
+        let (bh, _) = text::metrics(Font::Strong15);
+        for (i, (r, (choice, label))) in ASK_BTNS.iter().zip(ASK_CHOICES).enumerate() {
+            let r = at(o, *r);
+            let lit = self.sh.hover == Some(Part::Choice(i)) || self.sh.ask_focus == i;
+            let (bg, ink) = match (choice, lit) {
+                (Choice::Allow, false) => (WHITE, ui::INK),
+                (Choice::Allow, true) => (0xFFE6_E8EC, ui::INK),
+                (_, false) => (0x17FF_FFFF, WHITE),
+                (_, true) => (0x29FF_FFFF, WHITE),
+            };
+            c.fill_squircle(r, justkit::corners(i, 3, 15, 6, true), bg);
+            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (r.h - bh) / 2, label, ink);
+        }
+    }
+}
+
+/// The alarm's buttons: "Posticipa" (or "Ancora" for the timer), "Ferma".
+const BELL_BTNS: [Rect; 2] = [Rect::new(16, 88, 260, 48), Rect::new(284, 88, 260, 48)];
+
+impl Desktop {
+    /// The bar follows the clock: an alarm or a timer ringing takes it
+    /// (after a permission question), and it goes back to the dock once
+    /// answered, here or in the window.
+    fn bell_step(&mut self, l: &mut Looper) {
+        let b = crate::gui::apps::clock::bell();
+        if b != self.sh.bell {
+            if b.is_some() && self.sh.bell.is_none() {
+                self.sh.bell_focus = 1;
+            }
+            self.sh.bell = b;
+            self.damage_bar(l);
+        }
+        let s = self.sh.bar.state;
+        match self.sh.bell {
+            None if s == BarState::Alarm => self.go(l, BarState::Idle),
+            Some(_)
+                if s != BarState::Alarm
+                    && self.sh.question.is_none()
+                    && !self.sh.locked
+                    && self.sh.ending.is_none()
+                    && !matches!(s, BarState::Launch | BarState::Prep | BarState::Ask | BarState::Power) =>
+            {
+                self.go(l, BarState::Alarm)
+            }
+            _ => {}
+        }
+    }
+
+    /// Button `i` of [`BELL_BTNS`]: 0 postpones, 1 stops.
+    fn answer_bell(&mut self, l: &mut Looper, i: usize) {
+        crate::gui::apps::clock::answer_bell(i == 0);
+        self.sh.bell = None;
+        self.sh.bell_focus = 1;
+        self.go(l, BarState::Idle);
+    }
+
+    /// Keys on the alarm: Esc and Enter stop it (Enter gives the button it
+    /// is on), P postpones, the arrows and Tab move between the two.
+    fn bell_key(&mut self, l: &mut Looper, k: KeyEvent) {
+        match k.key {
+            Key::Escape => self.answer_bell(l, 1),
+            Key::Enter | Key::Char(' ') => self.answer_bell(l, self.sh.bell_focus),
+            Key::Char('p' | 'P') => self.answer_bell(l, 0),
+            Key::Left => self.sh.bell_focus = 0,
+            Key::Right => self.sh.bell_focus = 1,
+            Key::Tab => self.sh.bell_focus ^= 1,
+            _ => return,
+        }
+        self.damage_bar(l);
+    }
+
+    fn draw_bell(&self, c: &mut Canvas, o: (i32, i32)) {
+        let Some(b) = &self.sh.bell else { return };
+        // The clock's symbol on an amber tile, swinging a little as it
+        // rings.
+        let tile = Rect::new(o.0 + 16, o.1 + 16, 56, 56);
+        c.fill_squircle(tile, even(15), ui::ORANGE);
+        let swing = if (ms() / 120).is_multiple_of(2) { -2 } else { 2 };
+        icons::centered(c, "alarm-clock", 30, tile.x + 28 + swing, tile.y + 28, ui::INK);
+        let x = o.0 + 88;
+        let room = 560 - 88 - 16;
+        let (h1, _) = text::metrics(Font::Title);
+        let (h2, _) = text::metrics(Font::Label13);
+        let ty = o.1 + 16 + (56 - h1 - 2 - h2) / 2;
+        let title = if b.alarm { b.time.clone() } else { String::from("Il tempo è scaduto") };
+        let font = if b.alarm { Font::Title } else { Font::Strong18 };
+        let (fh, _) = text::metrics(font);
+        text::draw(c, font, x, ty + (h1 - fh) / 2, &title, WHITE);
+        let sub = if b.alarm { format!("Sveglia · {}", b.label) } else { String::from("Timer") };
+        text::draw(c, Font::Label13, x, ty + h1 + 2, &text::fit(Font::Label13, &sub, room), T2);
+        let (bh, _) = text::metrics(Font::Strong15);
+        let labels = [if b.alarm { "Posticipa (9 min)" } else { "Ancora" }, "Ferma"];
+        for (i, (r, label)) in BELL_BTNS.iter().zip(labels).enumerate() {
+            let r = at(o, *r);
+            let lit = self.sh.hover == Some(Part::Bell(i)) || self.sh.bell_focus == i;
+            let (bg, ink) = match (i, lit) {
+                (1, false) => (ui::ORANGE, ui::INK),
+                (1, true) => (0xFFFD_E08A, ui::INK),
+                (_, false) => (0x17FF_FFFF, WHITE),
+                (_, true) => (0x40FF_FFFF, WHITE),
+            };
+            c.fill_squircle(r, justkit::corners(i, 2, 15, 6, true), bg);
+            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (r.h - bh) / 2, label, ink);
+        }
+    }
+}
+
+impl Desktop {
+    /// Moves the wave on to now and returns it.
+    fn wave(&self) -> Wave {
+        let mut w = self.sh.wave.get();
+        let now = ms();
+        let dt = now.saturating_sub(w.at).min(100) as f32;
+        w.at = now;
+        let goal = if w.target.is_some() && self.sh.bar.state == BarState::Idle { 1.0 } else { 0.0 };
+        if let Some(t) = w.target {
+            if w.amount < 0.02 {
+                w.px = t;
+            } else {
+                w.px += (t - w.px) * dt / (WAVE_FOLLOW_MS + dt);
+            }
+        }
+        w.amount += (goal - w.amount) * dt / (WAVE_RISE_MS + dt);
+        if (goal - w.amount).abs() < 0.003 {
+            w.amount = goal;
+        }
+        if let Some(t) = w.target {
+            if (t - w.px).abs() < 0.05 {
+                w.px = t;
+            }
+        }
+        self.sh.wave.set(w);
+        w
+    }
+
+    /// The wave still moving (to draw again).
+    fn wave_moving(&self) -> bool {
+        let w = self.sh.wave.get();
+        let goal = if w.target.is_some() && self.sh.bar.state == BarState::Idle { 1.0 } else { 0.0 };
+        w.amount != goal || w.target.is_some_and(|t| t != w.px && w.amount > 0.0)
+    }
+
+    /// The pointer over the dock (or above it, where the icons grow) gives
+    /// the wave its place; elsewhere the wave sinks.
+    fn wave_pointer(&mut self, l: &mut Looper, x: i32, y: i32) {
+        let mut w = self.sh.wave.get();
+        let target = if self.sh.bar.state == BarState::Idle && !self.bar_hidden() && self.carry.is_none() {
+            let g = self.sh.bar.final_geometry();
+            let bar = self.geom_rect(g);
+            let grow = (TILE as f32 * (ZOOM - 1.0) * g.k) as i32;
+            let band = Rect::new(bar.x - grow * 2, bar.y - grow, bar.w + grow * 4, bar.h + grow);
+            band.contains(x, y).then(|| {
+                let (ox, _, k) = self.view_place(BarState::Idle, g, 1.0);
+                (x as f32 - ox) / k
+            })
+        } else {
+            None
+        };
+        if target != w.target {
+            // Bring the clock up to now before the goal changes.
+            w = self.wave();
+            w.target = target;
+            self.sh.wave.set(w);
+            self.damage_bar(l);
+        }
+    }
+
+    /// The swell of each of the dock's places: the Just button, the apps,
+    /// then the status (which does not grow); and the width all of them
+    /// add.
+    fn swells(&self, lay: &IdleLayout, w: Wave) -> (Vec<Swell>, f32) {
+        let step = (TILE + TILE_GAP) as f32;
+        let zoom_at = |c: f32| {
+            if w.amount <= 0.0 {
+                return 1.0;
+            }
+            let d = (w.px - c).abs() / step;
+            if d >= RANGE {
+                1.0
+            } else {
+                {
+                    // (cos(pi t) + 1) / 2 as its cubic twin, smoothstep.
+                    let t = d / RANGE;
+                    1.0 + w.amount * (ZOOM - 1.0) * (1.0 - t * t * (3.0 - 2.0 * t))
+                }
+            }
+        };
+        let centre = |r: &Rect| r.x as f32 + r.w as f32 / 2.0;
+        let mut zooms: Vec<f32> = core::iter::once(&lay.logo).chain(lay.apps.iter()).map(|r| zoom_at(centre(r))).collect();
+        zooms.push(1.0);
+        let extra: Vec<f32> = zooms.iter().map(|z| TILE as f32 * (z - 1.0)).collect();
+        let total: f32 = extra.iter().sum();
+        let mut before = 0.0;
+        let swells = zooms
+            .iter()
+            .zip(&extra)
+            .map(|(&zoom, &e)| {
+                let shift = before + e / 2.0 - total / 2.0;
+                before += e;
+                Swell { zoom, shift }
+            })
+            .collect();
+        (swells, total)
+    }
+
+    /// The width the wave adds to the dock now, in its units.
+    fn wave_extra(&self) -> f32 {
+        if self.sh.bar.state != BarState::Idle {
+            return 0.0;
+        }
+        let w = self.sh.wave.get();
+        if w.amount <= 0.0 {
+            return 0.0;
+        }
+        self.swells(&self.idle_layout(), w).1
+    }
+
+    /// An icon's place at rest moved and grown by its swell (bottom
+    /// centre fixed), in 1/256 of a unit: x, y, size.
+    fn swollen(r: Rect, sw: Swell) -> (i32, i32, i32) {
+        let size = TILE as f32 * sw.zoom;
+        let cx = r.x as f32 + r.w as f32 / 2.0 + sw.shift;
+        let x = cx - size / 2.0;
+        let y = r.bottom() as f32 - size;
+        ((x * 256.0) as i32, (y * 256.0) as i32, (size * 256.0) as i32)
     }
 }

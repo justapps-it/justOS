@@ -10,6 +10,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 use justdk::{BlockDesc, Status, BLOCK_READONLY, BLOCK_REMOVABLE, E_INVAL, E_IO, OK};
 
 pub struct Disk {
@@ -27,6 +28,10 @@ pub struct Disk {
     desc: *const BlockDesc,
     io: Mutex<()>,
     gone: IrqLock<bool>,
+    /// Bytes read and written since it came (on the whole disk, for its
+    /// partitions too): the activity monitor's disk graph.
+    read_bytes: AtomicU64,
+    written_bytes: AtomicU64,
 }
 
 // SAFETY: driver calls through `desc` are serialised by `io`.
@@ -36,6 +41,13 @@ unsafe impl Sync for Disk {}
 impl Disk {
     pub fn size_bytes(&self) -> u64 {
         self.sectors * self.sector_size as u64
+    }
+
+    /// Bytes read and written since the disk came (a partition's are its
+    /// disk's).
+    pub fn io_bytes(&self) -> (u64, u64) {
+        let (d, _) = self.whole();
+        (d.read_bytes.load(Ordering::Relaxed), d.written_bytes.load(Ordering::Relaxed))
     }
 
     fn whole(&self) -> (&Disk, u64) {
@@ -87,6 +99,8 @@ impl Disk {
                 done += n as u64;
             }
         }
+        let counter = if write { &disk.written_bytes } else { &disk.read_bytes };
+        counter.fetch_add(len as u64, Ordering::Relaxed);
         OK
     }
 
@@ -165,6 +179,8 @@ pub fn register(device: u32, desc: *const BlockDesc) -> Status {
         desc,
         io: Mutex::new(()),
         gone: IrqLock::new(false),
+        read_bytes: AtomicU64::new(0),
+        written_bytes: AtomicU64::new(0),
     });
     crate::info!(
         "disk",
@@ -234,6 +250,8 @@ fn add_partition(disk: &Arc<Disk>, index: usize, start: u64, sectors: u64, kind:
         desc: disk.desc,
         io: Mutex::new(()),
         gone: IrqLock::new(false),
+        read_bytes: AtomicU64::new(0),
+        written_bytes: AtomicU64::new(0),
     });
     crate::debug!("disk", "{}: partition {} at sector {}, {}", p.name, p.kind, start, crate::util::Size(p.size_bytes()));
     DISKS.lock().push(p.clone());
@@ -273,6 +291,8 @@ pub fn view(disk: &Arc<Disk>, start: u64, sectors: u64) -> Option<Arc<Disk>> {
         desc: disk.desc,
         io: Mutex::new(()),
         gone: IrqLock::new(false),
+        read_bytes: AtomicU64::new(0),
+        written_bytes: AtomicU64::new(0),
     }))
 }
 

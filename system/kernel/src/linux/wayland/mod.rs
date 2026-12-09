@@ -24,7 +24,7 @@ mod keymap;
 mod window;
 mod wire;
 
-pub use window::{ident_for, take_new};
+pub use window::take_new;
 
 use super::fd::{Desc, Kind};
 use super::shm::Shm;

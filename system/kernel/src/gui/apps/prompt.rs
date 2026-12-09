@@ -4,18 +4,16 @@
 //! own over the window of the program that asked, which waits for the
 //! answer.
 //!
-//! The permission popup is as on a phone: the app's icon with the
-//! permission's symbol on it, the question ("Consentire a Disegno di usare
-//! la fotocamera?") and three big buttons, "Consenti", "Solo questa volta"
-//! and "Non consentire". The keyboard starts on "Non consentire", so that
-//! Invio never says yes by mistake; Esc says no too.
+//! The permission question is not a window: the dynamic bar becomes it
+//! (see `desktop::shell`), as on a phone: the app's icon beside the
+//! permission's symbol, the question ("Consentire a Disegno di usare la
+//! fotocamera?") and three buttons, "Non consentire", "Solo questa volta"
+//! and "Consenti". [`question`] gives it to the bar, [`answer_question`]
+//! takes the answer.
 
 use super::picker::{Picked, Picker};
-use crate::dev::input::{Key, KeyEvent};
+use crate::dev::input::KeyEvent;
 use crate::gui::gfx::{Canvas, Rect};
-use crate::gui::res;
-use crate::gui::text::{self, Font};
-use crate::gui::ui;
 use crate::gui::wm::{Action, App};
 use crate::sandbox::Choice;
 use crate::sync::{IrqLock, Mutex};
@@ -104,17 +102,85 @@ pub fn permission(app: &crate::sandbox::App, perm: &str, pids: &[u32]) -> Choice
 /// user would ([`answer`]).
 pub fn pending() -> Option<(String, String, String)> {
     let open: Vec<Shared> = OPEN.lock().clone();
-    open.iter().find_map(|r| match &r.lock().ask {
-        Ask::Permission { app, perm, .. } => Some((app.id.clone(), app.name.clone(), perm.clone())),
-        Ask::Pick { .. } => None,
+    open.iter().find_map(|r| {
+        let r = r.lock();
+        match &r.ask {
+            Ask::Permission { app, perm, .. } if r.answer.is_none() && !r.done => Some((app.id.clone(), app.name.clone(), perm.clone())),
+            _ => None,
+        }
     })
+}
+
+/// A permission question as the bar shows it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Question {
+    /// Which one it is (for [`answer_question`]).
+    pub key: usize,
+    /// The app's icon, the permission, the question and the line under it.
+    pub icon: String,
+    pub perm: String,
+    pub text: String,
+    pub detail: String,
+}
+
+/// The first permission question waiting for an answer.
+pub fn question() -> Option<Question> {
+    let open: Vec<Shared> = OPEN.lock().clone();
+    open.iter().find_map(|req| {
+        let r = req.lock();
+        match &r.ask {
+            Ask::Permission { app, perm, .. } if r.answer.is_none() && !r.done => Some(Question {
+                key: Arc::as_ptr(req) as *const () as usize,
+                icon: app.icon.clone(),
+                perm: perm.clone(),
+                text: crate::sandbox::question(&app.name, perm),
+                detail: String::from(crate::sandbox::detail(perm)),
+            }),
+            _ => None,
+        }
+    })
+}
+
+/// Answers question `key` (a click on one of the bar's buttons). False if
+/// it is no longer waiting.
+pub fn answer_question(key: usize, choice: Choice) -> bool {
+    let open: Vec<Shared> = OPEN.lock().clone();
+    let Some(req) = open.iter().find(|r| Arc::as_ptr(r) as *const () as usize == key) else { return false };
+    let mut r = req.lock();
+    if r.answer.is_some() || r.done {
+        return false;
+    }
+    r.answer = Some(Answer::Chose(choice));
+    drop(r);
+    ANSWERED.notify_all();
+    true
+}
+
+/// The Lucide symbol of a permission, on the white tile beside the app's
+/// icon.
+pub fn symbol(perm: &str) -> &'static str {
+    match perm {
+        "camera" => "camera",
+        "microphone" => "mic",
+        "location" => "map-pin",
+        "network" => "globe",
+        "bluetooth" => "bt",
+        "notifications" => "bell",
+        p if p.ends_with(':') => "hard-drive",
+        _ => "folder",
+    }
 }
 
 /// Answers the permission question on the screen as a click on one of its
 /// buttons would. False if there is none.
 pub fn answer(choice: Choice) -> bool {
     let open: Vec<Shared> = OPEN.lock().clone();
-    let Some(req) = open.first() else { return false };
+    let Some(req) = open.iter().find(|r| {
+        let r = r.lock();
+        r.answer.is_none() && !r.done
+    }) else {
+        return false;
+    };
     let mut r = req.lock();
     if r.answer.is_some() || r.done {
         return false;
@@ -136,111 +202,22 @@ pub fn pick(app: &str, save: bool, name: &str) -> Option<String> {
 pub fn take_new() -> Vec<Box<dyn App>> {
     let list = core::mem::take(&mut *NEW.lock());
     list.into_iter()
-        .map(|req| {
-            let (picker, pids) = match &req.lock().ask {
-                Ask::Pick { save: true, name, .. } => (Some(Picker::save("sys:/home/Documenti", name)), Vec::new()),
-                Ask::Pick { save: false, .. } => (Some(Picker::open("sys:/home/Documenti", &[])), Vec::new()),
-                Ask::Permission { pids, .. } => (None, pids.clone()),
+        .filter_map(|req| {
+            // A permission question goes to the bar (see `question`).
+            let picker = match &req.lock().ask {
+                Ask::Pick { save: true, name, .. } => Picker::save("sys:/home/Documenti", name),
+                Ask::Pick { save: false, .. } => Picker::open("sys:/home/Documenti", &[]),
+                Ask::Permission { .. } => return None,
             };
-            // Over the asking program's window: one of its own, or one its
-            // Linux client showed (Firefox's).
-            let parent = if pids.is_empty() {
-                0
-            } else {
-                crate::gui::window::ident_for(&pids).or_else(|| crate::linux::wayland::ident_for(&pids)).unwrap_or(0)
-            };
-            Box::new(Prompt { req, picker, hover: None, focus: DENY, parent }) as Box<dyn App>
+            Some(Box::new(Prompt { req, picker }) as Box<dyn App>)
         })
         .collect()
 }
 
-// ----------------------------------------------------------------------------
-// The permission popup
-
-/// The popup's content width, the margin inside it, the app's icon and the
-/// permission's badge on it.
-const WIDTH: i32 = 380;
-const PAD: i32 = 24;
-const ICON: i32 = 64;
-const BADGE: i32 = 30;
-/// The buttons: their height and the gap between them.
-const BUTTON_H: i32 = 44;
-const BUTTON_GAP: i32 = 10;
-/// The buttons, top to bottom, and what each answers.
-const BUTTONS: [(&str, Choice); 3] = [("Consenti", Choice::Allow), ("Solo questa volta", Choice::Once), ("Non consentire", Choice::Deny)];
-/// The button the keyboard starts on.
-const DENY: usize = 2;
-
-/// The symbol of a permission in soft pixels, for the popup's badge and
-/// the settings.
-pub fn glyph(perm: &str) -> &'static [&'static str] {
-    match perm {
-        // A camera with its lens.
-        "camera" => &["..###..", "#######", "###.###", "##...##", "###.###", "#######"],
-        // A microphone on its stand.
-        "microphone" => &["..###..", "..###..", "#.###.#", "#.###.#", ".#...#.", "..###..", "...#..."],
-        // A map pin.
-        "location" => &[".###.", "#####", "##.##", "#####", ".###.", "..#.."],
-        // Waves of a network.
-        "network" => &[".#####.", "#.....#", "..###..", ".#...#.", ".......", "...#..."],
-        // The Bluetooth rune.
-        "bluetooth" => &["..#..", "#.##.", ".##..", "#.##.", "..#.."],
-        // A bell.
-        "notifications" => &["..#..", ".###.", ".###.", ".###.", "#####", "..#.."],
-        // A disk.
-        p if p.ends_with(':') => &["#######", "#######", ".......", "####.##", "#######"],
-        // A folder.
-        _ => &["###....", "#######", "#######", "#######", "#######"],
-    }
-}
-
-/// Where the popup's parts are.
-struct Layout {
-    icon: Rect,
-    question: Vec<String>,
-    question_y: i32,
-    detail: Vec<String>,
-    detail_y: i32,
-    buttons: [Rect; 3],
-}
-
-fn question_line() -> i32 {
-    text::metrics(Font::Heading).0 + 6
-}
-
-const DETAIL_LINE: i32 = 19;
-
-/// The popup laid out in `area`, for the question `q` and the line `d`.
-fn layout(area: Rect, q: &str, d: &str) -> Layout {
-    let inner = area.w - 2 * PAD;
-    let icon = Rect::new(area.x + (area.w - ICON) / 2, area.y + PAD, ICON, ICON);
-    let question = text::wrap(Font::Heading, q, inner);
-    let question_y = icon.bottom() + 20;
-    let detail = text::wrap(Font::Small, d, inner);
-    let detail_y = question_y + question.len() as i32 * question_line() + 6;
-    let mut y = detail_y + detail.len() as i32 * DETAIL_LINE + 22;
-    let mut buttons = [Rect::new(0, 0, 0, 0); 3];
-    for b in &mut buttons {
-        *b = Rect::new(area.x + PAD, y, inner, BUTTON_H);
-        y += BUTTON_H + BUTTON_GAP;
-    }
-    Layout { icon, question, question_y, detail, detail_y, buttons }
-}
-
-/// The popup's content height for the question `q` and the line `d`.
-fn height(q: &str, d: &str) -> i32 {
-    let l = layout(Rect::new(0, 0, WIDTH, 0), q, d);
-    l.buttons[2].bottom() + PAD - 4
-}
-
+/// The file picker's window.
 struct Prompt {
     req: Shared,
-    picker: Option<Picker>,
-    /// The button under the pointer, and the one the keyboard is on.
-    hover: Option<usize>,
-    focus: usize,
-    /// The window it belongs to ([`App::parent`]; 0: none).
-    parent: u64,
+    picker: Picker,
 }
 
 impl Prompt {
@@ -253,25 +230,6 @@ impl Prompt {
         ANSWERED.notify_all();
     }
 
-    /// The app, its icon's name, the permission, the question and the line
-    /// under it (None for the picker).
-    fn texts(&self) -> Option<(String, String, String, String)> {
-        match &self.req.lock().ask {
-            Ask::Permission { app, perm, .. } => Some((
-                app.icon.clone(),
-                perm.clone(),
-                crate::sandbox::question(&app.name, perm),
-                format!("{} Puoi cambiare idea in Impostazioni, Privacy.", crate::sandbox::detail(perm)),
-            )),
-            Ask::Pick { .. } => None,
-        }
-    }
-
-    fn button_at(&self, area: Rect, x: i32, y: i32) -> Option<usize> {
-        let (_, _, q, d) = self.texts()?;
-        layout(area, &q, &d).buttons.iter().position(|b| b.contains(x, y))
-    }
-
     fn picked(&mut self, p: Picked) -> Action {
         match p {
             Picked::Nothing => return Action::Redraw,
@@ -280,41 +238,14 @@ impl Prompt {
         }
         Action::Redraw
     }
-
-    fn draw_permission(&self, c: &mut Canvas, area: Rect) {
-        let Some((icon, perm, q, d)) = self.texts() else { return };
-        let l = layout(area, &q, &d);
-        res::draw_icon(c, &icon, ICON, l.icon.x, l.icon.y);
-        // The permission's badge on the icon's corner, apart from it by a
-        // ring of the window's colour.
-        let badge = Rect::new(l.icon.right() - BADGE + 8, l.icon.bottom() - BADGE + 8, BADGE, BADGE);
-        c.fill_round(badge.grow(3), 12, ui::well());
-        ui::tile(c, badge, 9, ui::ORANGE_GRAD);
-        let rows = glyph(&perm);
-        let cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(rows.len()) as i32;
-        ui::soft_pixels_in(c, rows, badge, BADGE * 620 / cols, ui::INK);
-        let cx = area.x + area.w / 2;
-        for (i, line) in l.question.iter().enumerate() {
-            text::draw_centered(c, Font::Heading, cx, l.question_y + i as i32 * question_line(), line, ui::text());
-        }
-        for (i, line) in l.detail.iter().enumerate() {
-            text::draw_centered(c, Font::Small, cx, l.detail_y + i as i32 * DETAIL_LINE, line, ui::text_dim());
-        }
-        for (i, (b, (label, _))) in l.buttons.iter().zip(BUTTONS).enumerate() {
-            ui::button(c, *b, label, i == 0, self.hover == Some(i));
-            if i == self.focus {
-                c.stroke_round(b.grow(3), 17, 2, ui::ACCENT);
-            }
-        }
-    }
 }
 
 impl App for Prompt {
     fn title(&self) -> String {
         match &self.req.lock().ask {
-            Ask::Permission { .. } => String::from("Privacy"),
-            Ask::Pick { app, save: false, .. } => format!("{app}: apri"),
             Ask::Pick { app, save: true, .. } => format!("{app}: salva"),
+            Ask::Pick { app, .. } => format!("{app}: apri"),
+            Ask::Permission { .. } => String::from("Privacy"),
         }
     }
 
@@ -326,78 +257,34 @@ impl App for Prompt {
         "prompt"
     }
 
-    fn parent(&self) -> u64 {
-        self.parent
-    }
-
     fn size(&self) -> (i32, i32) {
-        if self.picker.is_some() {
-            return (600, 410);
-        }
-        match self.texts() {
-            Some((_, _, q, d)) => (WIDTH, height(&q, &d)),
-            None => (WIDTH, 300),
-        }
+        (600, 410)
     }
 
     fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, _focused: bool) {
-        match &mut self.picker {
-            Some(p) => p.draw(c, area),
-            None => self.draw_permission(c, area),
-        }
+        self.picker.draw(c, area);
     }
 
     fn press(&mut self, x: i32, y: i32, double: bool, area: Rect) -> Action {
-        let (ax, ay) = (area.x + x, area.y + y);
-        if let Some(p) = &mut self.picker {
-            let got = p.press(ax, ay, double, area);
-            return self.picked(got);
-        }
-        if let Some(i) = self.button_at(area, ax, ay) {
-            self.answer(Answer::Chose(BUTTONS[i].1));
-        }
-        Action::None
+        let got = self.picker.press(area.x + x, area.y + y, double, area);
+        self.picked(got)
     }
 
     fn hover(&mut self, at: Option<(i32, i32)>, area: Rect) -> bool {
-        let at = at.map(|(x, y)| (area.x + x, area.y + y));
-        if let Some(p) = &mut self.picker {
-            return p.hover(at, area);
-        }
-        let h = at.and_then(|(x, y)| self.button_at(area, x, y));
-        let changed = h != self.hover;
-        self.hover = h;
-        changed
+        self.picker.hover(at.map(|(x, y)| (area.x + x, area.y + y)), area)
     }
 
     fn key(&mut self, ev: KeyEvent) -> Action {
-        if let Some(p) = &mut self.picker {
-            let got = p.key(ev);
-            return self.picked(got);
-        }
-        let n = BUTTONS.len();
-        match ev.key {
-            // Escape says no; Invio and space press the button the
-            // keyboard is on, "Non consentire" at first.
-            Key::Escape => self.answer(Answer::Chose(Choice::Deny)),
-            Key::Enter | Key::Char(' ') => self.answer(Answer::Chose(BUTTONS[self.focus].1)),
-            Key::Tab if ev.shift => self.focus = (self.focus + n - 1) % n,
-            Key::Up | Key::Left => self.focus = (self.focus + n - 1) % n,
-            Key::Tab | Key::Down | Key::Right => self.focus = (self.focus + 1) % n,
-            _ => return Action::None,
-        }
-        Action::Redraw
+        let got = self.picker.key(ev);
+        self.picked(got)
     }
 
     fn scroll(&mut self, lines: i32) -> bool {
-        self.picker.as_mut().is_some_and(|p| p.scroll(lines))
+        self.picker.scroll(lines)
     }
 
     fn close(&mut self) {
-        // Closing the popup gives no answer (the app is denied this time
-        // and may ask again); closing the picker cancels.
-        let a = if self.picker.is_some() { Answer::Cancel } else { Answer::Chose(Choice::Dismiss) };
-        self.answer(a);
+        self.answer(Answer::Cancel);
     }
 
     fn alive(&self) -> bool {

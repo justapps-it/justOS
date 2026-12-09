@@ -10,6 +10,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+mod goo;
+mod squircle;
+pub use squircle::{even, SMOOTHING};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
@@ -1035,6 +1039,71 @@ impl Canvas {
                 if a != 0 {
                     let i = row + x as usize;
                     self.px[i] = if self.layer { over(self.px[i], s, a) } else { blend(self.px[i], s, a) };
+                }
+            }
+        }
+    }
+
+    /// Draws `img` resized to `w` x `h` with its top left corner at
+    /// (`x`, `y`), all four in 1/256 of a unit, with bilinear filtering: a
+    /// picture that grows a little each frame (the dock's icons) moves
+    /// smoothly instead of a pixel at a time. Fixed point throughout.
+    pub fn draw_resampled(&mut self, img: &Canvas, x: i32, y: i32, w: i32, h: i32, opacity: u32) {
+        if w <= 0 || h <= 0 || img.pw <= 0 || img.ph <= 0 || opacity == 0 {
+            return;
+        }
+        let s = self.scale as i64;
+        // In 1/256 of a pixel of this canvas.
+        let (x, y, w, h) = (x as i64 * s, y as i64 * s, w as i64 * s, h as i64 * s);
+        let d = Rect::new((x >> 8) as i32, (y >> 8) as i32, (((x + w + 255) >> 8) - (x >> 8)) as i32, (((y + h + 255) >> 8) - (y >> 8)) as i32)
+            .intersect(&self.clip);
+        if d.is_empty() {
+            return;
+        }
+        let (pw, ph) = (img.pw as i64, img.ph as i64);
+        // The texel under a pixel's centre, in 1/256 of a texel.
+        let src = |p: i32, o: i64, len: i64, n: i64| ((p as i64 * 256 + 128 - o) * n * 256).div_euclid(len) - 128;
+        let tex = |tx: i64, ty: i64| -> u32 {
+            if tx < 0 || ty < 0 || tx >= pw || ty >= ph {
+                0
+            } else {
+                img.px[(ty * pw + tx) as usize]
+            }
+        };
+        for yy in d.y..d.bottom() {
+            let sy = src(yy, y, h, ph);
+            let (ty, fy) = (sy >> 8, (sy & 255) as u32);
+            for xx in d.x..d.right() {
+                let sx = src(xx, x, w, pw);
+                let (tx, fx) = (sx >> 8, (sx & 255) as u32);
+                // Premultiplied, so that the transparent edge does not
+                // darken the colours.
+                let mut acc = [0u32; 4];
+                for (t, wgt) in [
+                    (tex(tx, ty), (256 - fx) * (256 - fy)),
+                    (tex(tx + 1, ty), fx * (256 - fy)),
+                    (tex(tx, ty + 1), (256 - fx) * fy),
+                    (tex(tx + 1, ty + 1), fx * fy),
+                ] {
+                    let a = (t >> 24) * wgt >> 8;
+                    if a == 0 {
+                        continue;
+                    }
+                    acc[0] += a;
+                    acc[1] += (t >> 16 & 255) * a >> 8;
+                    acc[2] += (t >> 8 & 255) * a >> 8;
+                    acc[3] += (t & 255) * a >> 8;
+                }
+                if acc[0] == 0 {
+                    continue;
+                }
+                // acc[0] is alpha in 1/256 (255 * 256 at most).
+                let a = acc[0] >> 8;
+                let un = |v: u32| (v * 256 / acc[0]).min(255);
+                let c = 0xFF00_0000 | un(acc[1]) << 16 | un(acc[2]) << 8 | un(acc[3]);
+                let a = a.min(255) * opacity / 255;
+                if a != 0 {
+                    self.put(xx, yy, c, a);
                 }
             }
         }

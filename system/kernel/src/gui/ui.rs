@@ -71,10 +71,73 @@ pub const DARK: Palette = Palette {
     shadow: 100,
 };
 
-/// The colours in use: just UI's.
+/// The light theme: frosted white glass, near-black text, translucent
+/// black where the dark theme has translucent white.
+pub const LIGHT: Palette = Palette {
+    panel_top: 0xF5F8_F8FA,
+    panel_bottom: 0xF5EF_EFF3,
+    well: 0x59FF_FFFF,
+    text: 0xFF1D_1D1F,
+    text_dim: 0xFF6E_6E73,
+    text_faint: 0xFFA1_A1A6,
+    line: 0x1A00_0000,
+    sheen: 0x99FF_FFFF,
+    sel: 0x1A00_0000,
+    hover: 0x0C00_0000,
+    pane: 0x08_000000,
+    cell: 0x1400_0000,
+    knob_top: 0xFFFF_FFFF,
+    knob_bottom: 0xFFEC_ECF0,
+    knob_glyph: 0xFF1D_1D1F,
+    shadow: 55,
+};
+
+/// The colours in use: the light theme's inside windows when it is
+/// chosen, just UI's dark ones elsewhere.
 #[inline]
 pub fn palette() -> &'static Palette {
-    &DARK
+    if justkit::color::light() {
+        &LIGHT
+    } else {
+        &DARK
+    }
+}
+
+/// Is the light theme in use here (inside a window, when chosen)?
+#[inline]
+pub fn is_light() -> bool {
+    justkit::color::light()
+}
+
+/// The foreground at opacity `a` (0..=255): white on dark, black (a little
+/// weaker) on light. For the translucent whites of the dark theme.
+#[inline]
+pub fn fg(a: u32) -> u32 {
+    if is_light() {
+        (a * 3 / 4).min(255) << 24
+    } else {
+        (a.min(255) << 24) | 0x00FF_FFFF
+    }
+}
+
+/// The highlight ([`ACCENT`] in the dark theme, near black in the light).
+#[inline]
+pub fn accent() -> u32 {
+    if is_light() {
+        0xFF1D_1D1F
+    } else {
+        ACCENT
+    }
+}
+
+/// What goes on [`accent`] ([`INK`] in the dark theme, white in the light).
+#[inline]
+pub fn ink() -> u32 {
+    if is_light() {
+        WHITE
+    } else {
+        INK
+    }
 }
 
 /// just UI's components (buttons, rows, fields, alerts, Lucide's
@@ -205,8 +268,6 @@ pub const GLASS_STRONG: u32 = 0xD910_121A;
 pub const GLASS_LIGHT: u32 = 0x40FF_FFFF;
 /// The edge of glass: white 12 %.
 pub const GLASS_EDGE: u32 = 0x1FFF_FFFF;
-/// The tint of glass over the blurred wallpaper: rgba(12,14,20,.68).
-pub const GLASS_TINT: u32 = 0xAD0C_0E14;
 
 // ----------------------------------------------------------------------------
 // Surfaces
@@ -231,8 +292,8 @@ pub fn panel(c: &mut Canvas, r: Rect, rad: i32) {
 /// A box on a window's content (cards, rows, fields' wells): just UI's
 /// translucent white with a thin white line.
 pub fn well_pane(c: &mut Canvas, r: Rect, rad: i32) {
-    c.fill_round(r, rad, 0x09FF_FFFF);
-    c.stroke_round(r, rad, 1, 0x14FF_FFFF);
+    c.fill_round(r, rad, fg(0x09));
+    c.stroke_round(r, rad, 1, fg(0x14));
 }
 
 /// A tile: a rounded rectangle with a vertical gradient (`grad`: top,
@@ -267,15 +328,6 @@ pub fn glass_flat(c: &mut Canvas, blur: &Canvas, r: Rect, rad: i32, tint: u32) {
     }
     c.stroke_round(r, rad, 1, GLASS_EDGE);
     c.sheen_round(r, rad, 1, sheen());
-}
-
-/// Glass for the dock and the widgets: [`glass`] with just UI's tint, with
-/// a shadow if asked.
-pub fn light_glass(c: &mut Canvas, blur: &Canvas, r: Rect, rad: i32, shadow: bool) {
-    if shadow {
-        drop_shadow(c, r, rad, 16, 55);
-    }
-    glass_flat(c, blur, r, rad, GLASS_TINT);
 }
 
 // ----------------------------------------------------------------------------
@@ -359,11 +411,13 @@ pub fn luminance(blur: &Canvas, r: Rect) -> u32 {
     }
 }
 
-/// A glyph icon (white in the atlas) drawn in another colour.
+/// A symbol in a colour: Lucide's, just UI's icons (the names of the old
+/// pixel glyphs, "g-search", stand for theirs).
 pub fn glyph(c: &mut Canvas, name: &str, size: i32, x: i32, y: i32, color: u32) {
-    super::res::draw_icon_tinted(c, name, size, x, y, color);
+    if let Some(ch) = symbol(lucide_name(name)) {
+        kit().glyph(c, ch, size, x, y, color);
+    }
 }
-
 
 /// The area a panel's shadow reaches.
 pub fn with_shadow(r: Rect) -> Rect {
@@ -388,7 +442,12 @@ pub fn caps_width(label: &str) -> i32 {
 /// A button, as just UI draws it: a pill; `primary` is white with black
 /// text, the others translucent white with a thin line.
 pub fn button(c: &mut Canvas, r: Rect, label: &str, primary: bool, hover: bool) {
-    let b = justkit::Button { text: label, style: if primary { justkit::Style::Primary } else { justkit::Style::Secondary }, hover, ..Default::default() };
+    let b = justkit::Button {
+        text: label,
+        style: if primary { justkit::Style::Primary } else { justkit::Style::Secondary },
+        hover,
+        ..Default::default()
+    };
     kit().button(c, r, &b);
 }
 
@@ -400,25 +459,26 @@ pub fn button_danger(c: &mut Canvas, r: Rect, label: &str, hover: bool) {
 
 /// A pill button in a colour of its own, `fg` its text.
 pub fn button_color(c: &mut Canvas, r: Rect, label: &str, bg: u32, fg: u32) {
-    let b = justkit::Button { text: label, fill: Some(bg), color: Some(fg), border: Some(0x1FFF_FFFF), ..Default::default() };
+    let b = justkit::Button { text: label, fill: Some(bg), color: Some(fg), border: Some(self::fg(0x1F)), ..Default::default() };
     kit().button(c, r, &b);
 }
 
-/// A round button with a glyph from the icon set (or, with a name of
-/// lucide.dev, its symbol): just UI's toolbar button.
+/// A round button with a Lucide symbol (a name of lucide.dev, or of the
+/// old glyphs): just UI's toolbar button.
 pub fn icon_button(c: &mut Canvas, r: Rect, glyph: &str, hover: bool) {
     let rad = r.w.min(r.h) / 2;
-    c.fill_round(r, rad, if hover { 0x1FFF_FFFF } else { 0x0FFF_FFFF });
-    c.stroke_round(r, rad, 1, if hover { 0x3DFF_FFFF } else { 0x1FFF_FFFF });
+    c.fill_round(r, rad, if hover { fg(0x1F) } else { fg(0x0F) });
+    c.stroke_round(r, rad, 1, if hover { fg(0x3D) } else { fg(0x1F) });
     let s = r.w.min(r.h) * 9 / 20;
-    let ink = if hover { WHITE } else { 0xFFE4_E4E7 };
-    match symbol(lucide_name(glyph)) {
-        Some(ch) => kit().glyph(c, ch, s.max(12), r.x + (r.w - s.max(12)) / 2, r.y + (r.h - s.max(12)) / 2, ink),
-        None => {
-            let s = r.w * 5 / 9;
-            self::glyph(c, glyph, s, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, ink);
-        }
-    }
+    let ink = if hover {
+        text()
+    } else if is_light() {
+        0xFF3A_3A3C
+    } else {
+        0xFFE4_E4E7
+    };
+    let s = s.max(12);
+    self::glyph(c, glyph, s, r.x + (r.w - s) / 2, r.y + (r.h - s) / 2, ink);
 }
 
 /// The Lucide symbol for a glyph of the old icon set ("g-search" is
@@ -469,8 +529,8 @@ pub fn toggle(c: &mut Canvas, r: Rect, on: bool) {
     let pad = (h * 4 / 34).max(2);
     let d = h - 2 * pad;
     if on {
-        c.fill_round(t, h / 2, WHITE);
-        c.fill_circle(t.right() - pad - d / 2, t.y + h / 2, d / 2, 0xFF0B_0C10);
+        c.fill_round(t, h / 2, accent());
+        c.fill_circle(t.right() - pad - d / 2, t.y + h / 2, d / 2, if is_light() { WHITE } else { 0xFF0B_0C10 });
     } else {
         c.fill_round(t, h / 2, knob_grad().0);
         let knob = Rect::new(t.x + pad, t.y + pad, d, d);
@@ -483,10 +543,20 @@ pub fn toggle(c: &mut Canvas, r: Rect, on: bool) {
 pub fn cell_bar(c: &mut Canvas, r: Rect, value: u32, accent: bool) {
     let h = r.h.clamp(4, 8);
     let track = Rect::new(r.x, r.y + (r.h - h) / 2, r.w, h);
-    c.fill_round(track, h / 2, 0x1AFF_FFFF);
+    c.fill_round(track, h / 2, fg(0x1A));
     let w = (r.w as i64 * value.min(1000) as i64 / 1000) as i32;
     if w > 0 {
-        c.fill_round(Rect::new(track.x, track.y, w.max(h), h), h / 2, if accent { WHITE } else { 0xFFCC_CCCC });
+        c.fill_round(
+            Rect::new(track.x, track.y, w.max(h), h),
+            h / 2,
+            if accent {
+                self::accent()
+            } else if is_light() {
+                0xFF8E_8E93
+            } else {
+                0xFFCC_CCCC
+            },
+        );
     }
 }
 
@@ -535,15 +605,24 @@ pub fn segmented_hover(c: &mut Canvas, r: Rect, labels: &[&str], sel: usize, hov
 /// The edge of a field: brighter while typing into it.
 fn field_edge(focused: bool) -> u32 {
     if focused {
-        0x66FF_FFFF
+        fg(0x66)
     } else {
-        0x1FFF_FFFF
+        fg(0x1F)
     }
 }
 
 /// A search field with its magnifier: just UI's SearchBar.
 pub fn search_field(c: &mut Canvas, r: Rect, value: &str, placeholder: &str, focused: bool) {
-    let f = justkit::Field { kind: justkit::FieldKind::Search, text: value, placeholder, icon: symbol("search"), focused, caret: focused, lines: 1, ..Default::default() };
+    let f = justkit::Field {
+        kind: justkit::FieldKind::Search,
+        text: value,
+        placeholder,
+        icon: symbol("search"),
+        focused,
+        caret: focused,
+        lines: 1,
+        ..Default::default()
+    };
     kit().field(c, r, &f);
 }
 
@@ -740,7 +819,7 @@ impl LineEdit {
     /// Draws it as a [`text_field`], with the selection and the caret.
     pub fn draw(&self, c: &mut Canvas, r: Rect, placeholder: &str, focused: bool) {
         let rad = justkit::kit::size::INPUT_RADIUS.min(r.h / 2);
-        c.fill_round(r, rad, FIELD);
+        c.fill_round(r, rad, field());
         c.stroke_round(r, rad, 1, field_edge(focused));
         let f = FIELD_FONT;
         let (lh, _) = text::metrics(f);
@@ -760,7 +839,7 @@ impl LineEdit {
         text::draw(c, f, x0, ty, &self.text, text());
         if focused {
             let cx = x0 + text::width(f, &self.text[..self.caret]);
-            c.fill(Rect::new(cx + 1, ty + 2, 2, lh - 4), ACCENT);
+            c.fill(Rect::new(cx + 1, ty + 2, 2, lh - 4), accent());
         }
         c.set_clip(saved);
     }
@@ -769,6 +848,15 @@ impl LineEdit {
 /// The well of a field: black 45 %.
 pub const FIELD: u32 = 0x7300_0000;
 /// The face of the text in fields.
+/// [`FIELD`], or white on the light theme's glass.
+pub fn field() -> u32 {
+    if is_light() {
+        0xBEFF_FFFF
+    } else {
+        FIELD
+    }
+}
+
 pub const FIELD_FONT: Font = Font::Text16;
 
 /// What the event loop hands to a screen.
@@ -798,6 +886,8 @@ pub enum Event {
         lines: i32,
     },
     Key(KeyEvent),
+    /// A key with the logo key held (Just+Q, Just+W...): a system shortcut.
+    Shortcut(KeyEvent),
     /// About ten times a second, for clocks and blinking.
     Tick,
     /// As often as the screen can be drawn, while the view animates.
@@ -892,8 +982,6 @@ pub fn scale_rect(r: Rect, permille: i32) -> Rect {
     let h = (r.h as i64 * permille as i64 / 1000) as i32;
     Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h)
 }
-
-
 
 // ----------------------------------------------------------------------------
 // Clipboard
@@ -1004,8 +1092,8 @@ impl Looper {
             if self.cursor.scrolled != 0 {
                 events.push(Event::Wheel { lines: self.cursor.scrolled });
             }
-            while let Some(k) = input::gui_key() {
-                events.push(Event::Key(k));
+            while let Some((k, logo)) = input::gui_key() {
+                events.push(if logo { Event::Shortcut(k) } else { Event::Key(k) });
             }
             let now = crate::time::uptime_ms();
             if now - self.last_tick >= 100 {

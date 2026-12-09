@@ -242,7 +242,11 @@ impl Game {
             let card = ui::overlay(&mut win.canvas, area, 280, 140);
             let (title, color) = if self.state == State::Won { ("Hai vinto!", ui::GREEN) } else { ("Boom!", ui::RED) };
             win.text_centered(Font::Title, card.x + 140, card.y + 22, title, color);
-            let line = if self.state == State::Won { format!("In {} secondi", self.seconds()) } else { format!("Mancavano {} celle", self.remaining()) };
+            let line = if self.state == State::Won {
+                format!("In {} secondi", self.seconds())
+            } else {
+                format!("Mancavano {} celle", self.remaining())
+            };
             win.text_centered(Font::Body, card.x + 140, card.y + 66, &line, ui::text_dim());
             win.text_centered(Font::Small, card.x + 140, card.y + 100, "Clic per un'altra partita", ui::text_faint());
         }
@@ -253,10 +257,14 @@ impl Game {
     }
 }
 
+/// The menus of the window's title row: a new game (N) and the levels.
+const MENUS: &str = "# Partita\nNuova partita\tN\tplus\nMetti o togli la bandierina\tF\tflag\n# Livello\nFacile\nMedio\nDifficile\n";
+
 fn main(_args: &str) -> i32 {
     let mut level = 0;
     let (w, h) = size(level);
     let Ok(mut win) = Window::new("Campo minato", w, h) else { return 1 };
+    win.set_menus(MENUS);
     let mut game = Game::new(level);
     loop {
         game.draw(&mut win);
@@ -283,6 +291,7 @@ fn main(_args: &str) -> i32 {
                         drop(win);
                         let Ok(w2) = Window::new("Campo minato", nw, nh) else { return 1 };
                         win = w2;
+                        win.set_menus(MENUS);
                     }
                     continue;
                 }
@@ -301,6 +310,16 @@ fn main(_args: &str) -> i32 {
                 if let Some(i) = game.cell_at(x, y) {
                     game.toggle_flag(i);
                 }
+            }
+            // A level from the menu Livello.
+            Event::Command { menu: 1, item } if item < LEVELS.len() => {
+                level = item;
+                game = Game::new(level);
+                let (nw, nh) = size(level);
+                drop(win);
+                let Ok(w2) = Window::new("Campo minato", nw, nh) else { return 1 };
+                win = w2;
+                win.set_menus(MENUS);
             }
             Event::Move { x, y, .. } => game.hover = game.cell_at(x, y),
             Event::Leave => game.hover = None,

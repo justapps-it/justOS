@@ -28,9 +28,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
+mod keys;
 mod shell;
+use keys::{draw_cheat, Cheat};
+pub(super) mod widgets;
 use justshell::bar::BarState;
 use shell::Shell;
+use widgets::Desk;
 
 const WEEKDAYS: [&str; 7] = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
 const WEEKDAYS_SHORT: [&str; 7] = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
@@ -140,6 +144,7 @@ enum MenuAct {
     Activity,
     Overview,
     Widgets,
+    EditWidgets,
     // The menu of a dock icon (`Desktop::dock_menu`): open it, a new
     // window, show it, one of its windows, keep it in the dock or not,
     // close it, the dock's settings; the bin's "Svuota cestino".
@@ -152,6 +157,21 @@ enum MenuAct {
     DockClose,
     DockSettings,
     TrashEmpty,
+    /// The menu of a launchpad folder: open it, put it on the desktop or
+    /// take it off (`Desktop::folder_menu`).
+    FolderOpen,
+    FolderPin,
+    FolderUnpin,
+    /// Item `2` of menu `1` of window `0`'s title row, with its symbol.
+    App(u32, u8, u8, &'static str),
+    /// The "Finestra" menu every window has.
+    WinMinimize(u32),
+    WinFull(u32),
+    WinClose(u32),
+    /// Every window of the app.
+    WinQuit(u32),
+    /// The panel of shortcuts for the window's app.
+    WinKeys(u32),
 }
 
 impl MenuAct {
@@ -172,13 +192,23 @@ impl MenuAct {
             MenuAct::Display => "monitor",
             MenuAct::Activity => "activity",
             MenuAct::Overview => "layout-grid",
-            MenuAct::Widgets => "layout-dashboard",
+            MenuAct::Widgets => "eye",
+            MenuAct::EditWidgets => "layout-dashboard",
             MenuAct::DockOpen => "external-link",
             MenuAct::DockNew => "plus",
             MenuAct::DockPin => "pin",
             MenuAct::DockUnpin => "pin-off",
             MenuAct::DockClose => "x",
             MenuAct::TrashEmpty => "trash-2",
+            MenuAct::FolderOpen => "folder-open",
+            MenuAct::FolderPin => "pin",
+            MenuAct::FolderUnpin => "pin-off",
+            MenuAct::App(.., icon) => icon,
+            MenuAct::WinMinimize(_) => "chevron-down",
+            MenuAct::WinFull(_) => "maximize-2",
+            MenuAct::WinClose(_) => "x",
+            MenuAct::WinQuit(_) => "power",
+            MenuAct::WinKeys(_) => "keyboard",
         }
     }
 }
@@ -186,8 +216,6 @@ impl MenuAct {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PopupKind {
     Menu,
-    /// The calendar and the notifications, under the clock.
-    Notices,
 }
 
 struct Popup {
@@ -200,16 +228,30 @@ struct Popup {
     /// Drawn once more after the animation ended: a slow frame may have
     /// shown it half open.
     settled: bool,
+    /// The item chosen with the arrows.
+    sel: Option<usize>,
+    /// A window's menu: the window and which menu (for the title row and
+    /// to go on to the next menu with ← →).
+    of: Option<(u32, usize)>,
 }
 
 impl Popup {
     /// A menu at (`x`, `y`), kept inside the monitor `area`.
     fn menu<S: Into<String>>(x: i32, y: i32, items: Vec<(S, Option<MenuAct>)>, area: Rect) -> Popup {
         let items: Vec<(String, Option<MenuAct>)> = items.into_iter().map(|(s, a)| (s.into(), a)).collect();
-        let w = 230;
+        // Wide enough for each label and the keys beside it.
+        let w = items
+            .iter()
+            .map(|(s, _)| match s.split_once('\t') {
+                Some((a, k)) => text::width(Font::Body, a) + text::width(Font::Small, k) + 90,
+                None => text::width(Font::Body, s) + 66,
+            })
+            .max()
+            .unwrap_or(0)
+            .clamp(230, 420);
         let h = items.iter().map(|(_, a)| if a.is_some() { 34 } else { 11 }).sum::<i32>() + 12;
         let rect = Rect::new(x.min(area.right() - w - 10).max(area.x + 10), y, w, h);
-        Popup { kind: PopupKind::Menu, rect, items, anim: Anim::new(140), up: false, settled: false }
+        Popup { kind: PopupKind::Menu, rect, items, anim: Anim::new(140), up: false, settled: false, sel: None, of: None }
     }
 
     /// The same popup, moved to end `gap` above `top` and unfolding upwards.
@@ -323,6 +365,8 @@ enum Drag {
     Brightness,
     Hud,
     Seek,
+    /// The player's volume.
+    MVol,
 }
 
 /// Files carried with the pointer out of a window, until the button goes up.
@@ -427,6 +471,11 @@ struct Desktop {
     next_id: u32,
     drag: Option<Drag>,
     popup: Option<Popup>,
+    /// The panel of shortcuts (the logo key held, or Just+K).
+    cheat: Option<Cheat>,
+    /// The panel came while the logo key was held: its release is not the
+    /// logo key alone.
+    cheat_held: bool,
     fx: Vec<Fx>,
     /// An icon bouncing because its app is starting.
     bounce: Option<(String, Anim)>,
@@ -436,7 +485,6 @@ struct Desktop {
     crashed: Vec<u32>,
     mouse: (i32, i32),
     minute: u64,
-    second: u64,
     /// The window opened last: the next one goes a step from it.
     last_new: Option<u32>,
     /// The window under the pointer that was told about it last.
@@ -467,6 +515,8 @@ struct Desktop {
     settings_seen: u32,
     /// The dock icon whose menu is open.
     dock_menu: Option<DockItem>,
+    /// The widgets and the chips on the desktop.
+    desk: Desk,
 }
 
 fn now() -> DateTime {
@@ -510,7 +560,7 @@ impl Desktop {
     /// The clock is on the desktop (not under a full-screen window, the
     /// launchpad or the lock screen, which has its own).
     fn clock_shown(&self) -> bool {
-        !self.full_screen() && !self.sh.locked && self.sh.bar.state != BarState::Launch
+        !self.full_screen() && !self.sh.locked && self.sh.bar.state != BarState::Launch && !self.desk_editing()
     }
 
     /// What the clock and the desktop dots may paint.
@@ -522,24 +572,6 @@ impl Desktop {
         }
         // Room for a clock that grows by a digit, and for the hover pill.
         r.grow(24)
-    }
-
-    fn widgets(&self) -> [Rect; 3] {
-        let w = 300;
-        let (x, y) = (self.main_mon().x + 16, 16);
-        [Rect::new(x, y, w, 132), Rect::new(x, y + 144, w, 222), Rect::new(x, y + 378, w, 120)]
-    }
-
-    fn show_widgets(&self) -> usize {
-        if !settings::get().widgets {
-            0
-        } else if self.main_mon().h >= 700 {
-            3
-        } else if self.main_mon().h >= 560 {
-            2
-        } else {
-            0
-        }
     }
 
     // ------------------------------------------------------------------
@@ -1336,10 +1368,11 @@ impl Desktop {
             self.history.remove(0);
         }
         self.history.push((title.clone(), body.clone(), icon.clone(), clock));
-        if let Some(p) = &self.popup {
-            if p.kind == PopupKind::Notices {
-                l.damage(ui::with_shadow(p.rect));
-            }
+        // The notification centre counts it, or shows it if it is open.
+        if self.sh.bar.state == BarState::Notes {
+            self.damage_bar(l);
+        } else {
+            self.sh.unseen += 1;
         }
         // It comes out of the bar (with "Non disturbare" the bar only says
         // one came).
@@ -1374,6 +1407,14 @@ impl Desktop {
             Action::Notify(title, body, icon) => {
                 damage_window(self, l);
                 self.notify(l, title, body, String::from(icon));
+            }
+            Action::Focus(id) => {
+                damage_window(self, l);
+                self.raise(l, id);
+            }
+            Action::Close(id) => {
+                damage_window(self, l);
+                self.close_window(l, id);
             }
             Action::Wallpaper => {
                 let (s, b) = wallpapers(&settings::get().wallpaper, self.w, self.h, &self.mons);
@@ -1466,7 +1507,10 @@ impl Desktop {
             return;
         }
         let cwd = fs::abs(&s.cwd).unwrap_or_else(|_| Path::root("sys"));
-        match fs::abs(&s.program).map_err(|_| justdk::syscall::Error::NotFound).and_then(|p| crate::user::spawn_env(&p, &s.args, cwd, s.env.clone())) {
+        match fs::abs(&s.program)
+            .map_err(|_| justdk::syscall::Error::NotFound)
+            .and_then(|p| crate::user::spawn_env(&p, &s.args, cwd, s.env.clone()))
+        {
             Ok(pid) => {
                 if s.program == apps::WINE {
                     let file = s.key.rsplit('/').next().unwrap_or(&s.key);
@@ -1591,9 +1635,28 @@ impl Desktop {
 
     fn menu_act(&mut self, l: &mut Looper, act: MenuAct) {
         match act {
+            MenuAct::App(id, m, i, _) => {
+                let Some(win) = self.window_mut(id) else { return };
+                let keys = win.app.menus().get(m as usize).and_then(|menu| menu.items.get(i as usize)).map(|it| it.keys);
+                let action = match keys {
+                    Some(Some(k)) => win.app.key(k),
+                    Some(None) => win.app.command(m as usize, i as usize),
+                    None => Action::None,
+                };
+                let b = win.bounds();
+                l.damage(b);
+                self.act(l, Some(id), action);
+            }
+            MenuAct::WinMinimize(id) => self.minimize(l, id),
+            MenuAct::WinFull(id) => self.full(l, id),
+            MenuAct::WinClose(id) => self.close_window(l, id),
+            MenuAct::WinQuit(id) => self.quit_app(l, id),
+            MenuAct::WinKeys(id) => self.open_cheat(l, Some(id)),
             MenuAct::Restart => self.start_ending(l, Ending::Restart),
             MenuAct::RestartWindows => {
-                let set = crate::efi::windows_entry().ok_or_else(|| String::from("non trovo la voce di avvio di Windows")).and_then(crate::efi::set_boot_next);
+                let set = crate::efi::windows_entry()
+                    .ok_or_else(|| String::from("non trovo la voce di avvio di Windows"))
+                    .and_then(crate::efi::set_boot_next);
                 match set {
                     Ok(()) => {
                         crate::info!("desktop", "restarting into Windows");
@@ -1649,15 +1712,12 @@ impl Desktop {
                 self.open_id(l, "settings");
             }
             MenuAct::TrashEmpty => self.empty_trash(l),
+            MenuAct::FolderOpen | MenuAct::FolderPin | MenuAct::FolderUnpin => self.folder_menu_act(l, act),
             MenuAct::Store => self.open_id(l, "store"),
             MenuAct::Activity => self.open_id(l, "monitor"),
             MenuAct::Overview => self.open_overview(l),
-            MenuAct::Widgets => {
-                settings::update(|s| s.widgets = !s.widgets);
-                for w in self.widgets() {
-                    l.damage(ui::with_shadow(w));
-                }
-            }
+            MenuAct::Widgets => self.toggle_widgets(l),
+            MenuAct::EditWidgets => self.edit_widgets(l),
             MenuAct::NextWallpaper => {
                 let cur = settings::get().wallpaper;
                 let i = res::WALLPAPERS.iter().position(|(n, _)| *n == cur).unwrap_or(0);
@@ -1821,7 +1881,99 @@ impl Desktop {
     fn close_popup(&mut self, l: &mut Looper) {
         if let Some(p) = self.popup.take() {
             l.damage(self.popup_area(&p));
+            if let Some((id, _)) = p.of {
+                if let Some(w) = self.window_mut(id) {
+                    w.menu_open = None;
+                    let r = ui::with_shadow(w.title_rect());
+                    l.damage(r);
+                }
+            }
         }
+    }
+
+    /// Opens menu `m` of window `id`'s title row under its title.
+    fn open_window_menu(&mut self, l: &mut Looper, id: u32, m: usize) {
+        self.close_popup(l);
+        let Some(w) = self.window(id) else { return };
+        let rects = w.menu_rects();
+        let Some(r) = rects.get(m).copied() else { return };
+        let menus = w.app.menus();
+        let mut items: Vec<(String, Option<MenuAct>)> = Vec::new();
+        if let Some(menu) = menus.get(m) {
+            for (i, it) in menu.items.iter().enumerate() {
+                if it.label.is_empty() {
+                    items.push((String::new(), None));
+                    continue;
+                }
+                let label = match &it.keys {
+                    Some(k) => format!("{}\t{}", it.label, wm::keys_label(k)),
+                    None => it.label.clone(),
+                };
+                items.push((label, Some(MenuAct::App(id, m as u8, i as u8, it.icon))));
+            }
+        } else {
+            // "Finestra", after the app's.
+            let full = if w.full() { "Esci da schermo intero" } else { "Schermo intero" };
+            items.push((String::from("Riduci nel dock\tJust+M"), Some(MenuAct::WinMinimize(id))));
+            items.push((format!("{full}\tJust+F"), Some(MenuAct::WinFull(id))));
+            items.push((String::from("Scorciatoie da tastiera\tJust+K"), Some(MenuAct::WinKeys(id))));
+            items.push((String::new(), None));
+            items.push((String::from("Chiudi la finestra\tJust+W"), Some(MenuAct::WinClose(id))));
+            items.push((String::from("Chiudi l'app\tJust+Q"), Some(MenuAct::WinQuit(id))));
+        }
+        let area = self.monitor_of(w.rect);
+        let mut p = Popup::menu(r.x, r.bottom() + 6, items, area);
+        p.of = Some((id, m));
+        if let Some(w) = self.window_mut(id) {
+            w.menu_open = Some(m);
+            l.damage(ui::with_shadow(w.title_rect()));
+        }
+        self.show_popup(l, p);
+    }
+
+    /// Keys while a menu is open: ↑ ↓ choose, Invio does it, ← → go to
+    /// the menu beside (a window's), Esc closes it. True if taken.
+    fn popup_key(&mut self, l: &mut Looper, k: KeyEvent) -> bool {
+        let Some(p) = &mut self.popup else { return false };
+        let choosable: Vec<usize> = (0..p.items.len()).filter(|&i| p.items[i].1.is_some()).collect();
+        if choosable.is_empty() {
+            return false;
+        }
+        let at = p.sel.and_then(|s| choosable.iter().position(|&i| i == s));
+        match k.key {
+            Key::Down => {
+                p.sel = Some(choosable[at.map_or(0, |a| (a + 1) % choosable.len())]);
+            }
+            Key::Up => {
+                p.sel = Some(choosable[at.map_or(choosable.len() - 1, |a| (a + choosable.len() - 1) % choosable.len())]);
+            }
+            Key::Enter | Key::Char(' ') => {
+                let act = p.sel.and_then(|s| p.items[s].1);
+                self.close_popup(l);
+                if let Some(act) = act {
+                    self.menu_act(l, act);
+                }
+                return true;
+            }
+            Key::Left | Key::Right if p.of.is_some() => {
+                let (id, m) = p.of.unwrap_or((0, 0));
+                let n = self.window(id).map_or(1, |w| w.menu_rects().len()).max(1);
+                let next = if k.key == Key::Left { (m + n - 1) % n } else { (m + 1) % n };
+                self.open_window_menu(l, id, next);
+                if let Some(p) = &mut self.popup {
+                    p.sel = (0..p.items.len()).find(|&i| p.items[i].1.is_some());
+                }
+                return true;
+            }
+            Key::Escape => {
+                self.close_popup(l);
+                return true;
+            }
+            _ => return false,
+        }
+        let r = p.rect;
+        l.damage(ui::with_shadow(r));
+        true
     }
 
     /// What a popup paints.
@@ -1834,30 +1986,14 @@ impl Desktop {
     // settings, the network and Bluetooth, do not disturb, brightness and
     // volume, and the buttons to lock, restart and power off.
 
-    // The notification centre: the month, and the notifications.
-
-    fn notices_rect(&self) -> Rect {
-        let top = self.clock_btn().bottom() + 10;
-        let m = self.main_mon();
-        let w = 640.min(m.w - 32);
-        Rect::new(m.x + (m.w - w) / 2, top, w, 450.min(m.bottom() - top - 110))
-    }
-
-    fn notices_parts(&self) -> (Rect, Rect) {
-        let r = self.notices_rect();
-        let half = (r.w - 10) / 2;
-        (Rect::new(r.x, r.y, half, r.h), Rect::new(r.x + half + 10, r.y, r.w - half - 10, r.h))
-    }
-
-    fn clear_btn(&self) -> Rect {
-        let (_, n) = self.notices_parts();
-        Rect::new(n.x + (n.w - 150) / 2, n.bottom() - 46, 150, 32)
-    }
-
     // ------------------------------------------------------------------
     // Input
 
     fn press(&mut self, l: &mut Looper, x: i32, y: i32, double: bool) {
+        if self.cheat.is_some() {
+            self.close_cheat(l);
+            return;
+        }
         if self.sh.ending.is_some() {
             return;
         }
@@ -1866,17 +2002,20 @@ impl Desktop {
             return;
         }
         if let Some(p) = &self.popup {
-            if p.kind == PopupKind::Notices && p.rect.contains(x, y) {
-                if !self.history.is_empty() && self.clear_btn().contains(x, y) {
-                    self.history.clear();
-                    l.damage(ui::with_shadow(p.rect));
-                } else if self.notices_parts().0.contains(x, y) {
-                    self.close_popup(l);
-                    self.open_id(l, "calendar");
-                }
-                return;
-            }
             let choice = p.item_rects().into_iter().find(|(r, _)| r.contains(x, y)).and_then(|(_, i)| p.items[i].1);
+            // A window's menu: a press on another of its titles opens that
+            // one; on the same title, it closes.
+            if let Some((id, m)) = p.of {
+                let other = self.window(id).and_then(|w| w.menu_rects().iter().position(|r| r.contains(x, y)));
+                if let Some(o) = other {
+                    if o == m {
+                        self.close_popup(l);
+                    } else {
+                        self.open_window_menu(l, id, o);
+                    }
+                    return;
+                }
+            }
             self.close_popup(l);
             if let Some(act) = choice {
                 self.menu_act(l, act);
@@ -1888,30 +2027,31 @@ impl Desktop {
         if self.shell_press(l, x, y) {
             return;
         }
+        // Arranging the widgets: its buttons and the gallery are on top.
+        if self.desk_press_over(l, x, y) {
+            return;
+        }
         let covered = self.clock_covered();
         if !covered && self.spaces_btn().is_some_and(|b| b.contains(x, y)) {
             self.open_overview(l);
             return;
         }
         if !covered && self.clock_shown() && self.clock_btn().contains(x, y) {
-            let p = Popup { kind: PopupKind::Notices, rect: self.notices_rect(), items: Vec::new(), anim: Anim::new(180), up: false, settled: false };
-            self.show_popup(l, p);
+            // The clock and the date lock the computer again.
+            self.lock_screen(l);
             return;
         }
         // Windows, the top one first.
 
-        let hit = self
-            .windows
-            .iter()
-            .rev()
-            .filter(|w| w.shown(self.space) && !self.moving(w.id))
-            .find_map(|w| w.hit(x, y).map(|h| (w.id, h)));
+        let hit =
+            self.windows.iter().rev().filter(|w| w.shown(self.space) && !self.moving(w.id)).find_map(|w| w.hit(x, y).map(|h| (w.id, h)));
         if let Some((id, hit)) = hit {
             self.shell_window_click(l);
             if self.focused() != Some(id) {
                 self.raise(l, id);
             }
             match hit {
+                Hit::Menu(m) => self.open_window_menu(l, id, m),
                 Hit::Close => self.close_window(l, id),
                 Hit::Minimize => self.minimize(l, id),
                 Hit::Full => self.full(l, id),
@@ -1935,7 +2075,10 @@ impl Desktop {
                     self.act(l, Some(id), action);
                 }
             }
+            return;
         }
+        // The desktop itself: the widgets and the chips.
+        self.desk_press_under(l, x, y);
     }
 
     fn dock_press(&mut self, l: &mut Looper, item: &DockItem) {
@@ -1966,6 +2109,12 @@ impl Desktop {
     }
 
     fn key(&mut self, l: &mut Looper, k: KeyEvent) {
+        if self.cheat.is_some() && !self.sh.locked {
+            self.close_cheat(l);
+            if matches!(k.key, Key::Escape | Key::Super) {
+                return;
+            }
+        }
         if self.sh.ending.is_some() || self.sh.locked {
             self.shell_key(l, k);
             return;
@@ -1993,8 +2142,25 @@ impl Desktop {
             Key::VolumeUp | Key::VolumeDown | Key::Mute => return self.volume_key(l, k.key),
             _ => {}
         }
+        if self.popup.is_some() && self.popup_key(l, k) {
+            return;
+        }
         if self.popup.is_some() && k.key == Key::Escape {
             self.close_popup(l);
+            return;
+        }
+        // F10, as on Windows and Linux: the first menu of the window in
+        // front, its first item chosen.
+        if k.key == Key::F(10) && !k.ctrl && !k.alt {
+            if let Some(id) = self.focused() {
+                self.open_window_menu(l, id, 0);
+                if let Some(p) = &mut self.popup {
+                    p.sel = (0..p.items.len()).find(|&i| p.items[i].1.is_some());
+                }
+                return;
+            }
+        }
+        if self.desk_key(l, k) {
             return;
         }
         if self.shell_key(l, k) {
@@ -2036,10 +2202,6 @@ impl Desktop {
                     _ => {}
                 }
             }
-            if k.ctrl && matches!(k.key, Key::Char('q') | Key::Char('Q')) {
-                self.close_window(l, id);
-                return;
-            }
             // F11: full screen and back.
             if k.key == Key::F(11) {
                 self.full(l, id);
@@ -2080,6 +2242,12 @@ impl Desktop {
         }
         let was = self.mouse;
         self.mouse = (x, y);
+        if held && self.overview.is_none() && self.card_drag(l, x, y) {
+            return;
+        }
+        if self.overview.is_none() && self.desk_move(l, x, y) {
+            return;
+        }
         if held && self.carry.is_some() {
             self.carry_move(l, was, x, y);
             return;
@@ -2167,7 +2335,7 @@ impl Desktop {
                     }
                     return;
                 }
-                Some(Drag::Volume | Drag::Brightness | Drag::Hud | Drag::Seek) => {
+                Some(Drag::Volume | Drag::Brightness | Drag::Hud | Drag::Seek | Drag::MVol) => {
                     self.slide(l, x, y);
                     return;
                 }
@@ -2176,6 +2344,14 @@ impl Desktop {
         }
         if let Some(p) = &self.popup {
             l.damage(p.rect);
+            // A window's menu open: over another of its titles, that one
+            // opens, as in a menu bar.
+            if let Some((id, m)) = p.of {
+                let other = self.window(id).and_then(|w| w.menu_rects().iter().position(|r| r.contains(x, y)));
+                if let Some(o) = other.filter(|&o| o != m) {
+                    self.open_window_menu(l, id, o);
+                }
+            }
         }
         // The bar's parts light up; over a full-screen window it peeks up
         // at the bottom edge.
@@ -2184,17 +2360,12 @@ impl Desktop {
             return;
         }
         // Window buttons light up; the app under the pointer hears of it.
-        let under = self
-            .windows
-            .iter()
-            .rev()
-            .filter(|w| w.shown(self.space) && !self.moving(w.id))
-            .find(|w| w.rect.contains(x, y))
-            .map(|w| w.id);
+        let under =
+            self.windows.iter().rev().filter(|w| w.shown(self.space) && !self.moving(w.id)).find(|w| w.rect.contains(x, y)).map(|w| w.id);
         if self.hovered != under {
             if let Some(old) = self.hovered.and_then(|id| self.windows.iter_mut().find(|w| w.id == id)) {
                 let body = old.body();
-                let redraw = old.app.hover(None, body) | old.hover.take().is_some();
+                let redraw = old.app.hover(None, body) | old.hover.take().is_some() | old.menu_hot.take().is_some();
                 if redraw {
                     l.damage(old.bounds());
                 }
@@ -2205,6 +2376,11 @@ impl Desktop {
             let btn = win.buttons().iter().position(|b| b.contains(x, y));
             if btn != win.hover {
                 win.hover = btn;
+                l.damage(ui::with_shadow(win.title_rect()));
+            }
+            let hot = win.menu_rects().iter().position(|r| r.contains(x, y));
+            if hot != win.menu_hot {
+                win.menu_hot = hot;
                 l.damage(ui::with_shadow(win.title_rect()));
             }
             let body = win.body();
@@ -2355,6 +2531,9 @@ impl Desktop {
             self.overview_release(l);
             return;
         }
+        if self.desk_release(l) {
+            return;
+        }
         if let Some(carry) = self.carry.take() {
             self.drag = None;
             self.carry_drop(l, carry);
@@ -2395,8 +2574,7 @@ impl Desktop {
         }
         let cb = self.clock_btn();
         let (clock, date) = clock_strings();
-        let lit = (cb.contains(self.mouse.0, self.mouse.1) && !self.clock_covered())
-            || self.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Notices);
+        let lit = cb.contains(self.mouse.0, self.mouse.1) && !self.clock_covered();
         let ink = ui::luminance(&self.blur, cb) > 150;
         let (fg, hover_bg) = if ink { (0xFF15_151A, WALL_LIT_INK) } else { (ui::WHITE, WALL_LIT) };
         if lit {
@@ -2425,54 +2603,14 @@ impl Desktop {
         }
     }
 
-    fn draw_widgets(&self, c: &mut Canvas, r: Rect) {
-        let n = self.show_widgets();
-        let ws = self.widgets();
-        let d = now();
-        let name = settings::get().name;
-        // A panel of the theme: (text, dimmed text).
-        let pane = |c: &mut Canvas, g: Rect| -> (u32, u32) {
-            ui::light_glass(c, &self.blur, g, 24, true);
-            (ui::text(), ui::text_dim())
-        };
-        if n > 0 && r.overlaps(&ui::with_shadow(ws[0])) {
-            let g = ws[0];
-            let (fg, dim) = pane(c, g);
-            let hello = match d.hour {
-                5..=11 => "Buongiorno",
-                12..=17 => "Buon pomeriggio",
-                _ => "Buonasera",
-            };
-            // The greeting (the clock floats at the top already).
-            let date = format!("{} {} {}", WEEKDAYS[d.weekday as usize % 7], d.day, MONTHS[(d.month as usize + 11) % 12]);
-            ui::caps(c, g.x + 22, g.y + 20, &date, dim);
-            text::draw(c, Font::Title, g.x + 20, g.y + 40, &text::fit(Font::Title, hello, g.w - 40), fg);
-            if !name.is_empty() {
-                text::draw(c, Font::Heading, g.x + 22, g.y + 88, &text::fit(Font::Heading, &name, g.w - 44), dim);
-            }
-        }
-        if n > 1 && r.overlaps(&ui::with_shadow(ws[1])) {
-            let g = ws[1];
-            let (fg, dim) = pane(c, g);
-            draw_month(c, g, &d, fg, dim);
-        }
-        if n > 2 && r.overlaps(&ui::with_shadow(ws[2])) {
-            let g = ws[2];
-            let (fg, dim) = pane(c, g);
-            ui::caps(c, g.x + 20, g.y + 20, "Sistema", dim);
-            let (used, _, total) = crate::mem::usage();
-            let bar = Rect::new(g.x + 20, g.y + 50, g.w - 40, 8);
-            c.fill_round(bar, 4, ui::cell());
-            let fw = (bar.w as u64 * used).checked_div(total).unwrap_or(0) as i32;
-            c.fill_round(Rect::new(bar.x, bar.y, fw.max(8), bar.h), 4, fg);
-            text::draw(c, Font::Small, g.x + 20, g.y + 66, &format!("Memoria: {} in uso su {}", Size(used), Size(total)), dim);
-            let up = time::uptime_ms() / 60_000;
-            let net = if crate::net::online() { "connessa" } else { "assente" };
-            text::draw(c, Font::Small, g.x + 20, g.y + 88, &format!("Acceso da {} h {} min · rete {net}", up / 60, up % 60), dim);
-        }
+    fn draw_popup(&self, c: &mut Canvas, p: &Popup) {
+        // Menus follow the theme, as windows do.
+        let was = justkit::color::themed(true);
+        self.draw_popup_themed(c, p);
+        justkit::color::themed(was);
     }
 
-    fn draw_popup(&self, c: &mut Canvas, p: &Popup) {
+    fn draw_popup_themed(&self, c: &mut Canvas, p: &Popup) {
         let saved = c.clip();
         c.set_clip(saved.intersect(&p.shown()));
         match p.kind {
@@ -2490,58 +2628,34 @@ impl Desktop {
                         continue;
                     };
                     let r = Rect::new(p.rect.x + 6, y, p.rect.w - 12, 32);
-                    let hot = r.contains(self.mouse.0, self.mouse.1);
+                    let index = p.items.iter().position(|it| core::ptr::eq(&it.0, label)).unwrap_or(usize::MAX);
+                    let hot = r.contains(self.mouse.0, self.mouse.1) || p.sel == Some(index);
                     if hot {
                         c.fill_round(r, 12, ui::sel());
                     }
-                    let ink = if hot { ui::text() } else { ui::WHITE_DIM };
+                    let ink = if hot {
+                        ui::text()
+                    } else if ui::is_light() {
+                        0xFF3A_3A3C
+                    } else {
+                        ui::WHITE_DIM
+                    };
                     let mid = r.y + r.h / 2;
                     k.icon(c, act.icon(), 16, r.x + 12, mid - 8, ink);
+                    // The keys that do the same, at the right.
+                    let (label, keys) = label.split_once('\t').unwrap_or((label.as_str(), ""));
+                    let kw = if keys.is_empty() { 0 } else { text::width(Font::Small, keys) + 16 };
+                    if !keys.is_empty() {
+                        let (sh, _) = text::metrics(Font::Small);
+                        text::draw_right(c, Font::Small, r.right() - 12, mid - sh / 2, keys, ui::text_dim());
+                    }
                     // A window's title may be long (a dock icon's menu).
-                    k.text_fit(c, Font::Body, r.x + 38, mid, r.w - 50, label, ui::text());
+                    k.text_fit(c, Font::Body, r.x + 38, mid, r.w - 50 - kw, label, ui::text());
                     y += 34;
                 }
             }
-            PopupKind::Notices => self.draw_notices(c),
         }
         c.set_clip(saved);
-    }
-
-    fn draw_notices(&self, c: &mut Canvas) {
-        let (cal, list) = self.notices_parts();
-        for r in [cal, list] {
-            ui::drop_shadow(c, r, 26, 18, 80);
-            ui::panel(c, r, 26);
-        }
-        draw_month(c, Rect::new(cal.x + 6, cal.y + 8, cal.w - 12, cal.h - 16), &now(), ui::text(), ui::text_dim());
-        if self.history.is_empty() {
-            let (lh, _) = text::metrics(Font::Body);
-            text::draw_centered(c, Font::Body, list.x + list.w / 2, list.y + list.h / 2 - lh, "Nessuna notifica", ui::text_dim());
-            return;
-        }
-        let saved = c.clip();
-        c.set_clip(saved.intersect(&Rect::new(list.x, list.y + 8, list.w, list.h - 64)));
-        let mut y = list.y + 12;
-        for (title, body, icon, at) in self.history.iter().rev() {
-            if y > list.bottom() - 64 {
-                break;
-            }
-            let r = Rect::new(list.x + 12, y, list.w - 24, 78);
-            ui::well_pane(c, r, 18);
-            res::draw_icon(c, icon, 44, r.x + 14, r.y + 17);
-            let tx = r.x + 72;
-            let tw = r.right() - tx - 14;
-            let tw_title = tw - text::width(Font::Small, at) - 8;
-            text::draw(c, Font::Strong, tx, r.y + 16, &text::fit(Font::Strong, title, tw_title), ui::text());
-            text::draw_right(c, Font::Small, r.right() - 14, r.y + 18, at, ui::text_faint());
-            for (k, line) in text::wrap(Font::Small, body, tw).iter().take(2).enumerate() {
-                text::draw(c, Font::Small, tx, r.y + 38 + k as i32 * 17, line, ui::text_dim());
-            }
-            y += 88;
-        }
-        c.set_clip(saved);
-        let cb = self.clear_btn();
-        ui::button(c, cb, "Cancella tutto", false, cb.contains(self.mouse.0, self.mouse.1));
     }
 
     fn draw_overview(&self, c: &mut Canvas, o: &Overview) {
@@ -2645,7 +2759,6 @@ impl Desktop {
             c.fill_circle(x0 + i * 18, r.y + 68, 4, alpha(col));
         }
     }
-
 }
 
 /// The window at the bottom of window `i`'s family (`up`: what each window
@@ -2786,7 +2899,7 @@ impl View for Desktop {
         self.overview = None;
         self.fx.clear();
         let m = self.main_mon();
-        self.sh.bar.set_screen(m.w as f32, m.h as f32, time::uptime_ms());
+        self.sh.bar.set_screen(m.w as f32, m.h as f32, crate::gui::anim_ms());
         // Each window stays on its monitor (the nearest one, if its monitor
         // went away), fitted into it.
         let places: Vec<(Rect, Rect, Rect)> = self
@@ -2825,6 +2938,7 @@ impl View for Desktop {
             || self.windows.iter().any(|w| w.shown(self.space) && w.app.animating())
             || self.overview.as_ref().is_some_and(|o| !o.settled || o.closing || o.held.is_some())
             || self.space_hud.is_some()
+            || self.desk_animating()
     }
 
     fn event(&mut self, l: &mut Looper, ev: Event) -> bool {
@@ -2840,7 +2954,6 @@ impl View for Desktop {
 }
 
 impl Desktop {
-
     /// Locks the screen after the minutes chosen in the settings without
     /// input, when a password is set.
     fn idle_lock(&mut self, l: &mut Looper) {
@@ -2854,7 +2967,7 @@ impl Desktop {
     }
 
     fn handle(&mut self, l: &mut Looper, ev: Event) -> bool {
-        if matches!(ev, Event::Press { .. } | Event::Key(_) | Event::Move { .. } | Event::Wheel { .. }) {
+        if matches!(ev, Event::Press { .. } | Event::Key(_) | Event::Shortcut(_) | Event::Move { .. } | Event::Wheel { .. }) {
             self.last_input = time::uptime_ms();
         }
         if matches!(ev, Event::Tick) && !self.sh.locked {
@@ -2921,6 +3034,7 @@ impl Desktop {
                     y,
                     alloc::vec![
                         ("Cambia sfondo", Some(MenuAct::NextWallpaper)),
+                        ("Modifica i widget…", Some(MenuAct::EditWidgets)),
                         (widgets, Some(MenuAct::Widgets)),
                         ("Impostazioni Schermo…", Some(MenuAct::Display)),
                         ("", None),
@@ -2948,25 +3062,37 @@ impl Desktop {
                 }
             }
             Event::Key(k) => self.key(l, k),
+            Event::Shortcut(k) => self.shortcut(l, k),
             Event::Tick => {
+                self.cheat_tick(l);
                 let d = now();
                 let minute = d.hour * 60 + d.min;
                 if minute != self.minute {
                     self.minute = minute;
                     l.damage(self.clock_zone());
-                    for w in self.widgets().iter().take(self.show_widgets()) {
-                        l.damage(ui::with_shadow(*w));
+                    self.desk_minute(l);
+                    // The automatic theme turns with the hour.
+                    if settings::turn_theme() {
+                        l.damage(self.screen());
                     }
                 }
-                let second = time::uptime_ms() / 5000;
-                if second != self.second {
-                    self.second = second;
-                    if self.show_widgets() > 2 {
-                        l.damage(ui::with_shadow(self.widgets()[2]));
-                    }
-                }
+                self.desk_tick(l);
+                wm::publish(
+                    self.windows
+                        .iter()
+                        .map(|w| wm::OpenWindow {
+                            id: w.id,
+                            title: w.app.title(),
+                            icon: String::from(w.app.icon()),
+                            pid: w.app.pid(),
+                            minimized: w.minimized,
+                        })
+                        .collect(),
+                );
                 for w in self.windows.iter_mut() {
-                    if !w.minimized && w.app.tick() {
+                    // The clock ticks also minimised: its alarms and timer ring.
+                    let ticked = (!w.minimized || w.app.kind() == "clock") && w.app.tick();
+                    if ticked && !w.minimized {
                         let body = w.body();
                         l.damage(w.app.changed(body).map_or(body, |r| r.intersect(&body)));
                     }
@@ -3068,6 +3194,7 @@ impl Desktop {
                     }
                 }
                 self.shell_frame(l);
+                self.desk_frame(l);
                 let space = self.space;
                 for w in self.windows.iter_mut() {
                     if w.shown(space) && w.app.animating() && w.app.frame() {
@@ -3113,7 +3240,7 @@ impl Desktop {
             return;
         }
         c.blit(&self.sharp, r.x, r.y, r);
-        self.draw_widgets(c, r);
+        self.draw_desk(c, r);
         let clock_under = self.clock_covered();
         if clock_under && r.overlaps(&self.clock_zone()) {
             self.draw_clock(c);
@@ -3154,12 +3281,21 @@ impl Desktop {
         if !clock_under && r.overlaps(&self.clock_zone()) {
             self.draw_clock(c);
         }
-        if let Some(p) = &self.popup {
+        self.draw_desk_over(c, r);
+        // A menu of the launchpad's (a folder's) is over it.
+        let over_lp = self.sh.menu_folder_open();
+        if let Some(p) = self.popup.as_ref().filter(|_| !over_lp) {
             if r.overlaps(&ui::with_shadow(p.rect)) {
                 self.draw_popup(c, p);
             }
         }
         self.draw_launchpad(c);
+        self.draw_desk_held(c);
+        if let Some(p) = self.popup.as_ref().filter(|_| over_lp) {
+            if r.overlaps(&ui::with_shadow(p.rect)) {
+                self.draw_popup(c, p);
+            }
+        }
         if r.overlaps(&self.dock_zone()) {
             self.draw_bar(c);
         }
@@ -3171,6 +3307,13 @@ impl Desktop {
         if let Some(carry) = &self.carry {
             if r.overlaps(&carry_rect(self.mouse.0, self.mouse.1)) {
                 self.draw_carry(c, carry);
+            }
+        }
+        if let Some(ch) = &self.cheat {
+            if r.overlaps(&ui::with_shadow(ch.rect)) {
+                let was = justkit::color::themed(true);
+                draw_cheat(c, ch);
+                justkit::color::themed(was);
             }
         }
         self.draw_black(c);
@@ -3240,13 +3383,14 @@ pub fn run(d: &mut Display) {
         next_id: 1,
         drag: None,
         popup: None,
+        cheat: None,
+        cheat_held: false,
         fx: Vec::new(),
         bounce: None,
         starting: Vec::new(),
         crashed: Vec::new(),
         mouse: (-1, -1),
         minute: u64::MAX,
-        second: 0,
         last_new: None,
         hovered: None,
         history: Vec::new(),
@@ -3263,6 +3407,7 @@ pub fn run(d: &mut Display) {
         pins_from: pins,
         settings_seen: settings::changes(),
         dock_menu: None,
+        desk: Desk::new(),
     };
     desk.sync_idle_now();
     let mut l = Looper::new(d);

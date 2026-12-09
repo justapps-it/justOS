@@ -44,23 +44,47 @@ use justrt::sys::{call, check};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// The left button went down (`double`: the second click of a pair).
-    Press { x: i32, y: i32, double: bool },
+    Press {
+        x: i32,
+        y: i32,
+        double: bool,
+    },
     /// The right button went down.
-    Menu { x: i32, y: i32 },
+    Menu {
+        x: i32,
+        y: i32,
+    },
     Release,
     /// The pointer moved (with the button `held` or not).
-    Move { x: i32, y: i32, held: bool },
+    Move {
+        x: i32,
+        y: i32,
+        held: bool,
+    },
     Leave,
     Key(KeyEvent),
     /// The wheel: positive is down.
     Scroll(i32),
     /// The window got a new size (the canvas already has it).
-    Resize { w: i32, h: i32 },
+    Resize {
+        w: i32,
+        h: i32,
+    },
     /// The user closed the window: the program should end.
     Close,
     /// `count` files were dropped at x, y ([`Window::dropped`] says which).
     /// Only for windows made with [`DROPS`].
-    Drop { x: i32, y: i32, count: usize },
+    Drop {
+        x: i32,
+        y: i32,
+        count: usize,
+    },
+    /// Item `item` of menu `menu` was chosen in the window's menus (one
+    /// without keys: those come as [`Event::Key`]). See [`Window::set_menus`].
+    Command {
+        menu: usize,
+        item: usize,
+    },
 }
 
 /// [`Window::with_flags`]: the user may resize the window.
@@ -108,7 +132,8 @@ pub fn fonts_for(scale: i32) -> justrt::Result<&'static Fonts> {
     }
     // SAFETY: programs have a single thread; ATLAS was set by fonts().
     let Some(data) = (unsafe { ATLAS }) else { return Ok(f) };
-    let Some(sharp) = justrt::fs::read("sys:/system/fonts@2x.bin").ok().and_then(|d| Fonts::parse(alloc::boxed::Box::leak(d.into_boxed_slice())))
+    let Some(sharp) =
+        justrt::fs::read("sys:/system/fonts@2x.bin").ok().and_then(|d| Fonts::parse(alloc::boxed::Box::leak(d.into_boxed_slice())))
     else {
         // Without them text is stretched from the normal faces.
         return Ok(f);
@@ -189,6 +214,24 @@ impl Window {
         call(sys::WIN_TITLE, self.handle, title.as_ptr() as u64, title.len() as u64, 0, 0);
     }
 
+    /// The menus of the window's title row, as the system's apps have them
+    /// beside their name ("File", "Modifica"...). One line per thing:
+    /// `# Title` starts a menu, `-` is a line between items, any other line
+    /// an item: its label, then optionally a tab and its keys ("Ctrl+S"),
+    /// then a tab and a symbol's name (lucide.dev). An item with keys sends
+    /// those keys; one without comes as [`Event::Command`]. An older system
+    /// ignores it.
+    ///
+    /// ```text
+    /// # File
+    /// Nuova partita\tCtrl+N\tplus
+    /// -
+    /// Record
+    /// ```
+    pub fn set_menus(&self, text: &str) {
+        call(sys::WIN_MENU, self.handle, text.as_ptr() as u64, text.len() as u64, 0, 0);
+    }
+
     /// The content in two panes, as the system's apps with a sidebar: the
     /// sidebar `width` units wide at the left, the content from `width +
     /// WIN_PANE_GAP` (0: one pane). The panes are the window's; the program
@@ -229,6 +272,7 @@ impl Window {
                 Event::Resize { w, h }
             }
             sys::WIN_EV_DROP => Event::Drop { x: raw[1] as i32, y: raw[2] as i32, count: raw[3] as usize },
+            sys::WIN_EV_MENU => Event::Command { menu: raw[1] as usize, item: raw[2] as usize },
             _ => return None,
         };
         Some(ev)

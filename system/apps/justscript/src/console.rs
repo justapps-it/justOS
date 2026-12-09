@@ -53,7 +53,16 @@ pub fn symbols() -> Option<&'static Symbols> {
 
 impl Console {
     pub fn new(gui: bool, title: &str) -> Console {
-        Console { gui, title: title.to_string(), lines: Vec::new(), win: None, view_open: false, input: None, prompt: String::new(), status: None }
+        Console {
+            gui,
+            title: title.to_string(),
+            lines: Vec::new(),
+            win: None,
+            view_open: false,
+            input: None,
+            prompt: String::new(),
+            status: None,
+        }
     }
 
     pub fn print(&mut self, text: &str) {
@@ -183,7 +192,15 @@ impl Console {
                 let h = kit.field_height(FieldKind::Input, 1);
                 let r = Rect::new(inner.x, bottom - h, inner.w, h);
                 let placeholder = if self.prompt.is_empty() { "Scrivi e premi Invio" } else { self.prompt.as_str() };
-                let f = Field { text: line, placeholder, focused: true, caret: true, icon: justkit::icon("chevron-right"), lines: 1, ..Field::default() };
+                let f = Field {
+                    text: line,
+                    placeholder,
+                    focused: true,
+                    caret: true,
+                    icon: justkit::icon("chevron-right"),
+                    lines: 1,
+                    ..Field::default()
+                };
                 kit.field(c, r, &f);
                 bottom = r.y - 12;
             }

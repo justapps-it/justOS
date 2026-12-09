@@ -37,6 +37,9 @@ const SECTIONS: [(&str, &str); 11] = [
     ("Installate", "download"),
     ("Aggiornamenti", "refresh-cw"),
 ];
+/// The filter by where apps come from: all, then each [`Origin`], then
+/// justOS's own (justScript included).
+const ORIGINS: [&str; 5] = ["Tutte", "Windows", "Linux", "Android", "justOS"];
 const UPDATES: usize = 10;
 const INSTALLED: usize = 9;
 const CARD_H: i32 = 90;
@@ -116,6 +119,22 @@ impl Item {
         }
     }
 
+    /// Where the app comes from, for the dot on its icon: Windows, Linux
+    /// or Android. justOS's own apps and justScript programs have none.
+    fn origin(&self) -> Option<Origin> {
+        match self {
+            Item::Local(_) => None,
+            Item::Remote(a) if a.category.eq_ignore_ascii_case("android") || a.tags.iter().any(|t| t == "android" || t == "apk") => {
+                Some(Origin::Android)
+            }
+            Item::Remote(a) => match a.platform {
+                Platform::Windows => Some(Origin::Windows),
+                Platform::Linux => Some(Origin::Linux),
+                Platform::Justos => None,
+            },
+        }
+    }
+
     fn installed(&self) -> Option<PackageInfo> {
         store::installed(self.id())
     }
@@ -179,6 +198,12 @@ pub struct Store {
     watching: Vec<String>,
     /// Shown under the title while the catalog is fetched.
     note: String,
+    /// The card chosen with the keyboard, an index into [`Self::shown`].
+    sel: Option<usize>,
+    /// The area of the last frame, to keep the chosen card in sight.
+    last: Rect,
+    /// The filter by where apps come from, an index into [`ORIGINS`].
+    origin: usize,
 }
 
 fn load_items() -> Vec<Item> {
@@ -207,6 +232,9 @@ impl Store {
             searching: false,
             watching: Vec::new(),
             note: String::from("Aggiorno il catalogo…"),
+            sel: None,
+            last: Rect::new(0, 0, 960, 620),
+            origin: 0,
         }
     }
 
@@ -214,17 +242,23 @@ impl Store {
         (0..self.items.len())
             .filter(|&i| {
                 let it = &self.items[i];
-                if self.search.is_empty() {
-                    it.in_section(self.section)
-                } else {
-                    it.matches(&self.search)
-                }
+                let origin_ok = match self.origin {
+                    1 => it.origin() == Some(Origin::Windows),
+                    2 => it.origin() == Some(Origin::Linux),
+                    3 => it.origin() == Some(Origin::Android),
+                    4 => it.origin().is_none(),
+                    _ => true,
+                };
+                origin_ok && if self.search.is_empty() { it.in_section(self.section) } else { it.matches(&self.search) }
             })
             .collect()
     }
 
     fn featured(&self) -> Option<usize> {
-        self.items.iter().position(|i| matches!(i, Item::Remote(a) if a.featured && a.id == "gimp")).or_else(|| self.items.iter().position(|i| matches!(i, Item::Remote(a) if a.featured)))
+        self.items
+            .iter()
+            .position(|i| matches!(i, Item::Remote(a) if a.featured && a.id == "gimp"))
+            .or_else(|| self.items.iter().position(|i| matches!(i, Item::Remote(a) if a.featured)))
     }
 
     fn content(area: Rect) -> Rect {
@@ -247,6 +281,23 @@ impl Store {
         } else {
             c.y + 60
         }
+    }
+
+    /// The filter by origin, at the right of the title (none in a narrow
+    /// window: the menu Provenienza has it too).
+    fn origin_rect(area: Rect) -> Option<Rect> {
+        let c = Self::content(area);
+        let seg = ORIGINS.iter().map(|l| text::width(Font::Strong15, l)).max().unwrap_or(0) + 28;
+        let w = seg * ORIGINS.len() as i32 + 3 * (ORIGINS.len() as i32 - 1);
+        (c.w >= w + 200).then(|| Rect::new(c.right() - 14 - w, c.y + 12, w, 32))
+    }
+
+    fn set_origin(&mut self, o: usize) -> Action {
+        self.origin = o.min(ORIGINS.len() - 1);
+        self.view = View::List;
+        self.scroll = 0;
+        self.sel = None;
+        Action::Redraw
     }
 
     fn card(&self, area: Rect, k: usize) -> Rect {
@@ -288,16 +339,59 @@ impl Store {
         [Rect::new(c.x + 170, c.y + 154, 120, 36), Rect::new(c.x + 300, c.y + 154, 120, 36)]
     }
 
+    fn cols(area: Rect) -> usize {
+        if Self::content(area).w > 620 {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Shows a category from the start.
+    fn go(&mut self, i: usize) -> Action {
+        self.section = i.min(SECTIONS.len() - 1);
+        self.view = View::List;
+        self.scroll = 0;
+        self.search.clear();
+        self.searching = false;
+        self.sel = None;
+        Action::Redraw
+    }
+
+    /// Moves the keyboard choice by `d` cards and scrolls it into sight.
+    fn step(&mut self, d: i32) {
+        let n = self.shown().len() as i32;
+        if n == 0 {
+            return;
+        }
+        let k = match self.sel {
+            None => 0,
+            Some(k) => (k as i32 + d).clamp(0, n - 1),
+        } as usize;
+        self.sel = Some(k);
+        let area = self.last;
+        let ct = Self::content(area);
+        let r = self.card(area, k);
+        if r.y < ct.y + 56 {
+            self.scroll = (self.scroll - (ct.y + 56 - r.y)).max(0);
+        } else if r.bottom() > ct.bottom() - 8 {
+            self.scroll += r.bottom() - (ct.bottom() - 8);
+        }
+    }
+
     /// Draws an app's icon: its own picture once installed, else a tile in
     /// its colour with its initials.
     fn draw_icon(c: &mut Canvas, it: &Item, size: i32, x: i32, y: i32) {
         if let Some(icon) = store::icon(it.id()) {
             res::draw_icon(c, &icon, size, x, y);
-            return;
+        } else {
+            match it {
+                Item::Local(p) => res::draw_icon(c, if p.gui { "window" } else { "terminal" }, size, x, y),
+                Item::Remote(a) => draw_tile(c, Rect::new(x, y, size, size), &a.name, a.color),
+            }
         }
-        match it {
-            Item::Local(p) => res::draw_icon(c, if p.gui { "window" } else { "terminal" }, size, x, y),
-            Item::Remote(a) => draw_tile(c, Rect::new(x, y, size, size), &a.name, a.color, a.platform),
+        if let Some(o) = it.origin() {
+            origin_dot(c, Rect::new(x, y, size, size), o);
         }
     }
 
@@ -307,7 +401,11 @@ impl Store {
             return ("", false);
         }
         match it.installed() {
-            Some(_) if update_for(it.id()).is_some_and(|u| matches!(u.state, appupdate::State::Available | appupdate::State::Failed(_))) => ("Aggiorna", true),
+            Some(_)
+                if update_for(it.id()).is_some_and(|u| matches!(u.state, appupdate::State::Available | appupdate::State::Failed(_))) =>
+            {
+                ("Aggiorna", true)
+            }
             Some(_) => ("Apri", false),
             None => ("Ottieni", true),
         }
@@ -435,7 +533,7 @@ impl Store {
             hover: self.hover == Some(row),
             ..Default::default()
         };
-        k.setting(c, row, [justkit::kit::size::CARD_RADIUS; 4], &auto, appupdate::auto(), ui::WHITE, false);
+        k.setting(c, row, [justkit::kit::size::CARD_RADIUS; 4], &auto, appupdate::auto(), ui::accent(), false);
         let top = Self::updates_top(area);
         if list.is_empty() {
             let w = (ct.w - 24).min(420);
@@ -497,7 +595,10 @@ impl Store {
             return Action::Redraw;
         }
         for (r, u) in self.update_rows(area, list.len()).into_iter().zip(list.iter()) {
-            if Self::get_btn(r).contains(ax, ay) && u.state != appupdate::State::Installed && !matches!(u.state, appupdate::State::Downloading { .. }) {
+            if Self::get_btn(r).contains(ax, ay)
+                && u.state != appupdate::State::Installed
+                && !matches!(u.state, appupdate::State::Downloading { .. })
+            {
                 return self.update(&u.id);
             }
         }
@@ -589,7 +690,7 @@ impl Store {
                     }
                     k.row_box(c, r, justkit::corners(i, n, ROW_RAD, 6, false), self.hover == Some(r), false);
                     let name = repo.full_name.rsplit('/').next().unwrap_or("");
-                    draw_tile(c, Rect::new(r.x + 12, r.y + 9, 44, 44), name, 0xFF3B_4252, Platform::Linux);
+                    draw_tile(c, Rect::new(r.x + 12, r.y + 9, 44, 44), name, 0xFF3B_4252);
                     text::draw(c, Font::Strong16, r.x + 70, r.y + 11, &text::fit(Font::Strong16, &repo.full_name, r.w - 200), ui::text());
                     text::draw(c, Font::Small, r.x + 70, r.y + 34, &text::fit(Font::Small, &repo.description, r.w - 200), ui::text_dim());
                     let stars = format!("{}", repo.stars);
@@ -603,7 +704,14 @@ impl Store {
                 text::draw(c, Font::Body, ct.x + 14, ct.y + 62, &text::fit(Font::Body, &repo.description, ct.w - 30), ui::text_dim());
                 k.caps(c, Font::Caps, ct.x + 14, ct.y + 98, &format!("Ultima versione {tag}"), 1, ui::text_faint());
                 if assets.is_empty() {
-                    text::draw(c, Font::Body, ct.x + 14, ct.y + 130, "Nessuna versione per justOS (Linux statico o Windows x64) in questa release.", ui::text_dim());
+                    text::draw(
+                        c,
+                        Font::Body,
+                        ct.x + 14,
+                        ct.y + 130,
+                        "Nessuna versione per justOS (Linux statico o Windows x64) in questa release.",
+                        ui::text_dim(),
+                    );
                 }
                 let n = assets.len();
                 for (i, (r, a)) in Self::repo_rows(area, n, 0).into_iter().map(|r| r.offset(0, 64)).zip(assets.iter()).enumerate() {
@@ -617,7 +725,14 @@ impl Store {
                     let it = Item::Remote(self.asset_app(&repo, a));
                     self.draw_button(c, Self::get_btn(r), &it);
                 }
-                text::draw(c, Font::Small, ct.x + 14, ct.bottom() - 26, "Le app di GitHub non sono verificate da justOS: installa solo progetti di cui ti fidi.", ui::text_faint());
+                text::draw(
+                    c,
+                    Font::Small,
+                    ct.x + 14,
+                    ct.bottom() - 26,
+                    "Le app di GitHub non sono verificate da justOS: installa solo progetti di cui ti fidi.",
+                    ui::text_faint(),
+                );
             }
         }
     }
@@ -640,11 +755,22 @@ impl Store {
         ui::icon_button(c, back, "chevron-left", self.hover == Some(back));
         Self::draw_icon(c, it, 128, ct.x + 20, ct.y + 58);
         text::draw(c, Font::Title, ct.x + 170, ct.y + 60, &text::fit(Font::Title, it.name(), ct.w - 190), ui::text());
-        text::draw(c, Font::Body, ct.x + 170, ct.y + 102, &text::fit(Font::Body, &match it {
-                Item::Remote(a) if !a.size.is_empty() => format!("{} · {} · {}", it.developer(), it.category(), a.size),
-                _ => format!("{} · {}", it.developer(), it.category()),
-            }, ct.w - 300), ui::text_dim());
-        platform_chip(c, ct.x + 170, ct.y + 126, it.platform());
+        text::draw(
+            c,
+            Font::Body,
+            ct.x + 170,
+            ct.y + 102,
+            &text::fit(
+                Font::Body,
+                &match it {
+                    Item::Remote(a) if !a.size.is_empty() => format!("{} · {} · {}", it.developer(), it.category(), a.size),
+                    _ => format!("{} · {}", it.developer(), it.category()),
+                },
+                ct.w - 300,
+            ),
+            ui::text_dim(),
+        );
+        item_chip(c, ct.x + 170, ct.y + 126, it);
         let [get, remove] = Self::page_btns(area);
         self.draw_button(c, get, it);
         if it.installed().is_some() && store::job(it.id()).is_none_or(|j| j.result.is_some()) {
@@ -664,7 +790,10 @@ impl Store {
         let (version, size, license, kind) = match it {
             Item::Local(p) => (
                 installed.as_ref().map(|i| i.version.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| p.version.clone()),
-                format!("{}", Size(p.size)), String::from("—"), String::from(if p.gui { "App" } else { "Terminale" })),
+                format!("{}", Size(p.size)),
+                String::from("—"),
+                String::from(if p.gui { "App" } else { "Terminale" }),
+            ),
             Item::Remote(a) => (
                 installed.as_ref().map(|p| p.version.clone()).filter(|v| !v.is_empty()).unwrap_or_else(|| String::from("Ultima")),
                 String::from(if a.github.is_empty() { "—" } else { "GitHub" }),
@@ -672,7 +801,13 @@ impl Store {
                 String::from("Terminale"),
             ),
         };
-        let facts = [("Versione", version), ("Fonte", size), ("Licenza", license), ("Tipo", kind)];
+        let from = String::from(match it.origin() {
+            Some(Origin::Windows) => "Windows",
+            Some(Origin::Linux) => "Linux",
+            Some(Origin::Android) => "Android",
+            None => "justOS",
+        });
+        let facts = [("Versione", version), ("Provenienza", from), ("Fonte", size), ("Licenza", license), ("Tipo", kind)];
         let fw = (ct.w - 32) / facts.len() as i32;
         for (k, (label, value)) in facts.iter().enumerate() {
             let x = ct.x + 16 + k as i32 * fw + fw / 2;
@@ -745,7 +880,7 @@ fn spin() -> u32 {
 }
 
 /// A tile in a colour with initials (an app with no picture yet).
-fn draw_tile(c: &mut Canvas, r: Rect, name: &str, color: u32, platform: Platform) {
+fn draw_tile(c: &mut Canvas, r: Rect, name: &str, color: u32) {
     let rad = r.w * 30 / 128;
     c.fill_round_grad(r, rad, color, crate::gui::gfx::mix(color, 0xFF10_0C10, 110));
     let mut initials: String = name.chars().filter(|ch| ch.is_alphanumeric()).take(2).collect();
@@ -761,13 +896,46 @@ fn draw_tile(c: &mut Canvas, r: Rect, name: &str, color: u32, platform: Platform
     };
     let (lh, _) = text::metrics(font);
     text::draw_centered(c, font, r.x + r.w / 2, r.y + (r.h - lh) / 2 - r.h / 16, &initials, 0xFFFF_FFFF);
-    if r.w >= 56 {
-        let bw = r.w * 34 / 128;
-        let badge = Rect::new(r.right() - bw - r.w / 12, r.bottom() - r.h * 34 / 128, bw, r.h * 22 / 128);
-        c.fill_round(badge, badge.h / 3, 0x8C00_0000);
-        let label = if platform == Platform::Windows { "win" } else { ">_" };
-        let (sh, _) = text::metrics(Font::Small);
-        text::draw_centered(c, Font::Small, badge.x + badge.w / 2, badge.y + (badge.h - sh) / 2, label, 0xFFFF_FFFF);
+}
+
+/// Where an app comes from, shown as a dot on its icon.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Windows,
+    Linux,
+    Android,
+}
+
+impl Origin {
+    /// Its colour and the symbol inside the dot.
+    fn look(self) -> (u32, &'static str) {
+        match self {
+            Origin::Windows => (0xFF00_78D4, "app-window"),
+            Origin::Linux => (0xFFE8_A317, "terminal"),
+            Origin::Android => (0xFF3D_DC84, "smartphone"),
+        }
+    }
+}
+
+/// The dot in the top-right corner of an icon in `r`: the colour of where
+/// the app comes from, its symbol inside, a ring of the window round it.
+fn origin_dot(c: &mut Canvas, r: Rect, o: Origin) {
+    let (color, sym) = o.look();
+    let d = (r.w * 30 / 100).clamp(14, 34);
+    let (cx, cy) = (r.right() - d / 2 + d / 8, r.y + d / 2 - d / 8);
+    c.fill_circle(cx, cy, d / 2 + 2, justkit::color::DOT_RING);
+    c.fill_circle(cx, cy, d / 2, color);
+    if d >= 20 {
+        ui::kit().icon_mid(c, sym, d * 6 / 10, cx, cy, 0xFFFF_FFFF);
+    }
+}
+
+/// An item's platform chip; Android apps say so.
+fn item_chip(c: &mut Canvas, x: i32, y: i32, it: &Item) {
+    if it.origin() == Some(Origin::Android) {
+        ui::kit().tag(c, x, y, "Android", ui::symbol("smartphone"), "neutral");
+    } else {
+        platform_chip(c, x, y, it.platform());
     }
 }
 
@@ -783,6 +951,57 @@ fn platform_chip(c: &mut Canvas, x: i32, y: i32, p: Platform) {
 }
 
 impl App for Store {
+    fn menus(&self) -> alloc::vec::Vec<crate::gui::wm::Menu> {
+        use crate::dev::input::Key as K;
+        use crate::gui::wm as m;
+        alloc::vec![
+            m::Menu::new(
+                "Negozio",
+                alloc::vec![
+                    m::item("Cerca", "search", m::ctrl(K::Char('f'))),
+                    m::item("Controlla gli aggiornamenti", "refresh-cw", m::ctrl(K::Char('r'))),
+                    m::line(),
+                    m::item("Indietro", "chevron-left", m::key(K::Backspace))
+                ]
+            ),
+            m::Menu::new(
+                "Categorie",
+                alloc::vec![
+                    m::item("Scopri", "compass", m::ctrl(K::Char('1'))),
+                    m::item("Ufficio", "file-text", m::ctrl(K::Char('2'))),
+                    m::item("Multimedia", "music", m::ctrl(K::Char('3'))),
+                    m::item("Giochi", "gamepad-2", m::ctrl(K::Char('4'))),
+                    m::item("Creatività", "palette", m::ctrl(K::Char('5'))),
+                    m::item("Sviluppatori", "code", m::ctrl(K::Char('6'))),
+                    m::item("Strumenti", "wrench", m::ctrl(K::Char('7'))),
+                    m::item("Internet", "globe", m::ctrl(K::Char('8'))),
+                    m::item("Windows", "app-window", m::ctrl(K::Char('9'))),
+                    m::item("Installate", "download", m::ctrl(K::Char('0'))),
+                    m::item("Aggiornamenti", "refresh-cw", m::ctrl(K::Char('u')))
+                ]
+            ),
+            m::Menu::new(
+                "Provenienza",
+                alloc::vec![
+                    m::command("Tutte", if self.origin == 0 { "check" } else { "layout-grid" }),
+                    m::line(),
+                    m::command("Windows", if self.origin == 1 { "check" } else { "app-window" }),
+                    m::command("Linux", if self.origin == 2 { "check" } else { "terminal" }),
+                    m::command("Android", if self.origin == 3 { "check" } else { "smartphone" }),
+                    m::command("justOS e justScript", if self.origin == 4 { "check" } else { "sparkles" })
+                ]
+            )
+        ]
+    }
+
+    fn command(&mut self, menu: usize, item: usize) -> Action {
+        match (menu, item) {
+            (2, 0) => self.set_origin(0),
+            (2, i @ 2..=5) => self.set_origin(i - 1),
+            _ => Action::None,
+        }
+    }
+
     fn title(&self) -> String {
         String::from("Negozio")
     }
@@ -808,6 +1027,7 @@ impl App for Store {
     }
 
     fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, focused: bool) {
+        self.last = area;
         ui::search_field(c, Self::search_rect(area), &self.search, "Cerca app", self.searching && focused);
         let k = ui::kit();
         k.caps(c, Font::Caps, area.x + 22, area.y + 70, "Categorie", 2, ui::text_faint());
@@ -824,8 +1044,8 @@ impl App for Store {
                 let w = text::width(Font::Small, &label) + 14;
                 let badge = Rect::new(r.right() - w - 10, r.y + (r.h - 20) / 2, w, 20);
                 let on = chosen == Some(i);
-                c.fill_round(badge, 10, if on { ui::INK } else { ui::ACCENT });
-                k.text_center(c, Font::Small, badge.x + w / 2, badge.y + 10, &label, if on { ui::WHITE } else { ui::INK });
+                c.fill_round(badge, 10, if on { ui::ink() } else { ui::accent() });
+                k.text_center(c, Font::Small, badge.x + w / 2, badge.y + 10, &label, if on { ui::accent() } else { ui::ink() });
             }
         }
         let ct = Self::content(area);
@@ -852,8 +1072,14 @@ impl App for Store {
         let title = if self.search.is_empty() { SECTIONS[self.section].0 } else { "Risultati" };
         text::draw(c, Font::Title, ct.x + 14, ct.y + 8, title, ui::text());
         let k = ui::kit();
+        let filter = Self::origin_rect(area);
+        if let Some(f) = filter {
+            let hover = ui::segments(f, ORIGINS.len()).iter().position(|s| Some(*s) == self.hover);
+            ui::segmented_hover(c, f, &ORIGINS, self.origin, hover);
+        }
         if !self.note.is_empty() {
-            text::draw_right(c, Font::Small, ct.right() - 16, ct.y + 22, &self.note, ui::text_faint());
+            let x = filter.map_or(ct.right() - 16, |f| f.x - 16);
+            text::draw_right(c, Font::Small, x, ct.y + 22, &self.note, ui::text_faint());
         }
         let shown = self.shown();
         if self.show_banner() {
@@ -889,9 +1115,12 @@ impl App for Store {
             k.modular(c, r, [CARD_RAD; 4], self.hover == Some(r));
             Self::draw_icon(c, &it, 58, r.x + 16, r.y + 16);
             text::draw(c, Font::Strong16, r.x + 90, r.y + 14, &text::fit(Font::Strong16, it.name(), r.w - 220), ui::text());
-            platform_chip(c, r.x + 90, r.y + 38, it.platform());
+            item_chip(c, r.x + 90, r.y + 38, &it);
             text::draw(c, Font::Small, r.x + 90, r.y + 64, &text::fit(Font::Small, it.about(), r.w - 220), ui::text_faint());
             self.draw_button(c, Self::get_btn(r), &it);
+            if self.sel == Some(n) && focused {
+                c.stroke_round(r, CARD_RAD, 2, ui::accent());
+            }
         }
         if !self.search.is_empty() {
             let g = self.github_row(area);
@@ -922,11 +1151,7 @@ impl App for Store {
         self.searching = false;
         for i in 0..SECTIONS.len() {
             if Self::place(area, i).contains(ax, ay) {
-                self.section = i;
-                self.view = View::List;
-                self.scroll = 0;
-                self.search.clear();
-                return Action::Redraw;
+                return self.go(i);
             }
         }
         match self.view.clone() {
@@ -980,6 +1205,11 @@ impl App for Store {
         if self.section == UPDATES && self.search.is_empty() {
             return self.press_updates(area, ax, ay);
         }
+        if let Some(f) = Self::origin_rect(area) {
+            if let Some(o) = ui::segments(f, ORIGINS.len()).iter().position(|s| s.contains(ax, ay)) {
+                return self.set_origin(o);
+            }
+        }
         if self.show_banner() {
             let b = Self::banner(area);
             if let Some(fi) = self.featured() {
@@ -1032,6 +1262,9 @@ impl App for Store {
                 }
             }
             View::List => {
+                if let Some(f) = Self::origin_rect(area) {
+                    targets.extend(ui::segments(f, ORIGINS.len()));
+                }
                 if self.show_banner() {
                     let b = Self::banner(area);
                     targets.push(Rect::new(b.x + 28, b.bottom() - 52, 104, 36));
@@ -1054,18 +1287,135 @@ impl App for Store {
     }
 
     fn key(&mut self, ev: KeyEvent) -> Action {
+        if ev.ctrl {
+            return match ev.key {
+                // Ctrl+1…9 and 0: the categories down the sidebar.
+                Key::Char(c @ '1'..='9') => self.go(c as usize - '1' as usize),
+                Key::Char('0') => self.go(9),
+                Key::Char('u' | 'U') => self.go(UPDATES),
+                Key::Char('f' | 'F' | 'k' | 'K') => {
+                    self.searching = true;
+                    self.view = View::List;
+                    Action::Redraw
+                }
+                // Ctrl+R: look for new versions now.
+                Key::Char('r' | 'R') => {
+                    if !crate::net::online() {
+                        return Action::Notify(String::from("Aggiornamenti"), String::from("Serve una connessione a internet."), "store");
+                    }
+                    if !appupdate::checking() {
+                        appupdate::check_in_background();
+                    }
+                    self.go(UPDATES)
+                }
+                Key::Up => self.go((self.section + SECTIONS.len() - 1) % SECTIONS.len()),
+                Key::Down => self.go((self.section + 1) % SECTIONS.len()),
+                _ => Action::None,
+            };
+        }
         if ev.key == Key::Escape {
-            self.view = View::List;
-            self.search.clear();
-            self.searching = false;
+            if self.searching && !self.search.is_empty() {
+                self.search.clear();
+                self.sel = None;
+            } else if !matches!(self.view, View::List) {
+                self.view = View::List;
+            } else {
+                self.searching = false;
+                self.sel = None;
+            }
             return Action::Redraw;
         }
-        if self.searching && ev.key == Key::Enter && !self.search.trim().is_empty() && self.shown().is_empty() {
-            self.start_github_search();
-            return Action::Redraw;
+        // An app's page: Invio gets or opens it, Canc removes it.
+        if let View::Page(it) = self.view.clone() {
+            return match ev.key {
+                Key::Enter => self.act(&it),
+                Key::Delete if it.installed().is_some() => self.remove(&it),
+                Key::Backspace | Key::Left => {
+                    self.view = View::List;
+                    Action::Redraw
+                }
+                _ => Action::None,
+            };
+        }
+        if matches!(self.view, View::GitHub) {
+            if ev.key == Key::Backspace {
+                self.view = View::List;
+                return Action::Redraw;
+            }
+            return Action::None;
+        }
+        let cols = Self::cols(self.last) as i32;
+        let list = self.section != UPDATES || !self.search.is_empty();
+        if !list && ev.key == Key::Enter && !self.searching {
+            let left = appupdate::list()
+                .iter()
+                .filter(|u| u.state != appupdate::State::Installed && !matches!(u.state, appupdate::State::Downloading { .. }))
+                .count();
+            return if left > 0 { self.update("all") } else { Action::None };
+        }
+        match ev.key {
+            Key::Down if list => {
+                self.step(if self.sel.is_none() { 0 } else { cols });
+                return Action::Redraw;
+            }
+            Key::Up if list => {
+                self.step(-cols);
+                return Action::Redraw;
+            }
+            Key::Right if list && !self.searching => {
+                self.step(1);
+                return Action::Redraw;
+            }
+            Key::Left if list && !self.searching => {
+                self.step(-1);
+                return Action::Redraw;
+            }
+            Key::Home if list && !self.searching => {
+                self.sel = None;
+                self.step(0);
+                self.scroll = 0;
+                return Action::Redraw;
+            }
+            Key::End if list && !self.searching => {
+                self.sel = None;
+                self.step(i32::MAX / 2);
+                return Action::Redraw;
+            }
+            Key::Enter => {
+                let shown = self.shown();
+                if let Some(&i) = self.sel.and_then(|k| shown.get(k)) {
+                    self.view = View::Page(self.items[i].clone());
+                    return Action::Redraw;
+                }
+                if !self.search.trim().is_empty() && shown.is_empty() {
+                    self.start_github_search();
+                    return Action::Redraw;
+                }
+                if !self.search.is_empty() && !shown.is_empty() {
+                    self.sel = Some(0);
+                    self.view = View::Page(self.items[shown[0]].clone());
+                    return Action::Redraw;
+                }
+                return Action::None;
+            }
+            // Spazio gets the chosen app without opening its page.
+            Key::Char(' ') if !self.searching => {
+                let shown = self.shown();
+                if let Some(&i) = self.sel.and_then(|k| shown.get(k)) {
+                    let it = self.items[i].clone();
+                    return self.act(&it);
+                }
+                return Action::None;
+            }
+            _ => {}
+        }
+        // Typing anywhere searches.
+        if !self.searching && matches!(ev.key, Key::Char(c) if c.is_alphanumeric()) {
+            self.searching = true;
         }
         if self.searching && ui::edit_text(&mut self.search, &ev, 40) {
             self.scroll = 0;
+            self.sel = None;
             self.view = View::List;
             return Action::Redraw;
         }

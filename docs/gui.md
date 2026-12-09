@@ -61,8 +61,7 @@ Presa a modello da macOS:
 
 - **Niente barra in alto**: l'ora e la data fluttuano al centro, con le
   cifre in pixel morbidi (bianche o nere secondo lo sfondo, con una
-  piccola ombra). Un clic apre il **centro notifiche** con il calendario
-  del mese e le notifiche ricevute.
+  piccola ombra). Un clic sull'ora o sulla data blocca lo schermo.
 - **La barra dinamica**: un'unica superficie di vetro scuro in basso al
   centro dello schermo principale, che prende il posto del dock, dell'isola,
   del centro di controllo, di Applicazioni, della schermata di blocco e dei
@@ -82,7 +81,9 @@ Presa a modello da macOS:
   *Rimuovi dal dock* / *Mantieni nel dock*, *Chiudi*; per il Cestino *Apri*
   e *Svuota cestino*). Le app tenute stanno nelle impostazioni (`dock`).
 - **Centro di controllo** (clic sullo stato): sopra la barra una pillola con
-  il nome dell'account e un pulsante con l'ingranaggio delle Impostazioni;
+  il nome dell'account, un gruppo di due pulsanti, *Controlli* e
+  *Notifiche* (con il numero delle notifiche non ancora viste), e un
+  pulsante con l'ingranaggio delle Impostazioni;
   nella barra i riquadri *Wi-Fi* e *Bluetooth* (viola quando sono collegati;
   la freccia apre la loro pagina con le reti o i dispositivi, l'interruttore
   e *Impostazioni Wi-Fi…*), *Non disturbare*, due cursori verticali per
@@ -90,12 +91,81 @@ Presa a modello da macOS:
   Musica con riproduci e avanti, *Blocca*, *Riavvia*, *Spegni* e la batteria
   (o *Corrente* senza batteria). Esc o un clic fuori tornano indietro di un
   passo.
-- **Widget** (tasto destro → *Mostra i widget*): saluto, calendario del
-  mese, stato del sistema.
+- **Centro notifiche**: la pagina *Notifiche* del centro di controllo, della
+  stessa misura, così le due pagine si scambiano sul posto. A sinistra il
+  mese (un clic apre Calendario), a destra le notifiche ricevute, la più
+  recente in alto, tre alla volta (la rotella scorre le altre), ognuna con
+  la sua X; sotto, quante sono e *Cancella tutto*.
+- **Widget**: sulla scrivania ci sono solo widget (le app stanno nel
+  launchpad). Sono nove: *Saluto* (con la data e il nome), *Calendario*
+  (oggi e il prossimo evento, o tutto il mese), *Eventi* (i prossimi del
+  Calendario), *Promemoria* (le cose da fare), *Note* (l'ultima nota),
+  *Musica* (il brano, play/pausa e avanti), *Sistema* (memoria, rete, da
+  quanto è acceso), *Batteria* e *Spazio* (lo spazio libero dei dischi).
+  Sono di vetro scuro come la barra e stanno su una griglia di celle
+  quadrate da 148 punti, in tre misure: piccolo (una cella), medio (due
+  affiancate), grande (due per due); ogni widget ha le sue. La griglia
+  occupa tutta la scrivania tranne il posto dell'orologio, l'angolo dei
+  chip (in alto a destra) e la fascia del dock. Un clic su un widget apre
+  la sua app. Il tasto destro → *Modifica i widget…* li sistema: l'orologio
+  lascia il posto a *Aggiungi widget* e *Fine*, le celle libere si vedono
+  appena, ogni widget ha un «−» in alto a sinistra per toglierlo e, se ha
+  più misure, un arco nell'angolo in basso a destra che si trascina per
+  ingrandirlo o rimpicciolirlo. Un widget si trascina dove si vuole e,
+  lasciato, scivola alla cella libera più vicina. *Aggiungi widget* apre la
+  galleria con quelli che mancano; un clic lo mette nel primo posto libero.
+  Esc, *Fine* o un clic sulla scrivania vuota finiscono. Tutto si muove
+  sulla molla della barra: un widget nuovo arriva da 0,8 della sua misura
+  mettendosi a fuoco, uno tolto si sfoca e sparisce, uno spostato scivola
+  al suo posto andando appena oltre. La disposizione resta nelle
+  impostazioni (`desk`, come `greeting:m:0:0,calendar:l:0:1`); su uno
+  schermo più piccolo quello che non ci sta va nel posto libero più vicino,
+  rimpicciolito se serve. *Mostra/Nascondi i widget* li toglie tutti senza
+  dimenticarli (`widgets`).
+- **Cartelle sulla scrivania**: una cartella del launchpad diventa un
+  widget con le sue app, in tre misure: piccola (quattro icone due per
+  due), media (quattro in fila con il nome sotto, come la scheda del
+  launchpad) e grande (fino a dodici, in tre file). Se le app sono più di
+  quelle che ci stanno, l'ultimo posto tiene quattro icone piccole, *Altre
+  n*. Ci si arriva in tre modi: si trascina fuori la scheda della cartella
+  (il launchpad se ne va, la scheda diventa il widget sotto il puntatore e,
+  lasciata, va alla cella libera più vicina), tasto destro sulla scheda →
+  *Aggiungi alla scrivania*, oppure il pulsante *Aggiungi alla scrivania*
+  della cartella aperta (che poi dice *Sulla scrivania*: un clic la toglie).
+  Un clic su un'app del widget la apre; altrove, la cartella si apre nel
+  launchpad crescendo dal widget. Si sposta, si ridimensiona e si toglie
+  come gli altri widget; nelle impostazioni è `folder=<nome>`
+  (`folder=Giochi:m:2:0`). Le sue app si aggiornano ogni minuto, così una
+  app installata compare da sola.
+- **Chip**: quello che va e viene compare in alto a destra come una
+  pillola: una chiavetta USB collegata (un clic la apre in File, il
+  pulsante la espelle dopo averci scritto tutto), la batteria sotto il
+  15 %, gli aggiornamenti pronti, il disco di sistema quasi pieno, un
+  dispositivo Bluetooth connesso. Arrivano come le notifiche (una bolla che
+  cade e si allarga in pillola, il testo si mette a fuoco) e se ne vanno
+  quando la cosa finisce; la X ne chiude uno finché non torna. Se ne
+  vedono tre, il più nuovo in alto. Con un'app a tutto schermo, dove
+  l'orologio non c'è, il chip nuovo compare per quattro secondi in alto al
+  centro, al posto dell'orologio, poi rientra. `desk usb <nome>` nella
+  shell seriale ne fa comparire uno finto, per le prove.
 - **Launchpad** (il logo o Ctrl+Spazio): la barra diventa un campo di
-  ricerca e sopra compare la griglia di tutte le app, comprese quelle
-  installate dal Negozio, a pagine (pallini, frecce, rotella); si scrive e
-  Invio apre la prima, Esc chiude. La ricerca è anche quella di **Spotlight**: sopra le app
+  ricerca e sopra compaiono le **cartelle**, come la Libreria app
+  dell'iPhone ma rettangolari: una scheda di vetro larga per ogni tipo di
+  app (*Suggerite*, cioè le ultime aperte da qui, poi *Sistema*,
+  *Produttività*, *Multimedia*, *Creatività*, *Internet*, *Ufficio*, *Just
+  Apps*, *Giochi*, *Strumenti*, *Sviluppatori*, *Windows*...), con il nome
+  sotto. Una scheda tiene quattro icone grandi in fila; se le app sono di
+  più, al quarto posto ci sono quattro icone piccole. Un clic su un'icona
+  grande apre l'app, un clic sul resto della scheda apre la cartella: la
+  scheda cresce in un pannello con tutte le sue app (la rotella scorre le
+  righe in più); un clic fuori o Esc la chiude. Le app del Negozio vanno
+  nella cartella della loro categoria, i programmi Linux in quella delle
+  loro *Categories*, quelli Windows in *Windows*. Non esiste una cartella
+  di una sola app: queste app finiscono insieme in *Altre*, e se ne resta
+  una sola è mostrata da sola, senza scheda, con il suo nome, dove starebbe
+  la prima icona di una scheda (in colonna con le icone sopra). Le schede vanno a pagine
+  (pallini, frecce, rotella). Appena si scrive, al posto delle cartelle
+  compare la griglia delle app trovate; Invio apre la prima, Esc chiude. La ricerca è anche quella di **Spotlight**: sopra le app
   compaiono i **calcoli** (`12*3+4` → `= 40`, Invio lo copia), le
   **impostazioni** per parola («sfondo», «volume», «password», «processore»...)
   e i **file e le cartelle** della home per nome, che si aprono con l'app
@@ -111,20 +181,33 @@ Presa a modello da macOS:
   rilegge il disco. Maiuscole e minuscole, anche accentate, sono uguali.
 - **Notifiche**: un'app installata, un timer scaduto, un file salvato, un
   programma che si è chiuso per un errore. Una mini pillola (l'icona
-  dell'app e il titolo) esce da dietro la barra e si posa sopra di lei per
-  4,6 secondi, poi ci rientra: la barra resta il dock e si può usare. Un
-  clic sulla pillola la fa espandere: la barra prende il suo posto e
+  dell'app e il titolo) esce dalla barra come una goccia d'acqua, legata
+  al dock da un collo che si assottiglia finché si stacca: sale e si
+  allarga nello stesso momento, su una sola molla (appena oltre la sua
+  misura, una volta), e quello che dice si mette a fuoco quando ha quasi
+  la sua forma. Quando la goccia si stacca (o ci ricade) il bordo del dock
+  cede un poco, come l'acqua. Resta sopra la barra per 4,6 secondi, poi
+  rientra senza rimbalzi: il testo va via per primo, sfocandosi, e la
+  goccia si stringe e affonda nel dock; la barra resta il dock e si può
+  usare. Un clic sulla pillola la fa rientrare allo stesso modo mentre,
+  nello stesso momento, il dock le cresce incontro e
   diventa la notifica intera (icona, app, titolo, testo e una linea che si
   consuma), poi torna il dock; un altro clic la chiude subito. Se la barra
   apre altro (lanciatore, centro di controllo) la pillola rientra. Con *Non disturbare*
   acceso la barra mostra solo *Notifica silenziata*. Restano nel centro
-  notifiche (clic sull'orologio).
-- **Musica**: mentre c'è un brano la barra si sdoppia: dal suo lato destro
-  scivola fuori una capsula di vetro con la copertina, l'equalizzatore e
-  play/pausa, e la coppia resta al centro. Un clic sulla capsula apre il
-  lettore, il pulsante mette in pausa o riprende.
-- **Tasto destro** sulla scrivania: cambiare sfondo, mostrare o
-  nascondere i widget, impostazioni dello schermo, informazioni.
+  notifiche (pagina *Notifiche* del centro di controllo).
+- **Musica**: mentre c'è un brano la barra si sdoppia, un passo alla
+  volta. Prima il dock fa posto: si sposta a sinistra e, se i due non
+  starebbero sullo schermo, tutta la barra rimpicciolisce un poco (il dock
+  tiene tutte le sue icone). Poi dal suo lato destro si stacca una goccia
+  (con il collo che la tiene al dock finché si spezza) che scivola fuori e
+  intanto si allarga in una capsula di vetro con la
+  copertina, l'equalizzatore e play/pausa. Un clic sulla capsula apre il
+  lettore, il pulsante mette in pausa o riprende. Quando la musica finisce
+  la capsula si svuota, si stringe e il dock la riassorbe; mentre lei
+  affonda il dock torna al centro e alla sua misura.
+- **Tasto destro** sulla scrivania: cambiare sfondo, modificare, mostrare
+  o nascondere i widget, impostazioni dello schermo, informazioni.
 - **Finestre**: una cornice di vetro scuro (lo sfondo sfocato sotto una
   tinta scura, una linea bianca sottile tutt'intorno e un riflesso lungo il
   bordo superiore) con il nome dell'app in alto a sinistra e, in alto a
@@ -146,7 +229,8 @@ Presa a modello da macOS:
   centrale o **F11**) la finestra prende tutto lo schermo e la barra si
   nasconde: torna portando il puntatore sul bordo in basso o premendo da
   solo il tasto logo; Esc o F11 escono. **Alt+Tab** passa alla finestra
-  successiva, **Ctrl+Q** chiude quella in primo piano.
+  successiva; le altre scorciatoie delle finestre usano il tasto Just (vedi
+  [Le scorciatoie con il tasto Just](#le-scorciatoie-con-il-tasto-just)).
 - **Dialoghi**, come in macOS e Windows: un dialogo che dice a quale
   finestra appartiene (un selettore di file o una domanda di un programma
   Linux, vedi [compat.md](compat.md)) si apre al centro di quella finestra
@@ -210,7 +294,7 @@ Presa a modello da macOS:
 
 L'aspetto di justOS è **just UI** (github.com/justapps-it/justUi): vetro
 scuro, testo bianco, il bianco come colore di risalto (con il nero sopra),
-pillole e il «gioco degli angoli». Il carattere è Google Sans Flex, i
+pillole e il «gioco degli angoli». Il carattere è Allo (di Josh Puckett, lo stesso di just UI), i
 simboli sono quelli di [Lucide](https://lucide.dev) (l'atlante
 `sys:/system/gui/symbols.bin`, fatto da `tools/assets/gen_symbols.py`). I
 componenti stanno nella libreria `justkit` (`system/libs/justkit`), la
@@ -254,20 +338,88 @@ tramite `justui::ui`.
 
 ### I colori
 
-C'è una sola tavolozza (`ui::DARK`, la stessa in `justui::ui` per i
-programmi): just UI non ha un tema chiaro. Le impostazioni scritte da
-versioni vecchie con `theme=light` si leggono e basta. Ai programmi la
-chiamata `THEME` risponde sempre «scuro» e ai programmi GTK il kernel dà il
-tema `justOS` (vedi [compat.md](compat.md)).
+Le tavolozze sono due, `ui::DARK` e `ui::LIGHT`. Il tema si sceglie in
+Impostazioni → Aspetto (*Scuro* o *Chiaro*, `theme=light` in
+`settings.txt`) e vale solo per le finestre delle app di sistema e i loro
+menu: la barra, il dock, i widget e la schermata di blocco restano scuri.
+In `justkit::color` ci sono la scelta (`set_light`) e un interruttore,
+`themed`, che `Window::draw` e il disegno dei menu accendono mentre
+disegnano; `light()` è vero solo con tutti e due. I colori «bianchi a una
+certa opacità» si scrivono `color::fg(pct)` (`ui::fg(a)`): nel chiaro
+diventano neri a tre quarti dell'opacità. *Automatico* (`theme=auto`) è
+chiaro dalle 7 alle 19 e scuro il resto del giorno: la scrivania lo
+controlla ogni minuto (`settings::turn_theme`).
+
+Anche i programmi seguono il tema: la chiamata `THEME` risponde con quello
+scelto, e `justui` la ripete a ogni evento, usa la sua tavolozza chiara
+(`ui::LIGHT`) e accende il tema di `justkit` per tutta la finestra. Le app
+justScript lo controllano ogni due secondi e si ridisegnano quando cambia
+(`arc_vm::theme::set_light`: le parole dei colori, `text`, `muted`,
+`content`..., diventano quelle chiare). Ai programmi GTK il kernel dà il
+tema `justOS` (vedi [compat.md](compat.md)), che resta scuro.
 
 I colori si leggono con le funzioni di `ui`: `ui::text()`, `text_dim()`,
 `text_faint()`, `well()`, `pane()`, `line()`, `sheen()`, `sel()`,
 `hover()`, `cell()`, `panel_top()`, `panel_bottom()`, `knob_grad()`,
-`knob_glyph()`. Sono fissi `ui::ACCENT` (bianco) e `ui::INK` (il nero da
-scriverci sopra), `RED`, `GREEN` e `WARNING` di stato e i colori dei
+`knob_glyph()`, e l'accento con `ui::accent()` (bianco nello scuro, nero
+nel chiaro) e `ui::ink()` (il colore da scriverci sopra). Sono fissi `RED`, `GREEN` e `WARNING` di stato e i colori dei
 pulsanti pericolosi (`DANGER_FILL`, `DANGER_BORDER`, `DANGER_TEXT`). Su un
 fondo bianco (il pulsante principale, la pillola scelta, un badge) il testo
-va in `ui::INK`.
+va in `ui::ink()`.
+
+### I menu delle finestre
+
+Nella riga del titolo, dopo il nome dell'app (nelle finestre divise
+all'inizio del pannello principale), ci sono i menu dell'app, come nella
+barra dei menu del Mac, e per ultimo *Finestra* (Riduci nel dock, Schermo
+intero, Scorciatoie da tastiera, Chiudi la finestra, Chiudi l'app), che il
+gestore delle finestre aggiunge a tutte. Un'app li
+dà con `App::menus()`: ogni voce ha un nome, un'icona e, se ce l'ha, la
+scorciatoia (`wm::ctrl('n')`, `wm::key(...)`), che si vede a destra nel
+menu. Scegliere una voce con una scorciatoia manda quel tasto all'app, come
+se fosse stato premuto; le altre chiamano `App::command(menu, voce)`. Un
+clic sul titolo apre il menu (un altro clic lo chiude), con un menu aperto
+basta passare sugli altri titoli; F10 apre il primo, ↑↓ scelgono la voce,
+←→ passano al menu accanto, Invio la sceglie ed Esc chiude. Le scorciatoie
+si scrivono a parole («Ctrl+Maiusc+Z», «Su», «Sinistra»): i caratteri non
+hanno le frecce.
+
+Anche i programmi hanno i loro menu, con la chiamata `WIN_MENU` (vedi
+[programmi](programmi.md)): un testo con `# Titolo` per ogni menu, `-` per
+una riga e una voce per riga (nome, poi la scorciatoia e il simbolo dopo un
+tab). Una voce con la scorciatoia manda quei tasti al programma, una senza
+l'evento `WIN_EV_MENU`. Campo minato ha *Partita* e *Livello*; le app
+justScript hanno *Vai*, con le voci e i pulsanti della loro barra laterale
+(sceglierne una è come cliccarla).
+
+### Le scorciatoie con il tasto Just
+
+Il tasto Just (il tasto Windows sulle tastiere dei PC) tiene le scorciatoie
+del sistema, così Ctrl resta alle app:
+
+| Tasti | |
+|---|---|
+| Just+W | chiude la finestra |
+| Just+Q | chiude l'app, cioè tutte le sue finestre |
+| Just+M | riduce la finestra nel dock |
+| Just+F | schermo intero, e indietro |
+| Just+Sinistra, Just+Destra | affianca la finestra a metà schermo |
+| Just+Su, Just+Giù | ingrandisce la finestra, la rimette com'era |
+| Just+Spazio | cerca e apre (il launchpad, come Ctrl+Spazio) |
+| Just+Tab | i desktop e le finestre |
+| Just+E | File |
+| Just+, | Impostazioni |
+| Just+K | il pannello delle scorciatoie |
+
+Il tasto Just **tenuto premuto da solo** per quasi un secondo mostra il
+pannello delle scorciatoie dell'app in primo piano: le voci dei suoi menu
+che ne hanno una, divise per menu, poi quelle della finestra e del sistema.
+Si chiude lasciando il tasto (Just+K lo lascia aperto fino a Esc o a un
+clic). Premuto e lasciato da solo, senza aspettare, il tasto fa salire la
+barra sopra una finestra a schermo intero, come prima. Il driver della
+tastiera dice alla scrivania quali tasti sono arrivati con Just premuto
+(`input::gui_key`), e quegli eventi (`Event::Shortcut`) non vanno alle app.
+Il codice è in `system/kernel/src/gui/desktop/keys.rs`.
 
 ### Le Impostazioni
 
@@ -358,15 +510,18 @@ marchio e la scritta di justOS.
 | Stato | Forma (unità a 1440 × 1024) | Cosa mostra |
 |---|---|---|
 | a riposo | larga quanto serve × 68 | il dock (vedi [La scrivania](#la-scrivania)) |
-| launchpad | 540 × 60 | la ricerca; sopra, la griglia delle app su un velo sfocato |
+| launchpad | 540 × 60 | la ricerca; sopra, le cartelle (o le app trovate) su un velo sfocato |
 | blocco | 340 × 540, centrata sotto l'ora | iniziale, nome, PIN o password |
 | centro di controllo | 712 × 316, con la pillola dell'account sopra | i riquadri; Wi-Fi e Bluetooth hanno una pagina loro (440 × 384) |
+| centro notifiche | 712 × 316, la stessa testa | il mese e le notifiche ricevute |
 | volume, luminosità | 400 × 68, 1,6 s | il simbolo, la barra e il valore |
 | notifica | 490 × 92, 4,6 s | l'icona e il nome dell'app, titolo, testo |
 | non disturbare | 300 × 56, 1,6 s | *Notifica silenziata* |
 | musica | 620 × 196 (clic sulla canzone nella barra) | copertina, titolo, artista, avanzamento trascinabile, casuale, indietro, riproduci, avanti, ripeti |
 | spegnimento | 420 × 180, poi 72 × 72 e un punto di 14 | *Spegnere il computer?* con *Annulla* e *Spegni*; poi una rotellina, la barra che diventa scura e lo schermo nero |
 | carica | 330 × 68, 2,6 s | *In carica* e la percentuale quando si attacca l'alimentatore |
+| sveglia | 560 × 152 (finché non si risponde) | la sveglia o il timer dell'Orologio che suona: l'ora, il nome, *Posticipa (9 min)* (*Ancora* per il timer) e *Ferma*; P posticipa, Invio o Esc fermano, le frecce e Tab scelgono il pulsante. Le sveglie suonano anche con l'Orologio chiuso: la scrivania guarda ogni minuto quelle salvate (`clock::system_tick`) |
+| download | 440 × 68, 3,2 s | un'app del Negozio che si comincia a scaricare (il nome, la barra e la percentuale, o un pezzo che scorre finché la dimensione non si sa) e poi *Installata* |
 
 Come si comporta:
 
@@ -392,7 +547,23 @@ Come si comporta:
   anche un fotogramma lento (QEMU senza accelerazione) non lascia la barra a
   metà strada.
 - Dalla shell `notify <titolo> <testo> [icona]` manda una notifica per
-  provarla.
+  provarla; `anim slow <volte>` rallenta le animazioni della barra (per
+  filmarle con `burst` di `scripts/gui-shots.py`), `anim normal` le riporta
+  alla velocità giusta.
+- Tutto si muove su una sola molla (`SPRING` in `justshell::anim`, 600 ms):
+  veloce all'inizio, va oltre di circa il 4% a metà corsa e torna, una
+  volta; larghezza, altezza e posto cambiano insieme, mai uno dopo
+  l'altro. Chiudendo (la barra che torna dock, una goccia che rientra) la
+  stessa molla non va oltre (`SETTLE`). Le gocce (`Drop`, la stessa per la
+  notifica, il clic sulla pillola e la capsula della musica) salgono e si
+  allargano insieme; quello che tengono si mette a fuoco (da 6 unità di
+  sfocatura) dal 30% della corsa e, al rientro, va via per primo. Anche i
+  contenuti della barra cambiano così: il nuovo si mette a fuoco sulla
+  molla, il vecchio si sfoca e va via.
+- Il collo fra due vetri (`Canvas::goo` in justgfx) è un minimo morbido dei
+  campi di distanza dei due rettangoli arrotondati, in sedicesimi di pixel e
+  numeri interi: c'è solo mentre sono a meno di metà della sua ampiezza
+  (18 unità), e disegna solo quello che aggiunge, con il suo bordo.
 - Rispetto al dock di prima mancano le capsule dei programmi che si avviano
   e del timer (il programma che parte ha la sua icona che rimbalza, la sua
   nota arriva come notifica), i separatori e le etichette delle icone, e le
@@ -472,21 +643,55 @@ puntatore quasi niente.
 
 | App | Cosa fa |
 |---|---|
-| File | sfoglia i volumi: risorse a sinistra, cartelle e file a destra; doppio clic apre una cartella o il file con l'app giusta; **schede** (Ctrl+T o il **+**, Ctrl+W chiude, Ctrl+Tab passa alla successiva, *Apri in una nuova scheda* sulle cartelle); tasto destro per aprire, rinominare (anche F2), spostare nel Cestino (Canc), creare una cartella; nel Cestino eliminare o svuotare; **selezione multipla** (Ctrl+clic, Maiusc+clic, Ctrl+A) e **trascinamento** tra cartelle, schede e finestre; le immagini (QOI, PNG, JPEG, GIF) mostrano la loro **miniatura** al posto dell'icona, fatta da un thread a parte (`gui/thumbs.rs`) mentre si guarda: prima quelle in vista, l'icona finché non è pronta e per sempre per i file oltre 20 MiB, le foto oltre 16 megapixel e quelli che non si leggono; le miniature (fino a 8 MiB) si ricordano per percorso, dimensione e data di modifica |
-| Editor di testo | file di testo con selezione, copia e incolla, scorrimento; Nuovo, Apri, Salva (Ctrl+N, Ctrl+O, Ctrl+S) con la scelta del file (salvando, il nome arriva con «Senza titolo» già selezionato: si scrive il nome e l'estensione resta); alla chiusura salva da solo |
-| Note | note in `sys:/home/Note`, la prima riga è il titolo, ricerca, si salvano mentre si scrive |
-| Promemoria | cose da fare, spuntate con un clic (`sys:/home/Promemoria.txt`) |
-| Calendario | un mese alla volta con le feste italiane (anche Pasqua e Pasquetta) e i propri eventi («9:30 Riunione»), salvati in `sys:/home/Calendario.txt` |
-| Orologio | l'ora qui e in altre città, cronometro con i giri, timer che suona e avvisa |
-| Calcolatrice | come quella di macOS, anche da tastiera; calcoli in virgola fissa con dodici decimali |
-| Foto | le immagini di `Immagini` e gli sfondi, in miniatura e a tutto schermo |
-| Musica | i file WAV di `Musica` e i suoni di sistema: riproduzione, pausa, brano precedente e successivo, barra di avanzamento, volume; tre brani di esempio |
-| Anteprima | un'immagine sola (QOI, PNG, JPEG, GIF), aperta da File |
-| Negozio | le app di `sys:/store` per categoria, con la loro pagina; installa, apre, rimuove |
-| Impostazioni | otto sezioni con ricerca: nome e configurazione iniziale, tema e sfondo, risoluzione e dimensione dello schermo, volume e suono all'avvio, Bluetooth, tastiera, password e blocco, permessi delle app (vedi [Le Impostazioni](#le-impostazioni)) |
-| Monitor attività | i programmi in esecuzione, il processore e la memoria nell'ultimo minuto; un programma si può terminare |
-| Info sistema | panoramica, dispositivi con i loro driver, dischi con lo spazio libero |
-| Terminale | la shell di justOS: l'unico posto dove si vedono le righe di comando; `help` elenca i comandi e `help <comando>` ne spiega uno, in italiano; i nomi dei comandi e le loro parole chiave (`drv list`, `sysupdate check`) restano in inglese |
+| File | sfoglia i volumi: risorse a sinistra, cartelle e file a destra; doppio clic apre una cartella o il file con l'app giusta; **schede** (Ctrl+T o il **+**, Ctrl+W chiude, Ctrl+Tab passa alla successiva, *Apri in una nuova scheda* sulle cartelle); tasto destro per aprire, rinominare (anche F2), spostare nel Cestino (Canc), creare una cartella; nel Cestino eliminare o svuotare; **selezione multipla** (Ctrl+clic, Maiusc+clic, Ctrl+A) e **trascinamento** tra cartelle, schede e finestre; le immagini (QOI, PNG, JPEG, GIF) mostrano la loro **miniatura** al posto dell'icona, fatta da un thread a parte (`gui/thumbs.rs`) mentre si guarda: prima quelle in vista, l'icona finché non è pronta e per sempre per i file oltre 20 MiB, le foto oltre 16 megapixel e quelli che non si leggono; le miniature (fino a 8 MiB) si ricordano per percorso, dimensione e data di modifica; **ricerca** (Ctrl+F, la lente o basta scrivere in una cartella, vedi [La ricerca in File](#la-ricerca-in-file)) |
+| Editor di testo | a sinistra i file recenti (un clic li apre), a destra il file con nome e cartella, annulla e ripeti (Ctrl+Z, Ctrl+Y), trova (Ctrl+F, «1 di 3», le parole evidenziate, F3), sostituisci uno o tutti (Ctrl+H), vai alla riga (Ctrl+G), menu della vista (testo più grande o più piccolo, Ctrl+più e Ctrl+meno, carattere monospaziato, numeri di riga, da soli per il codice), rientro e elenchi che continuano con Invio; la barra di stato dice riga, colonna, parole, caratteri e se è salvato. Nuovo, Apri, Salva, Salva con nome (Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Maiusc+S); alla chiusura salva da solo |
+| Note | note in `sys:/home/Note`, la prima riga è il titolo; a sinistra le fissate e poi Oggi, Ieri, Ultimi 7 giorni..., con la ricerca in tutto il testo (sotto il titolo la riga trovata, nella nota le parole evidenziate); elenchi puntati e numerati che continuano con Invio (Ctrl+L), fissa (Ctrl+P), nel Cestino dopo aver chiesto (Ctrl+Canc), Alt+Su e Alt+Giù per passare da una nota all'altra; si salvano mentre si scrive |
+| Promemoria | a sinistra le liste smart (Oggi, Programmati, Tutti, Contrassegnati, Completati) con i conteggi e le proprie liste, ognuna col suo colore (Nuova lista); a destra il campo per aggiungere e i promemoria: un clic sul cerchio li spunta, quello scelto ha sotto una striscia per il giorno (Nessuno, Oggi, Domani, Tra 7 giorni), il contrassegno e l'eliminazione. Tastiera: Ctrl+N o N scrive, Su e Giù scelgono, Spazio spunta, F contrassegna, O D W danno oggi, domani, tra una settimana, 0 nessun giorno, Canc elimina, Ctrl+1..5 le liste smart; in `sys:/home/Promemoria.txt`, leggibile ovunque |
+| Calendario | il mese o la settimana (Ctrl+1, Ctrl+2) con le feste italiane (anche Pasqua e Pasquetta) e i propri eventi; a sinistra un mese piccolo e gli eventi del giorno scelto. Un evento si apre in una scheda: titolo, giorno, tutto il giorno o dalle alle, colore, Elimina. Le frecce muovono il giorno, Pag su e Pag giù il mese (la settimana), T oggi, Invio un evento nuovo, doppio clic su un giorno o un'ora pure; salvati in `sys:/home/Calendario.txt` |
+| Orologio | barra laterale con Ora del mondo, Sveglie, Cronometro e Timer (ognuna dice cosa sta facendo) e un quadrante con l'ora qui; città da aggiungere tra i fusi di justOS (con giorno o notte e differenza di ore) e da togliere; sveglie con ora, nome e giorni in cui si ripetono, un interruttore, «Posticipa» di 9 minuti, che suonano anche con la finestra ridotta a icona; cronometro con i centesimi e i giri (il migliore in verde, il peggiore in rosso); timer con anello, durate pronte, una durata qualsiasi («7:30», «90», «1:15:00»), +1 e +5 minuti; tutto da tastiera (Ctrl+1..4, Spazio, L, Ctrl+N) |
+| Calcolatrice | barra laterale con Base e Scientifica, la cronologia dei calcoli (un clic riprende il risultato) e la memoria; espressioni intere con la precedenza giusta (potenze, poi × e ÷, poi + e −) e le parentesi, l'espressione sopra il numero; Scientifica aggiunge x², √, xʸ, 1/x, π, e, n! e M+/MR; = ripete l'ultima operazione; tutto da tastiera (cifre, + - x / ^ ( ) % !, Invio, Backspace, Esc, M, N, R, Ctrl+C e Ctrl+V); virgola fissa con dodici decimali |
+| Foto | le immagini (PNG, JPEG, GIF, QOI) di Immagini, Scrivania e Scaricati e gli sfondi; a sinistra gli album (Tutte, Preferite, Le mie immagini, Sfondi) e lo sfondo attuale, a destra la griglia in tre taglie (Ctrl+più e Ctrl+meno). Una foto aperta ha sotto la striscia delle vicine e i pulsanti Preferita (F), Dettagli (I: pixel, dimensione, data, cartella), Usa come sfondo (anche una foto propria) e Mostra in File; le frecce muovono nella griglia e tra le foto, Esc torna indietro, Ctrl+1..4 gli album |
+| Musica | i file WAV di `Musica` e i suoni di sistema (tre brani di esempio); a sinistra la libreria (Tutti i brani, La mia musica, Suoni di justOS, Preferiti) e cosa suona, a destra i brani con la ricerca (Ctrl+F), Riproduci e Casuale, il cuore dei preferiti (L); sotto il lettore: casuale (S), precedente, riproduci, successivo, ripeti (R), la barra del brano (si sposta al rilascio) e il volume (Ctrl+Su e Ctrl+Giù). Spazio riproduce e mette in pausa, Sinistra e Destra dieci secondi, Ctrl+Sinistra e Ctrl+Destra il brano prima e dopo |
+| Anteprima | un'immagine (QOI, PNG, JPEG, GIF) aperta da File, con le altre della stessa cartella nella barra laterale e le frecce per passare dall'una all'altra; zoom (Adatta, 100%, + e −, rotella, doppio clic) e trascinamento quando è ingrandita; rotazione a destra e a sinistra (solo sullo schermo); dettagli (tipo, pixel, peso, data, cartella); «usa come sfondo» e «apri la cartella»; da tastiera ← →, + − 0 1, R, I |
+| Negozio | le app di `sys:/store` e del catalogo per categoria, con la loro pagina; installa, apre, rimuove; tutto da tastiera: frecce sulle schede, Invio apre la pagina e poi installa, Spazio installa, Canc rimuove, Backspace torna indietro, Ctrl+1…0 le categorie, Ctrl+F cerca (o basta scrivere), Ctrl+U gli aggiornamenti, Ctrl+R li controlla |
+| Impostazioni | otto sezioni con ricerca: nome e configurazione iniziale, tema e sfondo, risoluzione e dimensione dello schermo, volume e suono all'avvio, Bluetooth, tastiera, password e blocco, permessi delle app (vedi [Le Impostazioni](#le-impostazioni)); tutto da tastiera: ↑↓ o Ctrl+↑↓ le sezioni, Tab e Maiusc+Tab passano da un controllo all'altro (un anello mostra quale), Invio o Spazio lo premono, ←→ si spostano nella riga o regolano il volume, Esc lascia il controllo, Ctrl+F cerca (o basta scrivere) |
+| Monitor attività | barra laterale con *Processi*, *CPU*, *Memoria*, *Rete* e *Disco*, ognuna con il suo grafico dell'ultimo minuto; *Processi* è una tabella di app aperte, programmi senza finestra e justOS (con i suoi thread) per nome, CPU, memoria, thread e PID: si ordina con un clic sulla colonna, si filtra scrivendo, una finestra si porta davanti (doppio clic, Invio) o si chiude, un programma si termina dopo una conferma (tasto, Canc o tasto destro); le altre viste mostrano ogni processore, la memoria in uso / cache / libera, i byte ricevuti e inviati, quelli letti e scritti sui dischi; Ctrl+1…5 cambia vista |
+| Info sistema | barra laterale con Panoramica (versione, nome del dispositivo, processore, memoria, schermo, grafica, audio, energia, avvio sicuro, da quanto è acceso), Memoria (in uso, cache dei dischi, libera), Archiviazione (i volumi con lo spazio), Dispositivi (con il driver o senza; filtro «Senza driver»; un clic mostra bus, ID, classe e revisione) e Aggiornamenti (stato, cerca e installa, le due copie di justOS e il ritorno a quella prima); «Copia le informazioni» mette tutto negli appunti; Ctrl+1..5, Su e Giù, Ctrl+C |
+| Terminale | la shell di justOS: l'unico posto dove si vedono le righe di comando; nella barra laterale i comandi divisi per tipo (File, Sistema, Rete, App, Altro) con cosa fanno e un campo per cercarli: un clic scrive il comando, un doppio clic lo esegue; «Pulisci» e «Copia tutto»; il mouse seleziona il testo (doppio clic: una parola), Ctrl+Maiusc+C copia, Ctrl+Maiusc+V incolla, Ctrl+Maiusc+F cerca un comando; `help` elenca i comandi e `help <comando>` ne spiega uno, in italiano; i nomi dei comandi e le loro parole chiave (`drv list`, `sysupdate check`) restano in inglese |
+
+### La ricerca in File
+
+Ctrl+F, la lente accanto al **+** o una lettera scritta mentre si guarda
+una cartella aprono la ricerca: il campo prende il posto del nome della
+cartella, sotto c'è dove cercare (la cartella da cui si è partiti, la Home,
+*Ovunque*, cioè tutti i dischi) e un menu per il tipo (cartelle, documenti,
+immagini, musica, video, archivi, codice). Con un tipo scelto e niente
+scritto si vedono tutte le cose di quel tipo.
+
+- **Per nome**, con i punteggi di `justshell::filesearch` (provati sul
+  computer di sviluppo con `cargo test -p justshell`): il nome intero, poi
+  il nome senza estensione, l'inizio, l'inizio di una parola (anche in
+  `camelCase` e tra lettere e cifre), un pezzo in mezzo, le **iniziali**
+  («ddr» trova «Documento Di Ricerca»), le lettere in ordine poco distanti
+  e, da cinque lettere, **un errore di battitura** (due da otto). Maiuscole e
+  accenti non contano; più parole devono esserci tutte, in qualunque ordine;
+  tra virgolette si cercano attaccate. Le lettere trovate sono illuminate.
+- **Per contenuto**, da tre lettere: i file di testo (fino a 256 KiB) che
+  dicono quello che si è scritto, sotto quelli trovati per nome, con la riga
+  e le parole illuminate. Anche qui senza accenti («perche» trova «perché»).
+- **Ordine**: punteggio, poi le cose meno in profondità, le più recenti, il
+  nome. Ogni riga dice dove si trova la cosa («Home › Documenti › Lavoro»),
+  quando è stata cambiata e quanto è grande; le immagini hanno la miniatura.
+- **Senza attese**: le cartelle si leggono qualche millisecondo per
+  fotogramma (`gui/apps/filefind.rs`), i risultati arrivano mentre si cerca
+  e una lettera in più confronta di nuovo quello che è già in memoria, senza
+  il disco. Il Cestino, le cose nascoste e una cartella raggiunta due volte
+  restano fuori; al più 150 000 cose per ricerca.
+- **Tastiera e mouse**: frecce per scorrere, Invio apre (la prima se nessuna
+  è scelta), Esc torna alla cartella, Canc sposta nel Cestino dopo un clic;
+  tasto destro per *Apri*, *Mostra nella cartella* (apre la cartella con la
+  cosa già selezionata) e *Sposta nel Cestino*; i risultati si trascinano
+  come i file di una cartella.
 
 ## Il Negozio e le app installabili
 
@@ -509,6 +714,20 @@ cartella `sys:/store/<id>` con il programma (`app`), l'icona (`icon.qoi`) e
 una scheda (`info`: nome, categoria, descrizione, versione, tipo). Installare
 copia questi file in `sys:/apps`; da lì le app compaiono in Applicazioni. Dal
 Terminale: `install`, `install <nome>`, `uninstall <nome>`.
+
+Un pallino nell'angolo in alto a destra dell'icona dice da dove viene
+un'app: blu (una finestra) per Windows, arancione (un terminale) per Linux,
+verde (un telefono) per Android. Le app di justOS e quelle in justScript non
+lo hanno. In cima all'elenco un gruppo di pulsanti (*Tutte*, *Windows*,
+*Linux*, *Android*, *justOS*, anche nel menu *Provenienza*) mostra solo le
+app che vengono da lì, e la pagina di un'app ha la colonna *Provenienza*. Android si riconosce dalla categoria `android` o dall'etichetta
+`android`/`apk` della scheda.
+
+Le app del catalogo che vengono dai pacchetti Linux (LibreOffice, GIMP,
+Inkscape, Blender, Thunderbird…) hanno la loro icona vera: justOS la porta
+con sé in `sys:/system/store-icons/<id>.qoi` (presa dai pacchetti di Ubuntu,
+fonti e licenze nel README della cartella). Quelle che non ne hanno una, come
+i programmi per il Terminale, restano una tessera con le iniziali.
 
 ## Schermo e suono
 
@@ -591,8 +810,9 @@ Il disegno avviene in un buffer in memoria; sullo schermo si copia solo la
 parte che cambia. Un'app può dire quale parte del suo contenuto è cambiata
 (`App::changed`): il cursore che lampeggia nel Terminale o nell'Editor
 ridisegna una cella, non la finestra, e l'output del Terminale solo le
-righe nuove. Il puntatore è disegnato direttamente sullo schermo, così
-muoverlo non ridisegna nulla. Una copia sfocata dello sfondo, calcolata una
+righe nuove. Il puntatore (una punta di freccia rivolta in alto a sinistra, con la
+tacca dietro e tutti gli angoli molto arrotondati, bianca dentro un bordo nero spesso) è
+disegnato direttamente sullo schermo, così muoverlo non ridisegna nulla. Una copia sfocata dello sfondo, calcolata una
 volta sola, serve dietro Applicazioni, la vista d'insieme e il blocco. I clic del mouse vengono
 messi in coda dal driver, così un clic rapido non si perde anche se la
 scrivania sta disegnando un'animazione.
@@ -607,24 +827,24 @@ Caratteri, icone, sfondi e suoni sono generati in fase di sviluppo da script
 Python (`tools/assets/`) e salvati nel repository; per ricostruire justOS non
 servono.
 
-- `gen_fonts.py` → `system/kernel/assets/fonts.bin`: Inter e DejaVu Sans
-  Mono (licenze in `system/kernel/assets/LICENSES.md`); una copia va in
+- `gen_fonts.py` → `system/kernel/assets/fonts.bin`: Allo (il carattere di
+  just UI, di Josh Puckett) e DejaVu Sans Mono (licenze in
+  `system/kernel/assets/LICENSES.md`); una copia va in
   `sys:/system/fonts.bin` per i programmi. Con `--sharp` gli stessi
   caratteri al doppio della misura (`fonts@2x.bin.gz`, per gli schermi ad
   alta densità; i programmi lo trovano in `sys:/system/fonts@2x.bin`).
-- `gen_pixicons.py` → `rootfs/system/gui/icons.qoi`: le icone di justOS,
-  quasi cento. Quelle delle app, delle cartelle e dei file sono del tema
-  **Ticly Sequoia** (il tema icone di ArcBase desktop), in
-  `tools/assets/src/ticly-sequoia`: immagini di 256 pixel, quelle che il
-  tema ha solo in SVG disegnate a 256 pixel con Chromium; lo script le
+  Allo va anche in `/usr/share/fonts/truetype/justos` per i programmi Linux
+  (il tema GTK e Wine lo usano).
+- `gen_pixicons.py` → `rootfs/system/gui/icons.qoi`: le icone di app,
+  cartelle e file, da `tools/assets/src/ticly-sequoia`: quelle del tema
+  **Ticly Sequoia** (il tema icone di ArcBase desktop; quelle che il tema
+  ha solo in SVG disegnate a 256 pixel con Chromium) e quelle di justOS in
+  plastica satinata (le app e i giochi del Negozio). Lo script le
   ingrandisce un poco perché il corpo (l'80 % dell'immagine) riempia la
-  cella come le altre. Il resto (Promemoria, i glifi di sistema, alcuni
-  giochi del Negozio) è a pixel, su una griglia: app in un riquadro di
-  20×20 celle con la sfumatura, glifi in 12×12, angoli esterni arrotondati
-  di mezza cella e raccordi di 0,38 negli angoli interni (`pixgrid.py`),
-  dagli SVG di `tools/assets/src/icone-justos` (letti cella per cella) o
-  disegnati nello script come testo, un carattere per cella. Con `--store`
-  le icone dei giochi del Negozio. Basta Pillow.
+  cella come le altre. Con `--store` le icone dei giochi del Negozio. I
+  simboli dell'interfaccia non sono qui: sono quelli di Lucide, le icone di
+  just UI (`gen_symbols.py`); nessuna icona è più disegnata a pixel. Basta
+  Pillow.
 - `gen_symbols.py` → `rootfs/system/gui/symbols.bin`: i simboli di Lucide
   (i simboli di just UI) in un atlante come quello dei caratteri, a 20 e a 40
   pixel; i nomi sono quelli della tabella di justScript

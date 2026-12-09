@@ -14,10 +14,21 @@ con Chromium, su fondo trasparente.
 (`rootfs/system/gui/icons.qoi`) con i nomi di justOS; la tabella è `ICONS`
 in quello script.
 
-Sei icone non vengono dal tema ma sono di justOS, disegnate con le stesse
-regole (tessera di 824 su 1024 con angoli da 225, sfumatura e bordi chiari e
-scuri): `justos-photos.png` (Foto, sei petali colorati), `justos-files.png` (File, una cartella), `justos-music.png` (Musica, un equalizzatore), `justos-calculator.png`
-(Calcolatrice, i simboli con l'uguale arancione), `justos-link.png` (Link, con il
-simbolo dell'app del telefono) e `just-chords.png` (Just Chords, la
-chitarra delle Just Apps su fondo scuro). I sorgenti SVG sono in
-`tools/assets/src/icone-justos/app` (`foto-petali.svg`, `gestore-file.svg`, `musica-equalizzatore.svg`, `calcolatrice-simboli.svg`, `link.svg` e `just-chords.svg`).
+Molte icone di app non vengono dal tema ma sono di justOS, in plastica
+satinata: una tessera di 824 su 1024 con gli angoli squircle (raggio 215,
+la curva continua delle icone di Apple), una luce morbida in alto e i
+simboli pieni con un leggero rilievo. Sono `justos-files.png` (File),
+`justos-photos.png` (Foto), `justos-music.png` (Musica),
+`justos-calculator.png` (Calcolatrice), `justos-text-editor.png` (Editor
+di testo), `justos-notes.png` (Note), `justos-reminders.png` (Promemoria),
+`justos-calendar.png` (Calendario), `justos-clock.png` (Orologio),
+`justos-store.png` (Negozio), `justos-settings.png` (Impostazioni),
+`justos-activity.png` (Monitor attività), `justos-info.png` (Info sistema),
+`justos-terminal.png` (Terminale), `justos-trash.png` (Cestino) e
+`justos-launcher.png` (il tasto Just della dock: arancione, con il logo
+nero e il punto bianco). Lo stesso vale per i giochi del Negozio:
+`justos-game-gioco2048.png`, `justos-game-campominato.png`,
+`justos-game-serpente.png`, `justos-game-sudoku.png` e `justos-game-tris.png`
+(con i numeri in Allo). Restano di prima `justos-link.png` (Link) e
+`just-chords.png` (Just Chords); i sorgenti SVG di quelle sono in
+`tools/assets/src/icone-justos/app`.

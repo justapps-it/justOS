@@ -4,10 +4,9 @@
 //! the fields, the ButtonGroup of segments joined by their corners. They are
 //! [`justkit`]'s components, on the window's fonts.
 //!
-//! The colours are functions ([`text`], [`well`], [`line`]...) as they were
-//! when there were two themes: just UI has one look, dark glass. The library
-//! still asks the system which theme is in use ([`refresh_theme`]): a newer
-//! system may have more than one again.
+//! The colours are functions ([`text`], [`well`], [`line`]...): there are
+//! two themes, just UI's dark glass and a light one, and the library asks
+//! the system which is in use ([`refresh_theme`]) at every event.
 
 use core::sync::atomic::{AtomicU8, Ordering};
 use justdk::syscall as sys;
@@ -15,7 +14,7 @@ use justgfx::{Canvas, Fonts, Rect};
 use justkit::kit::size::{GROUP_RADIUS, SEGMENT_RADIUS};
 use justkit::{Button, Field, Kit, Style};
 
-/// Dark or light surfaces (just UI is dark; light is drawn as dark).
+/// Dark or light surfaces, as chosen in Impostazioni.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Theme {
     Dark,
@@ -72,8 +71,25 @@ pub const DARK: Palette = Palette {
     shadow: 100,
 };
 
-/// The same colours: there is one look (kept for programs that name it).
-pub const LIGHT: Palette = DARK;
+/// The light theme's colours, the same as the system's.
+pub const LIGHT: Palette = Palette {
+    panel_top: 0xF5F8_F8FA,
+    panel_bottom: 0xF5EF_EFF3,
+    well: 0x59FF_FFFF,
+    text: 0xFF1D_1D1F,
+    text_dim: 0xFF6E_6E73,
+    text_faint: 0xFFA1_A1A6,
+    line: 0x1A00_0000,
+    sheen: 0x99FF_FFFF,
+    sel: 0x1A00_0000,
+    hover: 0x0C00_0000,
+    pane: 0x0800_0000,
+    cell: 0x1400_0000,
+    knob_top: 0xFFFF_FFFF,
+    knob_bottom: 0xFFEC_ECF0,
+    knob_glyph: 0xFF1D_1D1F,
+    shadow: 55,
+};
 
 /// The theme in use: 0 not asked yet, 1 dark, 2 light.
 static THEME: AtomicU8 = AtomicU8::new(0);
@@ -83,6 +99,10 @@ static THEME: AtomicU8 = AtomicU8::new(0);
 pub fn refresh_theme() -> bool {
     let light = justrt::sys::call(sys::THEME, 0, 0, 0, 0, 0) == sys::THEME_LIGHT as i64;
     let v = if light { 2 } else { 1 };
+    // justkit's controls follow it too: all of a program's window is in
+    // the theme.
+    justkit::color::set_light(light);
+    justkit::color::themed(true);
     THEME.swap(v, Ordering::Relaxed) != v
 }
 
@@ -97,9 +117,13 @@ pub fn theme() -> Theme {
     }
 }
 
-/// The colours in use: just UI's.
+/// The colours in use: the theme's.
 pub fn palette() -> &'static Palette {
-    &DARK
+    if theme() == Theme::Light {
+        &LIGHT
+    } else {
+        &DARK
+    }
 }
 
 macro_rules! tokens {

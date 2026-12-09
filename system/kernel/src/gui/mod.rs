@@ -381,7 +381,37 @@ pub fn set_clipboard(text: &str) {
     ui::copy(text)
 }
 
+/// The clock of the bar's animations, in milliseconds: the uptime, slowed
+/// down by `anim slow` on the serial console (to film them frame by frame).
+static SLOW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
+static SLOW_REAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static SLOW_SHOWN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn anim_ms() -> u64 {
+    use core::sync::atomic::Ordering::Relaxed;
+    let real = crate::time::uptime_ms();
+    let base = SLOW_REAL.load(Relaxed);
+    if base == 0 {
+        return real;
+    }
+    SLOW_SHOWN.load(Relaxed) + real.saturating_sub(base) / u64::from(SLOW.load(Relaxed).max(1))
+}
+
+/// The animations `times` times slower (1: as they are).
+pub fn set_anim_slow(times: u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let shown = anim_ms();
+    SLOW_REAL.store(crate::time::uptime_ms().max(1), Relaxed);
+    SLOW_SHOWN.store(shown, Relaxed);
+    SLOW.store(times.max(1), Relaxed);
+}
+
 /// Shows a notification banner on the desktop (from any thread).
+/// A USB stick made up for the screenshots: its chip on the desktop.
+pub fn simulate_stick(name: Option<&str>) {
+    desktop::widgets::simulate_stick(name);
+}
+
 pub fn notify(title: &str, body: &str, icon: &str) {
     if !active() {
         return;

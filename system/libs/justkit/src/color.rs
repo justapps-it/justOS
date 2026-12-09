@@ -1,6 +1,148 @@
 //! The palette of just UI (`src/styles` of github.com/justapps-it/justUi),
 //! as `0xAARRGGBB`: the dark glass of justOS, white text, white pills and
-//! translucent white surfaces. There is one theme: just UI is dark.
+//! translucent white surfaces. just UI is dark; the light theme turns
+//! it over: dark text, black pills, translucent black surfaces on light
+//! glass. The constants below are the dark theme's; the functions
+//! ([`text`], [`fg`]...) follow the theme in use where [`themed`] says it
+//! applies (inside windows: the dock and the bar stay dark).
+
+use core::sync::atomic::{AtomicBool, Ordering};
+
+static LIGHT: AtomicBool = AtomicBool::new(false);
+static THEMED: AtomicBool = AtomicBool::new(false);
+
+/// The theme chosen: light (true) or dark.
+pub fn set_light(on: bool) {
+    LIGHT.store(on, Ordering::Relaxed);
+}
+
+/// Is the light theme chosen (whether or not it applies here)?
+pub fn light_chosen() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
+/// Whether what is drawn now follows the theme (true inside windows) or
+/// stays dark; returns what it was, to put back.
+pub fn themed(on: bool) -> bool {
+    THEMED.swap(on, Ordering::Relaxed)
+}
+
+/// Is what is drawn now light?
+#[inline]
+pub fn light() -> bool {
+    LIGHT.load(Ordering::Relaxed) && THEMED.load(Ordering::Relaxed)
+}
+
+/// The foreground at `pct` percent: white on dark, black on light (a
+/// little weaker: black weighs more on white).
+#[inline]
+pub fn fg(pct: u32) -> u32 {
+    if light() {
+        black(pct * 3 / 4)
+    } else {
+        white(pct)
+    }
+}
+
+/// [`fg`] in thousandths.
+#[inline]
+pub fn fg_pm(pm: u32) -> u32 {
+    if light() {
+        black((pm * 3 / 4 + 5) / 10)
+    } else {
+        white_permille(pm)
+    }
+}
+
+/// Text: white, or near black.
+#[inline]
+pub fn text() -> u32 {
+    if light() {
+        rgb(0x1D1D1F)
+    } else {
+        TEXT
+    }
+}
+
+/// What is drawn on a [`text`]-coloured pill.
+#[inline]
+pub fn ink() -> u32 {
+    if light() {
+        TEXT
+    } else {
+        INK
+    }
+}
+
+/// Grey text (#888 / #6e6e73).
+#[inline]
+pub fn muted() -> u32 {
+    if light() {
+        rgb(0x6E6E73)
+    } else {
+        MUTED
+    }
+}
+
+/// Faint marks (#666 / #a1a1a6).
+#[inline]
+pub fn faint() -> u32 {
+    if light() {
+        rgb(0xA1A1A6)
+    } else {
+        FAINT
+    }
+}
+
+/// Text of rows (#ccc / #3a3a3c).
+#[inline]
+pub fn dim() -> u32 {
+    if light() {
+        rgb(0x3A3A3C)
+    } else {
+        DIM
+    }
+}
+
+/// Secondary button text (#eee / #1d1d1f).
+#[inline]
+pub fn soft() -> u32 {
+    if light() {
+        rgb(0x2C2C2E)
+    } else {
+        SOFT
+    }
+}
+
+/// The track of a switch that is off.
+#[inline]
+pub fn knob() -> u32 {
+    if light() {
+        rgb(0xD1D1D6)
+    } else {
+        KNOB
+    }
+}
+
+/// Text fields: black 45 %, or white on light glass.
+#[inline]
+pub fn field() -> u32 {
+    if light() {
+        rgba(255, 255, 255, 190)
+    } else {
+        FIELD
+    }
+}
+
+/// The active pill of a ButtonGroup.
+#[inline]
+pub fn selected() -> u32 {
+    if light() {
+        black(10)
+    } else {
+        SELECTED
+    }
+}
 
 /// A colour from its channels.
 pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
@@ -127,8 +269,8 @@ pub fn tone(name: &str) -> Tone {
         "success" => Tone { text: SUCCESS, fill: alpha(SUCCESS, 10), border: alpha(SUCCESS, 25), icon: SUCCESS },
         "warning" => Tone { text: WARNING, fill: rgba(251, 191, 36, 20), border: rgba(251, 191, 36, 46), icon: WARNING },
         "danger" => Tone { text: DANGER_TEXT, fill: rgba(239, 68, 68, 31), border: DANGER_BORDER, icon: DANGER },
-        "info" => Tone { text: TEXT, fill: white(8), border: white(15), icon: TEXT },
-        _ => Tone { text: DIM, fill: white(6), border: white(10), icon: DIM },
+        "info" => Tone { text: text(), fill: fg(8), border: fg(15), icon: text() },
+        _ => Tone { text: dim(), fill: fg(6), border: fg(10), icon: dim() },
     }
 }
 

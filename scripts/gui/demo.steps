@@ -118,7 +118,7 @@ wait 2
 shot t6
 wait 3
 shot t7
-key ctrl-q
+key meta_l-q
 wait 1.5
 click 1080 838
 wait 1.5

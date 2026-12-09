@@ -1,4 +1,4 @@
-//! The type of just UI: Google Sans Flex, the system font, at the sizes
+//! The type of just UI: Allo, the system font, at the sizes
 //! and weights the system's atlas holds (`tools/assets/gen_fonts.py`).
 
 use alloc::string::String;

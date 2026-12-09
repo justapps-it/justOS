@@ -5,7 +5,14 @@
 //! things it holds, then the items as tiles with Lucide's symbols (pictures
 //! as thumbnails). Tabs above it, as a ButtonGroup, when more than one
 //! folder is open.
+//!
+//! The search (Ctrl+F, the magnifier, or just typing): a field in place of
+//! the folder's name, where to look (this folder, the home, everywhere) and
+//! what kind of thing, then what was found as rows, best first: the
+//! letters that matched lit, where each one is, or the line of the file
+//! that says what was typed. See [`filefind`] and `justshell::filesearch`.
 
+use super::filefind::{self, Finder};
 use crate::fs::{self, Path};
 use crate::gui::dnd;
 use crate::gui::gfx::{Canvas, Rect};
@@ -18,6 +25,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use justshell::filesearch::Kind;
 
 const SIDEBAR: i32 = 196;
 const TILE_W: i32 = 104;
@@ -35,6 +43,18 @@ const THUMB_W: i32 = 76;
 const THUMB_H: i32 = 56;
 /// The middle of the icon (and of a thumbnail), from the top of its tile.
 const ICON_MID: i32 = 38;
+/// The search's bar under the header: where, and what kind.
+const FILTER_H: i32 = 46;
+/// A row of what the search found, and its icon.
+const ROW_H: i32 = 54;
+const ROW_ICON: i32 = 36;
+/// The box a picture's thumbnail fits in, in a row.
+const ROW_THUMB_W: i32 = 44;
+const ROW_THUMB_H: i32 = 38;
+/// Rows shown at most (the best ones).
+const LIMIT: usize = 500;
+/// The search's share of a frame, in nanoseconds.
+const STEP_NS: u64 = 5_000_000;
 
 const PLACES: [(&str, &str); 9] = [
     ("Home", "sys:/home"),
@@ -54,6 +74,35 @@ struct Item {
     size: u64,
     modified: u64,
     preview: Preview,
+    /// Found by the search: the folder it is in.
+    at: Option<String>,
+    /// The letters of the name that matched the search (byte ranges).
+    marks: Vec<(usize, usize)>,
+    /// Found by what it says: the line, and the words in it.
+    says: Option<(String, (usize, usize))>,
+}
+
+/// Where the search looks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// The folder it started from, and below.
+    Here,
+    Home,
+    /// Every volume.
+    All,
+}
+
+struct Search {
+    text: String,
+    /// Keys go to the field (and the caret shows).
+    focus: bool,
+    scope: Scope,
+    /// The folder shown when the search started.
+    from: Path,
+    kind: Kind,
+    finder: Finder,
+    /// Was it walking at the last frame? (Its end is drawn.)
+    walking: bool,
 }
 
 /// What a tile shows in place of the type icon.
@@ -75,6 +124,10 @@ enum Do {
     NewFolder,
     EmptyBin,
     OpenTab,
+    /// A thing found: its folder, with it selected.
+    Reveal,
+    /// The kind of thing searched.
+    Kind(Kind),
 }
 
 /// What a click on a selected item does once the button goes up without a
@@ -96,6 +149,11 @@ enum Hot {
     Item(usize),
     Back,
     NewTab,
+    /// The magnifier, and the search's field.
+    Find,
+    Field,
+    Scope(usize),
+    Kind,
 }
 
 /// Where files carried over the window would land.
@@ -138,6 +196,8 @@ pub struct Files {
     grid_at: Rect,
     /// Items whose thumbnail arrived since the last drawing.
     fresh: Vec<usize>,
+    /// The search, while open (the items are then what it found).
+    search: Option<Search>,
 }
 
 const MENU_ROW: i32 = 36;
@@ -195,6 +255,7 @@ impl Files {
             hot: None,
             grid_at: Rect::EMPTY,
             fresh: Vec::new(),
+            search: None,
         };
         f.reload();
         f
@@ -207,7 +268,9 @@ impl Files {
         f
     }
 
+    /// Lists the folder shown (ending the search, if open).
     fn reload(&mut self) {
+        self.search = None;
         self.items = fs::list_dir(&self.dir)
             .map(|list| list.into_iter().filter(|(_, st)| !st.hidden).map(|(e, st)| self.item(e.name, &st)).collect())
             .unwrap_or_default();
@@ -221,8 +284,13 @@ impl Files {
     /// at once, so listing the folder again does not flash its icon.
     fn item(&self, name: String, st: &fs::Stat) -> Item {
         let dir = st.kind == justfs::Kind::Dir;
-        let mut it = Item { name, dir, size: st.size, modified: st.modified, preview: Preview::None };
-        if !dir && st.size <= thumbs::MAX_FILE && thumbs::is_picture(&it.name) {
+        let it = Item { name, dir, size: st.size, modified: st.modified, preview: Preview::None, at: None, marks: Vec::new(), says: None };
+        self.with_preview(it)
+    }
+
+    /// A picture's thumbnail, at once if it was made before.
+    fn with_preview(&self, mut it: Item) -> Item {
+        if !it.dir && it.size <= thumbs::MAX_FILE && thumbs::is_picture(&it.name) {
             it.preview = match thumbs::cached(&self.thumb_key(&it, crate::gui::scale())) {
                 Some(t) => Preview::Ready(t),
                 None => Preview::Wanted,
@@ -231,24 +299,74 @@ impl Files {
         it
     }
 
-    /// Which thumbnail an item shows, at `scale` pixels per unit.
+    /// Which thumbnail an item shows, at `scale` pixels per unit (smaller
+    /// in a row of what was found).
     fn thumb_key(&self, it: &Item, scale: i32) -> thumbs::Key {
-        thumbs::Key { path: format!("{}", self.dir.join(&it.name)), size: it.size, modified: it.modified, w: THUMB_W, h: THUMB_H, scale }
+        let (w, h) = if it.at.is_some() { (ROW_THUMB_W, ROW_THUMB_H) } else { (THUMB_W, THUMB_H) };
+        thumbs::Key { path: format!("{}", self.path_of(it)), size: it.size, modified: it.modified, w, h, scale }
     }
 
-    /// The items in sight in the grid at the last drawing.
+    /// Where an item is: in the folder shown, or where the search found it.
+    fn path_of(&self, it: &Item) -> Path {
+        match &it.at {
+            Some(dir) => fs::abs(&filefind::join(dir, &it.name)).unwrap_or_else(|_| self.dir.join(&it.name)),
+            None => self.dir.join(&it.name),
+        }
+    }
+
+    /// Is the window showing what the search found (rows, not tiles)?
+    fn results(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// The items in sight at the last drawing.
     fn in_sight(&self) -> core::ops::Range<usize> {
         let g = self.grid_at;
-        let cols = (g.w / TILE_W).max(1) as usize;
-        let first = (self.scroll / TILE_H) as usize * cols;
-        let last = ((self.scroll + g.h) / TILE_H + 1) as usize * cols;
+        let (first, last) = if self.results() {
+            ((self.scroll / ROW_H) as usize, ((self.scroll + g.h) / ROW_H + 1) as usize)
+        } else {
+            let cols = (g.w / TILE_W).max(1) as usize;
+            ((self.scroll / TILE_H) as usize * cols, ((self.scroll + g.h) / TILE_H + 1) as usize * cols)
+        };
         first.min(self.items.len())..last.min(self.items.len())
     }
 
-    /// Item `i`'s tile in the grid.
+    /// Item `i`'s tile in the grid, or its row in what was found.
     fn tile(&self, grid: Rect, cols: i32, i: usize) -> Rect {
+        if self.results() {
+            return Rect::new(grid.x, grid.y + i as i32 * ROW_H - self.scroll, grid.w, ROW_H);
+        }
         let (col, row) = (i as i32 % cols, i as i32 / cols);
         Rect::new(grid.x + col * TILE_W, grid.y + row * TILE_H - self.scroll, TILE_W, TILE_H)
+    }
+
+    /// How far the items scroll at most.
+    fn max_scroll(&self) -> i32 {
+        let g = self.grid_at;
+        let h = if self.results() {
+            self.items.len() as i32 * ROW_H
+        } else {
+            let cols = (g.w / TILE_W).max(1);
+            (self.items.len() as i32 + cols - 1) / cols * TILE_H
+        };
+        (h - g.h.max(1)).max(0)
+    }
+
+    /// Scrolls so that item `i` is in sight.
+    fn show_item(&mut self, i: usize) {
+        let g = self.grid_at;
+        let (top, h) = if self.results() {
+            (i as i32 * ROW_H, ROW_H)
+        } else {
+            let cols = (g.w / TILE_W).max(1);
+            (i as i32 / cols * TILE_H, TILE_H)
+        };
+        if top < self.scroll {
+            self.scroll = top;
+        } else if top + h > self.scroll + g.h {
+            self.scroll = top + h - g.h;
+        }
+        self.scroll = self.scroll.clamp(0, self.max_scroll());
     }
 
     /// Only item `i` selected.
@@ -270,7 +388,7 @@ impl Files {
 
     /// The selected items as absolute paths.
     fn selected_paths(&self) -> Vec<String> {
-        self.selected_names().iter().map(|n| format!("{}", self.dir.join(n))).collect()
+        self.items.iter().enumerate().filter(|(i, _)| self.selection.contains(i)).map(|(_, it)| format!("{}", self.path_of(it))).collect()
     }
 
     /// The item under a point of the window (absolute coordinates).
@@ -278,6 +396,10 @@ impl Files {
         let (grid, cols) = self.grid(area);
         if !grid.contains(ax, ay) {
             return None;
+        }
+        if self.results() {
+            let i = ((ay - grid.y + self.scroll) / ROW_H) as usize;
+            return (i < self.items.len()).then_some(i);
         }
         let col = (ax - grid.x) / TILE_W;
         let row = (ay - grid.y + self.scroll) / TILE_H;
@@ -312,8 +434,23 @@ impl Files {
         if self.back_btn(area).contains(ax, ay) {
             return Some(Hot::Back);
         }
-        if !self.trash && self.new_tab_btn(area).contains(ax, ay) {
-            return Some(Hot::NewTab);
+        if self.results() {
+            if self.field_rect(area).contains(ax, ay) {
+                return Some(Hot::Field);
+            }
+            if let Some(i) = self.scope_rects(area).iter().position(|r| r.contains(ax, ay)) {
+                return Some(Hot::Scope(i));
+            }
+            if self.kind_btn(area).contains(ax, ay) {
+                return Some(Hot::Kind);
+            }
+        } else if !self.trash {
+            if self.new_tab_btn(area).contains(ax, ay) {
+                return Some(Hot::NewTab);
+            }
+            if self.find_btn(area).contains(ax, ay) {
+                return Some(Hot::Find);
+            }
         }
         self.item_at(ax, ay, area).map(Hot::Item)
     }
@@ -334,12 +471,13 @@ impl Files {
         }
         if let Some(i) = self.item_at(ax, ay, area) {
             let it = &self.items[i];
-            let path = format!("{}", self.dir.join(&it.name));
+            let path = format!("{}", self.path_of(it));
             if it.dir && !paths.contains(&path) {
                 return Some(Target::Item(i));
             }
         }
-        if !self.content(area).contains(ax, ay) {
+        // What was found is in many folders: none of them is here.
+        if self.results() || !self.content(area).contains(ax, ay) {
             return None;
         }
         // Here: unless everything comes from here (moving it would do nothing).
@@ -351,7 +489,7 @@ impl Files {
     /// The folder a target stands for.
     fn target_dir(&self, t: Target) -> Option<Path> {
         match t {
-            Target::Item(i) => self.items.get(i).map(|it| self.dir.join(&it.name)),
+            Target::Item(i) => self.items.get(i).map(|it| self.path_of(it)),
             Target::Here => Some(self.dir.clone()),
             Target::Place(i) => {
                 let p = fs::abs(PLACES.get(i)?.1).ok()?;
@@ -381,7 +519,7 @@ impl Files {
                 let paths = self.selected_paths();
                 if !paths.is_empty() {
                     let r = dnd::to_bin(&paths);
-                    self.reload();
+                    self.refresh();
                     if let Err(e) = r {
                         return Action::Notify(String::from("Cestino"), format!("Non si può spostare nel Cestino: {e}"), "trash");
                     }
@@ -421,8 +559,30 @@ impl Files {
                 self.reload();
             }
             Do::OpenTab => {
-                if let Some((_, name)) = selected {
-                    self.new_tab(self.dir.join(&name));
+                if let Some((i, _)) = selected {
+                    let path = self.path_of(&self.items[i]);
+                    self.close_search();
+                    self.new_tab(path);
+                }
+            }
+            Do::Reveal => {
+                if let Some((i, name)) = selected {
+                    let path = self.path_of(&self.items[i]);
+                    self.close_search();
+                    self.go(path.parent());
+                    if let Some(k) = self.items.iter().position(|it| it.name == name) {
+                        self.select_only(k);
+                        self.show_item(k);
+                    }
+                }
+            }
+            Do::Kind(kind) => {
+                if let Some(s) = &mut self.search {
+                    s.kind = kind;
+                    s.finder.set_query(&s.text, kind);
+                    self.scroll = 0;
+                    self.select_none();
+                    self.find_more();
                 }
             }
         }
@@ -526,24 +686,370 @@ impl Files {
 
     fn grid(&self, area: Rect) -> (Rect, i32) {
         let c = self.content(area);
-        let g = Rect::new(c.x + 12, c.y + HEADER, c.w - 24, c.h - HEADER - 10);
+        let top = if self.results() { HEADER + FILTER_H } else { HEADER };
+        let g = Rect::new(c.x + 12, c.y + top, c.w - 24, c.h - top - 10);
         let cols = (g.w / TILE_W).max(1);
         (g, cols)
     }
 
     fn open_item(&mut self, i: usize) -> Action {
         let item = &self.items[i];
-        let path = self.dir.join(&item.name);
+        let path = self.path_of(item);
         // A macOS app is a folder too: opening it says it cannot run.
         if item.dir && !super::mac_bundle(&format!("{path}")) {
+            self.close_search();
             self.go(path);
             return Action::Redraw;
         }
         Action::OpenFile(format!("{path}"))
     }
 
+    /// The menu from the right button (or the search's kind button), over
+    /// everything.
+    fn draw_menu(&self, c: &mut Canvas) {
+        let k = ui::kit();
+        if let Some((r, items)) = &self.menu {
+            // just UI's popup: glass with rows that light up.
+            ui::drop_shadow(c, *r, 18, 18, 110);
+            ui::panel(c, *r, 18);
+            for (n, (label, act)) in items.iter().enumerate() {
+                let row = Rect::new(r.x + 6, r.y + 6 + n as i32 * MENU_ROW, r.w - 12, MENU_ROW - 2);
+                let danger = matches!(act, Do::Delete | Do::EmptyBin);
+                if self.hover_menu == Some(n) {
+                    c.fill_round(row, 12, if danger { ui::DANGER_FILL | 0x2000_0000 } else { ui::sel() });
+                }
+                let ink = if danger { ui::DANGER_TEXT } else { ui::text() };
+                let icon = match act {
+                    Do::Open => "external-link",
+                    Do::Rename => "pencil",
+                    Do::ToBin => "trash-2",
+                    Do::Delete => "trash-2",
+                    Do::NewFolder => "folder-plus",
+                    Do::EmptyBin => "trash-2",
+                    Do::OpenTab => "panels-top-left",
+                    Do::Reveal => "folder-search",
+                    Do::Kind(kind) => kind.icon(),
+                };
+                let mid = row.y + row.h / 2;
+                k.icon(c, icon, 16, row.x + 12, mid - 8, if danger { ui::DANGER_TEXT } else { ui::text_dim() });
+                k.text_mid(c, Font::Body, row.x + 38, mid, label, ink);
+                // The kind searched now.
+                if matches!(act, Do::Kind(kind) if self.search.as_ref().is_some_and(|s| s.kind == *kind)) {
+                    k.icon(c, "check", 16, row.right() - 28, mid - 8, ui::text());
+                }
+            }
+        }
+    }
+
     fn title_of(&self) -> String {
         Self::name_of(&self.dir)
+    }
+
+    /// Opens the search (or goes back to its field), with `typed` added
+    /// to what is looked for. Not in the bin.
+    fn open_search(&mut self, typed: &str) {
+        if self.trash {
+            return;
+        }
+        self.menu = None;
+        self.renaming = None;
+        self.press_at = None;
+        if self.search.is_none() {
+            let from = self.dir.clone();
+            let scope = if from == home() { Scope::Home } else { Scope::Here };
+            let finder = Finder::new(&roots(scope, &from));
+            self.search = Some(Search { text: String::new(), focus: true, scope, from, kind: Kind::Any, finder, walking: true });
+            self.items.clear();
+            self.fresh.clear();
+            self.select_none();
+            self.scroll = 0;
+        }
+        if let Some(s) = &mut self.search {
+            s.focus = true;
+            s.text.push_str(typed);
+        }
+        self.query_changed();
+    }
+
+    /// Back to the folder the search started from.
+    fn close_search(&mut self) {
+        if self.search.is_some() {
+            self.reload();
+        }
+    }
+
+    /// What is looked for changed: compared again with what was walked.
+    fn query_changed(&mut self) {
+        let Some(s) = &mut self.search else { return };
+        s.finder.set_query(&s.text, s.kind);
+        s.finder.step(STEP_NS);
+        self.scroll = 0;
+        self.select_none();
+        self.take_found();
+    }
+
+    /// Looks somewhere else: walked again from there.
+    fn set_scope(&mut self, scope: Scope) {
+        let Some(s) = &mut self.search else { return };
+        if s.scope == scope {
+            return;
+        }
+        s.scope = scope;
+        s.finder = Finder::new(&roots(scope, &s.from));
+        s.walking = true;
+        self.query_changed();
+    }
+
+    /// The places the search can look in: this folder (unless it is the
+    /// home), the home, everywhere.
+    fn scopes(&self) -> Vec<Scope> {
+        match &self.search {
+            Some(s) if s.from != home() => alloc::vec![Scope::Here, Scope::Home, Scope::All],
+            _ => alloc::vec![Scope::Home, Scope::All],
+        }
+    }
+
+    fn scope_label(&self, scope: Scope) -> String {
+        match (scope, &self.search) {
+            (Scope::Here, Some(s)) => Self::name_of(&s.from),
+            (Scope::Here, None) => self.title_of(),
+            (Scope::Home, _) => String::from("Home"),
+            (Scope::All, _) => String::from("Ovunque"),
+        }
+    }
+
+    /// The search goes on for a part of a frame; true if what is shown
+    /// changed.
+    fn find_more(&mut self) -> bool {
+        let Some(s) = &mut self.search else { return false };
+        let changed = s.finder.step(STEP_NS);
+        let walking = s.finder.walking();
+        let ended = walking != s.walking;
+        s.walking = walking;
+        if changed {
+            self.take_found();
+        }
+        changed || ended
+    }
+
+    /// What the search found as the items (the best [`LIMIT`]), what was
+    /// selected staying selected.
+    fn take_found(&mut self) {
+        let Some(s) = &self.search else { return };
+        let f = &s.finder;
+        let keep = self.selected_paths();
+        let last = self.selected.and_then(|i| self.items.get(i)).map(|it| format!("{}", self.path_of(it)));
+        let found: Vec<Item> = f
+            .hits
+            .iter()
+            .take(LIMIT)
+            .map(|h| {
+                let e = &f.entries[h.entry];
+                let it = Item {
+                    name: e.name.clone(),
+                    dir: e.dir,
+                    size: e.size,
+                    modified: e.modified,
+                    preview: Preview::None,
+                    at: Some(String::from(f.folder_of(h.entry))),
+                    marks: h.marks.clone(),
+                    says: h.says.clone(),
+                };
+                self.with_preview(it)
+            })
+            .collect();
+        self.items = found;
+        self.fresh.clear();
+        self.selection.clear();
+        self.selected = None;
+        for (i, it) in self.items.iter().enumerate() {
+            let path = format!("{}", self.path_of(it));
+            if keep.contains(&path) {
+                self.selection.push(i);
+            }
+            if last.as_ref() == Some(&path) {
+                self.selected = Some(i);
+            }
+        }
+        self.scroll = self.scroll.clamp(0, self.max_scroll());
+    }
+
+    /// How many were found, for the header ("" before anything is asked).
+    fn found_text(&self) -> String {
+        let Some(s) = &self.search else { return String::new() };
+        if s.text.trim().is_empty() && s.kind == Kind::Any {
+            return String::new();
+        }
+        let n = s.finder.hits.len();
+        match (s.finder.walking(), n) {
+            (true, 0) => String::from("Cerco…"),
+            (true, n) => format!("{n} trovati…"),
+            (false, 0) => String::from("Nessun risultato"),
+            (false, 1) => String::from("1 risultato"),
+            (false, n) => format!("{n} risultati"),
+        }
+    }
+
+    /// The button that opens the search, in the folder's header.
+    fn find_btn(&self, area: Rect) -> Rect {
+        let nt = self.new_tab_btn(area);
+        Rect::new(nt.x - 6 - 36, nt.y, 36, 36)
+    }
+
+    /// The search's field, where the folder's name is otherwise.
+    fn field_rect(&self, area: Rect) -> Rect {
+        let c = self.content(area);
+        let back = self.back_btn(area);
+        let found = self.found_text();
+        let right = if found.is_empty() { c.right() - 16 } else { c.right() - 16 - ui::kit().tag_size(&found, false).0 - 10 };
+        Rect::new(back.right() + 10, back.y, right - back.right() - 10, back.h)
+    }
+
+    /// The search's bar: where (a ButtonGroup) and what kind (a button).
+    fn filter_bar(&self, area: Rect) -> Rect {
+        let c = self.content(area);
+        Rect::new(c.x + 16, c.y + HEADER - 6, c.w - 32, 34)
+    }
+
+    fn kind_btn(&self, area: Rect) -> Rect {
+        let bar = self.filter_bar(area);
+        let label = self.search.as_ref().map_or(Kind::Any, |s| s.kind).label();
+        let w = 14 + 16 + 8 + text::width(Font::Body, label) + 8 + 14 + 12;
+        Rect::new(bar.right() - w, bar.y, w, bar.h)
+    }
+
+    fn scope_rects(&self, area: Rect) -> Vec<Rect> {
+        if !self.results() {
+            return Vec::new();
+        }
+        let bar = self.filter_bar(area);
+        let n = self.scopes().len() as i32;
+        let w = (n * 124).min(self.kind_btn(area).x - 12 - bar.x);
+        ui::segments(Rect::new(bar.x, bar.y, w, bar.h), n as usize)
+    }
+
+    /// The kind menu, under its button.
+    fn kind_menu(&mut self, area: Rect) {
+        let kb = self.kind_btn(area);
+        let items: Vec<(&'static str, Do)> = Kind::ALL.iter().map(|k| (k.label(), Do::Kind(*k))).collect();
+        self.menu = Some((Self::menu_rect(kb.right() - 220, kb.bottom() + 6, items.len(), area), items));
+        self.hover_menu = None;
+    }
+
+    /// The search: the field in the header, the bar under it, the rows of
+    /// what was found (or why there are none).
+    fn draw_search(&self, c: &mut Canvas, area: Rect) {
+        let k = ui::kit();
+        let Some(s) = &self.search else { return };
+        let content = self.content(area);
+        let back = self.back_btn(area);
+        ui::icon_button(c, back, "chevron-left", self.hot == Some(Hot::Back));
+        let field = self.field_rect(area);
+        ui::search_field(c, field, &s.text, "Cerca nei file", s.focus);
+        let found = self.found_text();
+        if !found.is_empty() {
+            let (_, th) = k.tag_size(&found, false);
+            k.tag(c, field.right() + 10, back.y + back.h / 2 - th / 2, &found, None, "");
+        }
+        // Where, and what kind.
+        let scopes = self.scopes();
+        let labels: Vec<String> = scopes.iter().map(|sc| self.scope_label(*sc)).collect();
+        let labels: Vec<&str> = labels.iter().map(|l| l.as_str()).collect();
+        let sel = scopes.iter().position(|sc| *sc == s.scope).unwrap_or(0);
+        let hover = match self.hot {
+            Some(Hot::Scope(i)) => Some(i),
+            _ => None,
+        };
+        let sr = self.scope_rects(area);
+        if let (Some(a), Some(b)) = (sr.first(), sr.last()) {
+            ui::segmented_hover(c, a.union(b), &labels, sel, hover);
+        }
+        let kb = self.kind_btn(area);
+        let on = s.kind != Kind::Any;
+        let fill = if on {
+            ui::sel()
+        } else if self.hot == Some(Hot::Kind) {
+            ui::hover()
+        } else {
+            ui::fg(0x14)
+        };
+        c.fill_round(kb, kb.h / 2, fill);
+        c.stroke_round(kb, kb.h / 2, 1, ui::line());
+        let mid = kb.y + kb.h / 2;
+        let ink = if on { ui::text() } else { ui::text_dim() };
+        k.icon(c, s.kind.icon(), 16, kb.x + 14, mid - 8, ink);
+        let tw = k.text_mid(c, Font::Body, kb.x + 38, mid, s.kind.label(), ink);
+        k.icon(c, "chevron-down", 14, kb.x + 38 + tw + 8, mid - 7, ui::text_dim());
+        // What was found.
+        let (grid, cols) = self.grid(area);
+        let saved = c.clip();
+        c.set_clip(saved.intersect(&grid));
+        let asked = !s.text.trim().is_empty() || s.kind != Kind::Any;
+        if self.items.is_empty() {
+            let place = self.scope_label(s.scope);
+            let (icon, title, body) = if !asked {
+                ("search", String::from("Cerca nei file"), String::from("Per nome, anche solo con le iniziali o con una lettera sbagliata. Tra virgolette, le parole esatte. I file di testo anche per quello che dicono."))
+            } else if s.finder.walking() {
+                ("search", String::from("Cerco…"), format!("Ho guardato in {} cartelle.", s.finder.looked))
+            } else if s.scope == Scope::All {
+                ("search-x", String::from("Nessun risultato"), String::from("Nulla si chiama così o lo dice, in nessun disco."))
+            } else {
+                (
+                    "search-x",
+                    String::from("Nessun risultato"),
+                    format!("Nulla in «{place}» si chiama così o lo dice. Prova a cercare Ovunque."),
+                )
+            };
+            let w = grid.w.min(440);
+            let h = k.empty_height(w, true, &title, Some(&body));
+            let r = Rect::new(grid.x + (grid.w - w) / 2, grid.y + 12, w, h);
+            k.empty(c, r, ui::symbol(icon), &title, Some(&body));
+        }
+        for i in self.in_sight() {
+            let it = &self.items[i];
+            let r = self.tile(grid, cols, i);
+            let card = r.grow(-2);
+            let selected = self.selection.contains(&i);
+            if selected {
+                c.fill_round(card, 16, ui::sel());
+                c.sheen_round(card, 16, 1, ui::fg(0x33));
+            } else if self.hot == Some(Hot::Item(i)) {
+                c.fill_round(card, 16, ui::hover());
+            }
+            if self.drop_at == Some(Target::Item(i)) {
+                c.fill_round(card, 16, DROP_FILL);
+                c.stroke_round(card, 16, 2, DROP_EDGE);
+            }
+            let (ix, mid) = (r.x + 12 + ROW_THUMB_W / 2, r.y + r.h / 2);
+            match &it.preview {
+                Preview::Ready(th) if th.scale() == c.scale() => draw_thumb(c, th, ix, mid),
+                _ => res::draw_icon(c, icon_for(&it.name, it.dir), ROW_ICON, ix - ROW_ICON / 2, mid - ROW_ICON / 2),
+            }
+            // When and how big, on the right.
+            let when = super::notes::when(it.modified);
+            let size = if it.dir { String::from("Cartella") } else { format!("{}", crate::util::Size(it.size)) };
+            let side = text::width(Font::Small, &when).max(text::width(Font::Small, &size));
+            let right = r.right() - 14;
+            k.text_mid(c, Font::Small, right - text::width(Font::Small, &when), r.y + 18, &when, ui::text_dim());
+            k.text_mid(c, Font::Small, right - text::width(Font::Small, &size), r.y + 37, &size, ui::text_faint());
+            // The name, the letters found lit; under it where it is, or
+            // the line where the file says what was asked.
+            let x = r.x + 12 + ROW_THUMB_W + 12;
+            let max = right - side - 16 - x;
+            let ink = if selected { ui::text() } else { 0xFFDD_DDDD };
+            draw_marked(c, Font::Body, x, r.y + 18, max, &it.name, &it.marks, ink, ui::text());
+            match &it.says {
+                Some((line, mark)) => {
+                    draw_marked(c, Font::Small, x, r.y + 37, max, line, &[*mark], ui::text_dim(), ui::text());
+                }
+                None => {
+                    let place = filefind::place_of(it.at.as_deref().unwrap_or(""));
+                    k.text_fit(c, Font::Small, x, r.y + 37, max, &place, ui::text_dim());
+                }
+            }
+        }
+        c.set_clip(saved);
+        let _ = content;
     }
 
     /// A folder's name as shown: the place's name for the places.
@@ -579,11 +1085,54 @@ fn place_symbol(name: &str) -> &'static str {
     }
 }
 
-/// A picture's thumbnail in its tile `t`, where the icon would be: a
-/// rounded tile with a faint pane under it (for pictures with transparent
+/// The home folder.
+fn home() -> Path {
+    fs::abs("sys:/home").unwrap_or_else(|_| Path::root("sys"))
+}
+
+/// The folders a search walks, for where it looks.
+fn roots(scope: Scope, from: &Path) -> Vec<String> {
+    match scope {
+        Scope::Here => alloc::vec![format!("{from}")],
+        Scope::Home => alloc::vec![String::from("sys:/home")],
+        Scope::All => fs::volumes().iter().map(|v| format!("{}:/", v.name)).collect(),
+    }
+}
+
+/// `s` on its line at `mid` from `x`, cut to `max` with "…", the parts
+/// `marks` (byte ranges) lit: in `lit`, on a faint pill.
+#[allow(clippy::too_many_arguments)]
+fn draw_marked(c: &mut Canvas, font: Font, x: i32, mid: i32, max: i32, s: &str, marks: &[(usize, usize)], ink: u32, lit: u32) {
+    let k = ui::kit();
+    let shown = text::fit(font, s, max);
+    let end = if shown == s { s.len() } else { shown.len() - '…'.len_utf8() };
+    let mut marks: Vec<(usize, usize)> = marks.iter().map(|&(a, b)| (a.min(end), b.min(end))).filter(|(a, b)| a < b).collect();
+    marks.sort();
+    let line = k.line(font);
+    let mut pen = x;
+    let mut at = 0;
+    for (a, b) in marks {
+        let a = a.max(at);
+        if a >= b || !s.is_char_boundary(a) || !s.is_char_boundary(b) {
+            continue;
+        }
+        pen += k.text_mid(c, font, pen, mid, &s[at..a], ink);
+        let w = text::width(font, &s[a..b]);
+        c.fill_round(Rect::new(pen - 2, mid - line / 2, w + 4, line), 5, ui::fg(0x2E));
+        pen += k.text_mid(c, font, pen, mid, &s[a..b], lit);
+        at = b;
+    }
+    pen += k.text_mid(c, font, pen, mid, &s[at..end], ink);
+    if end < s.len() {
+        k.text_mid(c, font, pen, mid, "…", ink);
+    }
+}
+
+/// A picture's thumbnail centred on (`cx`, `cy`), where the icon would be:
+/// a rounded tile with a faint pane under it (for pictures with transparent
 /// parts), a small shadow and a thin line around, as the soft-pixel tiles.
-fn draw_thumb(c: &mut Canvas, th: &Canvas, t: Rect) {
-    let r = Rect::new(t.x + (TILE_W - th.w) / 2, t.y + ICON_MID - th.h / 2, th.w, th.h);
+fn draw_thumb(c: &mut Canvas, th: &Canvas, cx: i32, cy: i32) {
+    let r = Rect::new(cx - th.w / 2, cy - th.h / 2, th.w, th.h);
     let rad = 10.min(r.w / 4).min(r.h / 4);
     c.shadow(r, rad, 6, ui::shadow_strength(70));
     c.fill_round(r, rad, ui::pane());
@@ -603,6 +1152,45 @@ fn tab_close(tab: Rect) -> Rect {
 }
 
 impl App for Files {
+    fn menus(&self) -> alloc::vec::Vec<crate::gui::wm::Menu> {
+        use crate::dev::input::Key as K;
+        use crate::gui::wm as m;
+        alloc::vec![
+            m::Menu::new(
+                "File",
+                alloc::vec![
+                    m::item("Nuova scheda", "plus", m::ctrl(K::Char('t'))),
+                    m::item("Chiudi la scheda", "x", m::ctrl(K::Char('w'))),
+                    m::line(),
+                    m::command("Nuova cartella", "folder-plus"),
+                    m::item("Rinomina", "pencil", m::key(K::F(2))),
+                    m::item("Sposta nel cestino", "trash-2", m::key(K::Delete))
+                ]
+            ),
+            m::Menu::new(
+                "Modifica",
+                alloc::vec![
+                    m::item("Seleziona tutto", "text-select", m::ctrl(K::Char('a'))),
+                    m::item("Cerca", "search", m::ctrl(K::Char('f')))
+                ]
+            ),
+            m::Menu::new(
+                "Vai",
+                alloc::vec![
+                    m::item("Cartella superiore", "arrow-up", m::key(K::Backspace)),
+                    m::item("Scheda successiva", "arrow-right-left", m::ctrl(K::Tab))
+                ]
+            )
+        ]
+    }
+
+    fn command(&mut self, menu: usize, item: usize) -> Action {
+        if (menu, item) == (0, 3) {
+            return self.do_action(Do::NewFolder);
+        }
+        Action::None
+    }
+
     fn title(&self) -> String {
         self.title_of()
     }
@@ -672,6 +1260,12 @@ impl App for Files {
             }
             ui::icon_button(c, plus, "plus", self.hot == Some(Hot::NewTab));
         }
+        if self.results() {
+            self.draw_search(c, area);
+            self.grid_at = self.grid(area).0;
+            self.draw_menu(c);
+            return;
+        }
         // The folder's header: back, its name, how many things it holds.
         let content = self.content(area);
         let back = self.back_btn(area);
@@ -682,20 +1276,25 @@ impl App for Files {
             n => format!("{n} elementi"),
         };
         let (tw, th) = k.tag_size(&count, false);
-        let tag_x = if self.trash { content.right() - 16 - tw } else { nt.x - 10 - tw };
+        let tag_x = if self.trash { content.right() - 16 - tw } else { self.find_btn(area).x - 10 - tw };
         let title_x = back.right() + 14;
         let mid = back.y + back.h / 2;
         k.text_fit(c, Font::Strong20, title_x, mid, tag_x - title_x - 12, &self.title_of(), ui::text());
         k.tag(c, tag_x, mid - th / 2, &count, None, "");
         if !self.trash {
             ui::icon_button(c, nt, "plus", self.hot == Some(Hot::NewTab) && self.tabs.len() <= 1);
+            ui::icon_button(c, self.find_btn(area), "search", self.hot == Some(Hot::Find));
         }
         // The items.
         let (grid, cols) = self.grid(area);
         let saved = c.clip();
         c.set_clip(saved.intersect(&grid));
         if self.items.is_empty() {
-            let (body, title) = if self.trash { ("Ciò che elimini resta qui finché non svuoti il cestino.", "Il cestino è vuoto") } else { ("Trascina qui i file da copiare.", "La cartella è vuota") };
+            let (body, title) = if self.trash {
+                ("Ciò che elimini resta qui finché non svuoti il cestino.", "Il cestino è vuoto")
+            } else {
+                ("Trascina qui i file da copiare.", "La cartella è vuota")
+            };
             let w = grid.w.min(420);
             let h = k.empty_height(w, true, title, Some(body));
             let r = Rect::new(grid.x + (grid.w - w) / 2, grid.y + 12, w, h);
@@ -710,7 +1309,7 @@ impl App for Files {
             let selected = self.selection.contains(&i);
             if selected {
                 c.fill_round(card, 18, ui::sel());
-                c.sheen_round(card, 18, 1, 0x33FF_FFFF);
+                c.sheen_round(card, 18, 1, ui::fg(0x33));
             } else if self.hot == Some(Hot::Item(i)) {
                 c.fill_round(card, 18, ui::hover());
             }
@@ -721,7 +1320,7 @@ impl App for Files {
             match &item.preview {
                 // A thumbnail made for another scale waits for the next tick
                 // to be made again; the symbol meanwhile.
-                Preview::Ready(th) if th.scale() == c.scale() => draw_thumb(c, th, t),
+                Preview::Ready(th) if th.scale() == c.scale() => draw_thumb(c, th, t.x + TILE_W / 2, t.y + ICON_MID),
                 // The icon theme's picture of the folder or the file.
                 _ => res::draw_icon(c, icon_for(&item.name, item.dir), ICON, t.x + (TILE_W - ICON) / 2, t.y + ICON_MID - ICON / 2),
             }
@@ -729,10 +1328,10 @@ impl App for Files {
                 Some((k2, name)) if *k2 == i => {
                     let w = (text::width(Font::Small, name) + 16).clamp(48, TILE_W + 20);
                     let f = Rect::new(t.x + TILE_W / 2 - w / 2, t.y + 74, w, 24);
-                    c.fill_round(f, 8, ui::FIELD);
-                    c.stroke_round(f, 8, 1, 0x66FF_FFFF);
+                    c.fill_round(f, 8, ui::field());
+                    c.stroke_round(f, 8, 1, ui::fg(0x66));
                     let tw = text::draw(c, Font::Small, f.x + 8, f.y + 3, &text::fit(Font::Small, name, f.w - 14), ui::text());
-                    c.fill(Rect::new(f.x + 9 + tw, f.y + 5, 1, 14), ui::ACCENT);
+                    c.fill(Rect::new(f.x + 9 + tw, f.y + 5, 1, 14), ui::accent());
                 }
                 _ => {
                     let label = text::fit(Font::Small, &item.name, TILE_W - 12);
@@ -747,31 +1346,7 @@ impl App for Files {
             c.stroke_round(content.grow(-4), 16, 2, DROP_EDGE);
         }
         self.grid_at = grid;
-        if let Some((r, items)) = &self.menu {
-            // just UI's popup: glass with rows that light up.
-            ui::drop_shadow(c, *r, 18, 18, 110);
-            ui::panel(c, *r, 18);
-            for (n, (label, act)) in items.iter().enumerate() {
-                let row = Rect::new(r.x + 6, r.y + 6 + n as i32 * MENU_ROW, r.w - 12, MENU_ROW - 2);
-                let danger = matches!(act, Do::Delete | Do::EmptyBin);
-                if self.hover_menu == Some(n) {
-                    c.fill_round(row, 12, if danger { ui::DANGER_FILL | 0x2000_0000 } else { ui::sel() });
-                }
-                let ink = if danger { ui::DANGER_TEXT } else { ui::text() };
-                let icon = match act {
-                    Do::Open => "external-link",
-                    Do::Rename => "pencil",
-                    Do::ToBin => "trash-2",
-                    Do::Delete => "trash-2",
-                    Do::NewFolder => "folder-plus",
-                    Do::EmptyBin => "trash-2",
-                    Do::OpenTab => "panels-top-left",
-                };
-                let mid = row.y + row.h / 2;
-                k.icon(c, icon, 16, row.x + 12, mid - 8, if danger { ui::DANGER_TEXT } else { ui::text_dim() });
-                k.text_mid(c, Font::Body, row.x + 38, mid, label, ink);
-            }
-        }
+        self.draw_menu(c);
     }
 
     fn menu(&mut self, x: i32, y: i32, area: Rect) -> Action {
@@ -794,11 +1369,31 @@ impl App for Files {
                 }
             } else if self.trash {
                 alloc::vec![("Elimina definitivamente", Do::Delete)]
+            } else if self.results() {
+                // Found: where it is, instead of renaming it here.
+                if self.items[i].dir {
+                    alloc::vec![
+                        ("Apri", Do::Open),
+                        ("Apri in una nuova scheda", Do::OpenTab),
+                        ("Mostra nella cartella", Do::Reveal),
+                        ("Sposta nel Cestino", Do::ToBin)
+                    ]
+                } else {
+                    alloc::vec![("Apri", Do::Open), ("Mostra nella cartella", Do::Reveal), ("Sposta nel Cestino", Do::ToBin)]
+                }
             } else if self.items[i].dir {
-                alloc::vec![("Apri", Do::Open), ("Apri in una nuova scheda", Do::OpenTab), ("Rinomina", Do::Rename), ("Sposta nel Cestino", Do::ToBin)]
+                alloc::vec![
+                    ("Apri", Do::Open),
+                    ("Apri in una nuova scheda", Do::OpenTab),
+                    ("Rinomina", Do::Rename),
+                    ("Sposta nel Cestino", Do::ToBin)
+                ]
             } else {
                 alloc::vec![("Apri", Do::Open), ("Rinomina", Do::Rename), ("Sposta nel Cestino", Do::ToBin)]
             }
+        } else if self.results() {
+            self.select_none();
+            return Action::Redraw;
         } else if self.trash {
             if self.items.is_empty() {
                 return Action::Redraw;
@@ -812,7 +1407,6 @@ impl App for Files {
         self.hover_menu = None;
         Action::Redraw
     }
-
     fn hover(&mut self, at: Option<(i32, i32)>, area: Rect) -> bool {
         let Some((r, items)) = &self.menu else {
             let hot = at.and_then(|(x, y)| self.hot_at(area.x + x, area.y + y, area));
@@ -856,9 +1450,36 @@ impl App for Files {
                 return Action::Redraw;
             }
         }
-        if !self.trash && self.new_tab_btn(area).contains(ax, ay) {
-            self.new_tab(self.dir.clone());
-            return Action::Redraw;
+        if self.results() {
+            if self.field_rect(area).contains(ax, ay) {
+                if let Some(s) = &mut self.search {
+                    s.focus = true;
+                }
+                return Action::Redraw;
+            }
+            if let Some(i) = self.scope_rects(area).iter().position(|r| r.contains(ax, ay)) {
+                if let Some(&scope) = self.scopes().get(i) {
+                    self.set_scope(scope);
+                }
+                return Action::Redraw;
+            }
+            if self.kind_btn(area).contains(ax, ay) {
+                self.kind_menu(area);
+                return Action::Redraw;
+            }
+            if self.back_btn(area).contains(ax, ay) {
+                self.close_search();
+                return Action::Redraw;
+            }
+        } else if !self.trash {
+            if self.new_tab_btn(area).contains(ax, ay) {
+                self.new_tab(self.dir.clone());
+                return Action::Redraw;
+            }
+            if self.find_btn(area).contains(ax, ay) {
+                self.open_search("");
+                return Action::Redraw;
+            }
         }
         for (i, (_, path)) in PLACES.iter().enumerate() {
             if Self::place_rect(i, area).contains(ax, ay) {
@@ -878,6 +1499,11 @@ impl App for Files {
         }
         let (grid, _) = self.grid(area);
         if grid.contains(ax, ay) {
+            // A click among what was found: the keys go to it (Delete,
+            // Enter), until a letter is typed.
+            if let Some(s) = &mut self.search {
+                s.focus = false;
+            }
             let (ctrl, _, shift) = crate::dev::input::mods();
             match self.item_at(ax, ay, area) {
                 Some(i) if double => {
@@ -970,6 +1596,15 @@ impl App for Files {
     /// Lists the folder again, keeping what was selected and the scroll; a
     /// folder that went away gives way to the nearest one still there.
     fn refresh(&mut self) {
+        // Searching: walked again, what was selected staying so.
+        if let Some(s) = &mut self.search {
+            s.finder = Finder::new(&roots(s.scope, &s.from));
+            s.finder.set_query(&s.text, s.kind);
+            s.finder.step(STEP_NS);
+            s.walking = true;
+            self.take_found();
+            return;
+        }
         while !fs::is_dir(&self.dir) && self.dir.inner != "/" {
             self.dir = self.dir.parent();
             self.tabs[self.tab] = self.dir.clone();
@@ -1034,6 +1669,53 @@ impl App for Files {
             return Action::Redraw;
         }
         let n = self.items.len();
+        if let Some(s) = &mut self.search {
+            let focus = s.focus;
+            match ev.key {
+                Key::Escape => self.close_search(),
+                Key::Enter => {
+                    let i = self.selected.or((n > 0).then_some(0));
+                    return match i {
+                        Some(i) => {
+                            self.select_only(i);
+                            self.open_item(i)
+                        }
+                        None => Action::None,
+                    };
+                }
+                Key::Down if n > 0 => {
+                    let i = self.selected.map_or(0, |i| (i + 1).min(n - 1));
+                    self.select_only(i);
+                    self.show_item(i);
+                }
+                Key::Up if n > 0 => {
+                    let i = self.selected.map_or(0, |i| i.saturating_sub(1));
+                    self.select_only(i);
+                    self.show_item(i);
+                }
+                Key::Delete if !focus && !self.selection.is_empty() => return self.do_action(Do::ToBin),
+                Key::Char('a' | 'A') if ev.ctrl => {
+                    self.selection = (0..n).collect();
+                    self.selected = n.checked_sub(1);
+                }
+                Key::Char('f' | 'F') if ev.ctrl => s.focus = true,
+                _ if ev.ctrl => return Action::None,
+                _ => {
+                    s.focus = true;
+                    if ui::edit_text(&mut s.text, &ev, 80) {
+                        self.query_changed();
+                    }
+                }
+            }
+            return Action::Redraw;
+        }
+        // Typing in a folder searches (not in the bin).
+        if let Key::Char(ch) = ev.key {
+            if !self.trash && !ev.ctrl && !ch.is_whitespace() && !ch.is_control() {
+                self.open_search(&String::from(ch));
+                return Action::Redraw;
+            }
+        }
         // Tabs: Ctrl+T opens one on this folder, Ctrl+W closes it, Ctrl+Tab
         // (with Shift backwards) goes to the next.
         if ev.ctrl && matches!(ev.key, Key::Char('a' | 'A')) {
@@ -1044,6 +1726,7 @@ impl App for Files {
         if ev.ctrl && !self.trash {
             match ev.key {
                 Key::Char('t' | 'T') => self.new_tab(self.dir.clone()),
+                Key::Char('f' | 'F') => self.open_search(""),
                 Key::Char('w' | 'W') => self.close_tab(self.tab),
                 Key::Tab if ev.shift => self.switch_tab((self.tab + self.tabs.len() - 1) % self.tabs.len()),
                 Key::Tab => self.switch_tab((self.tab + 1) % self.tabs.len()),
@@ -1064,11 +1747,15 @@ impl App for Files {
                 Action::Redraw
             }
             Key::Right | Key::Down if n > 0 => {
-                self.select_only(self.selected.map_or(0, |i| (i + 1).min(n - 1)));
+                let i = self.selected.map_or(0, |i| (i + 1).min(n - 1));
+                self.select_only(i);
+                self.show_item(i);
                 Action::Redraw
             }
             Key::Left | Key::Up if n > 0 => {
-                self.select_only(self.selected.map_or(0, |i| i.saturating_sub(1)));
+                let i = self.selected.map_or(0, |i| i.saturating_sub(1));
+                self.select_only(i);
+                self.show_item(i);
                 Action::Redraw
             }
             _ => Action::None,
@@ -1076,10 +1763,17 @@ impl App for Files {
     }
 
     fn scroll(&mut self, lines: i32) -> bool {
-        let rows = (self.items.len() as i32 + 3) / 4;
-        let max = (rows * TILE_H - 300).max(0);
         let old = self.scroll;
-        self.scroll = (self.scroll + lines * 40).clamp(0, max);
+        self.scroll = (self.scroll + lines * 40).clamp(0, self.max_scroll());
         old != self.scroll
+    }
+
+    /// While the search walks, compares and reads: a part of each frame.
+    fn animating(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| !s.finder.done() || s.walking)
+    }
+
+    fn frame(&mut self) -> bool {
+        self.find_more()
     }
 }

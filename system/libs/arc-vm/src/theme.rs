@@ -33,6 +33,8 @@ pub mod just {
     pub const SHEET: [u8; 4] = [14, 16, 22, 240];
     /// Text on white pills.
     pub const INK: [u8; 4] = [0, 0, 0, 255];
+    /// Text in the light theme (#1d1d1f).
+    pub const INK_LIGHT: [u8; 4] = [0x1d, 0x1d, 0x1f, 255];
     /// `--brand-purple`: the accent unless the window sets one.
     pub const BRAND: [u8; 4] = [0x86, 0x52, 0xff, 255];
     /// StatusPill when active, the "success" Notice and Tag.
@@ -99,6 +101,20 @@ pub mod just {
     pub const COMPACT_WIDTH: f32 = 860.0;
 }
 
+/// The light theme (justOS lets the user choose it): the tokens become
+/// dark ink on light glass.
+static LIGHT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Chooses the light theme (true) or just UI's dark one.
+pub fn set_light(on: bool) {
+    LIGHT.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Is the light theme in use?
+pub fn light() -> bool {
+    LIGHT.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// The colors of a window: just UI's palette with the window's accent.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Scheme {
@@ -114,20 +130,44 @@ impl Scheme {
     /// What toggles that are on, bars and the selected day are painted
     /// with: the window's accent, or the white of just UI.
     pub fn highlight(&self) -> [u8; 4] {
-        self.accent.unwrap_or(just::white(1.0))
+        self.accent.unwrap_or(if light() { just::INK_LIGHT } else { just::white(1.0) })
     }
 
     /// What is drawn on the highlight: black on white, white on a color.
     pub fn on_highlight(&self) -> [u8; 4] {
         match self.accent {
             Some(a) if contrast_ratio(a, just::INK) < 7.0 => just::white(1.0),
-            _ => just::INK,
+            Some(_) => just::INK,
+            None if light() => just::white(1.0),
+            None => just::INK,
         }
     }
 
     pub fn get(&self, token: ColorToken) -> [u8; 4] {
         use just::*;
         use ColorToken as T;
+        if light() {
+            return match token {
+                T::Text | T::White => INK_LIGHT,
+                T::Secondary => black(0.6),
+                T::Muted => [0x6e, 0x6e, 0x73, 255],
+                T::Faint => [0xa1, 0xa1, 0xa6, 255],
+                T::Accent => self.accent.unwrap_or(BRAND),
+                T::Ink => white(1.0),
+                T::Glass => [248, 248, 250, 230],
+                T::Content => [247, 247, 249, 208],
+                T::Sidebar => [234, 234, 238, 188],
+                T::Panel => black(0.03),
+                T::Surface => black(0.05),
+                T::Selected => black(0.1),
+                T::Field => white(0.75),
+                T::Border => black(0.08),
+                T::Line => black(0.1),
+                T::Success => [0x16, 0xa3, 0x4a, 255],
+                T::Warning => [0xb4, 0x53, 0x09, 255],
+                T::Danger => [0xdc, 0x26, 0x26, 255],
+            };
+        }
         match token {
             T::Text | T::White => white(1.0),
             T::Secondary => white(0.65),

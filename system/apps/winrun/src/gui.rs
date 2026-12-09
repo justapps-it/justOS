@@ -578,7 +578,20 @@ fn create_window(class: String, title: String, style: u32, w: i32, h: i32, param
     s.ever_had_window = true;
     s.wins.push(Some(Win { window, proc_, brush, style, dblclk: cls_style & 8 != 0, dirty: true, erase: true, user: 0, mouse: (0, 0) }));
     let hwnd = HWND_BASE + (s.wins.len() - 1) as u64;
-    let cs = CREATESTRUCT { params, instance: 0, menu: 0, parent: 0, cy: ch, cx: cw, y: 0, x: 0, style: style as i32, name: name_ptr, class: class_ptr, ex_style: 0 };
+    let cs = CREATESTRUCT {
+        params,
+        instance: 0,
+        menu: 0,
+        parent: 0,
+        cy: ch,
+        cx: cw,
+        y: 0,
+        x: 0,
+        style: style as i32,
+        name: name_ptr,
+        class: class_ptr,
+        ex_style: 0,
+    };
     if call(proc_, hwnd, WM_CREATE, 0, &cs as *const CREATESTRUCT as i64) == -1 {
         destroy(hwnd);
         return 0;
@@ -590,11 +603,37 @@ fn create_window(class: String, title: String, style: u32, w: i32, h: i32, param
 }
 
 #[allow(clippy::too_many_arguments)]
-extern "win64" fn CreateWindowExA(_ex: u32, class: u64, title: *const u8, style: u32, _x: i32, _y: i32, w: i32, h: i32, _parent: u64, _menu: u64, _inst: u64, params: u64) -> u64 {
+extern "win64" fn CreateWindowExA(
+    _ex: u32,
+    class: u64,
+    title: *const u8,
+    style: u32,
+    _x: i32,
+    _y: i32,
+    w: i32,
+    h: i32,
+    _parent: u64,
+    _menu: u64,
+    _inst: u64,
+    params: u64,
+) -> u64 {
     create_window(class_name(class, false), cstr(title), style, w, h, params, title as u64, class)
 }
 #[allow(clippy::too_many_arguments)]
-extern "win64" fn CreateWindowExW(_ex: u32, class: u64, title: *const u16, style: u32, _x: i32, _y: i32, w: i32, h: i32, _parent: u64, _menu: u64, _inst: u64, params: u64) -> u64 {
+extern "win64" fn CreateWindowExW(
+    _ex: u32,
+    class: u64,
+    title: *const u16,
+    style: u32,
+    _x: i32,
+    _y: i32,
+    w: i32,
+    h: i32,
+    _parent: u64,
+    _menu: u64,
+    _inst: u64,
+    params: u64,
+) -> u64 {
     create_window(class_name(class, true), wstr(title), style, w, h, params, title as u64, class)
 }
 
@@ -859,7 +898,7 @@ fn translate(hwnd: u64, ev: Event) {
         Event::Close => post(hwnd, WM_CLOSE, 0, 0),
         // Windows programs ask for files with DragAcceptFiles, which is not
         // there: their windows are made without WIN_DROPS.
-        Event::Leave | Event::Drop { .. } => {}
+        Event::Leave | Event::Drop { .. } | Event::Command { .. } => {}
     }
 }
 
@@ -913,7 +952,15 @@ fn store(out: *mut MSG, m: Msg) {
     let (x, y) = st().pointer;
     // SAFETY: the program passes a MSG.
     unsafe {
-        *out = MSG { hwnd: m.hwnd, message: m.msg, wparam: m.wp, lparam: m.lp, time: justrt::time::uptime_ms() as u32, pt: [x, y], private: 0 };
+        *out = MSG {
+            hwnd: m.hwnd,
+            message: m.msg,
+            wparam: m.wp,
+            lparam: m.lp,
+            time: justrt::time::uptime_ms() as u32,
+            pt: [x, y],
+            private: 0,
+        };
     }
 }
 
@@ -994,7 +1041,8 @@ extern "win64" fn KillTimer(hwnd: u64, id: u64) -> u32 {
 }
 extern "win64" fn InvalidateRect(hwnd: u64, _r: u64, erase: u32) -> u32 {
     let s = st();
-    let targets: Vec<usize> = if hwnd == 0 { (0..s.wins.len()).collect() } else { hwnd.checked_sub(HWND_BASE).map(|i| i as usize).into_iter().collect() };
+    let targets: Vec<usize> =
+        if hwnd == 0 { (0..s.wins.len()).collect() } else { hwnd.checked_sub(HWND_BASE).map(|i| i as usize).into_iter().collect() };
     for i in targets {
         if let Some(Some(w)) = s.wins.get_mut(i) {
             w.dirty = true;
@@ -1039,7 +1087,8 @@ fn new_or_reused_dc(hwnd: u64) -> u64 {
     let s = st();
     if let Some(i) = s.dcs.iter().position(|d| d.hwnd == hwnd && d.bitmap == 0) {
         let fresh = Dc { hwnd, ..s.dcs[i] };
-        s.dcs[i] = Dc { brush: OBJ_BASE, pen: OBJ_BASE + 7, font: OBJ_BASE + 13, text: sys_color(8), bk: sys_color(5), opaque: true, ..fresh };
+        s.dcs[i] =
+            Dc { brush: OBJ_BASE, pen: OBJ_BASE + 7, font: OBJ_BASE + 13, text: sys_color(8), bk: sys_color(5), opaque: true, ..fresh };
         return HDC_BASE + i as u64;
     }
     new_dc(hwnd)
@@ -1542,9 +1591,8 @@ fn message_box(text: &str, caption: &str, kind: u32) -> i32 {
         return buttons[0].1;
     };
     let bw = 110;
-    let rects: Vec<Rect> = (0..buttons.len())
-        .map(|i| Rect::new(width - 24 - (buttons.len() - i) as i32 * (bw + 10) + 10, height - 56, bw, 36))
-        .collect();
+    let rects: Vec<Rect> =
+        (0..buttons.len()).map(|i| Rect::new(width - 24 - (buttons.len() - i) as i32 * (bw + 10) + 10, height - 56, bw, 36)).collect();
     let mut hover = usize::MAX;
     loop {
         w.clear();

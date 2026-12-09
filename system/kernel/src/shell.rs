@@ -44,7 +44,7 @@ struct Shell {
     history: Vec<String>,
 }
 
-const COMMANDS: &[(&str, &str, &str)] = &[
+pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("help", "[comando]", "elenca i comandi, o ne spiega uno"),
     ("ls", "[percorso]", "elenca i file di una cartella (anche: dir)"),
     ("cd", "<percorso>", "cambia la cartella corrente"),
@@ -76,7 +76,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("where", "<tid>|busy [campioni]", "dove si trova un thread di un programma Linux (libreria+offset), a campione; busy: i quattro più occupati"),
     ("top", "[secondi]", "in pochi secondi (2): quanto è rimasto inattivo ogni processore, i thread più occupati, le chiamate di sistema dei programmi Linux"),
     ("ports", "", "le porte di messaggi con un nome, e di chi sono"),
-    ("perms", "[allow|deny|ask <app> <permesso> | who <programma>]", "cosa possono usare le app fuori dalla loro sandbox"),
+    ("perms", "[allow|deny|ask <app> <permesso> | who <programma> | prompt <nome> <permesso>]", "cosa possono usare le app fuori dalla loro sandbox"),
     ("updates", "[check|install <app>|all|auto on|off]", "gli aggiornamenti delle app installate"),
     ("sysupdate", "[check|install [file]|rollback|cancel]", "gli aggiornamenti di justOS: i due slot di sistema"),
     ("efi", "[next <voce>]", "le voci di avvio del firmware UEFI; next: quella del prossimo avvio, una volta"),
@@ -91,7 +91,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("fetch", "<url> [file]", "scarica dal web (http e https)"),
     ("sha256", "<file>", "la somma SHA-256 di un file"),
     ("sysinfo", "", "informazioni su questo computer"),
-    ("acpi", "[tree [percorso] | eval <percorso> [n...]]", "batteria, temperature e firmware (ACPI)"),
+    ("acpi", "[tree [percorso] | eval <percorso> [n...] | sim <percento> [charging] | off]", "batteria, temperature e firmware (ACPI); sim: una batteria finta per provare l'interfaccia"),
     ("date", "", "data e ora"),
     ("tz", "[list | set <zona> | sync | test]", "il fuso orario e l'ora dalla rete"),
     ("uptime", "", "da quanto tempo il computer è acceso"),
@@ -101,6 +101,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("export", "[NOME=valore | NOME=]", "l'ambiente dei programmi Linux avviati da adesso in poi"),
     ("echo", "<testo>", "scrive un testo"),
     ("notify", "<titolo> <testo> [icona]", "mostra una notifica sulla scrivania"),
+    ("anim", "slow <volte> | normal", "rallenta le animazioni della barra (per filmarle)"),
+    ("desk", "usb <nome> | usb off", "una chiavetta USB finta sulla scrivania (per le schermate)"),
     ("clear", "", "pulisce lo schermo (anche: cls)"),
     ("restart", "", "riavvia il computer (anche: reboot)"),
     ("shutdown", "", "spegne il computer (anche: off)"),
@@ -995,6 +997,16 @@ impl Shell {
                         crate::sandbox::set(id, "", perm, answer);
                     }
                 }
+                // The question as an app would get it, answered on the
+                // desktop: the answer is printed (tours and tests).
+                (Some("prompt"), Some(name), Some(perm)) if crate::sandbox::known(perm) => {
+                    let app = crate::sandbox::App { id: String::from("org.example.prova"), name: String::from(name), icon: String::from("photos") };
+                    let perm = String::from(perm);
+                    crate::task::spawn("perms.prompt", move || {
+                        let c = crate::gui::ask_permission(&app, &perm, &[]);
+                        crate::info!("perms", "answer: {:?}", c);
+                    });
+                }
                 (Some("forget"), Some(id), None) => {
                     if !crate::sandbox::forget(id) {
                         println!("{DIM}nothing known about {id}{RESET}");
@@ -1012,7 +1024,7 @@ impl Shell {
                         println!("{} {DIM}{} {}{RESET}", a.name, a.id, a.icon);
                     }
                 },
-                _ => println!("usage: perms | perms allow|deny|ask <app_id> <permission> | perms forget <app_id> | perms who <pid|program>"),
+                _ => println!("usage: perms | perms allow|deny|ask <app_id> <permission> | perms forget <app_id> | perms who <pid|program> | perms prompt <name> <permission>"),
             },
             "updates" => {
                 use crate::appupdate as up;
@@ -1202,6 +1214,19 @@ impl Shell {
                 }
             }
             "echo" => println!("{}", rest.join(" ")),
+            "anim" => match rest[..] {
+                ["slow", n] => match n.parse::<u32>() {
+                    Ok(n) if n >= 1 => crate::gui::set_anim_slow(n),
+                    _ => println!("{ERR}usage: anim slow <times> | normal{RESET}"),
+                },
+                ["normal"] => crate::gui::set_anim_slow(1),
+                _ => println!("{ERR}usage: anim slow <times> | normal{RESET}"),
+            },
+            "desk" => match rest[..] {
+                ["usb", "off"] => crate::gui::simulate_stick(None),
+                ["usb", name] => crate::gui::simulate_stick(Some(name)),
+                _ => println!("{ERR}usage: desk usb <nome> | usb off{RESET}"),
+            },
             "notify" => match rest[..] {
                 [title, text] => crate::gui::notify(title, text, "info"),
                 [title, text, icon] => crate::gui::notify(title, text, icon),
@@ -2522,6 +2547,16 @@ impl Shell {
                     println!("{BOLD}thermal{RESET}  {} {}.{} °C{crit}", t.path, t.temp / 10, t.temp % 10);
                 }
             }
+            // A made-up battery for the interface: "acpi sim 14", "acpi sim
+            // 60 charging", "acpi sim off".
+            Some("sim") => match (rest.get(1).copied(), rest.get(2).copied()) {
+                (Some("off"), _) => crate::acpi::power::simulate(None),
+                (Some(p), charging) if p.parse::<u8>().is_ok() => {
+                    let pct = p.parse::<u8>().unwrap_or(0).min(100);
+                    crate::acpi::power::simulate(Some((pct, charging == Some("charging"))));
+                }
+                _ => println!("usage: acpi sim <percent> [charging] | off"),
+            },
             Some("tree") => match crate::acpi::tree(rest.get(1).copied().unwrap_or("\\_SB")) {
                 None => waiting(),
                 Some(Err(e)) => println!("{ERR}{e}{RESET}"),

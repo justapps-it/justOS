@@ -240,9 +240,16 @@ pub fn icon(id: &str) -> Option<String> {
     if path(&file).is_ok_and(|p| fs::exists(&p)) {
         return Some(format!("@{file}"));
     }
-    let file = format!("{STORE}/{id}/icon.qoi");
-    path(&file).is_ok_and(|p| fs::exists(&p)).then(|| format!("@{file}"))
+    // A program of this computer's store, then the pictures justOS carries
+    // for the catalog's apps (rootfs/system/store-icons, see its README).
+    [format!("{STORE}/{id}/icon.qoi"), format!("{ICONS}/{id}.qoi")]
+        .into_iter()
+        .find(|file| path(file).is_ok_and(|p| fs::exists(&p)))
+        .map(|file| format!("@{file}"))
 }
+
+/// The pictures of the catalog's apps, by id.
+const ICONS: &str = "sys:/system/store-icons";
 
 /// Installs a package from this computer.
 pub fn install(id: &str) -> Result<PackageInfo, Error> {
@@ -462,9 +469,33 @@ pub struct Asset {
 pub fn asset_platform(name: &str) -> Option<Platform> {
     let n = name.to_ascii_lowercase();
     let x64 = n.contains("x86_64") || n.contains("amd64") || n.contains("x64") || n.contains("linux64") || n.contains("win64");
-    let packed = n.ends_with(".tar.gz") || n.ends_with(".tgz") || n.ends_with(".tar.xz") || n.ends_with(".txz") || n.ends_with(".zip") || n.ends_with(".gz");
-    let skip = [".sha256", ".sig", ".asc", ".deb", ".rpm", ".msi", ".pem", ".sbom", ".txt", ".json", ".tar.xz", ".tar.bz2", ".7z", ".apk", ".appimage", ".dmg", ".pkg"];
-    if skip.iter().any(|s| n.ends_with(s)) || n.contains("darwin") || n.contains("macos") || n.contains("android") || n.contains("freebsd") {
+    let packed = n.ends_with(".tar.gz")
+        || n.ends_with(".tgz")
+        || n.ends_with(".tar.xz")
+        || n.ends_with(".txz")
+        || n.ends_with(".zip")
+        || n.ends_with(".gz");
+    let skip = [
+        ".sha256",
+        ".sig",
+        ".asc",
+        ".deb",
+        ".rpm",
+        ".msi",
+        ".pem",
+        ".sbom",
+        ".txt",
+        ".json",
+        ".tar.xz",
+        ".tar.bz2",
+        ".7z",
+        ".apk",
+        ".appimage",
+        ".dmg",
+        ".pkg",
+    ];
+    if skip.iter().any(|s| n.ends_with(s)) || n.contains("darwin") || n.contains("macos") || n.contains("android") || n.contains("freebsd")
+    {
         return None;
     }
     if !x64 && !(n.contains("linux") && !n.contains("arm") && !n.contains("aarch64") && !n.contains("386") && !n.contains("i686")) {
@@ -537,6 +568,8 @@ pub struct Job {
     /// Taking the program away, not installing it.
     pub removing: bool,
     pub phase: &'static str,
+    /// The app's name, for the dynamic bar.
+    pub name: String,
     /// Set when it is over: Ok, or why it failed.
     pub result: Option<Result<(), String>>,
 }
@@ -545,6 +578,11 @@ static JOBS: IrqLock<BTreeMap<String, Job>> = IrqLock::new(BTreeMap::new());
 
 pub fn job(id: &str) -> Option<Job> {
     JOBS.lock().get(id).cloned()
+}
+
+/// Every installation and removal known: (id, how it goes).
+pub fn jobs() -> Vec<(String, Job)> {
+    JOBS.lock().iter().map(|(k, j)| (k.clone(), j.clone())).collect()
 }
 
 pub fn clear_job(id: &str) {
@@ -583,7 +621,7 @@ impl Drop for Turn {
 }
 
 pub fn start_install(app: CatalogApp) {
-    JOBS.lock().insert(app.id.clone(), Job { phase: "In attesa", ..Default::default() });
+    JOBS.lock().insert(app.id.clone(), Job { phase: "In attesa", name: app.name.clone(), ..Default::default() });
     let id = app.id.clone();
     let spawned = crate::task::spawn("store", move || {
         let turn = Turn::wait();
@@ -625,7 +663,11 @@ fn install_remote(app: &CatalogApp) -> Result<(), String> {
 /// Downloads the newest release of a catalog program and takes the program
 /// out: (its version, where it came from, the program). `phase` hears what
 /// it is doing, `report` how far the download is.
-pub fn download_release(app: &CatalogApp, phase: &mut dyn FnMut(&'static str), report: http::Progress<'_>) -> Result<(String, String, Vec<u8>), String> {
+pub fn download_release(
+    app: &CatalogApp,
+    phase: &mut dyn FnMut(&'static str),
+    report: http::Progress<'_>,
+) -> Result<(String, String, Vec<u8>), String> {
     phase("Cerco la versione");
     let (version, url, asset_name) = if !app.url.is_empty() {
         (String::new(), app.url.clone(), app.url.rsplit('/').next().unwrap_or("").to_string())
@@ -729,7 +771,11 @@ fn install_deb(app: &CatalogApp) -> Result<(), String> {
     install_debs(id, &names, &before, 1000)?;
     let (program, icon) = debinst::desktop_program(&app.desktop).ok_or_else(|| format!("{} non ha una finestra da aprire", app.name))?;
     let extra: Vec<String> = deb_names().into_iter().filter(|n| !before.contains(n) && !names.contains(&n.as_str())).collect();
-    let version = crate::apt::installed().into_iter().find(|p| Some(p.name.as_str()) == names.first().copied()).map(|p| p.version).unwrap_or_default();
+    let version = crate::apt::installed()
+        .into_iter()
+        .find(|p| Some(p.name.as_str()) == names.first().copied())
+        .map(|p| p.version)
+        .unwrap_or_default();
     let icon = if icon.starts_with('@') { icon } else { String::new() };
     let info = format!(
         "name={}\ncategory={}\nabout={}\nversion={}\ndeveloper={}\ntype=linux\ngui=yes\nprogram={program}\ncolor={:06x}\nsource=https://packages.debian.org/trixie/{}\ndeb={}\nextra={}\nicon={icon}\n",
@@ -853,7 +899,8 @@ fn install_tarball(app: &CatalogApp) -> Result<(), String> {
             "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={tree}/{program} %f\nIcon={id}\nTerminal=false\n",
             app.name, app.about
         );
-        fs::write_file(&path(&format!("sys:/usr/share/applications/{desktop}")).map_err(|e| e.to_string())?, entry.as_bytes()).map_err(|e| e.to_string())?;
+        fs::write_file(&path(&format!("sys:/usr/share/applications/{desktop}")).map_err(|e| e.to_string())?, entry.as_bytes())
+            .map_err(|e| e.to_string())?;
         let (program, icon) = debinst::desktop_program(&desktop).ok_or_else(|| format!("{} non si è installato in {tree}", app.name))?;
         let icon = if icon.starts_with('@') { icon } else { String::new() };
         (program, icon, desktop)

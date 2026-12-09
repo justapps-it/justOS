@@ -15,11 +15,13 @@
 use super::gfx::{Canvas, Rect};
 use super::text::{self, Font};
 use super::ui;
-use crate::dev::input::KeyEvent;
+use crate::dev::input::{Key, KeyEvent};
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
-pub use justshell::wm::{Handle, Mode, R};
+use alloc::vec::Vec;
 use justshell::wm::{handle_at, MIN_H, MIN_W};
+pub use justshell::wm::{Handle, Mode, R};
 
 /// The title row.
 pub const TITLE_H: i32 = 60;
@@ -89,6 +91,35 @@ pub enum Action {
     Notify(String, String, &'static str),
     /// The wallpaper changed: draw everything again.
     Wallpaper,
+    /// Bring window `id` to the front (out of the dock if minimised).
+    Focus(u32),
+    /// Close window `id`, as its close button would.
+    Close(u32),
+}
+
+/// An open window, as the activity monitor lists it.
+#[derive(Clone)]
+pub struct OpenWindow {
+    pub id: u32,
+    pub title: String,
+    /// The app's icon (an icon theme name).
+    pub icon: String,
+    /// The program that drew it, when one did (see [`App::pid`]).
+    pub pid: Option<u32>,
+    pub minimized: bool,
+}
+
+/// The windows open, as the desktop last told (ten times a second).
+static OPEN: crate::sync::Mutex<Vec<OpenWindow>> = crate::sync::Mutex::new(Vec::new());
+
+/// The desktop's list of its windows, for [`open_windows`].
+pub fn publish(list: Vec<OpenWindow>) {
+    *OPEN.lock() = list;
+}
+
+/// The windows open, bottom to top.
+pub fn open_windows() -> Vec<OpenWindow> {
+    OPEN.lock().clone()
 }
 
 /// What an app is doing that the dock shows while it lasts (see
@@ -101,6 +132,138 @@ pub enum Live {
     Music { title: String, album: String, pos: u32, len: u32, playing: bool, shuffle: bool, repeat: bool },
     /// A timer: the time left ("04:59"), its name, and whether it rings.
     Timer { left: String, label: String, ringing: bool },
+}
+
+/// A menu in a window's title row, as a Mac has them in its menu bar
+/// ("File", "Modifica", "Vista"...): its title and its items.
+pub struct Menu {
+    pub title: &'static str,
+    pub items: Vec<MenuItem>,
+}
+
+/// An item of a [`Menu`]: what it says, its symbol (a name of lucide.dev)
+/// and the keys that do the same, which choosing it sends to the app (with
+/// none, the app's [`App::command`] hears of it). An empty label is a line.
+#[derive(Clone)]
+pub struct MenuItem {
+    pub label: String,
+    pub icon: &'static str,
+    pub keys: Option<KeyEvent>,
+}
+
+impl Menu {
+    pub fn new(title: &'static str, items: Vec<MenuItem>) -> Menu {
+        Menu { title, items }
+    }
+}
+
+/// An item that sends `keys`.
+pub fn item(label: &str, icon: &'static str, keys: KeyEvent) -> MenuItem {
+    MenuItem { label: String::from(label), icon, keys: Some(keys) }
+}
+
+/// An item the app's [`App::command`] handles.
+pub fn command(label: &str, icon: &'static str) -> MenuItem {
+    MenuItem { label: String::from(label), icon, keys: None }
+}
+
+/// A line between items.
+pub fn line() -> MenuItem {
+    MenuItem { label: String::new(), icon: "", keys: None }
+}
+
+/// A key alone.
+pub fn key(k: Key) -> KeyEvent {
+    KeyEvent { key: k, ctrl: false, alt: false, shift: false }
+}
+
+/// Ctrl and `k` ("Ctrl+S": `ctrl(Key::Char('s'))`).
+pub fn ctrl(k: Key) -> KeyEvent {
+    KeyEvent { key: k, ctrl: true, alt: false, shift: false }
+}
+
+/// Ctrl+Maiusc and `k`.
+pub fn ctrl_shift(k: Key) -> KeyEvent {
+    KeyEvent { key: k, ctrl: true, alt: false, shift: true }
+}
+
+/// Keys as a program writes them for its menus ("Ctrl+S", "Ctrl+Maiusc+Z",
+/// "Alt+Invio", "F5", "Canc"): the opposite of [`keys_label`]. English
+/// names (Shift, Enter, Delete, Space) are read too.
+pub fn parse_keys(text: &str) -> Option<KeyEvent> {
+    let mut ev = KeyEvent { key: Key::Char(' '), ctrl: false, alt: false, shift: false };
+    let parts: Vec<&str> = text.split('+').map(str::trim).collect();
+    let (last, mods) = parts.split_last()?;
+    for m in mods {
+        match m.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ev.ctrl = true,
+            "alt" => ev.alt = true,
+            "maiusc" | "shift" => ev.shift = true,
+            _ => return None,
+        }
+    }
+    let low = last.to_ascii_lowercase();
+    ev.key = match low.as_str() {
+        "invio" | "enter" => Key::Enter,
+        "esc" | "escape" => Key::Escape,
+        "canc" | "delete" | "del" => Key::Delete,
+        "⌫" | "backspace" => Key::Backspace,
+        "tab" => Key::Tab,
+        "spazio" | "space" => Key::Char(' '),
+        "↑" | "su" | "up" => Key::Up,
+        "↓" | "giù" | "down" => Key::Down,
+        "←" | "sinistra" | "left" => Key::Left,
+        "→" | "destra" | "right" => Key::Right,
+        "inizio" | "home" => Key::Home,
+        "fine" | "end" => Key::End,
+        "pagsu" | "pageup" => Key::PageUp,
+        "paggiù" | "pagedown" => Key::PageDown,
+        _ => {
+            let mut chars = last.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Key::Char(c.to_lowercase().next().unwrap_or(c)),
+                (Some('F') | Some('f'), Some(_)) => Key::F(low[1..].parse().ok().filter(|n| (1..=12).contains(n))?),
+                _ => return None,
+            }
+        }
+    };
+    Some(ev)
+}
+
+/// How keys are written beside an item: "Ctrl+Maiusc+F", "Esc", "Sinistra".
+pub fn keys_label(k: &KeyEvent) -> String {
+    let mut s = String::new();
+    if k.ctrl {
+        s.push_str("Ctrl+");
+    }
+    if k.alt {
+        s.push_str("Alt+");
+    }
+    if k.shift {
+        s.push_str("Maiusc+");
+    }
+    let name: String = match k.key {
+        Key::Char(' ') => String::from("Spazio"),
+        Key::Char(c) => c.to_uppercase().collect(),
+        Key::Enter => String::from("Invio"),
+        Key::Escape => String::from("Esc"),
+        Key::Backspace => String::from("Backspace"),
+        Key::Delete => String::from("Canc"),
+        Key::Tab => String::from("Tab"),
+        // The fonts have no arrows: their names.
+        Key::Up => String::from("Su"),
+        Key::Down => String::from("Giù"),
+        Key::Left => String::from("Sinistra"),
+        Key::Right => String::from("Destra"),
+        Key::Home => String::from("Inizio"),
+        Key::End => String::from("Fine"),
+        Key::PageUp => String::from("PagSu"),
+        Key::PageDown => String::from("PagGiù"),
+        Key::F(n) => format!("F{n}"),
+        _ => String::new(),
+    };
+    s.push_str(&name);
+    s
 }
 
 /// The content of a window. Positions handed to it are relative to the
@@ -182,6 +345,20 @@ pub trait App {
     }
     /// The window is closing (save what needs saving).
     fn close(&mut self) {}
+    /// The menus of its title row, left to right. The desktop adds
+    /// "Finestra" after them.
+    fn menus(&self) -> Vec<Menu> {
+        Vec::new()
+    }
+    /// Item `item` of menu `menu` was chosen, and it has no keys.
+    fn command(&mut self, _menu: usize, _item: usize) -> Action {
+        Action::None
+    }
+    /// The program whose window this is, if a program draws it (built-in
+    /// apps are part of justOS).
+    fn pid(&self) -> Option<u32> {
+        None
+    }
     /// False when the window should go (its program ended).
     fn alive(&self) -> bool {
         true
@@ -244,11 +421,16 @@ pub struct Window {
     pub hover: Option<usize>,
     /// The title last drawn (a program may change it at any time).
     pub drawn_title: String,
+    /// The menu title under the pointer, and the one open.
+    pub menu_hot: Option<usize>,
+    pub menu_open: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Title,
+    /// Menu `i` of the title row ("Finestra" the last).
+    Menu(usize),
     Minimize,
     /// The full-screen button.
     Full,
@@ -277,14 +459,26 @@ pub fn pane(c: &mut Canvas, r: Rect, left: bool, right: bool) {
         (false, true) => [j, t, o, j],
         _ => [t, t, o, o],
     };
-    c.fill_round_corners(r, radii, if left && !right { SIDE_FILL } else { PANE_FILL });
+    c.fill_round_corners(r, radii, if left && !right { th(SIDE_FILL, 0x0500_0000) } else { th(PANE_FILL, 0x73FF_FFFF) });
 }
 
 impl Window {
     pub fn new(id: u32, app: Box<dyn App>, x: i32, y: i32) -> Window {
         let (w, h) = app.size();
         let (w, h) = Window::outer_size(w, h);
-        Window { id, app, rect: Rect::new(x, y, w, h), minimized: false, mode: Mode::Normal, snapped: None, space: 0, hover: None, drawn_title: String::new() }
+        Window {
+            id,
+            app,
+            rect: Rect::new(x, y, w, h),
+            minimized: false,
+            mode: Mode::Normal,
+            snapped: None,
+            space: 0,
+            hover: None,
+            drawn_title: String::new(),
+            menu_hot: None,
+            menu_open: None,
+        }
     }
 
     /// Is it on desktop `space` and not minimised?
@@ -320,6 +514,41 @@ impl Window {
         let w = 3 * CTL_BTN + 2 * CTL_GAP + 2 * CTL_PAD_X;
         let h = CTL_BTN + 2 * CTL_PAD_Y;
         Rect::new(self.rect.right() - GAP - w, self.rect.y + (TITLE_H - h) / 2, w, h)
+    }
+
+    /// The titles of the menus: the app's, then "Finestra".
+    pub fn menu_titles(&self) -> Vec<&'static str> {
+        let mut v: Vec<&'static str> = self.app.menus().iter().map(|m| m.title).collect();
+        v.push("Finestra");
+        v
+    }
+
+    /// Where the menu titles are: after the title (in a split window, at
+    /// the start of the content's panel), as many as fit before the
+    /// window buttons.
+    pub fn menu_rects(&self) -> Vec<Rect> {
+        let t = self.title_rect();
+        let pill = self.controls();
+        let side = self.app.sidebar().min(self.body().w / 2);
+        let x0 = if side > 0 && !self.full() {
+            self.split_panels(side).1.x + 12
+        } else {
+            let title = text::width(Font::Strong15, &self.app.title());
+            t.x + 22 + title.min(t.w / 3) + 18
+        };
+        let h = 30;
+        let y = t.y + (TITLE_H - h) / 2;
+        let mut x = x0;
+        let mut out = Vec::new();
+        for name in self.menu_titles() {
+            let w = text::width(MENU_FONT, name) + 24;
+            if x + w > pill.x - 10 {
+                break;
+            }
+            out.push(Rect::new(x, y, w, h));
+            x += w + 2;
+        }
+        out
     }
 
     /// Minimise, full screen, close.
@@ -358,6 +587,8 @@ impl Window {
             return Some(Hit::Full);
         } else if min.contains(x, y) {
             return Some(Hit::Minimize);
+        } else if let Some(i) = self.menu_rects().iter().position(|r| r.contains(x, y)) {
+            return Some(Hit::Menu(i));
         } else if self.title_rect().contains(x, y) {
             return Some(Hit::Title);
         }
@@ -379,6 +610,13 @@ impl Window {
     }
 
     pub fn draw(&mut self, c: &mut Canvas, blur: &Canvas, focused: bool, clip: Rect) {
+        // Inside a window the theme chosen applies (the dock stays dark).
+        let was = justkit::color::themed(true);
+        self.draw_themed(c, blur, focused, clip);
+        justkit::color::themed(was);
+    }
+
+    fn draw_themed(&mut self, c: &mut Canvas, blur: &Canvas, focused: bool, clip: Rect) {
         let body = self.body();
         let full = self.full();
         let frame = self.rect;
@@ -394,21 +632,25 @@ impl Window {
                     c.shadow(r, FRAME_RAD, 40, if focused { 120 } else { 80 });
                     c.shadow(r, FRAME_RAD, 8, if focused { 70 } else { 45 });
                 }
-                let tints = if focused { (SIDE_TINT, MAIN_TINT) } else { (SIDE_TINT_IDLE, MAIN_TINT_IDLE) };
+                let tints = if focused {
+                    (th(SIDE_TINT, 0xBCEA_EAEE), th(MAIN_TINT, 0xD0F7_F7F9))
+                } else {
+                    (th(SIDE_TINT_IDLE, 0xD4EA_EAEE), th(MAIN_TINT_IDLE, 0xE4F7_F7F9))
+                };
                 for (r, rads, tint) in [(sp, SIDE_RADS, tints.0), (mp, MAIN_RADS, tints.1)] {
                     c.blit_round_corners(blur, r, rads, tint);
-                    c.stroke_round_corners(r, rads, 1, FRAME_EDGE);
-                    c.sheen_round_corners(r, rads, 1, FRAME_SHEEN);
+                    c.stroke_round_corners(r, rads, 1, th(FRAME_EDGE, 0x2400_0000));
+                    c.sheen_round_corners(r, rads, 1, th(FRAME_SHEEN, 0x80FF_FFFF));
                 }
             } else {
                 if !full {
                     c.shadow(frame, rad, 40, if focused { 140 } else { 90 });
                     c.shadow(frame, rad, 8, if focused { 80 } else { 50 });
                 }
-                c.blit_round(blur, frame, rad, if focused { FRAME_TINT } else { FRAME_TINT_IDLE });
+                c.blit_round(blur, frame, rad, if focused { th(FRAME_TINT, 0xC4F4_F4F7) } else { th(FRAME_TINT_IDLE, 0xDCF4_F4F7) });
                 if !full {
-                    c.stroke_round(frame, rad, 1, FRAME_EDGE);
-                    c.sheen_round(frame, rad, 1, FRAME_SHEEN);
+                    c.stroke_round(frame, rad, 1, th(FRAME_EDGE, 0x2400_0000));
+                    c.sheen_round(frame, rad, 1, th(FRAME_SHEEN, 0x80FF_FFFF));
                 }
             }
             let t = self.title_rect();
@@ -425,19 +667,39 @@ impl Window {
             }
             let room = split.map_or(pill.x, |(sp, _)| sp.right()) - t.x - 40;
             let name = text::fit(Font::Strong15, &title, room);
-            let fg = if focused { TITLE_INK } else { TITLE_INK_DIM };
+            let fg = if focused { th(TITLE_INK, 0xFF1D_1D1F) } else { th(TITLE_INK_DIM, 0xFF8E_8E93) };
             text::draw(c, Font::Strong15, t.x + 22, t.y + (TITLE_H - lh) / 2, &name, fg);
+            // The menus: plain words, a soft pill under the pointer, a
+            // lighter one while open.
+            let titles = self.menu_titles();
+            for (i, r) in self.menu_rects().into_iter().enumerate() {
+                let open = self.menu_open == Some(i);
+                if open {
+                    c.fill_round(r, r.h / 2, th(0x2EFF_FFFF, 0x1A00_0000));
+                } else if self.menu_hot == Some(i) {
+                    c.fill_round(r, r.h / 2, th(0x17FF_FFFF, 0x0F00_0000));
+                }
+                let (mh, _) = text::metrics(MENU_FONT);
+                let ink =
+                    if open || self.menu_hot == Some(i) || focused { th(TITLE_INK, 0xFF1D_1D1F) } else { th(TITLE_INK_DIM, 0xFF8E_8E93) };
+                let ink = if open || self.menu_hot == Some(i) { ink } else { gfx_fade(ink, 80) };
+                text::draw_centered(c, MENU_FONT, r.x + r.w / 2, r.y + (r.h - mh) / 2, titles[i], ink);
+            }
             let full_icon = if full { "minimize-2" } else { "maximize-2" };
             let k = ui::kit();
-            c.fill_round(pill, pill.h / 2, CTL_PILL);
-            c.stroke_round(pill, pill.h / 2, 1, CTL_PILL_EDGE);
+            c.fill_round(pill, pill.h / 2, th(CTL_PILL, 0x0F00_0000));
+            c.stroke_round(pill, pill.h / 2, 1, th(CTL_PILL_EDGE, 0x1400_0000));
             for (i, (b, icon)) in self.buttons().iter().zip(["chevron-down", full_icon, "x"]).enumerate() {
                 let hot = self.hover == Some(i);
                 let (fill, edge, ink) = match (i == 2, hot) {
                     (true, true) => (CTL_CLOSE_HOT, 0x33FF_FFFF, ui::WHITE),
                     (true, false) => (CTL_CLOSE, 0x33FF_FFFF, ui::WHITE),
-                    (_, true) => (CTL_FILL_HOT, 0x33FF_FFFF, ui::WHITE),
-                    (_, false) => (CTL_FILL, CTL_EDGE, if focused { 0xFFE4_E4E7 } else { 0xFF88_8888 }),
+                    (_, true) => (th(CTL_FILL_HOT, 0xF5E6_E6EA), th(0x33FF_FFFF, 0x2600_0000), ui::text()),
+                    (_, false) => (
+                        th(CTL_FILL, 0xEBFF_FFFF),
+                        th(CTL_EDGE, 0x1A00_0000),
+                        if focused { th(0xFFE4_E4E7, 0xFF3A_3A3C) } else { 0xFF88_8888 },
+                    ),
                 };
                 let (cx, cy, r) = (b.x + b.w / 2, b.y + b.h / 2, b.w / 2);
                 c.fill_circle(cx, cy, r, fill);
@@ -454,7 +716,7 @@ impl Window {
                 pane(c, sb, true, false);
                 pane(c, main, false, true);
             } else if full {
-                c.fill(body, PANE_FILL);
+                c.fill(body, th(PANE_FILL, 0x73FF_FFFF));
             } else {
                 pane(c, body, true, true);
             }
@@ -489,6 +751,24 @@ impl Window {
             (w, h)
         }
     }
+}
+
+/// `dark` in the dark theme, `light` in the light one.
+#[inline]
+fn th(dark: u32, light: u32) -> u32 {
+    if justkit::color::light() {
+        light
+    } else {
+        dark
+    }
+}
+
+/// The font of the menu titles.
+const MENU_FONT: Font = Font::Body;
+
+/// `c` at `pct` percent of its opacity.
+fn gfx_fade(c: u32, pct: u32) -> u32 {
+    ((c >> 24) * pct / 100) << 24 | (c & 0x00FF_FFFF)
 }
 
 /// What a framed window's shadow reaches.

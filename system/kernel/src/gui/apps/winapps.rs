@@ -180,7 +180,7 @@ pub fn programs() -> Vec<Program> {
 
 /// The launcher entries.
 pub fn entries() -> Vec<Entry> {
-    programs().into_iter().map(|p| Entry { name: p.name, icon: p.icon, launch: Launch::Spawn(p.lnk) }).collect()
+    programs().into_iter().map(|p| Entry { name: p.name, icon: p.icon, launch: Launch::Spawn(p.lnk), group: String::from("Windows") }).collect()
 }
 
 pub fn find(lnk: &str) -> Option<Program> {

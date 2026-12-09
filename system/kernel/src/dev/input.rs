@@ -78,7 +78,13 @@ struct State {
     /// While the graphical interface runs, keyboard keys go here; it passes
     /// them on (with [`inject`]) to the focused terminal.
     capture: bool,
-    gui_queue: VecDeque<KeyEvent>,
+    /// With each key, whether the logo key was held (a system shortcut:
+    /// Just+Q, Just+W...).
+    gui_queue: VecDeque<(KeyEvent, bool)>,
+    /// When the logo key went down (uptime in ms), 0 while it is up, and
+    /// whether another key or a click came while it was held.
+    logo_since: u64,
+    logo_used: bool,
     pointer: Pointer,
     pointer_seen: bool,
     /// Button presses and releases in order (button, down, x, y), so a quick
@@ -105,6 +111,8 @@ static STATE: IrqLock<State> = IrqLock::new(State {
     queue: VecDeque::new(),
     capture: false,
     gui_queue: VecDeque::new(),
+    logo_since: 0,
+    logo_used: false,
     pointer: Pointer { x: 0, y: 0, buttons: 0, wheel: 0, absolute: false },
     pointer_seen: false,
     clicks: VecDeque::new(),
@@ -175,14 +183,25 @@ fn key(usage: u32, value: i32) {
             0xE5 => s.rshift = pressed,
             0xE2 => s.alt = pressed,
             0xE6 => s.altgr = pressed,
-            0xE3 | 0xE7 => s.logo = pressed,
+            0xE3 | 0xE7 => {
+                if pressed && !s.logo {
+                    s.logo_since = crate::time::uptime_ms().max(1);
+                    s.logo_used = false;
+                } else if !pressed {
+                    s.logo_since = 0;
+                }
+                s.logo = pressed;
+            }
             0x39 if value == justdk::KEY_PRESSED => s.caps = !s.caps,
             _ => {}
         }
         let alone = s.super_key.key(matches!(usage, 0xE3 | 0xE7), pressed);
         if alone && s.capture && s.gui_queue.len() < QUEUE_MAX {
             let ev = KeyEvent { key: Key::Super, ctrl: false, alt: false, shift: false };
-            s.gui_queue.push_back(ev);
+            s.gui_queue.push_back((ev, false));
+        }
+        if pressed && s.logo && !matches!(usage, 0xE3 | 0xE7) {
+            s.logo_used = true;
         }
         if !pressed || (0xE0..=0xE7).contains(&usage) {
             return;
@@ -223,7 +242,8 @@ fn key(usage: u32, value: i32) {
             if let Some(key) = key {
                 let ev = KeyEvent { key, ctrl, alt: s.alt, shift };
                 if s.gui_queue.len() < QUEUE_MAX {
-                    s.gui_queue.push_back(ev);
+                    let logo = s.logo;
+                    s.gui_queue.push_back((ev, logo));
                 }
             }
             return;
@@ -249,7 +269,7 @@ pub fn remote_key(ev: KeyEvent) {
         let mut s = STATE.lock();
         if s.capture {
             if s.gui_queue.len() < QUEUE_MAX {
-                s.gui_queue.push_back(ev);
+                s.gui_queue.push_back((ev, false));
             }
         } else {
             push(&mut s, ev);
@@ -298,6 +318,9 @@ pub fn driver_event(_device: u32, kind: u32, code: u32, value: i32) {
             if value != 0 {
                 s.pointer.buttons |= 1 << code;
                 s.super_key.other();
+                if s.logo {
+                    s.logo_used = true;
+                }
             } else {
                 s.pointer.buttons &= !(1 << code);
             }
@@ -402,9 +425,23 @@ pub fn set_capture(on: bool) {
     STATE.lock().capture = on;
 }
 
-/// The next key for the graphical interface.
-pub fn gui_key() -> Option<KeyEvent> {
+/// The next key for the graphical interface, and whether the logo key
+/// was held with it.
+pub fn gui_key() -> Option<(KeyEvent, bool)> {
     STATE.lock().gui_queue.pop_front()
+}
+
+/// The logo key, still held, did something (the panel of shortcuts came):
+/// its release is not the key pressed alone.
+pub fn cancel_super() {
+    STATE.lock().super_key.other();
+}
+
+/// How long the logo key has been held alone (no other key, no click), in
+/// ms; `None` when it is up or was used in a combination.
+pub fn logo_held() -> Option<u64> {
+    let s = STATE.lock();
+    (s.logo && !s.logo_used && s.logo_since != 0).then(|| crate::time::uptime_ms().saturating_sub(s.logo_since))
 }
 
 /// Gives a key to the terminal (and the program in it), as if typed there.

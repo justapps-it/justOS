@@ -1,20 +1,26 @@
-//! Cubic-bezier curves (as in CSS) and tweens that can be interrupted: a new
-//! target starts from the value shown now, never from the old target.
+//! Timing curves (CSS cubic-beziers and springs) and tweens that can be
+//! interrupted: a new target starts from the value shown now, never from
+//! the old target.
 
 use crate::fabs;
 
-/// A CSS `cubic-bezier(x1, y1, x2, y2)` timing curve.
+/// A timing curve: a CSS `cubic-bezier(x1, y1, x2, y2)`, or a spring that
+/// goes past its target and settles on it, as glass that is liquid would.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CubicBezier {
+pub struct Curve {
     ax: f32,
     bx: f32,
     cx: f32,
     ay: f32,
     by: f32,
     cy: f32,
+    /// A spring's damping (below 1: it bounces); 0 for a bezier.
+    zeta: f32,
+    /// A spring's stiffness: its frequency, in radians over the whole run.
+    omega: f32,
 }
 
-impl CubicBezier {
+impl Curve {
     pub const fn new(x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
         let cx = 3.0 * x1;
         let bx = 3.0 * (x2 - x1) - cx;
@@ -22,7 +28,30 @@ impl CubicBezier {
         let cy = 3.0 * y1;
         let by = 3.0 * (y2 - y1) - cy;
         let ay = 1.0 - cy - by;
-        Self { ax, bx, cx, ay, by, cy }
+        Self { ax, bx, cx, ay, by, cy, zeta: 0.0, omega: 0.0 }
+    }
+
+    /// A spring with damping `zeta` (0..1: the lower, the more it bounces)
+    /// and `omega` radians of swing over the whole run.
+    pub const fn spring(zeta: f32, omega: f32) -> Self {
+        Self { ax: 0.0, bx: 0.0, cx: 0.0, ay: 0.0, by: 0.0, cy: 0.0, zeta, omega }
+    }
+
+    /// A damped spring let go at 0 towards 1, at time `t` of its run.
+    fn swing(&self, t: f32) -> f32 {
+        let (z, w) = (self.zeta as f64, self.omega as f64);
+        let wd = w * justmath::sqrt((1.0 - z * z).max(0.0));
+        let at = |t: f64| {
+            if z >= 1.0 {
+                // Critically damped: there as fast as it can, never past.
+                1.0 - justmath::exp(-w * t) * (1.0 + w * t)
+            } else {
+                1.0 - justmath::exp(-z * w * t) * (justmath::cos(wd * t) + z * w / wd * justmath::sin(wd * t))
+            }
+        };
+        // What is left at the end is taken out along the way, so that it
+        // ends exactly there.
+        (at(t as f64) + (1.0 - at(1.0)) * t as f64) as f32
     }
 
     fn x(&self, t: f32) -> f32 {
@@ -45,6 +74,9 @@ impl CubicBezier {
         }
         if x >= 1.0 {
             return 1.0;
+        }
+        if self.omega > 0.0 {
+            return self.swing(x);
         }
         // Newton first, bisection if it does not settle.
         let mut t = x;
@@ -78,10 +110,56 @@ impl CubicBezier {
 }
 
 /// General movement, windows.
-pub const EASE: CubicBezier = CubicBezier::new(0.25, 1.0, 0.5, 1.0);
+pub const EASE: Curve = Curve::new(0.25, 1.0, 0.5, 1.0);
 /// The bar changing shape (a slight overshoot).
-pub const MORPH: CubicBezier = CubicBezier::new(0.3, 1.04, 0.42, 1.0);
-pub const LINEAR: CubicBezier = CubicBezier::new(0.0, 0.0, 1.0, 1.0);
+pub const MORPH: Curve = Curve::new(0.3, 1.04, 0.42, 1.0);
+pub const LINEAR: Curve = Curve::new(0.0, 0.0, 1.0, 1.0);
+/// Every change of shape: one spring for all of it (width, height, place,
+/// at once), quick at first, a touch past where it goes (about 4%, at 45%
+/// of its run) and back, once.
+pub const SPRING: Curve = Curve::spring(0.72, 10.0);
+/// The same spring without going past: for closing, going back in.
+pub const SETTLE: Curve = Curve::spring(1.0, 10.0);
+
+/// A drop of liquid glass leaving a surface (the bar) and taking its shape,
+/// or going back into it: it rises and widens at once, on one spring, and
+/// what it holds comes into focus once it has its shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drop {
+    /// 0 in the surface .. 1 at its place (a little past it on the way).
+    pub lift: f32,
+    /// 0 a round drop .. 1 its whole width (a little past it on the way).
+    pub widen: f32,
+    /// What it holds: 0 hidden (and out of focus) .. 1 there.
+    pub show: f32,
+}
+
+/// The drop's way out, and back in.
+pub const DROP_MS: u32 = 600;
+/// What it holds comes in from this far into the way out...
+const SHOW_AT: u32 = DROP_MS * 3 / 10;
+/// ...taking this long, and goes at once on the way back.
+const SHOW_MS: u32 = DROP_MS * 6 / 10;
+const HIDE_MS: u32 = 150;
+
+impl Drop {
+    pub const IN: Drop = Drop { lift: 0.0, widen: 0.0, show: 0.0 };
+
+    /// `t` ms on its way out.
+    pub fn out(t: u32) -> Drop {
+        let s = SPRING.eval(t as f32 / DROP_MS as f32);
+        let show = EASE.eval((t as f32 - SHOW_AT as f32) / SHOW_MS as f32);
+        Drop { lift: s, widen: s, show }
+    }
+
+    /// `t` ms on its way back in, from where it was (`from`): without going
+    /// past, what it holds first.
+    pub fn back(t: u32, from: Drop) -> Drop {
+        let s = SETTLE.eval(t as f32 / DROP_MS as f32);
+        let hide = (t as f32 / HIDE_MS as f32).min(1.0);
+        Drop { lift: from.lift * (1.0 - s), widen: from.widen * (1.0 - s), show: from.show * (1.0 - hide) }
+    }
+}
 
 /// A value moving from where it was towards a target along a curve.
 #[derive(Clone, Copy, Debug)]
@@ -90,12 +168,12 @@ pub struct Tween {
     to: f32,
     start: u64,
     ms: u32,
-    curve: CubicBezier,
+    curve: Curve,
 }
 
 impl Tween {
     /// Resting at `v`; later moves take `ms` along `curve`.
-    pub const fn at(v: f32, ms: u32, curve: CubicBezier) -> Tween {
+    pub const fn at(v: f32, ms: u32, curve: Curve) -> Tween {
         Tween { from: v, to: v, start: 0, ms, curve }
     }
 
@@ -127,6 +205,32 @@ impl Tween {
             return false;
         }
         self.from = self.value(now);
+        self.to = to;
+        self.start = now + delay as u64;
+        true
+    }
+
+    /// Like [`set_after`](Self::set_after), taking `ms` this time (and
+    /// from now on).
+    pub fn set_timed(&mut self, now: u64, delay: u32, ms: u32, to: f32) -> bool {
+        if to == self.to {
+            return false;
+        }
+        self.from = self.value(now);
+        self.ms = ms;
+        self.to = to;
+        self.start = now + delay as u64;
+        true
+    }
+
+    /// Like [`set_after`](Self::set_after), along `curve` this time (and
+    /// from now on).
+    pub fn set_along(&mut self, now: u64, delay: u32, to: f32, curve: Curve) -> bool {
+        if to == self.to {
+            return false;
+        }
+        self.from = self.value(now);
+        self.curve = curve;
         self.to = to;
         self.start = now + delay as u64;
         true
@@ -179,6 +283,62 @@ mod tests {
         let peak = (1..200).map(|i| MORPH.eval(i as f32 / 200.0)).fold(0.0f32, f32::max);
         assert!(peak > 1.0, "MORPH peak {peak}");
         assert!(peak < 1.02);
+    }
+
+    #[test]
+    fn springs_go_past_a_little_once() {
+        for (c, hi) in [(SPRING, 1.045), (SETTLE, 1.0005)] {
+            assert_eq!(c.eval(0.0), 0.0);
+            assert_eq!(c.eval(1.0), 1.0);
+            let v: [f32; 201] = core::array::from_fn(|i| c.eval(i as f32 / 200.0));
+            let peak = v.iter().cloned().fold(0.0f32, f32::max);
+            assert!(peak < hi, "peak {peak}");
+            // Once past, it never comes back under where it goes.
+            let top = v.iter().position(|&x| x == peak).unwrap();
+            assert!(v[top..].iter().all(|&x| x > 0.995), "{c:?}");
+            // Quick at first: nearly there a third of the way in.
+            assert!(c.eval(0.33) > 0.8, "{}", c.eval(0.33));
+            assert!(fabs(c.eval(0.85) - 1.0) < 0.01, "{}", c.eval(0.85));
+        }
+        // The spring goes past by about 4%, near the middle of its run.
+        let peak = (1..200).map(|i| SPRING.eval(i as f32 / 200.0)).fold(0.0f32, f32::max);
+        assert!(peak > 1.03, "{peak}");
+        assert!(SPRING.eval(0.45) > 1.03);
+    }
+
+    #[test]
+    fn a_drop_rises_and_widens_at_once() {
+        assert_eq!(Drop::out(0), Drop::IN);
+        let mut last = Drop::out(0);
+        for t in (10..DROP_MS / 3).step_by(10) {
+            let d = Drop::out(t);
+            assert!(d.lift > last.lift && d.widen > last.widen, "still at {t} ms");
+            last = d;
+        }
+        let d = Drop::out(DROP_MS);
+        assert_eq!((d.lift, d.widen, d.show), (1.0, 1.0, 1.0));
+        // What it holds waits until it has nearly its shape.
+        assert_eq!(Drop::out(DROP_MS / 4).show, 0.0);
+        assert!(Drop::out(DROP_MS / 4).widen > 0.6);
+    }
+
+    #[test]
+    fn a_drop_goes_back_from_where_it_is() {
+        for from in [Drop::out(DROP_MS), Drop::out(300), Drop::out(60)] {
+            let d = Drop::back(0, from);
+            assert!(fabs(d.lift - from.lift) < 1e-4 && fabs(d.widen - from.widen) < 1e-4);
+            let mut last = d;
+            for t in (10..DROP_MS).step_by(10) {
+                let d = Drop::back(t, from);
+                // Only ever in, never past.
+                assert!(d.lift <= last.lift + 1e-5 && d.widen <= last.widen + 1e-5 && d.lift >= 0.0);
+                last = d;
+            }
+            let d = Drop::back(DROP_MS, from);
+            assert!(d.lift < 0.01 && d.widen < 0.01, "{d:?}");
+        }
+        // What it holds goes first.
+        assert_eq!(Drop::back(200, Drop::out(DROP_MS)).show, 0.0);
     }
 
     #[test]

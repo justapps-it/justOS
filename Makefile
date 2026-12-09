@@ -264,7 +264,7 @@ live-root: system tools
 		&& cp system/store/$$p/info system/store/$$p/icon.qoi $(LIVE_ROOT)/store/$$p/; done
 	cp system/kernel/assets/fonts.bin $(LIVE_ROOT)/system/fonts.bin
 	mkdir -p $(LIVE_ROOT)/usr/share/fonts/truetype/justos
-	cp tools/assets/fonts/GoogleSansFlex.ttf tools/assets/fonts/OFL.txt $(LIVE_ROOT)/usr/share/fonts/truetype/justos/
+	cp tools/assets/fonts/Allo.ttf tools/assets/fonts/Allo-OFL.txt $(LIVE_ROOT)/usr/share/fonts/truetype/justos/
 	gzip -dc system/kernel/assets/fonts@2x.bin.gz > $(LIVE_ROOT)/system/fonts@2x.bin
 
 # The disk image's system volume: justOS's files and the Linux libraries.

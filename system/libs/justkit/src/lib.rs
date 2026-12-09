@@ -2,7 +2,7 @@
 //!
 //! just UI (github.com/justapps-it/justUi) is the look of justOS: dark
 //! glass, white text, white pills, translucent white surfaces, list rows
-//! joined in corner groups, Lucide's line icons, Google Sans Flex. This
+//! joined in corner groups, Lucide's line icons, Allo. This
 //! library draws it on a [`justgfx::Canvas`] for the system's own apps (in
 //! the kernel) and for programs with windows (justScript's views among
 //! them), so that everything on screen is made of the same parts:

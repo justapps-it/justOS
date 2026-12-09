@@ -3,30 +3,44 @@
 //! the bar morphs between them; transient states (the volume, a
 //! notification...) go back to the dock by themselves.
 
-use crate::anim::{Tween, EASE, LINEAR, MORPH};
+use crate::anim::{Drop, Tween, DROP_MS, EASE, LINEAR, SETTLE, SPRING};
 
 /// Distance of the bar from the bottom of the screen.
 pub const BOTTOM: f32 = 28.0;
-/// The bar's height at rest (the dock).
+/// The bar's height at rest (the dock): tiles of 50 with 9 round them.
 pub const IDLE_H: f32 = 68.0;
+/// The dock's corner: the icons' own (215 of 824 of a tile of 50, 13)
+/// plus the 9 between them and the edge, so that the two are concentric.
+pub const DOCK_R: f32 = 22.0;
 
-pub const MORPH_MS: u32 = 520;
+pub const MORPH_MS: u32 = 600;
+/// The dock making room for the capsule before the drop leaves it (and
+/// taking it back after the drop is in).
+pub const ROOM_MS: u32 = 420;
+/// The capsule going in this many times faster, the bar becoming something
+/// else.
+const SPLIT_QUICK: u32 = 2;
 pub const SCALE_MS: u32 = 500;
 pub const BOTTOM_MS: u32 = 600;
 pub const BG_MS: u32 = 500;
-/// The view going out: opacity, then scale.
-pub const OUT_FADE_MS: u32 = 200;
+/// The view going out: out of focus and away (eased), and its scale.
+pub const OUT_FADE_MS: u32 = 300;
 pub const VIEW_SCALE_MS: u32 = 450;
-/// The view coming in waits so that the bar has started to change shape.
-pub const IN_DELAY_MS: u32 = 80;
+/// The view coming in waits so that the bar has started to change shape,
+/// then comes into focus on the bar's spring.
+pub const IN_DELAY_MS: u32 = 60;
+pub const IN_FADE_MS: u32 = MORPH_MS;
 
 pub const HUD_MS: u32 = 1600;
 pub const NOTIFY_MS: u32 = 4600;
 pub const SILENT_MS: u32 = 1600;
 pub const CHARGE_MS: u32 = 2600;
+/// An installation from the Negozio starts or ends.
+pub const DOWNLOAD_MS: u32 = 3200;
 /// The song's capsule: while music plays the dock splits in two, the
-/// capsule sliding out of its right end, the pair centred.
-pub const SPLIT_W: f32 = 148.0;
+/// capsule sliding out of its right end, the pair centred. It holds the
+/// cover, the title and the artist, pause and skip.
+pub const SPLIT_W: f32 = 300.0;
 pub const SPLIT_GAP: f32 = 10.0;
 /// The lock screen's bar at rest, and with the password or the PIN.
 pub const LOCK_W: f32 = 560.0;
@@ -42,6 +56,9 @@ pub enum BarState {
     /// Unlocking: the password or the PIN's dots in the bar.
     Unlock,
     Control,
+    /// The control centre's other page: the month and the notifications
+    /// received (the same size, so the two swap in place).
+    Notes,
     CcWifi,
     CcBt,
     Hud,
@@ -55,6 +72,15 @@ pub enum BarState {
     Charge,
     /// Wine's C: drive being made before a Windows program starts.
     Prep,
+    /// A program asks for a permission: its icon, the question and three
+    /// answers in a row.
+    Ask,
+    /// An alarm or a timer rings: its time and name, "Posticipa" and
+    /// "Ferma".
+    Alarm,
+    /// An app from the Negozio is downloading (its name, how far) or has
+    /// just been installed.
+    Download,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -70,28 +96,30 @@ impl BarState {
         use BarState::*;
         let (w, h, r) = match self {
             // The song has a capsule of its own: the dock keeps its width.
-            Idle => (690.0, IDLE_H, 20.0),
+            Idle => (240.0, IDLE_H, DOCK_R),
             Launch => (540.0, 60.0, 30.0),
             Lock => (LOCK_W, 64.0, 32.0),
             Unlock => (UNLOCK_W, 64.0, 32.0),
-            Control => (712.0, 316.0, 28.0),
+            Control | Notes => (712.0, 316.0, 28.0),
             CcWifi | CcBt => (440.0, 384.0, 28.0),
             Hud => (400.0, 68.0, 34.0),
-            Notify => (490.0, 92.0, 24.0),
+            Notify => (490.0, 92.0, 34.0),
             Silent => (300.0, 56.0, 28.0),
-            Music => (620.0, 196.0, 28.0),
-            Power => (420.0, 180.0, 28.0),
+            Music => (520.0, 200.0, 38.0),
+            Power => (420.0, 146.0, 30.0),
             Spin => (72.0, 72.0, 36.0),
             Boot => (150.0, 96.0, 48.0),
             Off => (14.0, 14.0, 7.0),
             Charge => (330.0, 68.0, 34.0),
-            Prep => (520.0, 104.0, 30.0),
+            Download => (440.0, 68.0, 34.0),
+            Prep => (520.0, 104.0, 38.0),
+            Ask | Alarm => (560.0, 152.0, 31.0),
         };
         Shape { w, h, r }
     }
 
     pub fn is_cc(self) -> bool {
-        matches!(self, Self::Control | Self::CcWifi | Self::CcBt)
+        matches!(self, Self::Control | Self::Notes | Self::CcWifi | Self::CcBt)
     }
 
     /// A solid dark bar instead of glass.
@@ -101,7 +129,7 @@ impl BarState {
 
     /// The desktop behind is dimmed.
     pub fn dims_desktop(self) -> bool {
-        self.is_cc() || matches!(self, Self::Music | Self::Power)
+        self.is_cc() || matches!(self, Self::Music | Self::Power | Self::Ask | Self::Alarm)
     }
 
     /// The windows fade out and take no input.
@@ -116,6 +144,7 @@ impl BarState {
             Self::Notify => Some(NOTIFY_MS),
             Self::Silent => Some(SILENT_MS),
             Self::Charge => Some(CHARGE_MS),
+            Self::Download => Some(DOWNLOAD_MS),
             _ => None,
         }
     }
@@ -126,7 +155,16 @@ impl BarState {
         match self {
             Self::CcWifi | Self::CcBt => Some(Self::Control),
             Self::Unlock => Some(Self::Lock),
-            Self::Control | Self::Music | Self::Power | Self::Hud | Self::Notify | Self::Silent | Self::Charge | Self::Prep => Some(Self::Idle),
+            Self::Control
+            | Self::Notes
+            | Self::Music
+            | Self::Power
+            | Self::Hud
+            | Self::Notify
+            | Self::Silent
+            | Self::Charge
+            | Self::Download
+            | Self::Prep => Some(Self::Idle),
             _ => None,
         }
     }
@@ -188,8 +226,12 @@ pub struct Bar {
     hide: Tween,
     /// 0 glass, 1 dark (Spin, Boot, Off).
     dark: Tween,
-    /// 0 one bar, 1 the dock and the song's capsule side by side.
-    split: Tween,
+    /// The song's capsule, a drop: out since then (None: in, or not yet)...
+    split_at: Option<u64>,
+    /// ...and going back in since then (and how much faster).
+    split_back: Option<(u64, u32)>,
+    /// 0 the dock in the middle, 1 left of it by half the capsule's room.
+    room: Tween,
     idle_w: f32,
     music: bool,
     sw: f32,
@@ -203,14 +245,16 @@ impl Bar {
             prev: state,
             changed_at: 0,
             deadline: None,
-            w: Tween::at(0.0, MORPH_MS, MORPH),
-            h: Tween::at(0.0, MORPH_MS, MORPH),
-            r: Tween::at(0.0, MORPH_MS, MORPH),
+            w: Tween::at(0.0, MORPH_MS, SPRING),
+            h: Tween::at(0.0, MORPH_MS, SPRING),
+            r: Tween::at(0.0, MORPH_MS, SPRING),
             k: Tween::at(1.0, SCALE_MS, EASE),
             bottom: Tween::at(BOTTOM, BOTTOM_MS, EASE),
             hide: Tween::at(0.0, SCALE_MS, EASE),
             dark: Tween::at(if state.is_dark() { 1.0 } else { 0.0 }, BG_MS, LINEAR),
-            split: Tween::at(0.0, MORPH_MS, MORPH),
+            split_at: None,
+            split_back: None,
+            room: Tween::at(0.0, ROOM_MS, EASE),
             idle_w: 0.0,
             music: false,
             sw,
@@ -223,9 +267,14 @@ impl Bar {
 
     /// Everything where it is going, at once.
     pub fn settle(&mut self) {
-        for t in [&mut self.w, &mut self.h, &mut self.r, &mut self.k, &mut self.bottom, &mut self.hide, &mut self.dark, &mut self.split] {
+        for t in [&mut self.w, &mut self.h, &mut self.r, &mut self.k, &mut self.bottom, &mut self.hide, &mut self.dark, &mut self.room] {
             let v = t.target();
             t.jump(v);
+        }
+        if self.split_back.take().is_some() {
+            self.split_at = None;
+        } else if self.split_at.is_some() {
+            self.split_at = Some(0);
         }
         self.changed_at = 0;
         self.prev = self.state;
@@ -243,13 +292,86 @@ impl Bar {
     fn retarget(&mut self, now: u64) {
         let s = self.shape_of(self.state);
         let (k, bottom) = placement(self.state, s.h, self.sw, self.sh);
-        self.w.set(now, s.w);
-        self.h.set(now, s.h);
-        self.r.set(now, s.r.min(s.w / 2.0).min(s.h / 2.0));
-        self.k.set(now, k);
+        // Closing (back to the dock), the spring does not go past.
+        let curve = if self.state == BarState::Idle { SETTLE } else { SPRING };
+        self.w.set_along(now, 0, s.w, curve);
+        self.h.set_along(now, 0, s.h, curve);
+        self.r.set_along(now, 0, s.r.min(s.w / 2.0).min(s.h / 2.0), curve);
         self.bottom.set(now, bottom);
         self.dark.set(now, if self.state.is_dark() { 1.0 } else { 0.0 });
-        self.split.set(now, if self.state == BarState::Idle && self.music { 1.0 } else { 0.0 });
+        // The song's capsule beside the dock, one step at a time, as a
+        // drop: the dock makes room (smaller, if the two would not fit),
+        // then the drop leaves it. Going back, the drop goes in first, then
+        // the dock takes its room back.
+        if self.state == BarState::Idle && self.music {
+            self.k.set(now, k * self.fit());
+            self.room.set_timed(now, 0, ROOM_MS, 1.0);
+            if self.split_at.is_none() || self.split_back.is_some() {
+                // While the dock still moves over: one movement, not two.
+                let wait = if self.room.value(now) >= 1.0 { 0 } else { ROOM_MS / 2 };
+                self.split_at = Some(now + wait as u64);
+                self.split_back = None;
+            }
+        } else if self.state == BarState::Idle {
+            // The dock moves back once the drop is nearly in.
+            let left = self.split_in(now, 1) / 2;
+            self.room.set_timed(now, left, ROOM_MS, 0.0);
+            self.k.set_after(now, left, k);
+        } else {
+            // Something else takes the bar: the capsule goes in with it.
+            self.split_in(now, SPLIT_QUICK);
+            self.room.set_timed(now, 0, MORPH_MS, 0.0);
+            self.k.set(now, k);
+        }
+    }
+
+    /// The capsule starts back in (`quick` times faster), if it is out; how
+    /// long that takes.
+    fn split_in(&mut self, now: u64, quick: u32) -> u32 {
+        match (self.split_at, self.split_back) {
+            (Some(at), None) if now >= at => {
+                self.split_back = Some((now, quick));
+                DROP_MS / quick
+            }
+            (Some(_), None) => {
+                // Not out yet: it stays in.
+                self.split_at = None;
+                0
+            }
+            (Some(_), Some((b, q))) => (DROP_MS / q).saturating_sub(now.saturating_sub(b) as u32),
+            _ => 0,
+        }
+    }
+
+    /// Where the capsule's drop was when it started back in at `b`.
+    fn split_from(&self, b: u64) -> Drop {
+        Drop::out(b.saturating_sub(self.split_at.unwrap_or(b)).min(DROP_MS as u64) as u32)
+    }
+
+    /// The capsule's drop at `now`; None while it is in.
+    pub fn split_drop(&self, now: u64) -> Option<Drop> {
+        let at = self.split_at?;
+        if now < at {
+            return None;
+        }
+        match self.split_back {
+            Some((b, q)) if now >= b => {
+                let from = self.split_from(b);
+                let t = (now - b).min(u32::MAX as u64 / 4) as u32 * q;
+                (t < DROP_MS).then(|| Drop::back(t, from))
+            }
+            _ => Some(Drop::out((now - at).min(DROP_MS as u64) as u32)),
+        }
+    }
+
+    /// How much the dock and the capsule shrink to fit side by side on
+    /// the screen (1: they fit).
+    pub fn fit(&self) -> f32 {
+        let k = scale(self.sw, self.sh);
+        let dock = self.shape_of(BarState::Idle).w;
+        // Room for the capsule's wobble too.
+        let avail = (self.sw - 32.0 - 48.0) / k;
+        (avail / (dock + SPLIT_GAP + SPLIT_W)).clamp(0.6, 1.0)
     }
 
     /// Into state `s` (cancelling a transient's timer).
@@ -267,7 +389,7 @@ impl Bar {
     /// bar is busy with something the user is doing.
     pub fn transient(&mut self, s: BarState, ms: u32, now: u64) -> bool {
         use BarState::*;
-        if matches!(self.state, Lock | Unlock | Off | Boot | Spin | Power | Launch) {
+        if matches!(self.state, Lock | Unlock | Off | Boot | Spin | Power | Launch | Ask | Alarm) {
             return false;
         }
         if self.state.is_cc() && s == Hud {
@@ -338,25 +460,30 @@ impl Bar {
         let k = self.k.value(now);
         let (w, h) = (self.w.value(now).max(1.0) * k, self.h.value(now).max(1.0) * k);
         let r = (self.r.value(now).max(0.0) * k).min(w / 2.0).min(h / 2.0);
-        // Split, the dock moves left by half the capsule and its gap.
-        let x = self.sw / 2.0 - w / 2.0 - self.split.value(now) * (SPLIT_GAP + SPLIT_W) * k / 2.0;
+        // Beside the capsule, the dock is left of the middle by half of its
+        // room.
+        let x = self.sw / 2.0 - w / 2.0 - self.room.value(now) * (SPLIT_GAP + SPLIT_W) * k / 2.0;
         let y = self.sh - self.bottom.value(now) - h + self.hide.value(now) * (h + 48.0);
         Geometry { x, y, w, h, r, k }
     }
 
-    /// The song's capsule at one moment and how far out it is (0..1): it
-    /// slides out from behind the dock's right end. None while it is in.
-    pub fn split_geometry(&self, now: u64) -> Option<(Geometry, f32)> {
-        let t = self.split.value(now);
-        if t < 0.01 {
+    /// The song's capsule at one moment, and its drop: it comes out of the
+    /// dock's right end as a round drop, parts from it and, while it still
+    /// moves, widens into its shape. None while it is in.
+    pub fn split_geometry(&self, now: u64) -> Option<(Geometry, Drop)> {
+        let d = self.split_drop(now)?;
+        if d.lift < 0.01 && d.widen < 0.01 {
             return None;
         }
         let g = self.geometry(now);
         let k = g.k;
-        let (w, h) = (SPLIT_W * k, IDLE_H * k);
-        let x = g.x + g.w - w * (1.0 - t) + SPLIT_GAP * k * t;
-        let r = (20.0 * k).min(h / 2.0);
-        Some((Geometry { x, y: g.y + g.h - h, w, h, r, k }, t))
+        let h = IDLE_H * k;
+        let w = h + (SPLIT_W - IDLE_H) * k * d.widen;
+        let ch = h;
+        let x = g.x + g.w - h * (1.0 - d.lift) + SPLIT_GAP * k * d.lift;
+        // Round as a drop, then the dock's corners as it widens.
+        let r = ch / 2.0 + (DOCK_R * k - ch / 2.0) * d.widen.clamp(0.0, 1.0);
+        Some((Geometry { x, y: g.y + g.h - h + (h - ch) / 2.0, w, h: ch, r, k }, d))
     }
 
     /// The shape and place the bar is going to.
@@ -369,7 +496,7 @@ impl Bar {
         let t = now.saturating_sub(self.changed_at);
         let fade = |ms: u64, d: u32| (ms as f32 / d as f32).min(1.0);
         let out = if self.prev != self.state && t < VIEW_SCALE_MS as u64 {
-            let a = 1.0 - fade(t, OUT_FADE_MS);
+            let a = 1.0 - EASE.eval(fade(t, OUT_FADE_MS));
             let s = 1.0 - 0.03 * EASE.eval(fade(t, VIEW_SCALE_MS));
             Some(ViewFade { state: self.prev, alpha: a, scale: s })
         } else {
@@ -379,7 +506,7 @@ impl Bar {
             ViewFade { state: self.state, alpha: 1.0, scale: 1.0 }
         } else {
             let ti = t.saturating_sub(IN_DELAY_MS as u64);
-            let a = if t < IN_DELAY_MS as u64 { 0.0 } else { fade(ti, OUT_FADE_MS) };
+            let a = if t < IN_DELAY_MS as u64 { 0.0 } else { SPRING.eval(fade(ti, IN_FADE_MS)).min(1.0) };
             let s = 0.97 + 0.03 * EASE.eval(fade(ti, VIEW_SCALE_MS));
             ViewFade { state: self.state, alpha: a, scale: s }
         };
@@ -388,8 +515,15 @@ impl Bar {
 
     /// Something still moves (to keep drawing frames).
     pub fn moving(&self, now: u64) -> bool {
-        let views = self.changed_at != 0 && now < self.changed_at + (IN_DELAY_MS + VIEW_SCALE_MS) as u64;
-        views || [&self.w, &self.h, &self.r, &self.k, &self.bottom, &self.hide, &self.dark, &self.split].iter().any(|t| t.moving(now))
+        let views = self.changed_at != 0 && now < self.changed_at + (IN_DELAY_MS + VIEW_SCALE_MS.max(IN_FADE_MS)) as u64;
+        let split = match (self.split_at, self.split_back) {
+            (Some(at), None) => now < at + DROP_MS as u64,
+            (Some(_), Some(_)) => self.split_drop(now).is_some(),
+            _ => false,
+        };
+        views
+            || split
+            || [&self.w, &self.h, &self.r, &self.k, &self.bottom, &self.hide, &self.dark, &self.room].iter().any(|t| t.moving(now))
     }
 }
 
@@ -399,7 +533,10 @@ mod tests {
     use crate::fabs;
     use BarState::*;
 
-    const ALL: [BarState; 17] = [Idle, Launch, Lock, Unlock, Control, CcWifi, CcBt, Hud, Notify, Silent, Music, Power, Spin, Boot, Off, Charge, Prep];
+    const ALL: [BarState; 21] = [
+        Idle, Launch, Lock, Unlock, Control, Notes, CcWifi, CcBt, Hud, Notify, Silent, Music, Power, Spin, Boot, Off, Charge, Prep, Ask,
+        Alarm, Download,
+    ];
 
     #[test]
     fn shapes_match_the_table() {
@@ -407,27 +544,30 @@ mod tests {
             let x = s.shape(false);
             (x.w, x.h, x.r)
         };
-        assert_eq!(t(Idle), (690.0, 68.0, 20.0));
-        assert_eq!(Idle.shape(true).w, 690.0);
+        assert_eq!(t(Idle), (240.0, 68.0, DOCK_R));
+        assert_eq!(Idle.shape(true).w, 240.0);
         assert_eq!(t(Launch), (540.0, 60.0, 30.0));
         assert_eq!(t(Lock), (LOCK_W, 64.0, 32.0));
         assert_eq!(t(Control), (712.0, 316.0, 28.0));
         assert_eq!(t(CcWifi), (440.0, 384.0, 28.0));
         assert_eq!(t(CcBt), (440.0, 384.0, 28.0));
         assert_eq!(t(Hud), (400.0, 68.0, 34.0));
-        assert_eq!(t(Notify), (490.0, 92.0, 24.0));
+        assert_eq!(t(Notify), (490.0, 92.0, 34.0));
         assert_eq!(t(Silent), (300.0, 56.0, 28.0));
-        assert_eq!(t(Music), (620.0, 196.0, 28.0));
-        assert_eq!(t(Power), (420.0, 180.0, 28.0));
+        assert_eq!(t(Music), (520.0, 200.0, 38.0));
+        assert_eq!(t(Power), (420.0, 146.0, 30.0));
         assert_eq!(t(Spin), (72.0, 72.0, 36.0));
         assert_eq!(t(Boot), (150.0, 96.0, 48.0));
         assert_eq!(t(Off), (14.0, 14.0, 7.0));
         assert_eq!(t(Charge), (330.0, 68.0, 34.0));
+        assert_eq!(t(Ask), (560.0, 152.0, 31.0));
+        assert_eq!(t(Alarm), (560.0, 152.0, 31.0));
+        assert_eq!(t(Download), (440.0, 68.0, 34.0));
     }
 
     #[test]
     fn kinds_of_state() {
-        assert!(Control.is_cc() && CcWifi.is_cc() && CcBt.is_cc() && !Idle.is_cc());
+        assert!(Control.is_cc() && Notes.is_cc() && CcWifi.is_cc() && CcBt.is_cc() && !Idle.is_cc());
         assert!(Spin.is_dark() && Boot.is_dark() && Off.is_dark() && !Lock.is_dark());
         assert!(Music.dims_desktop() && Power.dims_desktop() && Control.dims_desktop() && !Notify.dims_desktop());
         assert_eq!(CcBt.back(), Some(Control));
@@ -437,7 +577,7 @@ mod tests {
 
     #[test]
     fn transient_refused_while_busy() {
-        for s in [Lock, Unlock, Off, Boot, Spin, Power, Launch] {
+        for s in [Lock, Unlock, Off, Boot, Spin, Power, Launch, Ask, Alarm] {
             let mut b = Bar::new(s, 1440.0, 1024.0);
             assert!(!b.transient(Notify, NOTIFY_MS, 10));
             assert!(!b.transient(Hud, HUD_MS, 10));
@@ -458,7 +598,7 @@ mod tests {
 
     #[test]
     fn transient_goes_back_after_its_time() {
-        for (s, ms) in [(Hud, HUD_MS), (Notify, NOTIFY_MS), (Silent, SILENT_MS), (Charge, CHARGE_MS)] {
+        for (s, ms) in [(Hud, HUD_MS), (Notify, NOTIFY_MS), (Silent, SILENT_MS), (Charge, CHARGE_MS), (Download, DOWNLOAD_MS)] {
             assert_eq!(s.transient_ms(), Some(ms));
             let mut b = Bar::new(Idle, 1440.0, 1024.0);
             assert!(b.transient(s, ms, 1000));
@@ -485,19 +625,19 @@ mod tests {
         let mut b = Bar::new(Idle, 1440.0, 1024.0);
         b.go(Control, 1000);
         let mid = b.geometry(1200);
-        assert!(mid.w > 690.0 && mid.h > 68.0 && mid.h < 316.0);
+        assert!(mid.w > 240.0 && mid.h > 68.0 && mid.h < 316.0);
         b.go(Notify, 1200);
         let again = b.geometry(1200);
         assert!(fabs(again.w - mid.w) < 0.01 && fabs(again.h - mid.h) < 0.01 && fabs(again.r - mid.r) < 0.01);
         let end = b.geometry(1200 + 2000);
-        assert_eq!((end.w, end.h, end.r), (490.0, 92.0, 24.0));
+        assert_eq!((end.w, end.h, end.r), (490.0, 92.0, 34.0));
     }
 
     #[test]
     fn placed_at_the_bottom_centre() {
         let b = Bar::new(Idle, 1440.0, 1024.0);
         let g = b.geometry(0);
-        assert_eq!((g.x, g.y, g.w, g.h, g.k), (375.0, 1024.0 - 28.0 - 68.0, 690.0, 68.0, 1.0));
+        assert_eq!((g.x, g.y, g.w, g.h, g.k), (600.0, 1024.0 - 28.0 - 68.0, 240.0, 68.0, 1.0));
     }
 
     #[test]
@@ -567,11 +707,14 @@ mod tests {
         let (inn, out) = b.views(1000);
         assert_eq!(inn.alpha, 0.0);
         assert_eq!(out.unwrap().alpha, 1.0);
-        let (inn, out) = b.views(1000 + 80 + 100);
-        assert!(inn.alpha > 0.4 && inn.alpha < 0.6);
-        assert!(out.unwrap().alpha < 0.2);
-        assert_eq!(b.views(1000 + 200).1.unwrap().alpha, 0.0);
-        let (inn, out) = b.views(1000 + 600);
+        // For a moment both, the new one quick on the spring, the old one
+        // eased away.
+        let (inn, out) = b.views(1000 + IN_DELAY_MS as u64 + 100);
+        assert!(inn.alpha > 0.4 && inn.alpha < 0.9, "{}", inn.alpha);
+        let o = out.unwrap().alpha;
+        assert!(o > 0.05 && o < 0.4, "{o}");
+        assert_eq!(b.views(1000 + OUT_FADE_MS as u64).1.unwrap().alpha, 0.0);
+        let (inn, out) = b.views(1000 + (IN_DELAY_MS + IN_FADE_MS) as u64);
         assert_eq!((inn.alpha, inn.scale), (1.0, 1.0));
         assert!(out.is_none());
         assert!(b.moving(1100) && !b.moving(1000 + 700));
@@ -585,7 +728,7 @@ mod tests {
         b.settle();
         let g = b.final_geometry();
         let (c, t) = b.split_geometry(u64::MAX / 2).unwrap();
-        assert!(fabs(t - 1.0) < 1e-3);
+        assert_eq!((t.lift, t.widen), (1.0, 1.0));
         // Side by side, a gap apart, the pair in the middle of the screen.
         assert!(fabs(c.x - (g.x + g.w + SPLIT_GAP * g.k)) < 0.5);
         assert!(fabs((g.x + c.x + c.w) / 2.0 - 640.0) < 0.5);
@@ -594,5 +737,43 @@ mod tests {
         b.go(Control, 0);
         b.settle();
         assert!(b.split_geometry(u64::MAX / 2).is_none());
+    }
+
+    #[test]
+    fn the_dock_makes_room_first_and_takes_it_back_last() {
+        let mut b = Bar::new(Idle, 1280.0, 800.0);
+        let x0 = b.geometry(0).x;
+        b.set_music(true, 1000);
+        // The dock moves over; the drop is not out yet.
+        assert!(b.geometry(1200).x < x0);
+        assert!(b.split_geometry(1200).is_none());
+        // Then it is, and the dock stays where it went.
+        let at = 1000 + ROOM_MS as u64 + DROP_MS as u64;
+        let x1 = b.geometry(at).x;
+        assert!(b.split_geometry(at).is_some());
+        assert!(fabs(b.geometry(at - 300).x - x1) < 0.5);
+        // The music stops: the drop goes in while the dock waits.
+        b.set_music(false, at);
+        assert!(fabs(b.geometry(at + 250).x - x1) < 0.5);
+        let back = DROP_MS as u64;
+        assert!(b.split_geometry(at + back + 10).is_none());
+        let end = at + back + ROOM_MS as u64 + 10;
+        assert!(fabs(b.geometry(end).x - x0) < 0.5);
+    }
+
+    #[test]
+    fn on_a_narrow_screen_the_two_shrink_to_fit() {
+        let mut b = Bar::new(Idle, 1024.0, 768.0);
+        b.set_idle_width(820.0, 0);
+        b.set_music(true, 0);
+        b.settle();
+        let g = b.final_geometry();
+        let (c, _) = b.split_geometry(u64::MAX / 2).unwrap();
+        assert!(g.k < 1.0);
+        assert!(g.x >= 16.0 && c.x + c.w <= 1024.0 - 16.0, "{} {}", g.x, c.x + c.w);
+        // Without the music, the dock is as big as before.
+        b.set_music(false, 0);
+        b.settle();
+        assert_eq!(b.final_geometry().k, 1.0);
     }
 }

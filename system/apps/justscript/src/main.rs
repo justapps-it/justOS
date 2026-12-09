@@ -103,6 +103,51 @@ fn main(args: &str) -> i32 {
     show(vm, loaded.title, loaded.base, loaded.assets)
 }
 
+/// An entry of the menu "Vai": its label, the name of its symbol and what
+/// its click does.
+type Nav = (String, &'static str, arc_vm::ui::ActionId);
+
+/// The items and buttons of the view's sidebar (the first panel of its
+/// `split`): the menu "Vai" of the window lists them.
+fn nav(nodes: &[UiNode]) -> Vec<Nav> {
+    fn split(nodes: &[UiNode]) -> Option<&UiNode> {
+        nodes.iter().find_map(|n| if n.kind == UiKind::Split { Some(n) } else { split(&n.children) })
+    }
+    fn items(n: &UiNode, out: &mut Vec<Nav>) {
+        if matches!(n.kind, UiKind::Item | UiKind::Button) && !n.text.trim().is_empty() {
+            if let Some(a) = n.action {
+                let icon =
+                    n.icon().and_then(|ch| arcc_core::ui::icon_names().find(|name| arcc_core::ui::icon(name) == Some(ch))).unwrap_or("");
+                out.push((n.text.clone(), icon, a));
+            }
+        }
+        for ch in &n.children {
+            items(ch, out);
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(side) = split(nodes).and_then(|s| s.children.first()) {
+        items(side, &mut out);
+    }
+    out.truncate(30);
+    out
+}
+
+/// The menus of the window for `nav` (none without a sidebar).
+fn menus_text(nav: &[Nav]) -> String {
+    if nav.is_empty() {
+        return String::new();
+    }
+    let mut t = String::from("# Vai\n");
+    for (label, icon, _) in nav {
+        t.push_str(&label.replace(['\n', '\t'], " "));
+        t.push_str("\t\t");
+        t.push_str(icon);
+        t.push('\n');
+    }
+    t
+}
+
 /// The program's view in a window, until it closes.
 fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>) -> i32 {
     let mut error = None;
@@ -133,7 +178,19 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
     v.load_images(&nodes);
     let mut dirty = true;
     let mut sidebar = 0;
+    let mut menu = nav(&nodes);
+    let mut menu_text = menus_text(&menu);
+    win.set_menus(&menu_text);
+    let mut light = justkit::color::light_chosen();
+    arc_vm::theme::set_light(light);
     loop {
+        // The theme switched in Impostazioni: drawn again in the new one.
+        justui::ui::refresh_theme();
+        if justkit::color::light_chosen() != light {
+            light = !light;
+            arc_vm::theme::set_light(light);
+            dirty = true;
+        }
         if dirty {
             v.frame(&mut win.canvas, &nodes);
             // A sidebar and the content: the window's two panes, as the
@@ -152,7 +209,7 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
         } else {
             3_600_000
         };
-        let Some(ev) = win.event(wait) else {
+        let Some(ev) = win.event(wait.min(2_000)) else {
             if v.animating || v.blink() {
                 dirty = true;
             }
@@ -161,7 +218,13 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
         if let justui::Event::Resize { .. } = ev {
             v.set_kit(Kit::new(win.fonts, symbols));
         }
-        let out = v.handle(ev);
+        let out = match ev {
+            // An item of the menu "Vai": as a click on it.
+            justui::Event::Command { menu: 0, item } => {
+                view::Outcome { redraw: true, event: menu.get(item).map(|(_, _, a)| arc_vm::ui::UiEvent::Click(*a)), close: false }
+            }
+            ev => v.handle(ev),
+        };
         if out.close {
             return 0;
         }
@@ -179,6 +242,12 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
                     v.load_images(&nodes);
                 }
                 Err(e) => v.error = Some(e.to_string()),
+            }
+            menu = nav(&nodes);
+            let t = menus_text(&menu);
+            if t != menu_text {
+                win.set_menus(&t);
+                menu_text = t;
             }
             let t = UiNode::window_title(&nodes).unwrap_or(&title).to_string();
             if t != shown_title {
