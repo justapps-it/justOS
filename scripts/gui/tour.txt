@@ -48,7 +48,7 @@ shot 08c-controlli
 move 512 400
 key f11
 wait 1
-key ctrl-q
+key meta_l-q
 wait 1
 click 207 706
 wait 2
@@ -60,34 +60,34 @@ wait 2
 type Una lista di cose da fare.
 wait 0.5
 shot 10-editor
-key ctrl-q
+key meta_l-q
 wait 1.5
 click 373 706
 wait 2
 shot 11-note
-key ctrl-q
+key meta_l-q
 wait 1
 click 424 706
 wait 2
 shot 12-calendario
-key ctrl-q
+key meta_l-q
 wait 1
 click 474 706
 wait 4
 shot 13-foto
-key ctrl-q
+key meta_l-q
 wait 1
 click 524 706
 wait 2
 shot 14-musica
-key ctrl-q
+key meta_l-q
 wait 1
 click 574 706
 wait 2
 type 12*7=
 wait 0.5
 shot 15-calcolatrice
-key ctrl-q
+key meta_l-q
 wait 1
 click 624 706
 wait 3
@@ -102,9 +102,9 @@ wait 0.5
 key up
 wait 0.5
 shot 18-programma
-key ctrl-q
+key meta_l-q
 wait 2
-key ctrl-q
+key meta_l-q
 wait 1
 click 800 706
 wait 1

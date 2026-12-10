@@ -69,6 +69,10 @@ pub struct Settings {
     pub light: bool,
     /// The theme follows the time of day: light from 7 to 19.
     pub auto_theme: bool,
+    /// High contrast: opaque window backgrounds, stronger text and lines.
+    pub contrast: bool,
+    /// The first start's notification about "Da Windows a justOS" was shown.
+    pub welcomed: bool,
 }
 
 impl Default for Settings {
@@ -101,6 +105,8 @@ impl Default for Settings {
             ip_dns: String::new(),
             light: false,
             auto_theme: false,
+            contrast: false,
+            welcomed: false,
         }
     }
 }
@@ -141,6 +147,7 @@ pub fn turn_theme() -> bool {
 /// What takes effect at once outside the settings.
 fn apply(s: &Settings) {
     justkit::color::set_light(light_now(s));
+    super::ui::set_contrast(s.contrast);
     super::pace::set_choice(s.fluidity);
     crate::host::set(&s.device_name);
     crate::time::set_zone(&s.timezone, s.rtc_utc);
@@ -199,6 +206,8 @@ fn load() -> Settings {
             "ip" => s.ip_manual = String::from(v),
             "ip-gateway" => s.ip_gateway = String::from(v),
             "ip-dns" => s.ip_dns = String::from(v),
+            "contrast" => s.contrast = v == "on",
+            "welcomed" => s.welcomed = v == "yes",
             "theme" => {
                 s.light = v == "light";
                 s.auto_theme = v == "auto";
@@ -273,6 +282,12 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
         text.push_str("theme=auto\n");
     } else if s.light {
         text.push_str("theme=light\n");
+    }
+    if s.contrast {
+        text.push_str("contrast=on\n");
+    }
+    if s.welcomed {
+        text.push_str("welcomed=yes\n");
     }
     if s.mirror {
         text.push_str("mirror=on\n");

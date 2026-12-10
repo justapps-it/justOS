@@ -48,6 +48,26 @@ fn smin(a: i32, b: i32, k: i32) -> i32 {
     a.min(b) - (h * h / (4 * k as i64)) as i32
 }
 
+/// How far from `a`'s edge its rim (the line, and the squircle's corners
+/// against these round ones) may lie inside `b`.
+const RIM: i32 = 3 * SUB;
+
+/// The glass at pixel (`x`, `y`) of a canvas of scale `s`: `src` with
+/// `tint` over it, or `solid`; None off `src`.
+#[inline]
+fn glass_at(src: Option<&Canvas>, x: i32, y: i32, s: i32, tint: u32, solid: u32) -> Option<u32> {
+    match src {
+        Some(src) => {
+            let (sx, sy) = (x * src.scale() / s, y * src.scale() / s);
+            if sx < 0 || sy < 0 || sx >= src.pixel_width() || sy >= src.pixel_height() {
+                return None;
+            }
+            Some(blend(src.pixel(sx, sy), tint, tint >> 24))
+        }
+        None => Some(solid),
+    }
+}
+
 impl Canvas {
     fn blob(&self, r: Rect, rad: i32) -> Blob {
         let s = self.scale() * SUB;
@@ -74,7 +94,6 @@ impl Canvas {
             return;
         }
         let area = Rect::new(near.x * s, near.y * s, near.w * s, near.h * s).intersect(&self.pixel_clip());
-        let ta = tint >> 24;
         let band = SUB + SUB / 2;
         for y in area.y..area.bottom() {
             let py = y * SUB + SUB / 2;
@@ -82,8 +101,16 @@ impl Canvas {
                 let pxx = x * SUB + SUB / 2;
                 let (d1, d2) = (ba.dist(pxx, py), bb.dist(pxx, py));
                 let lo = d1.min(d2);
-                // Deep inside either shape: what it holds stays.
+                // Deep inside either shape: what it holds stays; but where
+                // `a`'s rim (drawn over `b`) crosses `b`, glass hides it, the
+                // two being one.
                 if lo < -band {
+                    if d2 < -band && d1.abs() <= RIM {
+                        if let Some(glass) = glass_at(src, x, y, s, tint, solid) {
+                            let a8 = if src.is_some() { 255 } else { solid >> 24 };
+                            self.blend_pixel(x, y, ((a8 * opacity / 255) << 24) | (glass & 0xFF_FFFF));
+                        }
+                    }
                     continue;
                 }
                 let d = smin(d1, d2, ks);
@@ -96,16 +123,7 @@ impl Canvas {
                 }
                 // How much of the pixel the neck covers (0..16).
                 let cov = (SUB / 2 - d).clamp(0, SUB) as u32;
-                let glass = match src {
-                    Some(src) => {
-                        let (sx, sy) = (x * src.scale() / s, y * src.scale() / s);
-                        if sx < 0 || sy < 0 || sx >= src.pixel_width() || sy >= src.pixel_height() {
-                            continue;
-                        }
-                        blend(src.pixel(sx, sy), tint, ta)
-                    }
-                    None => solid,
-                };
+                let Some(glass) = glass_at(src, x, y, s, tint, solid) else { continue };
                 let a8 = if src.is_some() { 255 } else { solid >> 24 };
                 self.blend_pixel(x, y, (((a8 * cov / 16 * opacity / 255) << 24) | (glass & 0xFF_FFFF)) as u32);
                 // Its edge: the outermost pixel and a half.
@@ -158,5 +176,20 @@ mod tests {
         let far = Rect::new(30, 60, 40, 18);
         c.goo(None, top, 10, far, 9, 16, 0, 0xFFFF_FFFF, 0, 255);
         assert_eq!(c.pixel(50, 42) & 0xFF, 0);
+    }
+
+    #[test]
+    fn the_rim_of_the_first_shape_inside_the_second_goes() {
+        // `a`'s edge, drawn over `b` where they overlap: glass covers it.
+        let mut c = Canvas::new(100, 50, 0xFF00_0000);
+        let (a, b) = (Rect::new(10, 10, 40, 30), Rect::new(40, 10, 40, 30));
+        for y in 10..40 {
+            c.blend_pixel(49, y, 0xFFFF_0000);
+        }
+        c.blend_pixel(30, 25, 0xFFFF_0000);
+        c.goo(None, a, 10, b, 10, 16, 0, 0xFFFF_FFFF, 0, 255);
+        assert_eq!(c.pixel(49, 25), 0xFFFF_FFFF);
+        // Inside `a` alone, what it holds stays.
+        assert_eq!(c.pixel(30, 25), 0xFFFF_0000);
     }
 }

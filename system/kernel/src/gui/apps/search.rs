@@ -64,10 +64,25 @@ const SETTINGS: &[(&str, &str, &str, &str)] = &[
     ("password sicurezza account", "Password", "Impostazioni", "settings"),
     ("blocco schermo lock automatico", "Blocco automatico", "Impostazioni", "settings"),
     ("nome utente account", "Nome", "Impostazioni", "settings"),
+    ("accessibilità contrasto elevato lente ingrandimento tastiera schermo interfaccia grande", "Accessibilità", "Impostazioni", "settings"),
     ("info sistema processore memoria versione cpu ram", "Info sistema", "Processore, memoria, versione", "about"),
-    ("monitor attività processi cpu prestazioni", "Monitor attività", "Processi e uso del processore", "monitor"),
+    ("monitor attività gestione task manager processi cpu prestazioni", "Gestione attività", "Processi e uso del processore", "monitor"),
     ("aggiornamenti update app negozio store", "Negozio", "App e aggiornamenti", "store"),
     ("cestino trash eliminati", "Cestino", "File eliminati", "trash"),
+];
+
+/// Apps by the other names people know them by, Windows's above all: words,
+/// app. The launcher already finds an app by its own name, so these show
+/// only when that name doesn't have the query in it.
+const ALIASES: &[(&str, &str)] = &[
+    ("osk virtuale on-screen keyboard", "osk"),
+    ("magnifier zoom ingrandire", "magnifier"),
+    ("snipping cattura screenshot schermata ritaglio", "snipping"),
+    ("mspaint disegno disegnare", "paint"),
+    ("sound recorder voce microfono registrare", "recorder"),
+    ("diskmgmt partizioni dischi formattare", "disks"),
+    ("webcam camera foto selfie", "camera"),
+    ("windows guida benvenuto start", "welcome"),
 ];
 
 /// A file or folder of the home, for searching by name.
@@ -156,6 +171,20 @@ pub fn find(query: &str, index: &mut Index) -> Vec<Found> {
                 section: "Impostazioni",
                 name: String::from(name),
                 detail: String::from(detail),
+                mark: None,
+                icon,
+                launch: Some(Launch::App(app)),
+                copy: None,
+            });
+        }
+    }
+    for &(words, app) in ALIASES {
+        let Some(&(_, name, icon)) = super::BUILT_IN.iter().find(|(id, _, _)| *id == app) else { continue };
+        if words.split(' ').any(|w| w.starts_with(&q)) && !name.to_lowercase().contains(&q) {
+            out.push(Found {
+                section: "App",
+                name: String::from(name),
+                detail: String::from("App di justOS"),
                 mark: None,
                 icon,
                 launch: Some(Launch::App(app)),

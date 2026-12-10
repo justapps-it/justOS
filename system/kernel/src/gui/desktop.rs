@@ -29,6 +29,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 mod keys;
+mod snip;
 mod shell;
 use keys::{draw_cheat, Cheat};
 pub(super) mod widgets;
@@ -476,6 +477,12 @@ struct Desktop {
     /// The panel came while the logo key was held: its release is not the
     /// logo key alone.
     cheat_held: bool,
+    /// The windows Just+D minimised, to bring back with Just+D again.
+    peeked: Vec<u32>,
+    /// The snipping tool, while it is on the screen.
+    snip: Option<snip::Snip>,
+    /// When a delayed snip starts (uptime in milliseconds).
+    snip_at: Option<u64>,
     fx: Vec<Fx>,
     /// An icon bouncing because its app is starting.
     bounce: Option<(String, Anim)>,
@@ -684,14 +691,31 @@ impl Desktop {
     }
 
     fn focused(&self) -> Option<u32> {
-        self.windows.iter().rev().find(|w| w.shown(self.space)).map(|w| w.id)
+        self.windows.iter().rev().find(|w| w.shown(self.space) && !w.app.floating()).map(|w| w.id)
+    }
+
+    /// The floating windows (the keyboard on the screen) go back over the
+    /// others, in the order they were.
+    fn float_up(&mut self, l: &mut Looper) {
+        let first = self.windows.iter().position(|w| w.app.floating());
+        let Some(first) = first else { return };
+        if self.windows[first..].iter().all(|w| w.app.floating()) {
+            return;
+        }
+        let all = core::mem::take(&mut self.windows);
+        let (floats, rest): (Vec<Window>, Vec<Window>) = all.into_iter().partition(|w| w.app.floating());
+        for w in &floats {
+            l.damage(w.bounds());
+        }
+        self.windows = rest;
+        self.windows.extend(floats);
     }
 
     fn moving(&self, id: u32) -> bool {
         self.fx.iter().any(|f| f.id == id)
     }
 
-    fn raise(&mut self, l: &mut Looper, id: u32) {
+    pub(super) fn raise(&mut self, l: &mut Looper, id: u32) {
         // A window on another desktop: go there.
         if let Some(space) = self.window(id).map(|w| w.space).filter(|&s| s != self.space) {
             self.go_to_space(l, space);
@@ -787,6 +811,7 @@ impl Desktop {
     /// dialogs above it), on that window's desktop. A family stays where
     /// its top window is, so raising any of them brings them all up.
     fn restack(&mut self, l: &mut Looper) {
+        self.float_up(l);
         let up = self.parents();
         if up.iter().all(|p| p.is_none()) {
             return;
@@ -878,6 +903,9 @@ impl Desktop {
         let (aw, full_h) = (aw.min(area.w), ah.min(area.h));
         let (x, y) = match parent {
             Some((r, ..)) => place_over(r, aw, full_h, area),
+            // The keyboard on the screen: at the bottom in the middle, over
+            // the dock's row, as a tablet's.
+            None if app.floating() => (area.x + (area.w - aw) / 2, area.bottom() - full_h - 8),
             None => self.place_new(aw, full_h, area),
         };
         let id = self.next_id;
@@ -944,13 +972,21 @@ impl Desktop {
             self.toggle_launcher(l);
             return;
         }
+        if id == "snipping" {
+            self.start_snip(l);
+            return;
+        }
+        if id == "magnifier" {
+            crate::gui::magnifier::toggle();
+            return;
+        }
         if let Some(app) = apps::open(id) {
             let single = apps::single(id);
             self.open(l, app, single);
         }
     }
 
-    fn close_window(&mut self, l: &mut Looper, id: u32) {
+    pub(super) fn close_window(&mut self, l: &mut Looper, id: u32) {
         if !self.windows.iter().any(|w| w.id == id) {
             return;
         }
@@ -967,7 +1003,7 @@ impl Desktop {
         }
     }
 
-    fn minimize(&mut self, l: &mut Looper, id: u32) {
+    pub(super) fn minimize(&mut self, l: &mut Looper, id: u32) {
         // Its dialogs go with it (and come back with it when it is raised).
         let space = self.space;
         let going: Vec<u32> =
@@ -1414,6 +1450,8 @@ impl Desktop {
             }
             Action::Close(id) => {
                 damage_window(self, l);
+                // 0: the window that asked.
+                let id = if id == 0 { from.unwrap_or(0) } else { id };
                 self.close_window(l, id);
             }
             Action::Wallpaper => {
@@ -1449,6 +1487,8 @@ impl Desktop {
                     self.notify(l, String::from("Installazione"), String::from("Memoria insufficiente."), String::from("store"));
                 }
             }
+            // A folder: in Files.
+            apps::Opener::None if fs::abs(path).is_ok_and(|p| fs::is_dir(&p)) => self.show_in_files(l, path),
             apps::Opener::None => {
                 let name = String::from(path.rsplit('/').next().unwrap_or(path));
                 self.notify(l, name, String::from("Nessuna app può aprire questo tipo di file."), String::from("file"));
@@ -1990,6 +2030,9 @@ impl Desktop {
     // Input
 
     fn press(&mut self, l: &mut Looper, x: i32, y: i32, double: bool) {
+        if self.snip.is_some() {
+            return self.snip_press(l, x, y);
+        }
         if self.cheat.is_some() {
             self.close_cheat(l);
             return;
@@ -2047,7 +2090,8 @@ impl Desktop {
             self.windows.iter().rev().filter(|w| w.shown(self.space) && !self.moving(w.id)).find_map(|w| w.hit(x, y).map(|h| (w.id, h)));
         if let Some((id, hit)) = hit {
             self.shell_window_click(l);
-            if self.focused() != Some(id) {
+            let floating = self.window(id).is_some_and(|w| w.app.floating());
+            if self.focused() != Some(id) && !floating {
                 self.raise(l, id);
             }
             match hit {
@@ -2109,6 +2153,12 @@ impl Desktop {
     }
 
     fn key(&mut self, l: &mut Looper, k: KeyEvent) {
+        if self.snip.is_some() {
+            if k.key == Key::Escape {
+                self.end_snip(l);
+            }
+            return;
+        }
         if self.cheat.is_some() && !self.sh.locked {
             self.close_cheat(l);
             if matches!(k.key, Key::Escape | Key::Super) {
@@ -2131,6 +2181,19 @@ impl Desktop {
         }
         if k.ctrl && k.key == Key::Char(' ') {
             self.toggle_launcher(l);
+            return;
+        }
+        // As on Windows: Ctrl+Shift+Esc opens Gestione attività, Alt+F4
+        // closes the window in front.
+        if k.ctrl && k.shift && k.key == Key::Escape {
+            self.close_popup(l);
+            return self.open_id(l, "monitor");
+        }
+        if k.alt && !k.ctrl && k.key == Key::F(4) {
+            self.close_popup(l);
+            if let Some(id) = self.focused() {
+                self.close_window(l, id);
+            }
             return;
         }
         match k.key {
@@ -2179,7 +2242,7 @@ impl Desktop {
         }
         // Alt+Tab: the next window of this desktop comes to the front.
         if k.alt && k.key == Key::Tab {
-            let mine = || self.windows.iter().filter(|w| w.space == self.space);
+            let mine = || self.windows.iter().filter(|w| w.space == self.space && !w.app.floating());
             if let Some(id) = mine().find(|w| !self.moving(w.id)).map(|w| w.id) {
                 if mine().count() > 1 {
                     self.raise(l, id);
@@ -2233,6 +2296,10 @@ impl Desktop {
     }
 
     fn moved(&mut self, l: &mut Looper, x: i32, y: i32, held: bool) {
+        if self.snip.is_some() {
+            self.mouse = (x, y);
+            return self.snip_move(l, x, y);
+        }
         // The clock lights up under the pointer.
         let cb = self.clock_btn();
         let spaces = self.spaces_btn().unwrap_or(Rect::EMPTY);
@@ -2527,6 +2594,9 @@ impl Desktop {
     }
 
     fn released(&mut self, l: &mut Looper) {
+        if self.snip.is_some() {
+            return self.snip_release(l);
+        }
         if self.overview.is_some() {
             self.overview_release(l);
             return;
@@ -3065,6 +3135,7 @@ impl Desktop {
             Event::Shortcut(k) => self.shortcut(l, k),
             Event::Tick => {
                 self.cheat_tick(l);
+                self.snip_tick(l);
                 let d = now();
                 let minute = d.hour * 60 + d.min;
                 if minute != self.minute {
@@ -3231,6 +3302,9 @@ impl Desktop {
             self.draw_black(c);
             return;
         }
+        if let Some(s) = &self.snip {
+            return s.draw(c, r);
+        }
         self.paint_desktop(c, r);
     }
 
@@ -3385,6 +3459,9 @@ pub fn run(d: &mut Display) {
         popup: None,
         cheat: None,
         cheat_held: false,
+        peeked: Vec::new(),
+        snip: None,
+        snip_at: None,
         fx: Vec::new(),
         bounce: None,
         starting: Vec::new(),
@@ -3413,6 +3490,11 @@ pub fn run(d: &mut Display) {
     let mut l = Looper::new(d);
     l.damage_all(d);
     startup_sound();
+    // The first start: where to look, for those who come from Windows.
+    if !settings::get().welcomed {
+        settings::update(|s| s.welcomed = true);
+        crate::gui::notify("Arrivi da Windows?", "Apri «Da Windows a justOS» con Just+Spazio", "info");
+    }
     l.run(d, &mut desk);
 }
 

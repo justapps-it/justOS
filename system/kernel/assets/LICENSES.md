@@ -106,6 +106,12 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
+## Noto Color Emoji
+
+Le emoji di `rootfs/system/gui/emoji.qoi` (da `tools/assets/gen_emoji.py`)
+sono immagini di Noto Color Emoji, Copyright 2013-2017 Google Inc., sotto la
+SIL Open Font License 1.1 (testo completo nella sezione di Allo, sopra).
+
 ## DejaVu Sans Mono
 
 https://dejavu-fonts.github.io/ — Bitstream Vera e DejaVu, licenza libera

@@ -334,6 +334,14 @@ impl Canvas {
         self.px[(y * self.pw + x) as usize]
     }
 
+    /// Sets pixel (`x`, `y`) to `c`, as it is (nothing outside the canvas).
+    #[inline]
+    pub fn set_pixel(&mut self, x: i32, y: i32, c: u32) {
+        if x >= 0 && y >= 0 && x < self.pw && y < self.ph {
+            self.px[(y * self.pw + x) as usize] = c;
+        }
+    }
+
     /// The clip in pixels.
     pub fn pixel_clip(&self) -> Rect {
         self.clip

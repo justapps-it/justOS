@@ -1232,6 +1232,21 @@ impl Shell {
                 [title, text, icon] => crate::gui::notify(title, text, icon),
                 _ => println!("{ERR}usage: notify \"title\" \"text\" [icon]{RESET}"),
             },
+            // A camera that shows colour bars, to try the Fotocamera app
+            // without a webcam driver.
+            "camera" => match rest[..] {
+                ["test"] => {
+                    crate::dev::camera::register(u32::MAX, "Fotocamera di prova");
+                    crate::dev::camera::frame(u32::MAX, 640, 480, crate::dev::camera::test_pattern(640, 480));
+                    println!("a test camera is on");
+                }
+                ["off"] => crate::dev::camera::remove(u32::MAX),
+                _ => {
+                    for c in crate::dev::camera::list() {
+                        println!("{} {}", c.id, c.name);
+                    }
+                }
+            },
             "clear" | "cls" => crate::console::clear(),
             "restart" | "reboot" => {
                 println!("restarting…");

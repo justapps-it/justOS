@@ -16,7 +16,7 @@ type Negozio
 key ret
 wait 5
 shot negozio
-key ctrl-q
+key meta_l-q
 wait 1.5
 key ctrl-spc
 wait 1
@@ -24,7 +24,7 @@ type Impostazioni
 key ret
 wait 3
 shot impostazioni
-key ctrl-q
+key meta_l-q
 wait 1.5
 click 792 706
 wait 1.5

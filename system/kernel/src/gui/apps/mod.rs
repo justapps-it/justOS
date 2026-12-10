@@ -13,6 +13,13 @@ mod files;
 mod monitor;
 mod music;
 pub(crate) mod notes;
+mod osk;
+mod welcome;
+mod camera;
+mod disks;
+mod recorder;
+pub mod paint;
+mod emojis;
 mod photos;
 mod picker;
 pub(super) mod prefs;
@@ -56,7 +63,7 @@ pub fn open_with(kind: &str, path: &str) -> Option<Box<dyn App>> {
 }
 
 /// The built-in apps: id, name, icon, window kind.
-pub const BUILT_IN: [(&str, &str, &str); 17] = [
+pub const BUILT_IN: [(&str, &str, &str); 25] = [
     ("files", "File", "files"),
     ("textedit", "Editor di testo", "text-editor"),
     ("notes", "Note", "notes"),
@@ -68,12 +75,20 @@ pub const BUILT_IN: [(&str, &str, &str); 17] = [
     ("music", "Musica", "music"),
     ("store", "Negozio", "store"),
     ("settings", "Impostazioni", "settings"),
-    ("monitor", "Monitor attività", "activity"),
+    ("monitor", "Gestione attività", "activity"),
     ("about", "Info sistema", "info"),
     ("connect", "Link", "connect"),
     ("terminal", "Terminale", "terminal"),
     ("trash", "Cestino", "trash"),
     ("viewer", "Anteprima", "image-viewer"),
+    ("osk", "Tastiera su schermo", "keyboard"),
+    ("magnifier", "Lente d'ingrandimento", "magnifier"),
+    ("paint", "Paint", "paint"),
+    ("snipping", "Strumento di cattura", "snipping"),
+    ("recorder", "Registratore di suoni", "recorder"),
+    ("disks", "Gestione disco", "disks"),
+    ("camera", "Fotocamera", "camera"),
+    ("welcome", "Da Windows a justOS", "info"),
 ];
 
 /// The just apps, written in justScript and installed with the system:
@@ -104,6 +119,14 @@ pub fn open(id: &str) -> Option<Box<dyn App>> {
         "music" => Box::new(music::Music::new()),
         "monitor" => Box::new(monitor::Monitor::new()),
         "connect" => Box::new(connect::Connect::new()),
+        "osk" => Box::new(osk::Osk::new()),
+        "paint" => Box::new(paint::Paint::new()),
+        "disks" => Box::new(disks::Disks::new()),
+        "camera" => Box::new(camera::Camera::new()),
+        "welcome" => Box::new(welcome::Welcome::new()),
+        "recorder" => Box::new(recorder::Recorder::new()),
+        "picker-emoji" => Box::new(emojis::Panel::new(emojis::Tab::Emoji)),
+        "picker-clips" => Box::new(emojis::Panel::new(emojis::Tab::Clips)),
         "trash" => {
             if let Ok(p) = fs::abs("sys:/home/Cestino") {
                 if !fs::exists(&p) {
@@ -123,13 +146,14 @@ pub fn files_at(folder: &str) -> Box<dyn App> {
 
 /// Does the app have one window at most?
 pub fn single(id: &str) -> bool {
-    !matches!(id, "files" | "textedit" | "textedit-new" | "viewer")
+    !matches!(id, "files" | "textedit" | "textedit-new" | "viewer" | "paint")
 }
 
 /// The window kind of an app id.
 pub fn kind_of(id: &str) -> &str {
     match id {
         "launcher" => "launcher",
+        "picker-emoji" | "picker-clips" => "picker",
         id => id,
     }
 }

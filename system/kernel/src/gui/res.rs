@@ -15,6 +15,8 @@ use alloc::vec::Vec;
 
 const DIR: &str = "sys:/system/gui";
 const CELL: i32 = 128;
+/// The cells of `emoji.qoi`, in pixels (see `tools/assets/gen_emoji.py`).
+const EMOJI_CELL: i32 = 48;
 
 struct Icons {
     atlas: Canvas,
@@ -59,6 +61,14 @@ pub fn load(progress: impl Fn(u32)) {
     match read(&alloc::format!("{DIR}/symbols.bin")).and_then(|d| justkit::Symbols::parse(&d)) {
         Some(s) => SYMBOLS.store(alloc::boxed::Box::into_raw(alloc::boxed::Box::new(s)), core::sync::atomic::Ordering::Release),
         None => crate::warn!("gui", "no symbols in {DIR}"),
+    }
+    // The emoji text draws where its fonts have no glyph (Just+. lists
+    // them).
+    let emoji = read(&alloc::format!("{DIR}/emoji.qoi")).and_then(|d| qoi::decode(&d));
+    let idx = read(&alloc::format!("{DIR}/emoji.idx")).map(|b| String::from_utf8_lossy(&b).into_owned());
+    match emoji.zip(idx).and_then(|(atlas, idx)| justgfx::emoji::Emoji::new(atlas, EMOJI_CELL, &idx)) {
+        Some(e) => justgfx::emoji::install(e),
+        None => crate::warn!("gui", "no emoji in {DIR}"),
     }
     // The common sizes now, so the first frames are quick.
     for name in ["files", "terminal", "settings", "info", "apps", "trash", "text-editor", "store"] {

@@ -224,9 +224,10 @@ enum Section {
     Time,
     Lock,
     Privacy,
+    Access,
 }
 
-const SECTIONS: [Section; 10] = [
+const SECTIONS: [Section; 11] = [
     Section::General,
     Section::Wifi,
     Section::Look,
@@ -237,6 +238,7 @@ const SECTIONS: [Section; 10] = [
     Section::Time,
     Section::Lock,
     Section::Privacy,
+    Section::Access,
 ];
 
 impl Section {
@@ -252,6 +254,7 @@ impl Section {
             Section::Time => "Data e ora",
             Section::Lock => "Blocco e password",
             Section::Privacy => "Privacy",
+            Section::Access => "Accessibilità",
         }
     }
 
@@ -268,6 +271,7 @@ impl Section {
             Section::Time => "clock",
             Section::Lock => "lock",
             Section::Privacy => "hand",
+            Section::Access => "accessibility",
         }
     }
 
@@ -277,6 +281,7 @@ impl Section {
             Section::Bluetooth => "Tastiere e mouse senza filo. Cerca il dispositivo dopo averlo messo in associazione (di solito tenendo premuto un tasto).",
             Section::Privacy => "Le app non hanno nessun permesso finché non lo consenti tu: la prima volta che ne serve uno, te lo chiedono. Qui cambi idea.",
             Section::Time => "L'ora resta giusta da sola quando c'è la rete, anche al cambio dell'ora legale.",
+            Section::Access => "Per vedere meglio lo schermo e usare justOS senza tastiera fisica.",
             Section::Wifi => "Le password delle reti a cui ti colleghi restano su questo computer, dove le app non arrivano. Senza connessione, justOS si collega da solo alla rete conosciuta più forte.",
             _ => "",
         }
@@ -357,6 +362,12 @@ enum Ctl {
     BtDevice(String, bool, bool),
     /// The Wi-Fi connection: what it is doing, and "Cerca" or "Disconnetti".
     WifiState,
+    /// High contrast, on or off.
+    Contrast,
+    /// The magnifier: off, 2×, 3×, 4×.
+    Lens,
+    /// Open the on-screen keyboard.
+    Osk,
     /// Network `i` heard: its signal and "Connetti".
     Net(usize),
     /// The password of the network being joined, and "Connetti".
@@ -908,6 +919,21 @@ impl Prefs {
                     vec![card(vec![row("Nessuna scheda audio trovata.", "Volume e suoni compaiono quando ce n'è una.", Ctl::Text)])]
                 }
             }
+            Section::Access => {
+                let scale = if crate::gui::can_double() {
+                    row(L_SCALE, "Testo e finestre più grandi", Ctl::Scale)
+                } else {
+                    row(L_SCALE, "Il 200% vuole uno schermo di almeno 1600 × 1200", Ctl::Info(String::from("100%")))
+                };
+                vec![
+                    card(vec![
+                        row("Contrasto elevato", "Finestre opache, testo e bordi più netti", Ctl::Contrast),
+                        scale,
+                    ]),
+                    card(vec![row("Lente d'ingrandimento", "Segue il puntatore. Anche con Just + e Just -", Ctl::Lens)]),
+                    card(vec![row("Tastiera su schermo", "Scrivi con il mouse o con il tocco", Ctl::Osk)]),
+                ]
+            }
             Section::Bluetooth => self.bt_cards(),
             Section::Keyboard => vec![card(vec![row(L_LAYOUT, "Le lettere e i simboli dei tasti", Ctl::Layout)])],
             Section::Time => {
@@ -1102,6 +1128,10 @@ impl Prefs {
                 (LOCK_AFTER.iter().map(|(_, l)| *l).collect(), LOCK_AFTER.iter().position(|(m, _)| *m == s.lock_after).unwrap_or(2))
             }
             Ctl::Theme => (vec!["Scuro", "Chiaro", "Automatico"], if s.auto_theme { 2 } else { s.light as usize }),
+            Ctl::Lens => {
+                let z = crate::gui::magnifier::zoom() as usize;
+                (vec!["Spenta", "2×", "3×", "4×"], if z < 2 { 0 } else { (z - 1).min(3) })
+            }
             Ctl::Fluidity => {
                 let now = crate::gui::pace::choice();
                 (FLUIDITY.to_vec(), crate::gui::pace::CHOICES.iter().position(|&hz| hz == now).unwrap_or(0))
@@ -1125,7 +1155,8 @@ impl Prefs {
             Ctl::Forget(_) => (button_w("Chiedi di nuovo"), BUTTON_H),
             Ctl::Back => (button_w("Indietro"), BUTTON_H),
             Ctl::PermView(_) => (CHEVRON, CHEVRON),
-            Ctl::Chime | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => (tw, th),
+            Ctl::Chime | Ctl::Contrast | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => (tw, th),
+            Ctl::Osk => (button_w("Apri"), BUTTON_H),
             Ctl::Swap => (button_w("Scambia"), BUTTON_H),
             Ctl::BtPower => (tw, th),
             Ctl::BtScan => (button_w("Cerca"), BUTTON_H),
@@ -1138,7 +1169,7 @@ impl Prefs {
                 (inner, th + 10 + bh)
             }
             Ctl::Volume => (inner.min(300), 26),
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
             Ctl::Go(..) => (CHEVRON, CHEVRON),
             Ctl::WifiState => {
                 let connected = self.wifi.as_ref().is_some_and(|s| s.state != justwifi::sta::State::Idle);
@@ -1260,6 +1291,7 @@ impl Prefs {
                 vec![f, b]
             }
             Ctl::Setup | Ctl::Test | Ctl::Output(..) | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
+            Ctl::Contrast | Ctl::Osk => vec![r],
             // The whole row opens the permission's page.
             Ctl::PermView(_) => vec![p.r],
             Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => vec![r],
@@ -1268,7 +1300,7 @@ impl Prefs {
             Ctl::Monitors if crate::gui::monitor_choice().2 => Vec::new(),
             Ctl::Monitors => monitor_tiles(r).iter().map(|t| t.1).collect(),
             Ctl::Volume => vec![volume_bar(r).grow(8)],
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
             Ctl::Wallpapers => {
                 let (sh, _) = text::metrics(Font::Small);
                 let (cols, tw, th) = thumb_grid(r.w);
@@ -1527,6 +1559,8 @@ impl Prefs {
                 ui::button(c, b, "Connetti", true, hot(1));
             }
             Ctl::Chime => ui::toggle(c, r, settings::get().startup_sound),
+            Ctl::Contrast => ui::toggle(c, r, settings::get().contrast),
+            Ctl::Osk => ui::button(c, r, "Apri", false, hot(0)),
             Ctl::BtPower => ui::toggle(c, r, crate::bt::adapter().is_some_and(|a| a.2)),
             Ctl::BtScan => {
                 let busy = BT_WORKING.lock().is_some();
@@ -1548,7 +1582,7 @@ impl Prefs {
                 ui::kit().icon(c, icon, 18, r.x, r.y + (r.h - 18) / 2, ui::text_dim());
                 ui::slider(c, volume_bar(r), v * 10);
             }
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme => {
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens => {
                 let (labels, sel) = Self::choices(&p.row.ctl);
                 ui::segmented(c, r, &labels, sel);
             }
@@ -1799,6 +1833,15 @@ impl Prefs {
                 return Action::None;
             }
             Ctl::Chime => settings::update(|s| s.startup_sound = !s.startup_sound),
+            // Every window is drawn again in the new colours.
+            Ctl::Contrast => {
+                settings::update(|s| s.contrast = !s.contrast);
+                return Action::Wallpaper;
+            }
+            Ctl::Lens => {
+                crate::gui::magnifier::set(if k == 0 { 0 } else { k as u32 + 1 });
+            }
+            Ctl::Osk => return Action::Open("osk"),
             Ctl::Output(i, _) => {
                 crate::dev::audio::choose(*i);
             }

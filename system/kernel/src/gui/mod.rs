@@ -36,6 +36,7 @@ mod desktop;
 pub mod dnd;
 mod icons;
 mod installer;
+pub mod magnifier;
 pub mod pace;
 pub(crate) mod res;
 pub mod settings;

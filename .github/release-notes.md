@@ -6,6 +6,11 @@ justOS: un sistema operativo per PC x86-64 scritto da zero in Rust, su cui giran
 
 Nelle build di main, e nella prossima versione:
 
+- **Per chi arriva da Windows**: le scorciatoie di Windows funzionano come lì (Just+D mostra la scrivania, Just+L blocca, Just+V gli appunti, Just+. le emoji, Just+Maiusc+S la cattura, Alt+F4, Ctrl+Maiusc+Esc), la ricerca trova le app anche con i nomi di Windows, e al primo avvio una notifica porta alla guida *Da Windows a justOS*. Monitor attività ora si chiama Gestione attività.
+- **Accessibilità**: una sezione nuova nelle Impostazioni con il contrasto elevato (finestre opache, testo e bordi più netti), la dimensione dell'interfaccia, la **lente d'ingrandimento** che segue il puntatore (2×, 3×, 4×, anche con Just++ e Just+-) e la **tastiera su schermo**, che galleggia sopra le finestre e scrive in quella davanti.
+- **Emoji e appunti**: le emoji a colori (Noto Color Emoji) si vedono in tutto il sistema; Just+. apre un pannello con emoji e simboli, Just+V la cronologia delle ultime 25 cose copiate, da incollare con un clic.
+- **Strumento di cattura**: Just+Maiusc+S ferma lo schermo; si ritaglia un'area, una finestra o tutto, anche con 3, 5 o 10 secondi di ritardo, e il ritaglio si apre per scriverci sopra.
+- **App nuove**: **Paint** (pennelli, forme, secchiello, contagocce, annulla), **Registratore di suoni** (registra dal microfono in WAV), **Gestione disco** (dischi e partizioni disegnati in scala, espelli) e **Fotocamera** (pronta, ma aspetta ancora un driver per le webcam USB).
 - **Schermata di blocco nuova**: a riposo c'è l'orologio grande e, nella barra, il prossimo evento del Calendario, la musica che suona e le notifiche arrivate. Basta premere un tasto per sbloccare: il PIN (di 4 o 6 cifre) o la password si scrivono con la tastiera, senza tastierino, sopra lo sfondo sfocato.
 - **Prima configurazione con just UI**: a sinistra la colonna dei passaggi fa da barra di avanzamento (quelli fatti si possono riaprire), e c'è il logo di justOS.
 - **Finestre divise**: le app con la barra laterale (File, Impostazioni, Negozio) la staccano in un pannello suo, con gli angoli che seguono quelli della finestra, così sembrano un pezzo solo.

@@ -23,8 +23,12 @@ simboli pieni con un leggero rilievo. Sono `justos-files.png` (File),
 di testo), `justos-notes.png` (Note), `justos-reminders.png` (Promemoria),
 `justos-calendar.png` (Calendario), `justos-clock.png` (Orologio),
 `justos-store.png` (Negozio), `justos-settings.png` (Impostazioni),
-`justos-activity.png` (Monitor attività), `justos-info.png` (Info sistema),
-`justos-terminal.png` (Terminale), `justos-trash.png` (Cestino) e
+`justos-activity.png` (Gestione attività), `justos-info.png` (Info sistema),
+`justos-terminal.png` (Terminale), `justos-trash.png` (Cestino),
+`justos-magnifier.png` (Lente d'ingrandimento), `justos-snipping.png`
+(Strumento di cattura), `justos-paint.png` (Paint), `justos-recorder.png`
+(Registratore di suoni), `justos-emoji.png` (Emoji e simboli),
+`justos-disks.png` (Gestione disco) e
 `justos-launcher.png` (il tasto Just della dock: arancione, con il logo
 nero e il punto bianco). Lo stesso vale per i giochi del Negozio:
 `justos-game-gioco2048.png`, `justos-game-campominato.png`,

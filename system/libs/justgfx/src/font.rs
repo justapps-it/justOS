@@ -63,6 +63,8 @@ struct Glyph {
     y: i16,
     advance: u8,
     data: u32,
+    /// Not in the face: a picture of [`crate::emoji`].
+    emoji: bool,
 }
 
 struct Face {
@@ -117,6 +119,7 @@ impl Fonts {
                     y: b[7] as i8 as i16 - b[9] as i16,
                     advance: b[8],
                     data: u32_at(at + 10)?,
+                    emoji: false,
                 });
                 at += 14;
             }
@@ -210,7 +213,14 @@ impl Fonts {
         let mut pen = x;
         for ch in s.chars() {
             let Some(g) = Self::find(face, ch) else { continue };
-            self.glyph(c, sharp, ch, &g, (pen, base), color);
+            if g.emoji {
+                let size = Self::emoji_size(face);
+                if let Some(e) = crate::emoji::get() {
+                    e.draw(c, ch, pen + 1, y + (face.line as i32 - size) / 2, size);
+                }
+            } else {
+                self.glyph(c, sharp, ch, &g, (pen, base), color);
+            }
             pen += g.advance as i32;
         }
         pen - x
@@ -238,13 +248,23 @@ impl Fonts {
         }
     }
 
+    /// How big an emoji is in `face`: its pixel size (the size field of a
+    /// web face keeps the style in its high bits).
+    fn emoji_size(face: &Face) -> i32 {
+        (face.size & 0x0FFF) as i32
+    }
+
     fn find(face: &Face, c: char) -> Option<Glyph> {
         let c = match c {
             '\u{a0}' => ' ',
             c => c,
         };
         let get = |c: char| face.glyphs.binary_search_by_key(&(c as u32), |g| g.code).ok().map(|i| face.glyphs[i]);
-        get(c).or_else(|| {
+        let pic = |advance: i32, emoji: bool| Glyph { code: c as u32, w: 0, h: 0, x: 0, y: 0, advance: advance.clamp(0, 255) as u8, data: 0, emoji };
+        if crate::emoji::invisible(c) {
+            return Some(pic(0, false));
+        }
+        get(c).or_else(|| crate::emoji::has(c).then(|| pic(Self::emoji_size(face) + 2, true))).or_else(|| {
             // A missing letter: try without its accent, else a question mark.
             get(match c {
                 'á' | 'â' | 'ä' => 'a',

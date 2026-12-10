@@ -469,8 +469,8 @@ terms of the GNU General Public License, version 3 or (at your option) any
 later version (GPL-3.0-or-later). It is distributed in the hope that it will
 be useful, but WITHOUT ANY WARRANTY. The full text is in [LICENSE](LICENSE).
 
-**Third-party assets.** The Allo and DejaVu Sans Mono fonts are under the SIL
-OFL (`system/kernel/assets/LICENSES.md`). The symbols are
+**Third-party assets.** The Allo and DejaVu Sans Mono fonts and the Noto Color Emoji pictures are
+under the SIL OFL (`system/kernel/assets/LICENSES.md`). The symbols are
 [Lucide](https://lucide.dev) (ISC license, in the same file). The wallpaper photos are from Unsplash,
 with the authors in `rootfs/system/gui/wallpapers/CREDITS.txt`. The Store's
 icons for Linux apps come from their own packages, with sources and licenses in

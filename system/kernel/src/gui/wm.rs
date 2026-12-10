@@ -93,7 +93,7 @@ pub enum Action {
     Wallpaper,
     /// Bring window `id` to the front (out of the dock if minimised).
     Focus(u32),
-    /// Close window `id`, as its close button would.
+    /// Close window `id`, as its close button would (0: the app's own).
     Close(u32),
 }
 
@@ -402,6 +402,12 @@ pub trait App {
     fn parent(&self) -> u64 {
         0
     }
+    /// A window that floats over all the others and never takes the focus
+    /// (the keyboard on the screen): a click on it leaves the keys going
+    /// to the window in front, and it is on every desktop.
+    fn floating(&self) -> bool {
+        false
+    }
 }
 
 /// A window: its frame on the screen (title row included), its content and
@@ -483,7 +489,7 @@ impl Window {
 
     /// Is it on desktop `space` and not minimised?
     pub fn shown(&self, space: usize) -> bool {
-        !self.minimized && self.space == space
+        !self.minimized && (self.space == space || self.app.floating())
     }
 
     /// The frame around a content area of `w` x `h`.
@@ -633,9 +639,9 @@ impl Window {
                     c.shadow(r, FRAME_RAD, 8, if focused { 70 } else { 45 });
                 }
                 let tints = if focused {
-                    (th(SIDE_TINT, 0xBCEA_EAEE), th(MAIN_TINT, 0xD0F7_F7F9))
+                    (glass(SIDE_TINT, 0xBCEA_EAEE), glass(MAIN_TINT, 0xD0F7_F7F9))
                 } else {
-                    (th(SIDE_TINT_IDLE, 0xD4EA_EAEE), th(MAIN_TINT_IDLE, 0xE4F7_F7F9))
+                    (glass(SIDE_TINT_IDLE, 0xD4EA_EAEE), glass(MAIN_TINT_IDLE, 0xE4F7_F7F9))
                 };
                 for (r, rads, tint) in [(sp, SIDE_RADS, tints.0), (mp, MAIN_RADS, tints.1)] {
                     c.blit_round_corners(blur, r, rads, tint);
@@ -647,7 +653,7 @@ impl Window {
                     c.shadow(frame, rad, 40, if focused { 140 } else { 90 });
                     c.shadow(frame, rad, 8, if focused { 80 } else { 50 });
                 }
-                c.blit_round(blur, frame, rad, if focused { th(FRAME_TINT, 0xC4F4_F4F7) } else { th(FRAME_TINT_IDLE, 0xDCF4_F4F7) });
+                c.blit_round(blur, frame, rad, if focused { glass(FRAME_TINT, 0xC4F4_F4F7) } else { glass(FRAME_TINT_IDLE, 0xDCF4_F4F7) });
                 if !full {
                     c.stroke_round(frame, rad, 1, th(FRAME_EDGE, 0x2400_0000));
                     c.sheen_round(frame, rad, 1, th(FRAME_SHEEN, 0x80FF_FFFF));
@@ -760,6 +766,18 @@ fn th(dark: u32, light: u32) -> u32 {
         light
     } else {
         dark
+    }
+}
+
+/// A window's glass, [`th`]: opaque with high contrast, so nothing of
+/// the wallpaper shows through behind the text.
+#[inline]
+fn glass(dark: u32, light: u32) -> u32 {
+    let t = th(dark, light);
+    if super::ui::contrast() {
+        t | 0xFF00_0000
+    } else {
+        t
     }
 }
 

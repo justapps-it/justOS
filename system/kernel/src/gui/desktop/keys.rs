@@ -57,7 +57,14 @@ fn system_groups() -> Vec<(String, Vec<(String, String)>)> {
                 ("File", "Just+E"),
                 ("Impostazioni", "Just+,"),
                 ("Queste scorciatoie", "Just+K"),
-                ("Blocca", "Ctrl+Maiusc+L"),
+                ("Blocca", "Just+L"),
+                ("Mostra la scrivania", "Just+D"),
+                ("Chiudi la finestra", "Alt+F4"),
+                ("Gestione attività", "Ctrl+Maiusc+Esc"),
+                ("Strumento di cattura", "Just+Maiusc+S"),
+                ("Emoji e simboli", "Just+."),
+                ("Cronologia degli appunti", "Just+V"),
+                ("Lente d'ingrandimento", "Just+ +, -, Esc"),
                 ("Istantanea dello schermo", "Stamp"),
             ]
         ),
@@ -156,6 +163,18 @@ impl Desktop {
         if self.overview.is_some() {
             return;
         }
+        // The magnifier: Just and + bigger, Just and - smaller, Just and
+        // Esc away.
+        match (ch, k.key) {
+            (Some('+') | Some('='), _) => return crate::gui::magnifier::bigger(),
+            (Some('-'), _) => return crate::gui::magnifier::smaller(),
+            (_, Key::Escape) if crate::gui::magnifier::on() => return crate::gui::magnifier::set(0),
+            _ => {}
+        }
+        // Just+Maiusc+S: the snipping tool.
+        if k.shift && ch == Some('s') {
+            return self.start_snip(l);
+        }
         match ch {
             Some(' ') => return self.toggle_launcher(l),
             Some('k') | Some('/') => {
@@ -168,6 +187,13 @@ impl Desktop {
                 return;
             }
             Some('e') => return self.open_id(l, "files"),
+            // As the Windows key: L locks, D shows the desktop (and again
+            // brings the windows back).
+            Some('l') => return self.lock_screen(l),
+            Some('d') => return self.show_desktop(l),
+            // Emoji and symbols, and the clipboard's history.
+            Some('.') | Some(';') => return self.toggle_picker(l, "picker-emoji"),
+            Some('v') => return self.toggle_picker(l, "picker-clips"),
             Some(',') => return self.open_id(l, "settings"),
             _ => {}
         }
@@ -194,6 +220,37 @@ impl Desktop {
             }
             _ => {}
         }
+    }
+
+    /// Opens the panel of emoji and the clipboard (`id` says on which tab),
+    /// or closes it.
+    pub(super) fn toggle_picker(&mut self, l: &mut Looper, id: &'static str) {
+        self.close_popup(l);
+        if let Some(w) = self.windows.iter().find(|w| w.app.kind() == "picker").map(|w| w.id) {
+            return self.close_window(l, w);
+        }
+        self.open_id(l, id);
+    }
+
+    /// Minimises every window of this desktop; with none left, brings back
+    /// the ones it minimised.
+    pub(super) fn show_desktop(&mut self, l: &mut Looper) {
+        self.close_popup(l);
+        let space = self.space;
+        let shown: Vec<u32> = self.windows.iter().filter(|w| w.shown(space) && !w.app.floating()).map(|w| w.id).collect();
+        if shown.is_empty() {
+            let back: Vec<u32> = core::mem::take(&mut self.peeked);
+            for id in back {
+                if self.window(id).is_some_and(|w| w.minimized && w.space == space) {
+                    self.raise(l, id);
+                }
+            }
+            return;
+        }
+        for &id in &shown {
+            self.minimize(l, id);
+        }
+        self.peeked = shown;
     }
 
     /// Closes every window of window `id`'s app (the same symbol: the

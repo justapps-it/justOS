@@ -9,7 +9,7 @@ key ret
 wait 3
 move 800 600
 shot isola
-key ctrl-q
+key meta_l-q
 wait 1.5
 key ctrl-spc
 wait 1
@@ -18,7 +18,7 @@ key ret
 wait 3
 move 860 590
 shot note
-key ctrl-q
+key meta_l-q
 wait 1.5
 key ctrl-spc
 wait 1
@@ -27,7 +27,7 @@ key ret
 wait 3
 move 1000 600
 shot connect
-key ctrl-q
+key meta_l-q
 wait 1.5
 key ctrl-spc
 wait 1
@@ -35,7 +35,7 @@ type Info sistema
 key ret
 wait 3
 shot info
-key ctrl-q
+key meta_l-q
 wait 1.5
 key ctrl-spc
 wait 1

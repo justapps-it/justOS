@@ -103,6 +103,12 @@ ICONS = [
     ("connect", ticly("justos-link")),
     ("just-chords", ticly("just-chords")),
     ("launcher", ticly("justos-launcher")),
+    ("magnifier", ticly("justos-magnifier")),
+    ("snipping", ticly("justos-snipping")),
+    ("paint", ticly("justos-paint")),
+    ("recorder", ticly("justos-recorder")),
+    ("emoji", ticly("justos-emoji")),
+    ("disks", ticly("justos-disks")),
 ]
 
 STORE_ICONS = [

@@ -92,14 +92,68 @@ pub const LIGHT: Palette = Palette {
     shadow: 55,
 };
 
+/// High contrast, dark: black windows, white text, visible lines.
+pub const HC_DARK: Palette = Palette {
+    panel_top: 0xFF00_0000,
+    panel_bottom: 0xFF00_0000,
+    well: 0xF200_0000,
+    text: 0xFFFF_FFFF,
+    text_dim: 0xFFE0_E0E0,
+    text_faint: 0xFFC0_C0C0,
+    line: 0xB3FF_FFFF,
+    sheen: 0x80FF_FFFF,
+    sel: 0x59FF_FFFF,
+    hover: 0x33FF_FFFF,
+    pane: 0x1AFF_FFFF,
+    cell: 0x4DFF_FFFF,
+    knob_top: 0xFF30_3030,
+    knob_bottom: 0xFF20_2020,
+    knob_glyph: 0xFFFF_FFFF,
+    shadow: 100,
+};
+
+/// High contrast, light: white windows, black text, visible lines.
+pub const HC_LIGHT: Palette = Palette {
+    panel_top: 0xFFFF_FFFF,
+    panel_bottom: 0xFFFF_FFFF,
+    well: 0xF2FF_FFFF,
+    text: 0xFF00_0000,
+    text_dim: 0xFF20_2020,
+    text_faint: 0xFF40_4040,
+    line: 0xB300_0000,
+    sheen: 0xFFFF_FFFF,
+    sel: 0x4000_0000,
+    hover: 0x2600_0000,
+    pane: 0x1400_0000,
+    cell: 0x3300_0000,
+    knob_top: 0xFFFF_FFFF,
+    knob_bottom: 0xFFE0_E0E0,
+    knob_glyph: 0xFF00_0000,
+    shadow: 55,
+};
+
+static CONTRAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// High contrast on or off (from the settings).
+pub fn set_contrast(on: bool) {
+    CONTRAST.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Is high contrast on?
+pub fn contrast() -> bool {
+    CONTRAST.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// The colours in use: the light theme's inside windows when it is
-/// chosen, just UI's dark ones elsewhere.
+/// chosen, just UI's dark ones elsewhere; the high-contrast ones when
+/// that is on.
 #[inline]
 pub fn palette() -> &'static Palette {
-    if justkit::color::light() {
-        &LIGHT
-    } else {
-        &DARK
+    match (justkit::color::light(), contrast()) {
+        (true, false) => &LIGHT,
+        (false, false) => &DARK,
+        (true, true) => &HC_LIGHT,
+        (false, true) => &HC_DARK,
     }
 }
 
@@ -988,8 +1042,37 @@ pub fn scale_rect(r: Rect, permille: i32) -> Rect {
 
 static CLIPBOARD: crate::sync::IrqLock<alloc::string::String> = crate::sync::IrqLock::new(alloc::string::String::new());
 
+/// What was copied before, newest first (Just+V shows it).
+static HISTORY: crate::sync::IrqLock<alloc::vec::Vec<alloc::string::String>> = crate::sync::IrqLock::new(alloc::vec::Vec::new());
+/// How many texts the history keeps.
+pub const HISTORY_MAX: usize = 25;
+
 pub fn copy(text: &str) {
     *CLIPBOARD.lock() = alloc::string::String::from(text);
+    if text.trim().is_empty() {
+        return;
+    }
+    let mut h = HISTORY.lock();
+    h.retain(|t| t != text);
+    h.insert(0, alloc::string::String::from(text));
+    h.truncate(HISTORY_MAX);
+}
+
+/// The clipboard's history, newest first.
+pub fn clip_history() -> alloc::vec::Vec<alloc::string::String> {
+    HISTORY.lock().clone()
+}
+
+/// Takes text `i` out of the history (all of it with None).
+pub fn forget_clip(i: Option<usize>) {
+    let mut h = HISTORY.lock();
+    match i {
+        Some(i) if i < h.len() => {
+            h.remove(i);
+        }
+        Some(_) => {}
+        None => h.clear(),
+    }
 }
 
 pub fn paste() -> alloc::string::String {
@@ -1002,6 +1085,8 @@ pub struct Looper {
     dirty: Rect,
     last_click: (u64, i32, i32),
     last_tick: u64,
+    /// Where the magnifier's lens was last drawn.
+    lens: Rect,
 }
 
 impl Looper {
@@ -1009,7 +1094,7 @@ impl Looper {
         let (w, h) = (d.width(), d.height());
         input::set_capture(true);
         input::take_clicks();
-        Looper { cursor: Cursor::new(w, h, d.scale()), dirty: Rect::EMPTY, last_click: (0, -100, -100), last_tick: 0 }
+        Looper { cursor: Cursor::new(w, h, d.scale()), dirty: Rect::EMPTY, last_click: (0, -100, -100), last_tick: 0, lens: Rect::EMPTY }
     }
 
     /// Marks part of the screen to be drawn again.
@@ -1110,6 +1195,15 @@ impl Looper {
                     return;
                 }
             }
+            // The magnifier's lens follows the pointer: where it was and
+            // where it goes are drawn again.
+            let lens_changed = super::magnifier::take_changed();
+            if lens_changed || (moved && super::magnifier::on()) {
+                self.damage(self.lens);
+                if super::magnifier::on() {
+                    self.damage(super::magnifier::lens_at(self.cursor.x, self.cursor.y, w, h));
+                }
+            }
             if moved {
                 self.cursor.hide(d);
             }
@@ -1135,14 +1229,28 @@ impl Looper {
 
     /// Draws and shows the damaged area; whether there was one.
     fn flush(&mut self, d: &mut Display, view: &mut dyn View) -> bool {
-        let r = self.dirty.intersect(&d.scene.bounds());
+        let mut r = self.dirty.intersect(&d.scene.bounds());
         self.dirty = Rect::EMPTY;
         if r.is_empty() {
             return false;
         }
+        // Under the lens, all of it is drawn: it shows what is under it.
+        let lens = if super::magnifier::on() {
+            let lens = super::magnifier::lens_at(self.cursor.x, self.cursor.y, d.width(), d.height());
+            if r.overlaps(&lens) {
+                r = r.union(&lens).intersect(&d.scene.bounds());
+            }
+            lens
+        } else {
+            Rect::EMPTY
+        };
         d.scene.set_clip(r);
         view.draw(&mut d.scene, r);
+        if !lens.is_empty() && r.overlaps(&lens) {
+            super::magnifier::draw(&mut d.scene, self.cursor.x, self.cursor.y, lens);
+        }
         d.scene.reset_clip();
+        self.lens = lens;
         d.present(r);
         if r.overlaps(&self.cursor.rect()) {
             self.cursor.show(d);

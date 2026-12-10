@@ -1030,7 +1030,7 @@ impl Desktop {
             ("", None),
             ("Impostazioni di sistema…", Some(MenuAct::Settings)),
             ("Negozio…", Some(MenuAct::Store)),
-            ("Monitor attività", Some(MenuAct::Activity)),
+            ("Gestione attività", Some(MenuAct::Activity)),
             ("Desktop e finestre (F3)", Some(MenuAct::Overview)),
             ("Schermata", Some(MenuAct::Screenshot)),
             ("", None),
@@ -2909,6 +2909,9 @@ impl Desktop {
             let s = if inn.state.is_cc() { inn.state } else { out.map_or(inn.state, |o| o.state) };
             painted = painted.union(&self.draw_head(c, s, g, head_alpha));
         }
+        // The dock's shadow under what leaves it too: over them it would
+        // darken their glass where they still touch the dock.
+        c.shadow(r, rad, 40, 110);
         // Out of the bar, under it: the notification and the song's capsule.
         if self.sh.note_at != 0 {
             painted = painted.union(&self.draw_toast(c));
@@ -2923,9 +2926,8 @@ impl Desktop {
             (cg, d)
         });
         if let Some((cg, d)) = split {
-            painted = painted.union(&self.draw_capsule(c, cg, d.show));
+            painted = painted.union(&self.draw_capsule(c, cg, d.show.min((d.widen - 0.75) / 0.2)));
         }
-        c.shadow(r, rad, 40, 110);
         let over_window = !self.sh.locked && self.windows.iter().any(|w| w.shown(self.space) && w.rect.overlaps(&r));
         let tint = if b.state == BarState::Music { GLASS_MUSIC } else { GLASS };
         let rr = even(rad);
@@ -2951,16 +2953,18 @@ impl Desktop {
         // Like drops of water: the notification's pill and the song's
         // capsule leave the dock (and come back to it) through a neck that
         // thins until it snaps.
-        let k = round(GOO * g.k);
+        // The give is there only on the way: at rest, beside the dock,
+        // they are two shapes, without a neck pulling them together.
+        let give = |d: Drop| round(GOO * g.k * ((1.0 - d.lift) / 0.3).clamp(0.0, 1.0));
         let src = (!over_window).then_some(&self.blur);
         let drop = self.note_drop().filter(|_| self.sh.note.is_some()).or_else(|| self.merge_drop());
         if let Some(d) = drop {
             let (t, prad, _) = self.toast_shape(d);
-            c.goo(src, r, rad, t, prad.min(t.h / 2), k, GLASS, GLASS_SOLID, LINE, 255);
+            c.goo(src, r, rad, t, prad.min(t.h / 2), give(d), GLASS, GLASS_SOLID, LINE, 255);
         }
-        if let Some((cg, _)) = split {
+        if let Some((cg, d)) = split {
             if self.capsule_out() {
-                c.goo(src, r, rad, self.geom_rect(cg), round(cg.r), k, GLASS, GLASS_SOLID, LINE, 255);
+                c.goo(src, r, rad, self.geom_rect(cg), round(cg.r), give(d), GLASS, GLASS_SOLID, LINE, 255);
             }
         }
         self.sh.painted.set(self.sh.painted.get().union(&painted));
@@ -3063,8 +3067,10 @@ impl Desktop {
             // At its full width from its left end, cut to it as it is.
             let fh = round(jbar::IDLE_H * cg.k);
             let full = Rect::new(r.x, r.y + r.h / 2 - fh / 2, round(jbar::SPLIT_W * cg.k), fh);
+            // Cut short of its round right end, so that pause and skip never
+            // stand out of it while it narrows.
             let saved = c.clip();
-            c.set_clip(saved.intersect(&r));
+            c.set_clip(saved.intersect(&Rect::new(r.x, r.y, (r.w - rad / 2).max(0), r.h)));
             c.draw_scaled(&layer, full, (a * 255.0) as u32);
             c.set_clip(saved);
             let rr = even(rad);

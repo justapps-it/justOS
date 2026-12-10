@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+pub mod emoji;
 pub mod font;
 pub mod gfx;
 pub mod qoi;

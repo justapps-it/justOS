@@ -129,7 +129,7 @@ stesso posto da ogni volume, e serve ogni programma con un thread suo. Il
 programma usa la sua `libwayland-client` di Debian, senza modifiche.
 
 Ogni finestra del programma diventa una **finestra di justOS**, con la
-cornice, i pulsanti, il vetro e le scorciatoie di tutte le altre (Ctrl+Q la
+cornice, i pulsanti, il vetro e le scorciatoie di tutte le altre (Just+Q la
 chiude, F11 la mette a schermo intero): le decorazioni sono del server
 (`xdg-decoration`, e il protocollo di KDE, che GTK guarda), così i programmi
 non disegnano la loro barra del titolo. Il contenuto è quello che il

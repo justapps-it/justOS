@@ -1,4 +1,4 @@
-//! Monitor attività: what runs and how busy the machine is, in just UI.
+//! Gestione attività: what runs and how busy the machine is, in just UI.
 //!
 //! On the left, as a sidebar's navigation, the five views, each with a
 //! small graph of its last minute: Processi, CPU, Memoria, Rete, Disco.
@@ -1188,7 +1188,7 @@ impl App for Monitor {
     }
 
     fn title(&self) -> String {
-        String::from("Monitor attività")
+        String::from("Gestione attività")
     }
 
     fn icon(&self) -> &str {

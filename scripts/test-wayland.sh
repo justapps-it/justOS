@@ -6,7 +6,7 @@
 # scripts/gui-shots.py: through the setup, the client started from the
 # serial console, then clicks, a right click (a popup), typing (with the
 # Italian layout the setup picks: an accented letter too), full screen and
-# back (F11), and Ctrl+Q.
+# back (F11), and Just+Q.
 # The client's lines in the serial log and the colours in the screenshots
 # are checked.
 #
@@ -104,7 +104,7 @@ wait 2.5
 shot full
 key f11
 wait 2
-key ctrl-q
+key meta_l-q
 wait 3
 shot closed
 EOF
