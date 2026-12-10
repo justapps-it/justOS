@@ -2,10 +2,11 @@
 # Disks of other systems in justOS: a USB stick with a FAT16 partition that
 # does not end on a 4 KiB block, a memory card with exFAT and no partition
 # table, and an NTFS disk from Windows. justOS has to mount them by
-# themselves, read them, write on FAT and exFAT (and the checkers of Linux
-# must find nothing wrong afterwards), and refuse to write on NTFS.
+# themselves, read them and write on them, and the checkers and tools of
+# Linux (fsck.fat, fsck.exfat, ntfs-3g's) must find nothing wrong afterwards.
 #
-# Needs mkfs.fat, mtools and python3; fsck.fat and fsck.exfat when installed.
+# Needs mkfs.fat, mtools and python3; fsck.fat, fsck.exfat and ntfs-3g's
+# ntfsfix and ntfscat when installed.
 # Usage: scripts/test-windisks.sh <image>   (DISK=cdrom with a live CD)
 set -eu
 IMAGE=${1:?usage: test-windisks.sh <image>}
@@ -54,7 +55,14 @@ check disco-exfat
 ls disco-windows:/
 cat "disco-windows:/Documenti/Lettere importanti/Lettera alla nonna del 2026.txt"
 hex disco-windows:/Compressa/testo.txt
-write disco-windows:/no.txt no
+write "disco-windows:/Scritto da justOS.txt" Ciao Windows, sono justOS su NTFS
+cp sys:/home/welcome.txt disco-windows:/Documenti/benvenuto.txt
+mkdir "disco-windows:/Una cartella nuova"
+mv disco-windows:/nascosto.txt "disco-windows:/Una cartella nuova/spostato.txt"
+rm disco-windows:/sparso.bin
+cat "disco-windows:/Scritto da justOS.txt"
+ls "disco-windows:/Una cartella nuova"
+unmount disco-windows
 unmount chiavetta
 unmount disco-exfat
 shutdown
@@ -90,7 +98,9 @@ expect "perché così.txt"  # typed on the serial console, accents do not arrive
 expect "disco-exfat: no problems found"
 expect "Cara nonna,"
 expect "riga 00000 del f"
-expect "disco-windows:/no.txt: "
+expect "Ciao Windows, sono justOS su NTFS"
+expect "spostato.txt"
+expect "disco-windows: unmounted"
 
 # What justOS wrote, as Linux sees it.
 dd if="$WORK/stick.img" of="$WORK/part.img" bs=512 skip=2048 count=$PART status=none
@@ -106,5 +116,18 @@ else
     echo "  FAIL  mtools does not read the file justOS wrote"; FAILED=1
 fi
 mdir -i "$WORK/part.img" ::/Documenti | grep -q benvenuto || { echo "  FAIL  no benvenuto.txt"; FAILED=1; }
+if command -v ntfsfix >/dev/null; then
+    if ntfsfix -n "$WORK/windows.img" > "$WORK/fsck.txt" 2>&1; then echo "  ok    ntfsfix"; else cat "$WORK/fsck.txt"; FAILED=1; fi
+fi
+if command -v ntfscat >/dev/null; then
+    if ntfscat "$WORK/windows.img" "/Scritto da justOS.txt" | grep -q "su NTFS" &&
+        ntfscat "$WORK/windows.img" "/Documenti/benvenuto.txt" | grep -q . &&
+        ntfscat "$WORK/windows.img" "/Una cartella nuova/spostato.txt" >/dev/null; then
+        echo "  ok    ntfs-3g reads the files justOS wrote"
+    else
+        echo "  FAIL  ntfs-3g does not read the files justOS wrote"; FAILED=1
+    fi
+    if ntfscat "$WORK/windows.img" /sparso.bin >/dev/null 2>&1; then echo "  FAIL  sparso.bin still there"; FAILED=1; fi
+fi
 [ $FAILED = 0 ] || { [ "${VERBOSE:-0}" = 1 ] && cat "$WORK/out.txt"; }
 exit $FAILED

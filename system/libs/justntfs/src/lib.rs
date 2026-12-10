@@ -1,12 +1,13 @@
-//! NTFS, the file system of Windows disks, read only: the MFT and its
-//! records (with their update sequences, attribute lists in other
-//! records), data in runs, sparse files, files compressed by Windows
-//! (LZNT1), folders as B+trees of names ($I30), the volume's upcase table
-//! for names compared as Windows does, its label and free space.
+//! NTFS, the file system of Windows disks: the MFT and its records (with
+//! their update sequences, attribute lists in other records), data in
+//! runs, sparse files, files compressed by Windows (LZNT1), folders as
+//! B-trees of names ($I30), the volume's upcase table for names compared
+//! as Windows does, its label and free space.
 //!
-//! Writing NTFS safely needs the journal ($LogFile) replayed or at least
-//! honoured: a volume Windows left in hibernation ("fast startup") or with
-//! work in its journal would be damaged. So justOS only reads it.
+//! [`NtfsFs::mount`] only reads. [`NtfsFs::mount_rw`] also writes (see
+//! `write.rs`), but only a volume Windows closed properly: one left in
+//! hibernation ("fast startup") or with work in its journal ($LogFile)
+//! would be damaged, so it stays read only and says why.
 
 #![no_std]
 
@@ -15,7 +16,9 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use justfs::{read_bytes, BlockDevice, DirEntry, Error, Extent, FileSystem, Kind, Node, NodeId, Result, DIRECT_EXTENTS, ROOT};
+mod write;
+
+use justfs::{read_bytes, BlockDevice, Clock, DirEntry, Error, Extent, FileSystem, Kind, Node, NodeId, Result, DIRECT_EXTENTS, ROOT};
 
 /// Whether the first sector is an NTFS boot sector.
 pub fn probe(sector0: &[u8]) -> bool {
@@ -165,6 +168,10 @@ pub struct NtfsFs<D> {
     last: Option<(u64, Data)>,
     /// The compression unit decompressed last: file, unit, bytes.
     unit: Option<(u64, u64, Vec<u8>)>,
+    /// What writing needs, when the volume is written.
+    rw: Option<write::Rw>,
+    /// Why a volume mounted to be written is only read.
+    why: Option<&'static str>,
 }
 
 const LISTINGS: usize = 4;
@@ -205,6 +212,8 @@ impl<D: BlockDevice> NtfsFs<D> {
             infos: alloc::collections::BTreeMap::new(),
             last: None,
             unit: None,
+            rw: None,
+            why: None,
         };
         // The MFT's own record, where the boot sector says, tells where
         // the rest of the MFT is. Its first piece is enough to reach any
@@ -255,6 +264,22 @@ impl<D: BlockDevice> NtfsFs<D> {
             return Err(Error::Corrupt);
         }
         Ok(fs)
+    }
+
+    /// Mounts the volume to be written too, if it can be safely (see
+    /// [`NtfsFs::read_only_reason`] when not).
+    pub fn mount_rw(dev: D, clock: &'static dyn Clock) -> Result<NtfsFs<D>> {
+        let mut fs = Self::mount(dev)?;
+        match fs.can_write(clock) {
+            Ok(rw) => fs.rw = Some(rw),
+            Err(why) => fs.why = Some(why),
+        }
+        Ok(fs)
+    }
+
+    /// Why a volume mounted with [`NtfsFs::mount_rw`] is only read.
+    pub fn read_only_reason(&self) -> Option<&'static str> {
+        self.why
     }
 
     pub fn device(&self) -> &D {
@@ -569,7 +594,7 @@ impl<D: BlockDevice> FileSystem for NtfsFs<D> {
     }
 
     fn read_only(&self) -> bool {
-        true
+        self.rw.is_none()
     }
 
     fn space(&self) -> (u64, u64) {
@@ -577,11 +602,11 @@ impl<D: BlockDevice> FileSystem for NtfsFs<D> {
     }
 
     fn sync(&mut self) -> Result<()> {
-        Ok(())
+        self.flush_rw(true)
     }
 
     fn write_back(&mut self) -> Result<()> {
-        Ok(())
+        self.flush_rw(false)
     }
 
     fn trim(&mut self, keep: usize) -> u64 {
@@ -638,12 +663,18 @@ impl<D: BlockDevice> FileSystem for NtfsFs<D> {
         r
     }
 
-    fn write(&mut self, _: NodeId, _: u64, _: &[u8]) -> Result<usize> {
-        Err(Error::ReadOnly)
+    fn write(&mut self, id: NodeId, offset: u64, data: &[u8]) -> Result<usize> {
+        if self.rw.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        self.change(rec_of(id), offset, data, None)
     }
 
-    fn truncate(&mut self, _: NodeId, _: u64) -> Result<()> {
-        Err(Error::ReadOnly)
+    fn truncate(&mut self, id: NodeId, size: u64) -> Result<()> {
+        if self.rw.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        self.change(rec_of(id), 0, &[], Some(size)).map(|_| ())
     }
 
     fn read_dir(&mut self, dir: NodeId) -> Result<Vec<DirEntry>> {
@@ -665,16 +696,25 @@ impl<D: BlockDevice> FileSystem for NtfsFs<D> {
         list.iter().find(|e| self.same(&e.name, name)).map(|e| id_of(e.rec)).ok_or(Error::NotFound)
     }
 
-    fn create(&mut self, _: NodeId, _: &str, _: Kind) -> Result<NodeId> {
-        Err(Error::ReadOnly)
+    fn create(&mut self, dir: NodeId, name: &str, kind: Kind) -> Result<NodeId> {
+        if self.rw.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        self.create_node(rec_of(dir), name, kind).map(id_of)
     }
 
-    fn remove(&mut self, _: NodeId, _: &str) -> Result<()> {
-        Err(Error::ReadOnly)
+    fn remove(&mut self, dir: NodeId, name: &str) -> Result<()> {
+        if self.rw.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        self.remove_node(rec_of(dir), name)
     }
 
-    fn rename(&mut self, _: NodeId, _: &str, _: NodeId, _: &str) -> Result<()> {
-        Err(Error::ReadOnly)
+    fn rename(&mut self, dir: NodeId, name: &str, new_dir: NodeId, new_name: &str) -> Result<()> {
+        if self.rw.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        self.rename_node(rec_of(dir), name, rec_of(new_dir), new_name)
     }
 }
 
@@ -717,57 +757,65 @@ fn attrs_of(rec: &[u8]) -> Result<Vec<Attr>> {
         if len < 0x18 || at + len > used {
             return Err(Error::Corrupt);
         }
-        let a = &rec[at..at + len];
-        let name_len = a[9] as usize;
-        let name_at = le16(a, 0x0A) as usize;
-        if name_at + name_len * 2 > len {
-            return Err(Error::Corrupt);
-        }
-        let name: Vec<u16> = a[name_at..name_at + name_len * 2].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        let flags = le16(a, 0x0C);
-        let attr = if a[8] == 0 {
-            let vlen = le32(a, 0x10) as usize;
-            let vat = le16(a, 0x14) as usize;
-            if vat + vlen > len {
-                return Err(Error::Corrupt);
-            }
-            Attr {
-                ty,
-                name,
-                resident: Some(a[vat..vat + vlen].to_vec()),
-                start_vcn: 0,
-                runs: Vec::new(),
-                size: vlen as u64,
-                init: vlen as u64,
-                unit: 0,
-                flags,
-            }
-        } else {
-            if len < 0x40 {
-                return Err(Error::Corrupt);
-            }
-            let start_vcn = le64(a, 0x10);
-            let runs_at = le16(a, 0x20) as usize;
-            if runs_at > len {
-                return Err(Error::Corrupt);
-            }
-            let cu = le16(a, 0x22);
-            Attr {
-                ty,
-                name,
-                resident: None,
-                start_vcn,
-                runs: runlist(&a[runs_at..], start_vcn)?,
-                size: le64(a, 0x30),
-                init: le64(a, 0x38),
-                unit: if cu != 0 && cu < 16 && flags & 0x00FF != 0 { 1 << cu } else { 0 },
-                flags,
-            }
-        };
-        out.push(attr);
+        out.push(parse_attr(&rec[at..at + len])?);
         at += len;
     }
     Ok(out)
+}
+
+/// One attribute, `a` all its bytes.
+fn parse_attr(a: &[u8]) -> Result<Attr> {
+    if a.len() < 0x18 {
+        return Err(Error::Corrupt);
+    }
+    let ty = le32(a, 0);
+    let len = a.len();
+    let name_len = a[9] as usize;
+    let name_at = le16(a, 0x0A) as usize;
+    if name_at + name_len * 2 > len {
+        return Err(Error::Corrupt);
+    }
+    let name: Vec<u16> = a[name_at..name_at + name_len * 2].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let flags = le16(a, 0x0C);
+    Ok(if a[8] == 0 {
+        let vlen = le32(a, 0x10) as usize;
+        let vat = le16(a, 0x14) as usize;
+        if vat + vlen > len {
+            return Err(Error::Corrupt);
+        }
+        Attr {
+            ty,
+            name,
+            resident: Some(a[vat..vat + vlen].to_vec()),
+            start_vcn: 0,
+            runs: Vec::new(),
+            size: vlen as u64,
+            init: vlen as u64,
+            unit: 0,
+            flags,
+        }
+    } else {
+        if len < 0x40 {
+            return Err(Error::Corrupt);
+        }
+        let start_vcn = le64(a, 0x10);
+        let runs_at = le16(a, 0x20) as usize;
+        if runs_at > len {
+            return Err(Error::Corrupt);
+        }
+        let cu = le16(a, 0x22);
+        Attr {
+            ty,
+            name,
+            resident: None,
+            start_vcn,
+            runs: runlist(&a[runs_at..], start_vcn)?,
+            size: le64(a, 0x30),
+            init: le64(a, 0x38),
+            unit: if cu != 0 && cu < 16 && flags & 0x00FF != 0 { 1 << cu } else { 0 },
+            flags,
+        }
+    })
 }
 
 /// The pieces of one attribute (spread over records when long) as one.

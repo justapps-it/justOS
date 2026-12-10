@@ -61,7 +61,7 @@ notification, the music player or a ringing alarm. Everything is drawn with
 <td width="33%" valign="top">
 
 **🦀 From scratch**<br>
-~195,000 lines of Rust and under 1,000 of assembly. 31 drivers loaded on demand, 25 in-house libraries, zero dependencies.
+~200,000 lines of Rust and under 1,000 of assembly. 33 drivers loaded on demand, 25 in-house libraries, zero dependencies.
 
 </td>
 <td width="33%" valign="top">
@@ -96,7 +96,8 @@ playing, a **music capsule** splits off beside it. A **notification** comes out
 as a small pill; an **alarm** rings inside the bar, with *Snooze* and *Stop*.
 On the **lock screen** the bar holds your name and the next event. It also
 shows permission requests, downloads from the Store and the first-time setup
-of Windows programs. Every change is an animation on springs: the capsule and
+of Windows programs, a file going to or coming from your phone through Link,
+and what you are dragging. Every change is an animation on springs: the capsule and
 the notification come out of the dock like drops of water.
 
 <div align="center">
@@ -151,6 +152,12 @@ one). Window shortcuts use the **Just key**, the key with the Windows logo.
 | **Ctrl+Shift+L** | lock the screen | | **F10** | open the menus |
 | **Print Screen** | screenshot to Pictures | | **Ctrl+Alt+U/I/J/K** | snap to a quarter |
 
+**Coming from Windows?** Its shortcuts work the same way: Just+D shows the
+desktop, Just+L locks, Just+V opens the clipboard history, Just+. the emoji
+panel, Just+Shift+S the snipping tool, plus Alt+F4 and Ctrl+Shift+Esc. Search
+finds apps by their Windows names too, and on first boot a notification opens
+the guide *From Windows to justOS*.
+
 ### The apps
 
 All the system apps share one design: a sidebar in its own glass panel, the
@@ -163,7 +170,7 @@ content beside it, and everything reachable from the keyboard.
 <td width="33%"><img src="docs/screenshots/readme/settings.jpg" alt="Settings: General" width="100%"><br><sub><b>Settings</b>: network, appearance, display, sound, Bluetooth, keyboard, date and time, lock, privacy.</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/readme/activity.jpg" alt="Activity Monitor: processes grouped into apps, programs and system" width="100%"><br><sub><b>Activity Monitor</b>: processes, per-CPU graphs, memory, network and disk.</sub></td>
+<td><img src="docs/screenshots/readme/activity.jpg" alt="Task Manager: processes grouped into apps, programs and system" width="100%"><br><sub><b>Task Manager</b>: processes, per-CPU graphs, memory, network and disk.</sub></td>
 <td><img src="docs/screenshots/readme/terminal.jpg" alt="The Terminal running a justScript program" width="100%"><br><sub><b>Terminal</b>, with the shell's commands in the sidebar, running a justScript file.</sub></td>
 <td><img src="docs/screenshots/readme/music.jpg" alt="Music: the library and the player" width="100%"><br><sub><b>Music</b>: library, favorites, shuffle and repeat, keyboard controls.</sub></td>
 </tr>
@@ -179,8 +186,16 @@ content beside it, and everything reachable from the keyboard.
 </tr>
 </table>
 
-Also included: Text Editor, Reminders, Calculator, Preview, System Info, Trash,
-and **Just Chords**, a guitar-chords app written in justScript.
+**Files** has a **quick look**, as on a Mac: press Space on a file to see the
+picture, the first lines of the text, or its kind, size and date; the arrows
+move to the next file and Enter opens it. *Open with* in the right-click menu
+picks another app for one time, and **Settings → Default apps** chooses which
+app opens pictures and web pages.
+
+Also included: **Paint**, **Sound Recorder**, **Camera** (USB webcams), **Disk
+Management**, the **Snipping Tool**, Text Editor, Reminders, Calculator,
+Preview, System Info, Trash, and **Just Chords**, a guitar-chords app written
+in justScript.
 
 ### The programs you already use
 
@@ -219,9 +234,9 @@ name, date and time, privacy, wallpaper.
 |---|---|
 | **Boot** | JustBoot, written from scratch for BIOS (MBR and a second stage in assembly) and UEFI (an EFI application in Rust). One image boots from a USB stick, a hard disk or a CD. **Secure Boot** works through a shim signed by Microsoft: the justOS key is enrolled once in MokManager, and the loader, kernel and boot drivers are signed. |
 | **Kernel** | 64-bit, multiprocessor, with a preemptive scheduler (tested with up to 16 CPUs). ACPI with its own AML interpreter for battery, temperatures, the power button and sleep (S3, or s2idle on laptops without it). |
-| **Storage** | JustFS for the system. FAT12/16/32 and exFAT read and written; NTFS read only, including compressed and sparse files. IDE, SATA (AHCI), NVMe, virtio, USB sticks and SD cards. |
-| **Drivers** | 31 packaged drivers (`.jdp`), loaded according to the hardware found: USB (UHCI, OHCI, EHCI, xHCI), Intel, Realtek, AMD and virtio network cards, HD Audio and AC'97, I²C touchpads with Windows-style gestures, Wi-Fi (WPA2/WPA3; Intel AX200–AX211, Realtek RTL8852BE), Bluetooth keyboards, mice and A2DP headphones. |
-| **Updates** | A/B, like on a phone: the new version goes into the other system slot and boots on trial; if it fails, the PC goes back to the old one. Store apps update from a signed index. |
+| **Storage** | JustFS for the system. FAT12/16/32, exFAT and NTFS read and written; on NTFS compressed and sparse files are read, and kept as they are. IDE, SATA (AHCI), NVMe, virtio, USB sticks and SD cards. |
+| **Drivers** | 33 packaged drivers (`.jdp`), loaded according to the hardware found: USB (UHCI, OHCI, EHCI, xHCI, with isochronous transfers), USB webcams (UVC), Intel, Realtek, AMD and virtio network cards, HD Audio and AC'97, I²C touchpads with Windows-style gestures, touch screens (USB, I²C and virtio), Wi-Fi (WPA2/WPA3; Intel AX200–AX211, Realtek RTL8852BE), Bluetooth keyboards, mice and A2DP headphones. |
+| **Updates** | A/B, like on a phone: **Settings → Updates** looks for, downloads and installs the new version into the other system slot, which boots on trial; if it fails, the PC goes back to the old one. Store apps update from a signed index. |
 | **Installation** | From the USB stick or the CD: on the whole disk, or **alongside Windows** in the free space without erasing anything (UEFI). *Logo → Restart into Windows* goes back with one click. |
 | **Security** | Apps run in a sandbox and get no permissions by default. The first time an app needs a folder, the network, the camera, the microphone or notifications, a popup asks: *Allow*, *Only this time*, *Don't allow*. The same applies to Firefox and to Linux and Windows programs. Salted passwords or a 4–8 digit PIN, and automatic lock. |
 | **Memory** | Made for PCs with little RAM: about 60 MiB right after boot. The disk cache is given back when programs need memory, Firefox is tuned to use less, and Wine sets itself up in 335 MiB. |
@@ -239,7 +254,9 @@ name, date and time, privacy, wallpaper.
 | **Desktop** | Nine widgets (greeting, calendar, events, reminders, notes, music, system, battery, storage) in three sizes, free to move; launchpad folders can be dragged onto the desktop. Chips at the top for USB sticks, low battery, updates and Bluetooth devices. |
 | **Launchpad** | Apps grouped in folders like the iPhone's App Library, plus search over apps, settings, files and file contents, with calculations. |
 | **Look** | [just UI](https://github.com/justapps-it/justUi): glass panels, pill buttons, [Lucide](https://lucide.dev) symbols, the Allo typeface and app icons from the Ticly Sequoia theme. GTK programs get the same theme. 2× HiDPI and multiple monitors. |
-| **Keyboard** | Shortcuts with the Just key, a shortcut panel for each app, F10 for the menus, full keyboard control in Settings and the Store. |
+| **Keyboard** | Shortcuts with the Just key and Windows' own, a shortcut panel for each app, F10 for the menus, full keyboard control in Settings and the Store. Emoji panel (Just+.) and clipboard history (Just+V). |
+| **Touch** | On a touch screen a finger moves and clicks, a long press is the right click, and touching a text field opens the on-screen keyboard. |
+| **Accessibility** | High contrast, a larger interface, a magnifier that follows the pointer (2×, 3×, 4×) and an on-screen keyboard that floats over the windows. |
 
 </details>
 
@@ -312,7 +329,7 @@ An honest account of what works and what doesn't yet.
 |---|:---:|---|
 | BIOS and UEFI boot, Secure Boot, multiprocessor kernel, JustFS | ✅ Works | Tested in QEMU and OVMF; up to 16 processors. |
 | Desktop and system apps | ✅ Works | Dynamic bar, widgets, virtual desktops, dark and light theme, HiDPI. |
-| USB sticks, memory cards, Windows disks | ✅ Works | FAT and exFAT read and written, NTFS read only; `fsck` finds nothing wrong in what justOS writes. |
+| USB sticks, memory cards, Windows disks | ✅ Works | FAT, exFAT and NTFS read and written; `fsck` and ntfs-3g find nothing wrong in what justOS writes. A Windows disk left hibernated ("fast startup") stays read only. |
 | Firefox ESR and Linux programs | ✅ Works | glibc, GTK 3, Wayland, sound and microphone. No X11 and no Widevine DRM; WebGL is rendered by the CPU. |
 | A/B system updates | ✅ Works | `make test-update`, including rollback. |
 | Installation on the internal disk | ✅ Works | Whole disk or alongside Windows (UEFI); tested in QEMU, not yet on real hardware. |
@@ -321,6 +338,8 @@ An honest account of what works and what doesn't yet.
 | Windows programs | 🟡 Partly | 7-Zip, PuTTY and Notepad++ work, installers included. AutoCAD 2027: the installer reaches Autodesk's licensing service but doesn't finish yet. Recent 3D games are slow (no GPU). No guarantee for any given program. |
 | Real hardware | 🟡 Partly | Many drivers are tested only in QEMU; details in [docs/driver.md](docs/driver.md#hardware-supportato). |
 | Bluetooth | 🟡 Partly | Keyboards, mice and A2DP audio with pairing, tested on an emulated controller. |
+| Touch screens | 🟡 Partly | Tested with QEMU's virtio touch screen; USB and I²C touch screens not yet on real hardware. |
+| USB webcams | 🔵 In progress | The UVC driver (YUY2, NV12, MJPEG) and xHCI isochronous transfers are written; QEMU has no webcam to test them with. |
 | Multiple monitors | 🟡 Partly | With virtio-gpu at the same resolution; one monitor on real graphics cards. |
 | Wi-Fi | 🔵 In progress | WPA2/WPA3 tested with a simulated access point; Intel and Realtek drivers not yet tried on a real card. |
 | Android apps | 🔵 In progress | Through the Android Translation Layer; a Dalvik interpreter for simple programs. |

@@ -445,19 +445,33 @@ le due librerie che seguono.
   di prova le fanno `mkfs.fat`, `mkfs.exfat` e mtools
   (`system/libs/justfat/tests/make-images.sh`), e dopo le scritture di
   justOS `fsck.fat` e `fsck.exfat` non devono trovare nulla.
-- **`justntfs`**: NTFS in sola lettura. Record della MFT con le sequenze di
+- **`justntfs`**: NTFS. Si legge: record della MFT con le sequenze di
   aggiornamento, liste di attributi in altri record, dati in run e file
   sparsi, file compressi da Windows (LZNT1), cartelle come B+tree di nomi
   (`$I30`), la tabella `$UpCase`, etichetta e spazio libero dalla
-  `$Bitmap`. Scrivere su NTFS richiede di rispettare il journal
-  (`$LogFile`): un disco che Windows ha lasciato ibernato («avvio rapido»)
-  si rovinerebbe. Per ora justOS legge e basta, e i file si copiano altrove.
+  `$Bitmap`. Si scrive (`mount_rw`, come fa ntfs-3g su Linux) solo un
+  volume che Windows ha chiuso bene: versione 3.1, non segnato «sporco»,
+  non ibernato («avvio rapido», `hiberfil.sys`) e con il journal
+  (`$LogFile`) vuoto; altrimenti resta in sola lettura e il kernel dice
+  perché. Alla prima modifica il journal si svuota (tutto 0xFF, che dice a
+  Windows di ricominciarlo) e il volume si segna sporco fino al `sync`: se
+  si spegne a metà, Windows lo controlla. File modificati, allungati,
+  accorciati, creati, eliminati e rinominati; cartelle create ed eliminate,
+  con l'indice ricostruito come B-tree in blocchi `INDX`; la MFT cresce
+  quando è piena, e i primi record si copiano in `$MFTMirr`. I nomi che non
+  sono 8.3 vanno nello spazio POSIX, come li scrive ntfs-3g (un nome Win32
+  vuole il suo nome DOS accanto). Restano come sono i file compressi,
+  cifrati o sparsi e quelli i cui attributi stanno in più record (si
+  possono leggere e copiare). Dopo le scritture di justOS `ntfsfix -n`
+  non trova nulla e ntfs-3g legge, modifica ed elimina quello che justOS ha
+  scritto (`tests/write.rs`, con `NTFS_OUT=` lascia le immagini).
 
 Questi file system contano in settori, e una partizione può finire a metà
 di un blocco da 4 KiB: per loro `DiskBlocks::whole` conta anche l'ultimo
 blocco, legge zeri oltre la fine e non scrive lì. La partizione EFI non si
 monta (è del firmware e dei loader). `make test-windisks` prova tutto in
-QEMU con una chiavetta FAT16, una scheda exFAT e un disco NTFS su USB.
+QEMU con una chiavetta FAT16, una scheda exFAT e un disco NTFS su USB, e
+poi controlla le scritture con `fsck.fat`, `fsck.exfat` e `ntfsfix`.
 
 ### Programmi
 

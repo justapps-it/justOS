@@ -1,6 +1,6 @@
 [package]
 name = "justntfs"
-description = "NTFS for justOS: reading Windows disks (no_std)"
+description = "NTFS for justOS: reading and writing Windows disks (no_std)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

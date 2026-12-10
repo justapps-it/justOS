@@ -27,7 +27,7 @@ const TIPS: [(&str, &str, &str); 14] = [
     ("Emoji (Win+.)", "Just+.", "smile"),
     ("Strumento di cattura (Win+Maiusc+S)", "Just+Maiusc+S; Stamp per tutto lo schermo", "scissors"),
     ("Programmi .exe", "Si aprono con un doppio clic (Wine è già dentro)", "square-terminal"),
-    ("Dischi NTFS e chiavette", "NTFS si legge; FAT32 ed exFAT si leggono e scrivono", "hard-drive"),
+    ("Dischi NTFS e chiavette", "NTFS, FAT32 ed exFAT si leggono e scrivono", "hard-drive"),
     ("Accessibilità", "Impostazioni › Accessibilità: lente, contrasto, tastiera su schermo", "accessibility"),
 ];
 

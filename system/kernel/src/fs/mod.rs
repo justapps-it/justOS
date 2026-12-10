@@ -304,9 +304,17 @@ pub fn offer(disk: &Arc<Disk>) {
             crate::warn!("fs", "{}: {} volume not mounted", disk.name, flavor.name());
         })
     } else if justntfs::probe(&block0) {
-        justntfs::NtfsFs::mount(dev).map(|f| Box::new(f) as VolFs).inspect_err(|_| {
-            crate::warn!("fs", "{}: NTFS volume not mounted", disk.name);
-        })
+        justntfs::NtfsFs::mount_rw(dev, &CLOCK)
+            .inspect(|f| {
+                // Written only when that is safe; otherwise why not.
+                if let Some(why) = f.read_only_reason() {
+                    crate::warn!("fs", "{}: NTFS volume read only: {why}", disk.name);
+                }
+            })
+            .map(|f| Box::new(f) as VolFs)
+            .inspect_err(|_| {
+                crate::warn!("fs", "{}: NTFS volume not mounted", disk.name);
+            })
     } else {
         return;
     };
