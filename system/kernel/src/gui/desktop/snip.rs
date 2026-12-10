@@ -221,7 +221,7 @@ impl Desktop {
                 self.snip = None;
                 self.snip_at = Some(crate::time::uptime_ms() + DELAYS[i] * 1000);
                 l.damage(self.screen());
-                self.notify(l, String::from("Cattura ritardata"), format!("Tra {} secondi", DELAYS[i]), String::from("snipping"));
+                // No notification: it would be in the picture.
                 return;
             }
             Some(Hot::Close) => return self.end_snip(l),

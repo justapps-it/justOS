@@ -58,6 +58,7 @@ pub const RECIP_OTHER: u8 = 3;
 pub const CLASS_HID: u8 = 3;
 pub const CLASS_STORAGE: u8 = 8;
 pub const CLASS_HUB: u8 = 9;
+pub const CLASS_VIDEO: u8 = 0x0E;
 
 /// Endpoint transfer types (bits 0-1 of bmAttributes).
 pub const EP_CONTROL: u8 = 0;
@@ -300,6 +301,10 @@ pub type UsbReport = unsafe extern "C" fn(cb_ctx: *mut c_void, data: *const u8, 
 /// packet (from the controller's thread), until `poll_stop`.
 pub type UsbPollStart = unsafe extern "C" fn(ctx: *mut c_void, endpoint: u8, report: UsbReport, cb_ctx: *mut c_void) -> Status;
 pub type UsbEndpointOp = unsafe extern "C" fn(ctx: *mut c_void, endpoint: u8) -> Status;
+/// Switches the interface to alternate setting `alt`: the host controller
+/// sets up that setting's endpoints (isochronous ones too), then sends
+/// SET_INTERFACE.
+pub type UsbSetAlternate = unsafe extern "C" fn(ctx: *mut c_void, interface: u8, alt: u8) -> Status;
 
 /// One interface of a USB device, as handed to its driver.
 #[repr(C)]
@@ -323,6 +328,13 @@ pub struct UsbInterface {
     pub poll_stop: UsbEndpointOp,
     /// Clears a halted (stalled) endpoint on both sides.
     pub clear_halt: UsbEndpointOp,
+    /// Switches alternate settings (see [`UsbSetAlternate`]).
+    pub set_alternate: UsbSetAlternate,
+    /// Starts streaming an isochronous IN endpoint of the current alternate
+    /// setting: `report` gets every packet's bytes (maybe none) from the
+    /// controller's interrupt path, until `poll_stop`. Same rules as
+    /// `poll_start`'s callback.
+    pub iso_start: UsbPollStart,
 }
 
 // SAFETY: the host controller driver serialises access behind `ctx`.

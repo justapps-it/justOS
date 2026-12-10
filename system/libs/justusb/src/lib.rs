@@ -103,6 +103,18 @@ pub trait Host: Send + Sync + 'static {
     /// Resets the controller's side of a halted endpoint (data toggle,
     /// queue); the core then clears the halt on the device.
     fn reset_endpoint(&self, dev: Handle, endpoint: u8) -> Status;
+    /// Sets up the endpoints of alternate setting `alt` of interface
+    /// `iface` (from `config`, the device's configuration descriptor) in
+    /// place of the interface's current ones. The core sends
+    /// SET_INTERFACE afterwards.
+    fn set_alternate(&self, _dev: Handle, _config: &[u8], _iface: u8, _alt: u8) -> Status {
+        justdrv::E_UNSUPPORTED
+    }
+    /// Starts streaming an isochronous IN endpoint (see `UsbInterface`);
+    /// `poll_stop` stops it.
+    fn iso_start(&self, _dev: Handle, _endpoint: u8, _report: UsbReport, _ctx: *mut c_void) -> Status {
+        justdrv::E_UNSUPPORTED
+    }
     /// The device is gone: free everything the controller holds for it.
     fn remove_device(&self, dev: Handle);
     /// The controller can follow the machine into sleep: [`Host::stop`] and
@@ -153,8 +165,15 @@ struct Hub {
 struct IfaceCtx {
     bus: &'static dyn BusOps,
     dev: Handle,
+    /// The configuration descriptor (alive while the device is).
+    config: *const u8,
+    config_len: usize,
     gone: AtomicBool,
 }
+
+// SAFETY: the configuration descriptor is only read.
+unsafe impl Send for IfaceCtx {}
+unsafe impl Sync for IfaceCtx {}
 
 struct Device {
     handle: Handle,
@@ -197,6 +216,8 @@ trait BusOps: Sync {
     fn poll_start(&self, dev: Handle, endpoint: u8, report: UsbReport, ctx: *mut c_void) -> Status;
     fn poll_stop(&self, dev: Handle, endpoint: u8);
     fn clear_halt(&self, dev: Handle, endpoint: u8) -> Status;
+    fn set_alternate(&self, dev: Handle, config: &[u8], iface: u8, alt: u8) -> Status;
+    fn iso_start(&self, dev: Handle, endpoint: u8, report: UsbReport, ctx: *mut c_void) -> Status;
 }
 
 impl<H: Host> BusOps for Bus<H> {
@@ -226,6 +247,22 @@ impl<H: Host> BusOps for Bus<H> {
             Ok(_) => OK,
             Err(e) => e,
         }
+    }
+
+    fn set_alternate(&self, dev: Handle, config: &[u8], iface: u8, alt: u8) -> Status {
+        let st = self.host.set_alternate(dev, config, iface, alt);
+        if st != OK {
+            return st;
+        }
+        let set = Setup::new(RECIP_INTERFACE, REQ_SET_INTERFACE, alt as u16, iface as u16, 0);
+        match self.host.control(dev, set, &mut [], 1000) {
+            Ok(_) => OK,
+            Err(e) => e,
+        }
+    }
+
+    fn iso_start(&self, dev: Handle, endpoint: u8, report: UsbReport, ctx: *mut c_void) -> Status {
+        self.host.iso_start(dev, endpoint, report, ctx)
     }
 }
 
@@ -672,7 +709,13 @@ impl<H: Host> Bus<H> {
         let ifaces: Vec<InterfaceDescriptor> = interfaces(config).collect();
         self.state.lock().devices.push(device);
         for i in ifaces {
-            let ctx: &'static IfaceCtx = Box::leak(Box::new(IfaceCtx { bus: self, dev: h, gone: AtomicBool::new(false) }));
+            let ctx: &'static IfaceCtx = Box::leak(Box::new(IfaceCtx {
+                bus: self,
+                dev: h,
+                config: config.as_ptr(),
+                config_len: config.len(),
+                gone: AtomicBool::new(false),
+            }));
             let iface: &'static UsbInterface = Box::leak(Box::new(UsbInterface {
                 ctx: ctx as *const IfaceCtx as *mut c_void,
                 speed: at.speed,
@@ -687,6 +730,8 @@ impl<H: Host> Bus<H> {
                 poll_start: tramp_poll_start,
                 poll_stop: tramp_poll_stop,
                 clear_halt: tramp_clear_halt,
+                set_alternate: tramp_set_alternate,
+                iso_start: tramp_iso_start,
             }));
             let mut di = self.device_info(&desc, Some(&i), &location, parent_kernel, iface as *const UsbInterface as u64);
             di.location = (h << 8) | i.number as u32;
@@ -841,6 +886,18 @@ unsafe extern "C" fn tramp_poll_stop(c: *mut c_void, endpoint: u8) -> Status {
 unsafe extern "C" fn tramp_clear_halt(c: *mut c_void, endpoint: u8) -> Status {
     let Some(c) = ctx(c) else { return E_GONE };
     c.bus.clear_halt(c.dev, endpoint)
+}
+
+unsafe extern "C" fn tramp_set_alternate(c: *mut c_void, iface: u8, alt: u8) -> Status {
+    let Some(c) = ctx(c) else { return E_GONE };
+    // SAFETY: the configuration lives as long as the device (not gone).
+    let config = unsafe { core::slice::from_raw_parts(c.config, c.config_len) };
+    c.bus.set_alternate(c.dev, config, iface, alt)
+}
+
+unsafe extern "C" fn tramp_iso_start(c: *mut c_void, endpoint: u8, report: UsbReport, cb: *mut c_void) -> Status {
+    let Some(c) = ctx(c) else { return E_GONE };
+    c.bus.iso_start(c.dev, endpoint, report, cb)
 }
 
 // ----------------------------------------------------------------------------

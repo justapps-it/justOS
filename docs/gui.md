@@ -367,6 +367,20 @@ pulsanti pericolosi (`DANGER_FILL`, `DANGER_BORDER`, `DANGER_TEXT`). Su un
 fondo bianco (il pulsante principale, la pillola scelta, un badge) il testo
 va in `ui::ink()`.
 
+### Pannelli galleggianti
+
+La tastiera su schermo e il pannello delle emoji sono **pannelli**, non
+finestre da sistemare: hanno solo il pulsante di chiusura (niente riduci né
+schermo intero, nemmeno da tastiera) e niente menu *Finestra*.
+
+### Schermi touch
+
+Un dito (o una penna) sullo schermo muove il puntatore e preme il tasto
+sinistro; un **tocco lungo** è il tasto destro. Toccare un campo di testo
+apre la **tastiera su schermo**, come su un tablet Windows, senza togliere il
+fuoco al campo. Valgono gli schermi touch HID (USB e I²C) e quello di QEMU
+(`-device virtio-multitouch-pci`, driver `virtioinput`).
+
 ### I menu delle finestre
 
 Nella riga del titolo, dopo il nome dell'app (nelle finestre divise
@@ -437,11 +451,14 @@ Il codice è in `system/kernel/src/gui/desktop/keys.rs`.
 
 ### Le Impostazioni
 
-A sinistra una barra con la ricerca e undici sezioni, un gruppo di pulsanti
+A sinistra una barra con la ricerca e tredici sezioni, un gruppo di pulsanti
 just UI con il simbolo di Lucide di ognuna (la sezione aperta è la pillola
 bianca): *Generale*, *Rete e Wi-Fi*, *Aspetto* (lo sfondo), *Schermo*,
 *Suono*, *Bluetooth*, *Tastiera*, *Data e ora*, *Blocco e password*,
-*Privacy*, *Accessibilità*. A destra le **schede** (`Card`) della sezione, ognuna un elenco
+*Privacy*, *Accessibilità*, *App predefinite* (l'app che apre le immagini,
+Anteprima o Paint, e le pagine web, Firefox se c'è o l'Editor di testo) e
+*Aggiornamenti* (cerca, scarica e installa justOS nell'altra copia, poi
+«Riavvia ora»; sotto le due copie e le app del Negozio da aggiornare). A destra le **schede** (`Card`) della sezione, ognuna un elenco
 di **righe** (`Row`) unite dagli angoli: un'etichetta, una riga di
 spiegazione facoltativa e un controllo (`Ctl`) a destra, oppure sotto per
 quelli larghi (sfondi, risoluzioni). Una riga che apre qualcosa (un
@@ -541,6 +558,7 @@ marchio e la scritta di justOS.
 | carica | 330 × 68, 2,6 s | *In carica* e la percentuale quando si attacca l'alimentatore |
 | sveglia | 560 × 152 (finché non si risponde) | la sveglia o il timer dell'Orologio che suona: l'ora, il nome, *Posticipa (9 min)* (*Ancora* per il timer) e *Ferma*; P posticipa, Invio o Esc fermano, le frecce e Tab scelgono il pulsante. Le sveglie suonano anche con l'Orologio chiuso: la scrivania guarda ogni minuto quelle salvate (`clock::system_tick`) |
 | download | 440 × 68, 3,2 s | un'app del Negozio che si comincia a scaricare (il nome, la barra e la percentuale, o un pezzo che scorre finché la dimensione non si sa) e poi *Installata* |
+| trasferimento | 440 × 68, finché il file si muove | un file che va al telefono o arriva dal telefono con Link: il nome, il telefono e l'avanzamento, nel cerchio di 18 a 16 dai bordi, concentrico con gli angoli della barra; Esc lo manda via. Che è arrivato lo dice la notifica di Link |
 
 Come si comporta:
 
@@ -662,7 +680,7 @@ puntatore quasi niente.
 
 | App | Cosa fa |
 |---|---|
-| File | sfoglia i volumi: risorse a sinistra, cartelle e file a destra; doppio clic apre una cartella o il file con l'app giusta; **schede** (Ctrl+T o il **+**, Ctrl+W chiude, Ctrl+Tab passa alla successiva, *Apri in una nuova scheda* sulle cartelle); tasto destro per aprire, rinominare (anche F2), spostare nel Cestino (Canc), creare una cartella; nel Cestino eliminare o svuotare; **selezione multipla** (Ctrl+clic, Maiusc+clic, Ctrl+A) e **trascinamento** tra cartelle, schede e finestre; le immagini (QOI, PNG, JPEG, GIF) mostrano la loro **miniatura** al posto dell'icona, fatta da un thread a parte (`gui/thumbs.rs`) mentre si guarda: prima quelle in vista, l'icona finché non è pronta e per sempre per i file oltre 20 MiB, le foto oltre 16 megapixel e quelli che non si leggono; le miniature (fino a 8 MiB) si ricordano per percorso, dimensione e data di modifica; **ricerca** (Ctrl+F, la lente o basta scrivere in una cartella, vedi [La ricerca in File](#la-ricerca-in-file)) |
+| File | sfoglia i volumi: risorse a sinistra, cartelle e file a destra; doppio clic apre una cartella o il file con l'app giusta; **schede** (Ctrl+T o il **+**, Ctrl+W chiude, Ctrl+Tab passa alla successiva, *Apri in una nuova scheda* sulle cartelle); tasto destro per aprire, **Apri con** (un'altra app del sistema, una volta sola), rinominare (anche F2), spostare nel Cestino (Canc), creare una cartella; nel Cestino eliminare o svuotare; **selezione multipla** (Ctrl+clic, Maiusc+clic, Ctrl+A) e **trascinamento** tra cartelle, schede e finestre; le immagini (QOI, PNG, JPEG, GIF) mostrano la loro **miniatura** al posto dell'icona, fatta da un thread a parte (`gui/thumbs.rs`) mentre si guarda: prima quelle in vista, l'icona finché non è pronta e per sempre per i file oltre 20 MiB, le foto oltre 16 megapixel e quelli che non si leggono; le miniature (fino a 8 MiB) si ricordano per percorso, dimensione e data di modifica; **ricerca** (Ctrl+F, la lente o basta scrivere in una cartella, vedi [La ricerca in File](#la-ricerca-in-file)); **anteprima rapida** come su macOS: Spazio su un file o una cartella apre una scheda sopra la cartella con la foto (adattata, mai ingrandita), le prime 200 righe di un file di testo (i primi 16 KiB, se sono UTF-8 senza byte nulli) o l'icona grande con il tipo; sotto tipo, dimensione e data. Le frecce passano all'elemento accanto, Invio lo apre, Spazio, Esc o un clic fuori la chiudono |
 | Editor di testo | a sinistra i file recenti (un clic li apre), a destra il file con nome e cartella, annulla e ripeti (Ctrl+Z, Ctrl+Y), trova (Ctrl+F, «1 di 3», le parole evidenziate, F3), sostituisci uno o tutti (Ctrl+H), vai alla riga (Ctrl+G), menu della vista (testo più grande o più piccolo, Ctrl+più e Ctrl+meno, carattere monospaziato, numeri di riga, da soli per il codice), rientro e elenchi che continuano con Invio; la barra di stato dice riga, colonna, parole, caratteri e se è salvato. Nuovo, Apri, Salva, Salva con nome (Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Maiusc+S); alla chiusura salva da solo |
 | Note | note in `sys:/home/Note`, la prima riga è il titolo; a sinistra le fissate e poi Oggi, Ieri, Ultimi 7 giorni..., con la ricerca in tutto il testo (sotto il titolo la riga trovata, nella nota le parole evidenziate); elenchi puntati e numerati che continuano con Invio (Ctrl+L), fissa (Ctrl+P), nel Cestino dopo aver chiesto (Ctrl+Canc), Alt+Su e Alt+Giù per passare da una nota all'altra; si salvano mentre si scrive |
 | Promemoria | a sinistra le liste smart (Oggi, Programmati, Tutti, Contrassegnati, Completati) con i conteggi e le proprie liste, ognuna col suo colore (Nuova lista); a destra il campo per aggiungere e i promemoria: un clic sul cerchio li spunta, quello scelto ha sotto una striscia per il giorno (Nessuno, Oggi, Domani, Tra 7 giorni), il contrassegno e l'eliminazione. Tastiera: Ctrl+N o N scrive, Su e Giù scelgono, Spazio spunta, F contrassegna, O D W danno oggi, domani, tra una settimana, 0 nessun giorno, Canc elimina, Ctrl+1..5 le liste smart; in `sys:/home/Promemoria.txt`, leggibile ovunque |
@@ -673,7 +691,7 @@ puntatore quasi niente.
 | Musica | i file WAV di `Musica` e i suoni di sistema (tre brani di esempio); a sinistra la libreria (Tutti i brani, La mia musica, Suoni di justOS, Preferiti) e cosa suona, a destra i brani con la ricerca (Ctrl+F), Riproduci e Casuale, il cuore dei preferiti (L); sotto il lettore: casuale (S), precedente, riproduci, successivo, ripeti (R), la barra del brano (si sposta al rilascio) e il volume (Ctrl+Su e Ctrl+Giù). Spazio riproduce e mette in pausa, Sinistra e Destra dieci secondi, Ctrl+Sinistra e Ctrl+Destra il brano prima e dopo |
 | Anteprima | un'immagine (QOI, PNG, JPEG, GIF) aperta da File, con le altre della stessa cartella nella barra laterale e le frecce per passare dall'una all'altra; zoom (Adatta, 100%, + e −, rotella, doppio clic) e trascinamento quando è ingrandita; rotazione a destra e a sinistra (solo sullo schermo); dettagli (tipo, pixel, peso, data, cartella); «usa come sfondo» e «apri la cartella»; da tastiera ← →, + − 0 1, R, I |
 | Negozio | le app di `sys:/store` e del catalogo per categoria, con la loro pagina; installa, apre, rimuove; tutto da tastiera: frecce sulle schede, Invio apre la pagina e poi installa, Spazio installa, Canc rimuove, Backspace torna indietro, Ctrl+1…0 le categorie, Ctrl+F cerca (o basta scrivere), Ctrl+U gli aggiornamenti, Ctrl+R li controlla |
-| Impostazioni | undici sezioni con ricerca: nome e configurazione iniziale, rete, tema e sfondo, risoluzione e dimensione dello schermo, volume e suono all'avvio, Bluetooth, tastiera, data e ora, password e blocco, permessi delle app, accessibilità (vedi [Le Impostazioni](#le-impostazioni)); tutto da tastiera: ↑↓ o Ctrl+↑↓ le sezioni, Tab e Maiusc+Tab passano da un controllo all'altro (un anello mostra quale), Invio o Spazio lo premono, ←→ si spostano nella riga o regolano il volume, Esc lascia il controllo, Ctrl+F cerca (o basta scrivere) |
+| Impostazioni | tredici sezioni con ricerca: nome e configurazione iniziale, rete, tema e sfondo, risoluzione e dimensione dello schermo, volume e suono all'avvio, Bluetooth, tastiera, data e ora, password e blocco, permessi delle app, accessibilità, app predefinite, aggiornamenti (vedi [Le Impostazioni](#le-impostazioni)); tutto da tastiera: ↑↓ o Ctrl+↑↓ le sezioni, Tab e Maiusc+Tab passano da un controllo all'altro (un anello mostra quale), Invio o Spazio lo premono, ←→ si spostano nella riga o regolano il volume, Esc lascia il controllo, Ctrl+F cerca (o basta scrivere) |
 | Gestione attività | barra laterale con *Processi*, *CPU*, *Memoria*, *Rete* e *Disco*, ognuna con il suo grafico dell'ultimo minuto; *Processi* è una tabella di app aperte, programmi senza finestra e justOS (con i suoi thread) per nome, CPU, memoria, thread e PID: si ordina con un clic sulla colonna, si filtra scrivendo, una finestra si porta davanti (doppio clic, Invio) o si chiude, un programma si termina dopo una conferma (tasto, Canc o tasto destro); le altre viste mostrano ogni processore, la memoria in uso / cache / libera, i byte ricevuti e inviati, quelli letti e scritti sui dischi; Ctrl+1…5 cambia vista |
 | Tastiera su schermo | una tastiera con la disposizione del sistema (italiana o US) che galleggia sopra le finestre e scrive in quella in primo piano senza prenderle il fuoco, anche nei programmi Linux e Windows: Maiusc, Ctrl, Alt e Alt Gr valgono per un tasto, Bloc Maiusc finché non si ripreme; i simboli di Alt Gr sono scritti piccoli sui tasti, e un tasto tenuto premuto si ripete |
 | Lente d'ingrandimento | un riquadro che segue il puntatore e ingrandisce 2, 3 o 4 volte (Just++ e Just+-, Just+Esc la spegne, o dalle Impostazioni) |
@@ -682,7 +700,7 @@ puntatore quasi niente.
 | Strumento di cattura | Just+Maiusc+S ferma lo schermo e lo scurisce: si trascina un'area, o si sceglie una finestra o tutto lo schermo, anche dopo 3, 5 o 10 secondi; il ritaglio va in `Immagini/Ritagli` e si apre per scriverci sopra o evidenziare |
 | Registratore di suoni | registra dal microfono in WAV (mono, 48 kHz) in `Musica/Registrazioni`, con il livello mentre registra; a sinistra le registrazioni da riascoltare o eliminare. Chiede il permesso del microfono la prima volta; Spazio o R avvia e ferma |
 | Gestione disco | i dischi a sinistra, a destra le partizioni disegnate in scala con quanto sono piene, il file system, lo spazio libero; *Apri* le mostra in File, *Espelli* stacca un disco rimovibile |
-| Fotocamera | l'immagine dal vivo e *Scatta*, che salva in `Immagini/Rullino`; chiede il permesso. justOS non ha ancora un driver per le webcam USB (serve il trasferimento isocrono di xHCI), quindi per ora funziona solo con la fotocamera di prova (`camera test` dalla console seriale) |
+| Fotocamera | l'immagine dal vivo e *Scatta*, che salva in `Immagini/Rullino`; chiede il permesso. Le webcam USB (UVC) arrivano dal driver `uvc` (vedi [docs/driver.md](driver.md)): accese solo mentre la Fotocamera guarda, spente 2 secondi dopo; c'è anche la fotocamera di prova (`camera test` dalla console seriale) |
 | Da Windows a justOS | la guida per chi arriva da Windows: Start, barra delle applicazioni, Esplora file, Pannello di controllo, Task Manager, Win+D/L/Tab/V/., Strumento di cattura, programmi .exe, dischi NTFS, accessibilità, ognuno con il posto e i tasti giusti in justOS |
 | Info sistema | barra laterale con Panoramica (versione, nome del dispositivo, processore, memoria, schermo, grafica, audio, energia, avvio sicuro, da quanto è acceso), Memoria (in uso, cache dei dischi, libera), Archiviazione (i volumi con lo spazio), Dispositivi (con il driver o senza; filtro «Senza driver»; un clic mostra bus, ID, classe e revisione) e Aggiornamenti (stato, cerca e installa, le due copie di justOS e il ritorno a quella prima); «Copia le informazioni» mette tutto negli appunti; Ctrl+1..5, Su e Giù, Ctrl+C |
 | Terminale | la shell di justOS: l'unico posto dove si vedono le righe di comando; nella barra laterale i comandi divisi per tipo (File, Sistema, Rete, App, Altro) con cosa fanno e un campo per cercarli: un clic scrive il comando, un doppio clic lo esegue; «Pulisci» e «Copia tutto»; il mouse seleziona il testo (doppio clic: una parola), Ctrl+Maiusc+C copia, Ctrl+Maiusc+V incolla, Ctrl+Maiusc+F cerca un comando; `help` elenca i comandi e `help <comando>` ne spiega uno, in italiano; i nomi dei comandi e le loro parole chiave (`drv list`, `sysupdate check`) restano in inglese |

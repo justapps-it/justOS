@@ -1432,6 +1432,15 @@ impl Desktop {
                 damage_window(self, l);
                 self.open_file(l, &path);
             }
+            Action::OpenWith(id, path) => {
+                damage_window(self, l);
+                match apps::open_with(id, &path) {
+                    Some(app) => {
+                        self.open(l, app, false);
+                    }
+                    None => self.open_file(l, &path),
+                }
+            }
             Action::Open(id) => {
                 damage_window(self, l);
                 self.open_id(l, id);
@@ -2100,7 +2109,8 @@ impl Desktop {
                 Hit::Minimize => self.minimize(l, id),
                 Hit::Full => self.full(l, id),
                 Hit::Title => {
-                    if double {
+                    let floating = self.window(id).is_some_and(|w| w.app.floating());
+                    if double && !floating {
                         self.zoom(l, id);
                     } else if let Some(win) = self.window(id) {
                         self.drag = Some(Drag::Move(id, x - win.rect.x, y - win.rect.y));
@@ -2958,6 +2968,16 @@ fn crashed(code: i64) -> bool {
 }
 
 impl View for Desktop {
+    /// A touch that focused a text field (or the search, in the bar) brings
+    /// up the keyboard on the screen, as on a Windows tablet; it does not
+    /// take the focus, so the keys go to that field.
+    fn tapped(&mut self, l: &mut Looper, at: u64) {
+        let typing = self.sh.bar.state == BarState::Launch || crate::gui::ui::caret_since(at);
+        if typing && !self.windows.iter().any(|w| w.app.kind() == "osk") {
+            self.open_id(l, "osk");
+        }
+    }
+
     fn resized(&mut self, w: i32, h: i32) {
         self.w = w;
         self.h = h;

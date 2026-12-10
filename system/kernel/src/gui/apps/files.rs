@@ -128,6 +128,8 @@ enum Do {
     Reveal,
     /// The kind of thing searched.
     Kind(Kind),
+    /// "Apri con": a built-in app other than the file's usual one.
+    OpenWith(&'static str),
 }
 
 /// What a click on a selected item does once the button goes up without a
@@ -198,6 +200,82 @@ pub struct Files {
     fresh: Vec<usize>,
     /// The search, while open (the items are then what it found).
     search: Option<Search>,
+    /// The quick look (the space bar on an item, as on macOS), while open.
+    quick: Option<Quick>,
+}
+
+/// The quick look: a card over the folder with what the item holds,
+/// without opening it. Space or Escape closes it, the arrows go on to the
+/// next item, Enter opens the item.
+struct Quick {
+    index: usize,
+    name: String,
+    dir: bool,
+    size: u64,
+    modified: u64,
+    look: Look,
+    /// The picture fitted to the card, and the size it was fitted to.
+    fitted: Option<(i32, i32, Canvas)>,
+    /// The card and its close button at the last drawing.
+    card: Rect,
+    close: Rect,
+}
+
+enum Look {
+    Picture(Canvas),
+    /// The first lines of a text file.
+    Text(Vec<String>),
+    /// What there is to say of it: its icon, kind, size and date.
+    Info,
+}
+
+/// How much of a text file the quick look reads.
+const QUICK_TEXT: usize = 16 * 1024;
+/// Lines of a text file shown at most.
+const QUICK_LINES: usize = 200;
+/// The card's largest size, and the room left round it.
+const QUICK_W: i32 = 760;
+const QUICK_H: i32 = 560;
+const QUICK_HEAD: i32 = 56;
+const QUICK_FOOT: i32 = 44;
+
+/// What kind of thing a file is, in words.
+fn kind_of(name: &str, dir: bool) -> &'static str {
+    match icon_for(name, dir) {
+        "file-pdf" => "Documento PDF",
+        "file-image" => "Immagine",
+        "file-text" => "Documento di testo",
+        "file-archive" => "Archivio",
+        "file-code" => "Codice sorgente",
+        "file-audio" => "Audio",
+        "file-exe" => "Programma Windows",
+        "window" => "Applicazione",
+        "file" => "File",
+        "trash" => "Cestino",
+        _ => "Cartella",
+    }
+}
+
+fn size_text(b: u64) -> String {
+    match b {
+        0..=1023 => format!("{b} byte"),
+        1024..=1_048_575 => format!("{} kB", b / 1024),
+        _ => format!("{},{} MB", b / 1_048_576, b % 1_048_576 * 10 / 1_048_576),
+    }
+}
+
+/// The start of a file as text, if it is text: UTF-8 without NULs (a
+/// character cut at the end of what was read does not count).
+fn as_text(data: &[u8]) -> Option<Vec<String>> {
+    if data.contains(&0) {
+        return None;
+    }
+    let s = match core::str::from_utf8(data) {
+        Ok(s) => s,
+        Err(e) if e.error_len().is_none() => core::str::from_utf8(&data[..e.valid_up_to()]).ok()?,
+        Err(_) => return None,
+    };
+    Some(s.lines().take(QUICK_LINES).map(|l| l.replace('\t', "    ").replace('\r', "")).collect())
 }
 
 const MENU_ROW: i32 = 36;
@@ -256,6 +334,7 @@ impl Files {
             grid_at: Rect::EMPTY,
             fresh: Vec::new(),
             search: None,
+            quick: None,
         };
         f.reload();
         f
@@ -271,6 +350,7 @@ impl Files {
     /// Lists the folder shown (ending the search, if open).
     fn reload(&mut self) {
         self.search = None;
+        self.quick = None;
         self.items = fs::list_dir(&self.dir)
             .map(|list| list.into_iter().filter(|(_, st)| !st.hidden).map(|(e, st)| self.item(e.name, &st)).collect())
             .unwrap_or_default();
@@ -510,6 +590,11 @@ impl Files {
                     return self.open_item(i);
                 }
             }
+            Do::OpenWith(id) => {
+                if let Some((i, _)) = selected {
+                    return Action::OpenWith(id, format!("{}", self.path_of(&self.items[i])));
+                }
+            }
             Do::Rename => {
                 if let Some((i, name)) = selected {
                     self.renaming = Some((i, name));
@@ -704,6 +789,146 @@ impl Files {
         Action::OpenFile(format!("{path}"))
     }
 
+    /// The quick look of item `i`: the picture decoded, the text's first
+    /// lines read, or only what is known of it.
+    fn quick_of(&self, i: usize) -> Quick {
+        let it = &self.items[i];
+        let path = self.path_of(it);
+        let mut look = Look::Info;
+        if !it.dir && it.size > 0 {
+            if thumbs::is_picture(&it.name) && it.size <= thumbs::MAX_FILE {
+                if let Some(img) = thumbs::read(&path, it.size).and_then(|d| thumbs::decode(&d)) {
+                    look = Look::Picture(img);
+                }
+            } else {
+                let mut buf = alloc::vec![0u8; (it.size as usize).min(QUICK_TEXT)];
+                if let Ok(n) = fs::read_at(&path, 0, &mut buf) {
+                    if let Some(lines) = as_text(&buf[..n]) {
+                        look = Look::Text(lines);
+                    }
+                }
+            }
+        }
+        Quick { index: i, name: it.name.clone(), dir: it.dir, size: it.size, modified: it.modified, look, fitted: None, card: Rect::EMPTY, close: Rect::EMPTY }
+    }
+
+    /// Opens (or, on another item, moves) the quick look.
+    fn show_quick(&mut self, i: usize) {
+        if i < self.items.len() {
+            self.quick = Some(self.quick_of(i));
+        }
+    }
+
+    /// The quick look's keys, while it is open.
+    fn quick_key(&mut self, ev: &crate::dev::input::KeyEvent) -> Action {
+        use crate::dev::input::Key;
+        let n = self.items.len();
+        let at = self.quick.as_ref().map_or(0, |q| q.index);
+        if at >= n {
+            self.quick = None;
+            return Action::Redraw;
+        }
+        match ev.key {
+            Key::Char(' ') | Key::Escape => self.quick = None,
+            Key::Enter => {
+                self.quick = None;
+                return self.open_item(at);
+            }
+            Key::Right | Key::Down if n > 0 => {
+                let i = (at + 1).min(n - 1);
+                self.select_only(i);
+                self.show_item(i);
+                self.show_quick(i);
+            }
+            Key::Left | Key::Up if n > 0 => {
+                let i = at.saturating_sub(1);
+                self.select_only(i);
+                self.show_item(i);
+                self.show_quick(i);
+            }
+            _ => return Action::None,
+        }
+        Action::Redraw
+    }
+
+    /// The quick look over the folder: the folder dimmed, a card in the
+    /// middle with the item's name, what it holds and a line on it.
+    fn draw_quick(&mut self, c: &mut Canvas, area: Rect) {
+        let k = ui::kit();
+        let Some(q) = &mut self.quick else { return };
+        c.fill(area, 0x7000_0000);
+        let w = (area.w - 64).min(QUICK_W);
+        let h = (area.h - 64).min(QUICK_H);
+        let card = Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h);
+        q.card = card;
+        ui::drop_shadow(c, card, 24, 28, 150);
+        ui::panel(c, card, 24);
+        // The head: the item's icon and name, the close button.
+        let mid = card.y + QUICK_HEAD / 2;
+        res::draw_icon(c, icon_for(&q.name, q.dir), 24, card.x + 18, mid - 12);
+        q.close = Rect::new(card.right() - 46, mid - 15, 30, 30);
+        k.text_fit(c, Font::Strong, card.x + 52, mid, q.close.x - card.x - 64, &q.name, ui::text());
+        ui::icon_button(c, q.close, "x", false);
+        c.fill(Rect::new(card.x + 1, card.y + QUICK_HEAD, card.w - 2, 1), ui::line());
+        // What it holds.
+        let body = Rect::new(card.x + 16, card.y + QUICK_HEAD + 12, card.w - 32, card.h - QUICK_HEAD - QUICK_FOOT - 20);
+        let saved = c.clip();
+        c.set_clip(body.intersect(&saved));
+        match &q.look {
+            Look::Picture(img) => {
+                // Fitted once to the room there is (never larger than it is).
+                let (iw, ih) = (img.w.max(1), img.h.max(1));
+                let s = (body.w * 1000 / iw).min(body.h * 1000 / ih).min(1000);
+                let (fw, fh) = ((iw * s / 1000).max(1), (ih * s / 1000).max(1));
+                if q.fitted.as_ref().is_none_or(|(w, h, _)| (*w, *h) != (fw, fh)) {
+                    q.fitted = Some((fw, fh, img.scaled(fw, fh)));
+                }
+                if let Some((fw, fh, pic)) = &q.fitted {
+                    let r = Rect::new(body.x + (body.w - fw) / 2, body.y + (body.h - fh) / 2, *fw, *fh);
+                    c.blit_round_from(pic, 0, 0, r, 12.min(fw / 4).min(fh / 4), 0);
+                    c.stroke_round(r, 12.min(fw / 4).min(fh / 4), 1, ui::line());
+                }
+            }
+            Look::Text(lines) => {
+                ui::well_pane(c, body, 14);
+                let (lh, _) = text::metrics(Font::Mono);
+                let mut y = body.y + 10;
+                for l in lines {
+                    if y + lh > body.bottom() - 8 {
+                        break;
+                    }
+                    text::draw(c, Font::Mono, body.x + 12, y, &text::fit(Font::Mono, l, body.w - 24), ui::text());
+                    y += lh;
+                }
+                if lines.is_empty() {
+                    k.text_mid(c, Font::Body, body.x + 12, body.y + 20, "Il file è vuoto", ui::text_dim());
+                }
+            }
+            Look::Info => {
+                let cy = body.y + body.h / 2;
+                res::draw_icon(c, icon_for(&q.name, q.dir), 128, body.x + body.w / 2 - 64, cy - 92);
+                text::draw_centered(c, Font::Strong18, body.x + body.w / 2, cy + 48, &text::fit(Font::Strong18, &q.name, body.w - 40), ui::text());
+                text::draw_centered(c, Font::Body, body.x + body.w / 2, cy + 78, kind_of(&q.name, q.dir), ui::text_dim());
+            }
+        }
+        c.set_clip(saved);
+        // The foot: kind, size, when it changed, and how to open it.
+        let fmid = card.bottom() - QUICK_FOOT / 2;
+        let mut line = String::from(kind_of(&q.name, q.dir));
+        if !q.dir {
+            line.push_str(" · ");
+            line.push_str(&size_text(q.size));
+        }
+        if q.modified > 0 {
+            line.push_str(" · ");
+            line.push_str(&super::notes::when(q.modified));
+        }
+        k.text_fit(c, Font::Small, card.x + 20, fmid, card.w / 2, &line, ui::text_dim());
+        let hint = "Invio apre · Spazio chiude";
+        let hw = text::width(Font::Small, hint);
+        k.text_mid(c, Font::Small, card.right() - 20 - hw, fmid, hint, ui::text_faint());
+    }
+
     /// The menu from the right button (or the search's kind button), over
     /// everything.
     fn draw_menu(&self, c: &mut Canvas) {
@@ -729,6 +954,7 @@ impl Files {
                     Do::OpenTab => "panels-top-left",
                     Do::Reveal => "folder-search",
                     Do::Kind(kind) => kind.icon(),
+                    Do::OpenWith(_) => "app-window",
                 };
                 let mid = row.y + row.h / 2;
                 k.icon(c, icon, 16, row.x + 12, mid - 8, if danger { ui::DANGER_TEXT } else { ui::text_dim() });
@@ -1264,6 +1490,7 @@ impl App for Files {
             self.draw_search(c, area);
             self.grid_at = self.grid(area).0;
             self.draw_menu(c);
+            self.draw_quick(c, area);
             return;
         }
         // The folder's header: back, its name, how many things it holds.
@@ -1347,6 +1574,7 @@ impl App for Files {
         }
         self.grid_at = grid;
         self.draw_menu(c);
+        self.draw_quick(c, area);
     }
 
     fn menu(&mut self, x: i32, y: i32, area: Rect) -> Action {
@@ -1389,7 +1617,11 @@ impl App for Files {
                     ("Sposta nel Cestino", Do::ToBin)
                 ]
             } else {
-                alloc::vec![("Apri", Do::Open), ("Rinomina", Do::Rename), ("Sposta nel Cestino", Do::ToBin)]
+                let path = format!("{}", self.path_of(&self.items[i]));
+                let mut v = alloc::vec![("Apri", Do::Open)];
+                v.extend(super::defaults::open_with(&path).into_iter().map(|(id, label)| (label, Do::OpenWith(id))));
+                v.extend([("Rinomina", Do::Rename), ("Sposta nel Cestino", Do::ToBin)]);
+                v
             }
         } else if self.results() {
             self.select_none();
@@ -1425,6 +1657,20 @@ impl App for Files {
 
     fn press(&mut self, x: i32, y: i32, double: bool, area: Rect) -> Action {
         let (ax, ay) = (area.x + x, area.y + y);
+        // The quick look: its close button or a press outside closes it, a
+        // double press on it opens the item.
+        if let Some(q) = &self.quick {
+            let (card, close, i) = (q.card, q.close, q.index);
+            if close.contains(ax, ay) || !card.contains(ax, ay) {
+                self.quick = None;
+                return Action::Redraw;
+            }
+            if double && i < self.items.len() {
+                self.quick = None;
+                return self.open_item(i);
+            }
+            return Action::None;
+        }
         if let Some((r, items)) = self.menu.take() {
             if r.contains(ax, ay) {
                 let k = ((ay - r.y - 5) / MENU_ROW) as usize;
@@ -1667,6 +1913,16 @@ impl App for Files {
         }
         if self.menu.take().is_some() && ev.key == Key::Escape {
             return Action::Redraw;
+        }
+        if self.quick.is_some() {
+            return self.quick_key(&ev);
+        }
+        // The space bar on an item: the quick look (not while typing a search).
+        if ev.key == Key::Char(' ') && !ev.ctrl && !self.search.as_ref().is_some_and(|s| s.focus) {
+            if let Some(i) = self.selected.filter(|&i| i < self.items.len()) {
+                self.show_quick(i);
+                return Action::Redraw;
+            }
         }
         let n = self.items.len();
         if let Some(s) = &mut self.search {

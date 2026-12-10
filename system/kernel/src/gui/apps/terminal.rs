@@ -351,6 +351,8 @@ impl App for Terminal {
         let max = (self.content_h() - Self::list_rect(area).h).max(0);
         self.scroll = self.scroll.clamp(0, max);
         self.focused = focused;
+        // A terminal always takes keys: a touch on it wants the keyboard.
+        crate::gui::ui::caret_shown(focused);
         let clip = c.clip();
         if clip.intersect(&Rect::new(area.x, area.y, SIDEBAR, area.h)).w > 0 {
             self.draw_sidebar(c, area);

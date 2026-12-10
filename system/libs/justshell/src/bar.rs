@@ -81,6 +81,10 @@ pub enum BarState {
     /// An app from the Negozio is downloading (its name, how far) or has
     /// just been installed.
     Download,
+    /// A file on its way to or from a phone over Link: its name, the
+    /// phone, how far. It stays while the file moves (Link says when it
+    /// has arrived, with a notification).
+    Transfer,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -111,7 +115,7 @@ impl BarState {
             Boot => (150.0, 96.0, 48.0),
             Off => (14.0, 14.0, 7.0),
             Charge => (330.0, 68.0, 34.0),
-            Download => (440.0, 68.0, 34.0),
+            Download | Transfer => (440.0, 68.0, 34.0),
             Prep => (520.0, 104.0, 38.0),
             Ask | Alarm => (560.0, 152.0, 31.0),
         };
@@ -164,6 +168,7 @@ impl BarState {
             | Self::Silent
             | Self::Charge
             | Self::Download
+            | Self::Transfer
             | Self::Prep => Some(Self::Idle),
             _ => None,
         }

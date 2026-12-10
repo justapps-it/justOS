@@ -126,7 +126,7 @@ impl Recorder {
     fn ask_buttons(area: Rect) -> (Rect, Rect) {
         let m = Self::main(area);
         let y = m.y + m.h / 2 + 50;
-        (Rect::new(m.x + m.w / 2 - 150, y, 144, 38), Rect::new(m.x + m.w / 2 + 6, y, 144, 38))
+        (Rect::new(m.x + m.w / 2 - 154, y, 144, 38), Rect::new(m.x + m.w / 2 + 10, y, 144, 38))
     }
 
     fn hit(&self, area: Rect, x: i32, y: i32) -> Option<Hot> {

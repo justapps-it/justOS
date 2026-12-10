@@ -333,6 +333,19 @@ impl Virtio {
         }
     }
 
+    /// Writes a byte of the device's own configuration (an input device's
+    /// `select`, for one).
+    pub fn set_config8(&self, off: usize, v: u8) {
+        match &self.regs {
+            Regs::Legacy { io } => port::outb(io + L_CONFIG + off as u16, v),
+            Regs::Modern { device, .. } => {
+                if let Some(d) = device {
+                    d.write8(off, v);
+                }
+            }
+        }
+    }
+
     /// Writes a word of the device's own configuration (a GPU's
     /// `events_clear`, for one).
     pub fn set_config32(&self, off: usize, v: u32) {

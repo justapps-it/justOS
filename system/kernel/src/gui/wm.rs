@@ -95,6 +95,9 @@ pub enum Action {
     Focus(u32),
     /// Close window `id`, as its close button would (0: the app's own).
     Close(u32),
+    /// Open a file with a built-in app other than its usual one ("Apri
+    /// con"): the app's id and the file.
+    OpenWith(&'static str, String),
 }
 
 /// An open window, as the activity monitor lists it.
@@ -516,14 +519,21 @@ impl Window {
     }
 
     /// The pill of window buttons at the right of the title row.
+    /// A floating panel (the keyboard on the screen, the emoji) has only
+    /// the close button: it is never minimised or made full screen.
     pub fn controls(&self) -> Rect {
-        let w = 3 * CTL_BTN + 2 * CTL_GAP + 2 * CTL_PAD_X;
+        let n = if self.app.floating() { 1 } else { 3 };
+        let w = n * CTL_BTN + (n - 1) * CTL_GAP + 2 * CTL_PAD_X;
         let h = CTL_BTN + 2 * CTL_PAD_Y;
         Rect::new(self.rect.right() - GAP - w, self.rect.y + (TITLE_H - h) / 2, w, h)
     }
 
-    /// The titles of the menus: the app's, then "Finestra".
+    /// The titles of the menus: the app's, then "Finestra" (none for a
+    /// floating panel, which is a tool, not a window to arrange).
     pub fn menu_titles(&self) -> Vec<&'static str> {
+        if self.app.floating() {
+            return Vec::new();
+        }
         let mut v: Vec<&'static str> = self.app.menus().iter().map(|m| m.title).collect();
         v.push("Finestra");
         v
@@ -561,6 +571,11 @@ impl Window {
     pub fn buttons(&self) -> [Rect; 3] {
         let p = self.controls();
         let b = |i: i32| Rect::new(p.x + CTL_PAD_X + i * (CTL_BTN + CTL_GAP), p.y + CTL_PAD_Y, CTL_BTN, CTL_BTN);
+        if self.app.floating() {
+            // Only the close button; the other two are nowhere.
+            let none = Rect::new(p.x, p.y, 0, 0);
+            return [none, none, b(0)];
+        }
         [b(0), b(1), b(2)]
     }
 
@@ -696,6 +711,9 @@ impl Window {
             c.fill_round(pill, pill.h / 2, th(CTL_PILL, 0x0F00_0000));
             c.stroke_round(pill, pill.h / 2, 1, th(CTL_PILL_EDGE, 0x1400_0000));
             for (i, (b, icon)) in self.buttons().iter().zip(["chevron-down", full_icon, "x"]).enumerate() {
+                if b.w == 0 {
+                    continue;
+                }
                 let hot = self.hover == Some(i);
                 let (fill, edge, ink) = match (i == 2, hot) {
                     (true, true) => (CTL_CLOSE_HOT, 0x33FF_FFFF, ui::WHITE),
@@ -728,7 +746,9 @@ impl Window {
             }
             let saved = c.clip();
             c.set_clip(saved.intersect(&body));
+            crate::gui::ui::drawing_window(Some(focused));
             self.app.draw(c, body, blur, focused);
+            crate::gui::ui::drawing_window(None);
             c.set_clip(saved);
         }
     }

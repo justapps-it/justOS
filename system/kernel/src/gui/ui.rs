@@ -667,6 +667,7 @@ fn field_edge(focused: bool) -> u32 {
 
 /// A search field with its magnifier: just UI's SearchBar.
 pub fn search_field(c: &mut Canvas, r: Rect, value: &str, placeholder: &str, focused: bool) {
+    caret_shown(focused);
     let f = justkit::Field {
         kind: justkit::FieldKind::Search,
         text: value,
@@ -680,8 +681,35 @@ pub fn search_field(c: &mut Canvas, r: Rect, value: &str, placeholder: &str, foc
     kit().field(c, r, &f);
 }
 
+/// Whether the window being drawn has the focus (set around each window's
+/// drawing), and when a text field of the focused window last showed its
+/// caret (uptime in ms): a touch that focused one brings up the keyboard
+/// on the screen.
+static DRAWING_FOCUSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static CARET_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// A window's drawing starts (`Some(focused)`) or ends (`None`).
+pub fn drawing_window(focused: Option<bool>) {
+    DRAWING_FOCUSED.store(focused == Some(true), core::sync::atomic::Ordering::Relaxed);
+}
+
+/// A text field drew its caret (`focused`): noted if it is in the window
+/// with the focus.
+pub fn caret_shown(focused: bool) {
+    use core::sync::atomic::Ordering::Relaxed;
+    if focused && DRAWING_FOCUSED.load(Relaxed) {
+        CARET_AT.store(crate::time::uptime_ms(), Relaxed);
+    }
+}
+
+/// Whether the focused window drew a text field with its caret since `at`.
+pub fn caret_since(at: u64) -> bool {
+    CARET_AT.load(core::sync::atomic::Ordering::Relaxed) >= at
+}
+
 /// A one-line text field: just UI's Input.
 pub fn text_field(c: &mut Canvas, r: Rect, value: &str, placeholder: &str, focused: bool) {
+    caret_shown(focused);
     let f = justkit::Field { text: value, placeholder, focused, caret: focused, lines: 1, ..Default::default() };
     kit().field(c, r, &f);
 }
@@ -872,6 +900,7 @@ impl LineEdit {
 
     /// Draws it as a [`text_field`], with the selection and the caret.
     pub fn draw(&self, c: &mut Canvas, r: Rect, placeholder: &str, focused: bool) {
+        caret_shown(focused);
         let rad = justkit::kit::size::INPUT_RADIUS.min(r.h / 2);
         c.fill_round(r, rad, field());
         c.stroke_round(r, rad, 1, field_edge(focused));
@@ -961,6 +990,10 @@ pub trait View {
     fn animating(&self) -> bool {
         false
     }
+    /// A finger (or a pen) touched the screen and was lifted at `at`
+    /// (uptime in ms), after the events of that touch and the drawing they
+    /// caused: what it touched may want the keyboard (see [`caret_since`]).
+    fn tapped(&mut self, _l: &mut Looper, _at: u64) {}
 }
 
 // ----------------------------------------------------------------------------
@@ -1087,14 +1120,27 @@ pub struct Looper {
     last_tick: u64,
     /// Where the magnifier's lens was last drawn.
     lens: Rect,
+    /// A finger on the screen, held still since (uptime in ms, x, y): held
+    /// long enough, it is the right button.
+    hold: Option<(u64, i32, i32)>,
+    /// The finger of a long touch is still down: its lifting is no
+    /// release of the left button (that came with the right one).
+    long_touch: bool,
+    /// When the left button (a finger) last went down.
+    pressed_at: u64,
 }
+
+/// A finger held still this long (ms) is the right button, as on Windows.
+const LONG_TOUCH_MS: u64 = 550;
+/// How far (pixels) a held finger may drift and still be held still.
+const TOUCH_SLOP: i32 = 12;
 
 impl Looper {
     pub fn new(d: &Display) -> Looper {
         let (w, h) = (d.width(), d.height());
         input::set_capture(true);
         input::take_clicks();
-        Looper { cursor: Cursor::new(w, h, d.scale()), dirty: Rect::EMPTY, last_click: (0, -100, -100), last_tick: 0, lens: Rect::EMPTY }
+        Looper { cursor: Cursor::new(w, h, d.scale()), dirty: Rect::EMPTY, last_click: (0, -100, -100), last_tick: 0, lens: Rect::EMPTY, hold: None, long_touch: false, pressed_at: 0 }
     }
 
     /// Marks part of the screen to be drawn again.
@@ -1159,19 +1205,46 @@ impl Looper {
                 events.push(Event::Move { x, y, held: b & 1 != 0 });
             }
             // Clicks in the order they happened, even if quicker than a frame.
+            let touch = input::pointer().is_some_and(|p| p.touch);
+            let mut tapped = false;
             for (button, down, rx, ry) in input::take_clicks() {
                 let (cx, cy) = self.cursor.click_at(rx, ry, w, h);
                 match (button, down) {
                     (0, true) => {
                         let now = crate::time::uptime_ms();
                         let (t, px, py) = self.last_click;
-                        let double = now - t < 450 && (px - cx).abs() < 6 && (py - cy).abs() < 6;
+                        // A finger lands less precisely than a pointer.
+                        let near = if touch { TOUCH_SLOP * 2 } else { 6 };
+                        let double = now - t < 450 && (px - cx).abs() < near && (py - cy).abs() < near;
                         self.last_click = if double { (0, -100, -100) } else { (now, cx, cy) };
+                        self.hold = touch.then_some((now, cx, cy));
+                        self.pressed_at = now;
+                        self.long_touch = false;
                         events.push(Event::Press { x: cx, y: cy, double });
                     }
-                    (0, false) => events.push(Event::Release),
+                    (0, false) => {
+                        self.hold = None;
+                        if core::mem::take(&mut self.long_touch) {
+                            continue;
+                        }
+                        events.push(Event::Release);
+                        tapped |= touch;
+                    }
                     (1, true) => events.push(Event::Menu { x: cx, y: cy }),
                     _ => {}
+                }
+            }
+            // A finger held still: the left button lets go and the right
+            // one is pressed where it is (the menu of what is under it).
+            if let Some((t, hx, hy)) = self.hold {
+                if (self.cursor.x - hx).abs() > TOUCH_SLOP || (self.cursor.y - hy).abs() > TOUCH_SLOP {
+                    self.hold = None;
+                } else if crate::time::uptime_ms() - t >= LONG_TOUCH_MS {
+                    self.hold = None;
+                    self.long_touch = true;
+                    self.last_click = (0, -100, -100);
+                    events.push(Event::Release);
+                    events.push(Event::Menu { x: hx, y: hy });
                 }
             }
             if self.cursor.scrolled != 0 {
@@ -1210,6 +1283,12 @@ impl Looper {
             let drew = self.flush(d, view);
             if moved {
                 self.cursor.show(d);
+            }
+            // After the drawing: a text field the touch focused has shown
+            // its caret by now (since the finger landed: the press may have
+            // been drawn frames before the lift).
+            if tapped {
+                view.tapped(self, self.pressed_at);
             }
             crate::connect::screen::offer(&d.scene, self.cursor.x, self.cursor.y, drew || moved);
             if drew || moved || animating {

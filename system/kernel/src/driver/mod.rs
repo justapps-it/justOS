@@ -311,6 +311,7 @@ impl Manager {
         dev::wifi::remove_device(id);
         dev::audio::remove_device(id);
         dev::capture::remove_device(id);
+        dev::camera::remove_device(id);
         dev::display::remove_device(id);
         crate::bt::remove_device(id);
         if let Some(i) = self.loaded.iter().position(|l| l.devices.contains(&id)) {

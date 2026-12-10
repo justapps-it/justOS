@@ -21,6 +21,8 @@ pub const USAGE_TOUCH_PAD: u16 = 0x05;
 pub const USAGE_CONFIGURATION: u16 = 0x0E;
 pub const USAGE_FINGER: u16 = 0x22;
 pub const USAGE_TIP_SWITCH: u16 = 0x42;
+/// A pen's side button.
+pub const USAGE_BARREL_SWITCH: u16 = 0x44;
 pub const USAGE_CONFIDENCE: u16 = 0x47;
 pub const USAGE_CONTACT_ID: u16 = 0x51;
 pub const USAGE_INPUT_MODE: u16 = 0x52;
@@ -336,6 +338,15 @@ pub struct Report {
     /// Buttons 1..=8 as bits 0..=7.
     pub buttons: u8,
     pub has_pointer: bool,
+    /// A touch screen or a pen (a digitizer's tip switch): whether the
+    /// first finger, or the pen, touches. It is the left button too.
+    pub touch: Option<bool>,
+}
+
+/// Whether a field is a touch screen's or a pen's (not a touchpad's: its
+/// fingers move the pointer, they do not place it).
+fn screen(f: &Field) -> bool {
+    f.app >> 16 == PAGE_DIGITIZER as u32 && matches!(f.app as u16, 0x01 | 0x02 | USAGE_TOUCH_SCREEN)
 }
 
 /// Decodes a report (with its id byte, if the device uses ids).
@@ -367,6 +378,25 @@ pub fn decode(fields: &[Field], report: &[u8], scale: i32) -> Report {
                         if v != 0 {
                             out.buttons |= 1 << (u - 1);
                         }
+                    }
+                    // A touch screen or a pen: the first finger is the
+                    // pointer, its tip the left button; a pen's side button
+                    // the right one.
+                    (PAGE_DIGITIZER, USAGE_TIP_SWITCH) if out.touch.is_none() && screen(f) => {
+                        out.has_pointer = true;
+                        out.touch = Some(v != 0);
+                        if v != 0 {
+                            out.buttons |= 1;
+                        }
+                    }
+                    (PAGE_DIGITIZER, USAGE_BARREL_SWITCH) if v != 0 => out.buttons |= 2,
+                    // In the reports of a touch screen that sends one
+                    // finger at a time, the count is in the first only: a
+                    // report counting none goes on with fingers already
+                    // seen, not with the pointer's.
+                    (PAGE_DIGITIZER, USAGE_CONTACT_COUNT) if v == 0 && out.touch.is_some() => return Report::default(),
+                    (PAGE_DESKTOP, USAGE_X | USAGE_Y) if !f.relative && out.touch.is_some() && (if usage == USAGE_X { out.abs_x.is_some() } else { out.abs_y.is_some() }) => {
+                        // Another finger's position: the first one's stays.
                     }
                     (PAGE_DESKTOP, USAGE_X | USAGE_Y | USAGE_WHEEL) => {
                         out.has_pointer = true;
@@ -449,6 +479,42 @@ mod tests {
         let r = decode(&f, &[0x05, 0xFE, 0x03, 0x01], 0x7FFF);
         assert!(r.has_pointer && !r.has_keys);
         assert_eq!((r.buttons, r.dx, r.dy, r.wheel), (0x05, -2, 3, 1));
+    }
+
+    /// A touch screen reporting two fingers at a time, and a count.
+    const TOUCH_SCREEN: &[u8] = &[
+        0x05, 0x0d, 0x09, 0x04, 0xa1, 0x01, // touch screen
+        0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, // tip
+        0x95, 0x07, 0x81, 0x03, // padding
+        0x05, 0x01, 0x26, 0xff, 0x0f, 0x75, 0x10, 0x95, 0x01, 0x09, 0x30, 0x81, 0x02, 0x09, 0x31, 0x81, 0x02, // x, y: 0..4095
+        0xc0, //
+        0x05, 0x0d, 0x09, 0x22, 0xa1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, //
+        0x95, 0x07, 0x81, 0x03, //
+        0x05, 0x01, 0x26, 0xff, 0x0f, 0x75, 0x10, 0x95, 0x01, 0x09, 0x30, 0x81, 0x02, 0x09, 0x31, 0x81, 0x02, //
+        0xc0, //
+        0x05, 0x0d, 0x09, 0x54, 0x25, 0x0a, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, // contact count
+        0xc0,
+    ];
+
+    #[test]
+    fn touch_screen() {
+        let f = parse(TOUCH_SCREEN);
+        // First finger down in the middle, second in a corner: the first
+        // is the pointer and the left button.
+        let r = decode(&f, &[1, 0xff, 0x07, 0xff, 0x07, 1, 0, 0, 0, 0, 2], 0x7FFF);
+        assert_eq!(r.touch, Some(true));
+        assert_eq!(r.buttons, 1);
+        assert_eq!((r.abs_x, r.abs_y), (Some(0x7FFF * 0x7ff / 0xfff), Some(0x7FFF * 0x7ff / 0xfff)));
+        // Lifted.
+        let r = decode(&f, &[0, 0xff, 0x07, 0xff, 0x07, 0, 0, 0, 0, 0, 1], 0x7FFF);
+        assert_eq!((r.touch, r.buttons), (Some(false), 0));
+        // The rest of an earlier frame (count 0): nothing for the pointer.
+        let r = decode(&f, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0x7FFF);
+        assert!(!r.has_pointer && r.touch.is_none());
+        // A touchpad's tip is no touch screen's.
+        let ptp = parse(PTP);
+        let r = decode(&ptp, &[4, 3, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], 0x7FFF);
+        assert_eq!(r.touch, None);
     }
 
     #[test]

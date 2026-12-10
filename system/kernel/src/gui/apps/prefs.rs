@@ -225,9 +225,11 @@ enum Section {
     Lock,
     Privacy,
     Access,
+    Apps,
+    Updates,
 }
 
-const SECTIONS: [Section; 11] = [
+const SECTIONS: [Section; 13] = [
     Section::General,
     Section::Wifi,
     Section::Look,
@@ -239,6 +241,8 @@ const SECTIONS: [Section; 11] = [
     Section::Lock,
     Section::Privacy,
     Section::Access,
+    Section::Apps,
+    Section::Updates,
 ];
 
 impl Section {
@@ -255,6 +259,8 @@ impl Section {
             Section::Lock => "Blocco e password",
             Section::Privacy => "Privacy",
             Section::Access => "Accessibilità",
+            Section::Apps => "App predefinite",
+            Section::Updates => "Aggiornamenti",
         }
     }
 
@@ -272,6 +278,8 @@ impl Section {
             Section::Lock => "lock",
             Section::Privacy => "hand",
             Section::Access => "accessibility",
+            Section::Apps => "app-window",
+            Section::Updates => "refresh-cw",
         }
     }
 
@@ -282,6 +290,8 @@ impl Section {
             Section::Privacy => "Le app non hanno nessun permesso finché non lo consenti tu: la prima volta che ne serve uno, te lo chiedono. Qui cambi idea.",
             Section::Time => "L'ora resta giusta da sola quando c'è la rete, anche al cambio dell'ora legale.",
             Section::Access => "Per vedere meglio lo schermo e usare justOS senza tastiera fisica.",
+            Section::Updates => "Un aggiornamento si scrive nell'altra copia di justOS: quella in uso resta com'è finché non riavvii, e se la nuova non parte si torna indietro da soli.",
+            Section::Apps => "L'app che apre ogni tipo di file con un doppio clic. Per una volta sola: in File, tasto destro › Apri con.",
             Section::Wifi => "Le password delle reti a cui ti colleghi restano su questo computer, dove le app non arrivano. Senza connessione, justOS si collega da solo alla rete conosciuta più forte.",
             _ => "",
         }
@@ -368,6 +378,12 @@ enum Ctl {
     Lens,
     /// Open the on-screen keyboard.
     Osk,
+    /// The app for kind of file `i` ([`super::defaults::KINDS`]).
+    OpenKind(usize),
+    /// justOS's update: "Cerca aggiornamenti", "Installa", "Riavvia ora".
+    SysUpdate,
+    /// The apps' updates: "Apri il Negozio".
+    AppUpdates,
     /// Network `i` heard: its signal and "Connetti".
     Net(usize),
     /// The password of the network being joined, and "Connetti".
@@ -523,6 +539,8 @@ pub struct Prefs {
     known: Vec<String>,
     wifi: Option<crate::net::wifi::Status>,
     wifi_seen: u64,
+    /// The update's state last drawn (Aggiornamenti follows it).
+    update_seen: Option<crate::update::State>,
     asking: Option<usize>,
     net_password: String,
     editing_net: bool,
@@ -589,6 +607,19 @@ fn fold(s: &str) -> String {
 }
 
 /// The width of a button with `label`.
+/// The words on Aggiornamenti's button, as in Info sistema.
+fn update_label() -> String {
+    use crate::update::State;
+    match crate::update::state() {
+        State::Checking => String::from("Controllo…"),
+        State::Available(v) => format!("Installa {v}"),
+        State::Downloading { done, total, .. } => format!("Scarico… {}%", done * 100 / total.max(1)),
+        State::Installing { done, total, .. } => format!("Installo… {}%", done * 100 / total.max(1)),
+        State::Staged(_) => String::from("Riavvia ora"),
+        _ => String::from("Cerca aggiornamenti"),
+    }
+}
+
 fn button_w(label: &str) -> i32 {
     (text::width(Font::Strong, label) + 40).max(92)
 }
@@ -707,6 +738,7 @@ impl Prefs {
             known: Vec::new(),
             wifi: None,
             wifi_seen: 0,
+            update_seen: None,
             asking: None,
             net_password: String::new(),
             editing_net: false,
@@ -934,6 +966,54 @@ impl Prefs {
                     card(vec![row("Tastiera su schermo", "Scrivi con il mouse o con il tocco", Ctl::Osk)]),
                 ]
             }
+            Section::Updates => {
+                use crate::update::State;
+                let (title, line) = match crate::update::state() {
+                    State::NotChecked => (String::from("Non ancora controllato"), String::from("Cerca se c'è una versione nuova di justOS")),
+                    State::Checking => (String::from("Controllo…"), String::from("Chiedo l'ultima versione")),
+                    State::UpToDate => (String::from("justOS è aggiornato"), format!("La {} è l'ultima versione", crate::VERSION)),
+                    State::Available(v) => (String::from("C'è una versione nuova"), format!("justOS {v} è pronto da installare")),
+                    State::Released(v) => (String::from("C'è una versione nuova"), format!("justOS {v} è nelle release su GitHub")),
+                    State::Downloading { version, done, total } => {
+                        (format!("Scarico justOS {version}"), format!("{}%", done * 100 / total.max(1)))
+                    }
+                    State::Installing { version, done, total } => {
+                        (format!("Installo justOS {version}"), format!("{}%, accanto a questo sistema", done * 100 / total.max(1)))
+                    }
+                    State::Staged(v) => (String::from("Pronto al riavvio"), format!("justOS {v} parte al prossimo riavvio")),
+                    State::Failed(e) => (String::from("Non riuscito"), e),
+                };
+                let slots = crate::sysupdate::slots();
+                let other = slots.previous.as_ref().map_or(String::from("vuota"), |p| format!("justOS {p}"));
+                let apps = crate::appupdate::pending_count();
+                let apps_line = match apps {
+                    0 => String::from("Le app del Negozio sono aggiornate"),
+                    1 => String::from("1 app da aggiornare"),
+                    n => format!("{n} app da aggiornare"),
+                };
+                vec![
+                    card(vec![row(&title, &line, Ctl::SysUpdate)]),
+                    card(vec![
+                        row("Copia in uso", "Quella che parte adesso", Ctl::Info(format!("justOS {}", crate::VERSION))),
+                        row("L'altra copia", "Per tornare indietro: Info sistema › Aggiornamenti", Ctl::Info(other)),
+                    ]),
+                    card(vec![row("App", &apps_line, Ctl::AppUpdates)]),
+                ]
+            }
+            Section::Apps => {
+                let rows = (0..super::defaults::KINDS.len())
+                    .map(|i| {
+                        let k = &super::defaults::KINDS[i];
+                        let sub = if k.key == "web" && !super::firefox_installed() {
+                            "Firefox si installa dal Negozio"
+                        } else {
+                            "Si aprono con un doppio clic in File"
+                        };
+                        row(k.name, sub, Ctl::OpenKind(i))
+                    })
+                    .collect();
+                vec![card(rows)]
+            }
             Section::Bluetooth => self.bt_cards(),
             Section::Keyboard => vec![card(vec![row(L_LAYOUT, "Le lettere e i simboli dei tasti", Ctl::Layout)])],
             Section::Time => {
@@ -1128,6 +1208,11 @@ impl Prefs {
                 (LOCK_AFTER.iter().map(|(_, l)| *l).collect(), LOCK_AFTER.iter().position(|(m, _)| *m == s.lock_after).unwrap_or(2))
             }
             Ctl::Theme => (vec!["Scuro", "Chiaro", "Automatico"], if s.auto_theme { 2 } else { s.light as usize }),
+            Ctl::OpenKind(i) => {
+                let k = &super::defaults::KINDS[*i];
+                let now = super::defaults::chosen(k);
+                (k.apps.iter().map(|(_, n)| *n).collect(), k.apps.iter().position(|(id, _)| *id == now).unwrap_or(0))
+            }
             Ctl::Lens => {
                 let z = crate::gui::magnifier::zoom() as usize;
                 (vec!["Spenta", "2×", "3×", "4×"], if z < 2 { 0 } else { (z - 1).min(3) })
@@ -1157,6 +1242,8 @@ impl Prefs {
             Ctl::PermView(_) => (CHEVRON, CHEVRON),
             Ctl::Chime | Ctl::Contrast | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => (tw, th),
             Ctl::Osk => (button_w("Apri"), BUTTON_H),
+            Ctl::SysUpdate => (button_w(&update_label()), BUTTON_H),
+            Ctl::AppUpdates => (button_w("Apri il Negozio"), BUTTON_H),
             Ctl::Swap => (button_w("Scambia"), BUTTON_H),
             Ctl::BtPower => (tw, th),
             Ctl::BtScan => (button_w("Cerca"), BUTTON_H),
@@ -1169,7 +1256,7 @@ impl Prefs {
                 (inner, th + 10 + bh)
             }
             Ctl::Volume => (inner.min(300), 26),
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens | Ctl::OpenKind(_) => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
             Ctl::Go(..) => (CHEVRON, CHEVRON),
             Ctl::WifiState => {
                 let connected = self.wifi.as_ref().is_some_and(|s| s.state != justwifi::sta::State::Idle);
@@ -1291,7 +1378,7 @@ impl Prefs {
                 vec![f, b]
             }
             Ctl::Setup | Ctl::Test | Ctl::Output(..) | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
-            Ctl::Contrast | Ctl::Osk => vec![r],
+            Ctl::Contrast | Ctl::Osk | Ctl::SysUpdate | Ctl::AppUpdates => vec![r],
             // The whole row opens the permission's page.
             Ctl::PermView(_) => vec![p.r],
             Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => vec![r],
@@ -1300,7 +1387,7 @@ impl Prefs {
             Ctl::Monitors if crate::gui::monitor_choice().2 => Vec::new(),
             Ctl::Monitors => monitor_tiles(r).iter().map(|t| t.1).collect(),
             Ctl::Volume => vec![volume_bar(r).grow(8)],
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens | Ctl::OpenKind(_) => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
             Ctl::Wallpapers => {
                 let (sh, _) = text::metrics(Font::Small);
                 let (cols, tw, th) = thumb_grid(r.w);
@@ -1561,6 +1648,12 @@ impl Prefs {
             Ctl::Chime => ui::toggle(c, r, settings::get().startup_sound),
             Ctl::Contrast => ui::toggle(c, r, settings::get().contrast),
             Ctl::Osk => ui::button(c, r, "Apri", false, hot(0)),
+            Ctl::SysUpdate => {
+                use crate::update::State;
+                let primary = matches!(crate::update::state(), State::Available(_) | State::Staged(_));
+                ui::button(c, r, &update_label(), primary, hot(0));
+            }
+            Ctl::AppUpdates => ui::button(c, r, "Apri il Negozio", false, hot(0)),
             Ctl::BtPower => ui::toggle(c, r, crate::bt::adapter().is_some_and(|a| a.2)),
             Ctl::BtScan => {
                 let busy = BT_WORKING.lock().is_some();
@@ -1582,7 +1675,7 @@ impl Prefs {
                 ui::kit().icon(c, icon, 18, r.x, r.y + (r.h - 18) / 2, ui::text_dim());
                 ui::slider(c, volume_bar(r), v * 10);
             }
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens => {
+            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Lens | Ctl::OpenKind(_) => {
                 let (labels, sel) = Self::choices(&p.row.ctl);
                 ui::segmented(c, r, &labels, sel);
             }
@@ -1841,7 +1934,24 @@ impl Prefs {
             Ctl::Lens => {
                 crate::gui::magnifier::set(if k == 0 { 0 } else { k as u32 + 1 });
             }
+            Ctl::OpenKind(i) => {
+                let kind = &super::defaults::KINDS[*i];
+                if let Some((id, _)) = kind.apps.get(k) {
+                    super::defaults::choose(kind, id);
+                }
+            }
             Ctl::Osk => return Action::Open("osk"),
+            // The same as Info sistema's button.
+            Ctl::SysUpdate => {
+                use crate::update::State;
+                match crate::update::state() {
+                    State::Available(_) => crate::update::install_in_background(),
+                    State::Staged(_) => crate::acpi::reboot(),
+                    State::Checking | State::Downloading { .. } | State::Installing { .. } => {}
+                    _ => crate::update::check(false),
+                }
+            }
+            Ctl::AppUpdates => return Action::Open("store"),
             Ctl::Output(i, _) => {
                 crate::dev::audio::choose(*i);
             }
@@ -2227,6 +2337,14 @@ impl App for Prefs {
         if self.flash.as_ref().is_some_and(|(_, until)| crate::time::uptime_ms() >= *until) {
             self.flash = None;
             return true;
+        }
+        // Aggiornamenti follows the search, the download, the install.
+        if self.section == Section::Updates {
+            let now = crate::update::state();
+            if self.update_seen.as_ref() != Some(&now) {
+                self.update_seen = Some(now);
+                return true;
+            }
         }
         // Wi-Fi: networks come and go, a connection is made.
         if self.section == Section::Wifi && crate::time::uptime_ms() >= self.wifi_seen + 700 {

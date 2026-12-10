@@ -1,6 +1,8 @@
 //! Pictures: PNG, JPEG (baseline and progressive) and GIF into canvases.
 //! The desktop draws the icons of Linux programs (PNG files named by their
-//! .desktop files) with them.
+//! .desktop files) with them. Cameras send YUV pictures ([`yuv`]) and
+//! Motion JPEG (JPEG frames without Huffman tables, which [`decode`] fills
+//! in).
 
 #![no_std]
 
@@ -10,6 +12,7 @@ mod gif;
 mod jpeg;
 mod jpeg_enc;
 mod png;
+pub mod yuv;
 
 pub use jpeg_enc::encode as encode_jpeg;
 
@@ -90,5 +93,46 @@ mod tests {
             }
         }
         assert!(worst < 40, "worst channel error {worst}");
+    }
+
+    /// Motion JPEG: a frame without its Huffman tables (DHT) decodes with
+    /// the standard ones, as webcams expect.
+    #[test]
+    fn mjpeg_without_tables() {
+        let (w, h) = (24usize, 16usize);
+        let px: Vec<u32> = (0..w * h).map(|i| ((i * 7) as u32 & 0xFF) << 16 | ((i * 3) as u32 & 0xFF) << 8 | 0x40).collect();
+        let file = encode_jpeg(&px, w, h, w, 80);
+        // Takes every DHT segment out.
+        let mut stripped = Vec::from(&file[..2]);
+        let mut i = 2;
+        while i + 4 <= file.len() && file[i] == 0xFF && file[i + 1] != 0xDA {
+            let len = u16::from_be_bytes([file[i + 2], file[i + 3]]) as usize;
+            if file[i + 1] != 0xC4 {
+                stripped.extend_from_slice(&file[i..i + 2 + len]);
+            }
+            i += 2 + len;
+        }
+        stripped.extend_from_slice(&file[i..]);
+        assert!(stripped.len() < file.len());
+        let a = decode(&file).expect("with tables");
+        let b = decode(&stripped).expect("without tables");
+        assert_eq!(a.px, b.px);
+    }
+
+    #[test]
+    fn yuv_pictures() {
+        // White, black; then red-ish and blue-ish pairs.
+        let yuy2 = [235, 128, 16, 128, 81, 90, 81, 240];
+        let c = yuv::yuy2(&yuy2, 4, 1).expect("yuy2");
+        assert_eq!(c.px[0], 0xFFFF_FFFF);
+        assert_eq!(c.px[1], 0xFF00_0000);
+        let r = c.px[2];
+        assert!((r >> 16) & 0xFF > 240 && (r >> 8) & 0xFF < 20 && r & 0xFF < 20, "{r:08X}");
+        assert_eq!(c.px[2], c.px[3]);
+        assert!(yuv::yuy2(&yuy2, 4, 2).is_none(), "too short");
+        // NV12 of 2x2: all grey.
+        let nv12 = [126, 126, 126, 126, 128, 128];
+        let c = yuv::nv12(&nv12, 2, 2).expect("nv12");
+        assert!(c.px.iter().all(|&p| p == c.px[0] && (p >> 8) & 0xFF == p & 0xFF));
     }
 }

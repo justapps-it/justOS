@@ -72,6 +72,7 @@ const PORT_PRESERVE: u32 = 0x0E00_C3E0;
 
 // TRB types
 const TRB_NORMAL: u32 = 1;
+const TRB_ISOCH: u32 = 5;
 const TRB_SETUP: u32 = 2;
 const TRB_DATA: u32 = 3;
 const TRB_STATUS: u32 = 4;
@@ -96,11 +97,15 @@ const TRB_CHAIN: u32 = 1 << 4;
 const TRB_IOC: u32 = 1 << 5;
 const TRB_IDT: u32 = 1 << 6;
 const TRB_DIR_IN: u32 = 1 << 16;
+const TRB_SIA: u32 = 1 << 31; // isoch: start as soon as possible
 
 // Completion codes
 const CC_SUCCESS: u8 = 1;
 const CC_STALL: u8 = 6;
 const CC_SHORT: u8 = 13;
+const CC_UNDERRUN: u8 = 14;
+const CC_OVERRUN: u8 = 15;
+const CC_MISSED: u8 = 23;
 const CC_STOPPED: u8 = 26;
 const CC_STOPPED_SHORT: u8 = 28;
 
@@ -109,6 +114,10 @@ const RING_TRBS: usize = 256;
 const CONTROL_BUF: usize = 8192;
 const BULK_BUF: usize = 65536;
 const POLL_BUF: usize = 4096;
+/// Isochronous buffers come in pages (a TRB never crosses 64 KiB).
+const ISO_CHUNK: usize = 4096;
+/// TRBs an isochronous stream keeps queued at most.
+const ISO_TRBS: usize = 192;
 
 /// A ring of TRBs the driver produces (command ring, transfer rings).
 struct Ring {
@@ -178,6 +187,18 @@ struct Poll {
 // SAFETY: the context belongs to the driver that started the poll.
 unsafe impl Send for Poll {}
 
+/// An isochronous IN endpoint streaming to a driver: a ring of transfer
+/// descriptors, one per service interval, each `chunks` pages of `buf`.
+struct Iso {
+    report: UsbReport,
+    ctx: *mut c_void,
+    /// Queued TDs in ring order: (buffer index, its TRBs).
+    tds: VecDeque<(usize, Vec<u64>)>,
+}
+
+// SAFETY: as for Poll.
+unsafe impl Send for Iso {}
+
 struct Endpoint {
     /// Device context index (1 = endpoint 0, then 2 x number + IN).
     dci: u8,
@@ -190,12 +211,21 @@ struct Endpoint {
     done: Event,
     completions: IrqLock<VecDeque<Completion>>,
     poll: IrqLock<Option<Poll>>,
+    iso: IrqLock<Option<Iso>>,
+    /// Isochronous endpoints: bytes per service interval, and packets per
+    /// burst (max burst + 1, or mult + 1 at high speed).
+    esit: u32,
+    burst: u8,
     /// The event thread is inside the poll callback.
     in_callback: AtomicBool,
 }
 
 impl Endpoint {
     fn new(dci: u8, kind: u8, max_packet: u16, buf: usize) -> Option<Arc<Endpoint>> {
+        Self::with_iso(dci, kind, max_packet, buf, 0, 1)
+    }
+
+    fn with_iso(dci: u8, kind: u8, max_packet: u16, buf: usize, esit: u32, burst: u8) -> Option<Arc<Endpoint>> {
         Some(Arc::new(Endpoint {
             dci,
             kind,
@@ -206,8 +236,17 @@ impl Endpoint {
             done: Event::new(),
             completions: IrqLock::new(VecDeque::new()),
             poll: IrqLock::new(None),
+            iso: IrqLock::new(None),
+            esit,
+            burst,
             in_callback: AtomicBool::new(false),
         }))
+    }
+
+    /// Pages per isochronous TD, and how many TDs fit in its buffer.
+    fn iso_shape(esit: u32) -> (usize, usize) {
+        let chunks = (esit as usize).div_ceil(ISO_CHUNK).max(1);
+        (chunks, (ISO_TRBS / chunks).clamp(2, 32))
     }
 }
 
@@ -253,6 +292,34 @@ struct EventRing {
     mem: Dma,
     deq: usize,
     cycle: bool,
+}
+
+/// The endpoints of the interfaces `want` picks, each with the
+/// SuperSpeed companion descriptor that may follow it.
+fn endpoints_of(config: &[u8], want: impl Fn(&InterfaceDescriptor) -> bool) -> Vec<(EndpointDescriptor, Option<&[u8]>)> {
+    let mut out: Vec<(EndpointDescriptor, Option<&[u8]>)> = Vec::new();
+    let mut on = false;
+    let mut last_is_ep = false;
+    for d in descriptors(config) {
+        match d {
+            Descriptor::Interface(i) => {
+                on = want(&i);
+                last_is_ep = false;
+            }
+            Descriptor::Endpoint(e) if on => {
+                out.push((e, None));
+                last_is_ep = true;
+            }
+            Descriptor::Other(0x30, c) if on && last_is_ep => {
+                if let Some(l) = out.last_mut() {
+                    l.1 = Some(c);
+                }
+                last_is_ep = false;
+            }
+            _ => last_is_ep = false,
+        }
+    }
+    out
 }
 
 fn speed_from_port(v: u32) -> u8 {
@@ -398,6 +465,10 @@ impl Xhci {
                 let residual = trb[2] & 0xFF_FFFF;
                 let Some(s) = self.slot(slot as Handle) else { return };
                 let Some(ep) = self.endpoint(&s, dci) else { return };
+                if ep.kind == EP_ISOCH {
+                    self.iso_event(&s, &ep, ptr, code, residual);
+                    return;
+                }
                 let poll = {
                     let p = ep.poll.lock();
                     let mine = p.filter(|p| p.trb == ptr);
@@ -441,6 +512,83 @@ impl Xhci {
         if let Some(p) = poll.as_mut() {
             p.trb = self.queue_poll(slot, ep);
         }
+    }
+
+    /// Queues isochronous TD `index`: an Isoch TRB for its first page,
+    /// Normal TRBs for the rest. Returns its TRBs.
+    fn queue_iso(&self, ep: &Endpoint, index: usize) -> Vec<u64> {
+        let (chunks, _) = Endpoint::iso_shape(ep.esit);
+        let total = ep.esit as usize;
+        let mps = (ep.max_packet & 0x7FF).max(1) as usize;
+        let packets = total.div_ceil(mps).max(1);
+        let burst = ep.burst.max(1) as usize;
+        let tbc = (packets.div_ceil(burst) - 1) as u32;
+        let tlbpc = ((packets - 1) % burst) as u32;
+        let mut trbs = Vec::with_capacity(chunks);
+        let mut ring = ep.ring.lock();
+        let mut left = total;
+        for c in 0..chunks {
+            let len = left.min(ISO_CHUNK);
+            left -= len;
+            let b = ep.buf.phys() + ((index * chunks + c) * ISO_CHUNK) as u64;
+            let td_size = left.div_ceil(mps).min(31) as u32;
+            let last = c + 1 == chunks;
+            let mut ctl = TRB_ISP | if last { TRB_IOC } else { TRB_CHAIN };
+            ctl |= if c == 0 { TRB_ISOCH << 10 | tbc << 7 | tlbpc << 16 | TRB_SIA } else { TRB_NORMAL << 10 };
+            trbs.push(ring.push([b as u32, (b >> 32) as u32, len as u32 | td_size << 17, ctl]));
+        }
+        trbs
+    }
+
+    /// A transfer event on an isochronous endpoint: hand over what the TD
+    /// got, and queue it again (with any TD the controller skipped).
+    fn iso_event(&self, slot: &Slot, ep: &Endpoint, ptr: u64, code: u8, residual: u32) {
+        if code == CC_UNDERRUN || code == CC_OVERRUN {
+            // The ring ran dry for a moment; it holds TDs again.
+            self.doorbell(slot.id, ep.dci);
+            return;
+        }
+        let (chunks, _) = Endpoint::iso_shape(ep.esit);
+        let (report, cb, done) = {
+            let mut iso = ep.iso.lock();
+            let Some(st) = iso.as_mut() else { return };
+            let Some(pos) = st.tds.iter().position(|(_, t)| t.contains(&ptr)) else {
+                if code == CC_MISSED {
+                    self.doorbell(slot.id, ep.dci);
+                }
+                return;
+            };
+            if code == CC_STOPPED || code == CC_STOPPED_SHORT {
+                return;
+            }
+            ep.in_callback.store(true, Ordering::Release);
+            // TDs before this one were skipped (missed service).
+            let mut done: Vec<(usize, Vec<u64>)> = st.tds.drain(..=pos).collect();
+            let (index, trbs) = done.pop().unwrap_or_default();
+            let got = if code == CC_SUCCESS || code == CC_SHORT {
+                let at = trbs.iter().position(|&t| t == ptr).unwrap_or(0);
+                let chunk = (ep.esit as usize - at * ISO_CHUNK).min(ISO_CHUNK);
+                at * ISO_CHUNK + chunk.saturating_sub(residual as usize)
+            } else {
+                0
+            };
+            done.push((index, Vec::new()));
+            (st.report, st.ctx, (done, index, got))
+        };
+        let (requeue, index, got) = done;
+        let data = &ep.buf.as_slice()[index * chunks * ISO_CHUNK..][..got];
+        // SAFETY: the driver's callback with its own context; it copies.
+        unsafe { report(cb, data.as_ptr(), got as u32) };
+        let mut iso = ep.iso.lock();
+        if let Some(st) = iso.as_mut() {
+            for (i, _) in requeue {
+                let trbs = self.queue_iso(ep, i);
+                st.tds.push_back((i, trbs));
+            }
+            drop(iso);
+            self.doorbell(slot.id, ep.dci);
+        }
+        ep.in_callback.store(false, Ordering::Release);
     }
 
     fn queue_poll(&self, slot: &Slot, ep: &Endpoint) -> u64 {
@@ -643,6 +791,54 @@ impl Xhci {
         input.write::<u32>(at + 16, avg as u32 | (esit & 0xFFFF) << 16);
     }
 
+    /// Writes the endpoint context for `e` (with its SuperSpeed companion
+    /// descriptor, if any) into `input` and makes its endpoint. None: no
+    /// endpoint the controller takes (control, a bad number, or a DCI in
+    /// `taken`).
+    fn setup_ep(&self, input: &Dma, slot: &Slot, e: &EndpointDescriptor, comp: Option<&[u8]>, taken: u32) -> Result<Option<Arc<Endpoint>>, Status> {
+        let kind = e.kind();
+        let dci = e.number() * 2 + e.is_in() as u8;
+        if kind == EP_CONTROL || !(2..=31).contains(&dci) || taken & (1 << dci) != 0 {
+            return Ok(None);
+        }
+        let xkind = match (kind, e.is_in()) {
+            (EP_ISOCH, false) => 1,
+            (EP_BULK, false) => 2,
+            (EP_INTERRUPT, false) => 3,
+            (EP_ISOCH, true) => 5,
+            (EP_BULK, true) => 6,
+            _ => 7,
+        };
+        let mps = e.packet_size().max(1);
+        let high = slot.speed == SPEED_HIGH;
+        let burst = if high { ((e.max_packet >> 11) & 3) as u8 } else { comp.and_then(|c| c.get(2).copied()).unwrap_or(0) };
+        // SuperSpeed isochronous: Mult and the bytes per interval.
+        let ss_mult = if kind == EP_ISOCH && !high { comp.and_then(|c| c.get(3)).map_or(0, |m| m & 3) } else { 0 };
+        let bpi = comp.filter(|c| c.len() >= 6).map_or(0, |c| u16::from_le_bytes([c[4], c[5]]) as u32);
+        let full = mps as u32 * (burst as u32 + 1) * (ss_mult as u32 + 1);
+        let ring;
+        let ep = match kind {
+            EP_ISOCH => {
+                let esit = if bpi != 0 { bpi } else { full };
+                let (chunks, tds) = Endpoint::iso_shape(esit);
+                Endpoint::with_iso(dci, kind, e.max_packet, chunks * tds * ISO_CHUNK, esit, burst + 1).ok_or(E_NOMEM)?
+            }
+            _ => Endpoint::new(dci, kind, mps, if kind == EP_BULK { BULK_BUF } else { POLL_BUF }).ok_or(E_NOMEM)?,
+        };
+        ring = ep.ring.lock().mem.phys();
+        let (interval, avg, esit) = match kind {
+            EP_INTERRUPT => (justusb::interval_exponent(e, slot.speed), mps, full),
+            EP_ISOCH => (justusb::interval_exponent(e, slot.speed), ep.esit.min(0xFFFF) as u16, ep.esit),
+            _ => (0, 3072, 0),
+        };
+        self.write_ep_ctx(input, dci, xkind, mps, interval, burst, ring, avg, esit);
+        if ss_mult != 0 {
+            let at = self.input_ep(dci);
+            input.write::<u32>(at, input.read::<u32>(at) | (ss_mult as u32) << 8);
+        }
+        Ok(Some(ep))
+    }
+
     fn clear_input(&self, input: &Dma) {
         input.as_mut_slice().fill(0);
     }
@@ -761,75 +957,15 @@ impl Host for Xhci {
         let mut add = 1u32;
         let mut max_dci = 1u8;
         let mut new_eps: Vec<Arc<Endpoint>> = Vec::new();
-        let mut last_ep: Option<(u8, EndpointDescriptor)> = None;
-        let mut iface_ok = true;
-        // Endpoints of alternate setting 0 of every interface, with the
-        // SuperSpeed companion descriptor that may follow each.
-        let mut pending: Vec<(EndpointDescriptor, u8)> = Vec::new();
-        for d in descriptors(config) {
-            match d {
-                Descriptor::Interface(i) => {
-                    if let Some((_, e)) = last_ep.take() {
-                        pending.push((e, 0));
-                    }
-                    iface_ok = i.alternate == 0;
-                }
-                Descriptor::Endpoint(e) if iface_ok => {
-                    if let Some((_, prev)) = last_ep.take() {
-                        pending.push((prev, 0));
-                    }
-                    last_ep = Some((0, e));
-                }
-                Descriptor::Other(0x30, c) if iface_ok => {
-                    // SuperSpeed endpoint companion: bMaxBurst.
-                    if let Some((_, e)) = last_ep.take() {
-                        pending.push((e, c.get(2).copied().unwrap_or(0)));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some((_, e)) = last_ep.take() {
-            pending.push((e, 0));
-        }
-        for (e, burst) in pending {
-            let kind = e.kind();
-            if kind == EP_ISOCH || kind == EP_CONTROL {
-                continue; // isochronous streams are not supported
-            }
-            let dci = e.number() * 2 + e.is_in() as u8;
-            if !(2..=31).contains(&dci) || add & (1 << dci) != 0 {
+        // Endpoints of alternate setting 0 of every interface (isochronous
+        // ones wait for `set_alternate`).
+        for (e, comp) in endpoints_of(config, |i| i.alternate == 0) {
+            if e.kind() == EP_ISOCH {
                 continue;
             }
-            let xkind = match (kind, e.is_in()) {
-                (EP_BULK, false) => 2,
-                (EP_INTERRUPT, false) => 3,
-                (EP_BULK, true) => 6,
-                _ => 7,
-            };
-            let mps = e.packet_size().max(1);
-            let bufsize = if kind == EP_BULK { BULK_BUF } else { POLL_BUF };
-            let ep = Endpoint::new(dci, kind, mps, bufsize).ok_or(E_NOMEM)?;
-            let ring = ep.ring.lock().mem.phys();
-            let mult = if slot.speed == SPEED_HIGH { ((e.max_packet >> 11) & 3) as u32 } else { 0 };
-            let (interval, avg, esit) = if kind == EP_INTERRUPT {
-                (justusb::interval_exponent(&e, slot.speed), mps, mps as u32 * (burst as u32 + 1) * (mult + 1))
-            } else {
-                (0, 3072, 0)
-            };
-            self.write_ep_ctx(
-                &input,
-                dci,
-                xkind,
-                mps,
-                interval,
-                if slot.speed == SPEED_HIGH { mult as u8 } else { burst },
-                ring,
-                avg,
-                esit,
-            );
-            add |= 1 << dci;
-            max_dci = max_dci.max(dci);
+            let Some(ep) = self.setup_ep(&input, &slot, &e, comp, add)? else { continue };
+            add |= 1 << ep.dci;
+            max_dci = max_dci.max(ep.dci);
             new_eps.push(ep);
         }
         let mut dw0 = input.read::<u32>(slot_at) & !(0x1F << 27);
@@ -888,7 +1024,7 @@ impl Host for Xhci {
         let Some(slot) = self.slot(dev) else { return };
         let dci = (endpoint & 0xF) * 2 + (endpoint >> 7);
         let Some(ep) = self.endpoint(&slot, dci) else { return };
-        let stopped = ep.poll.lock().take().is_some();
+        let stopped = ep.poll.lock().take().is_some() | ep.iso.lock().take().is_some();
         // The driver may go away right after: never return while its
         // callback runs.
         while ep.in_callback.load(Ordering::Acquire) {
@@ -897,6 +1033,100 @@ impl Host for Xhci {
         if stopped {
             self.cancel(&slot, &ep);
         }
+    }
+
+    fn iso_start(&self, dev: Handle, endpoint: u8, report: UsbReport, ctx: *mut c_void) -> Status {
+        let Some(slot) = self.slot(dev) else { return E_GONE };
+        let dci = (endpoint & 0xF) * 2 + (endpoint >> 7);
+        let Some(ep) = self.endpoint(&slot, dci) else { return E_INVAL };
+        if endpoint & 0x80 == 0 || ep.kind != EP_ISOCH {
+            return E_INVAL;
+        }
+        let mut iso = ep.iso.lock();
+        if iso.is_some() {
+            return E_BUSY;
+        }
+        let (_, tds) = Endpoint::iso_shape(ep.esit);
+        let mut st = Iso { report, ctx, tds: VecDeque::with_capacity(tds) };
+        for i in 0..tds {
+            let trbs = self.queue_iso(&ep, i);
+            st.tds.push_back((i, trbs));
+        }
+        *iso = Some(st);
+        drop(iso);
+        self.doorbell(slot.id, ep.dci);
+        OK
+    }
+
+    fn set_alternate(&self, dev: Handle, config: &[u8], iface: u8, alt: u8) -> Status {
+        let Some(slot) = self.slot(dev) else { return E_GONE };
+        // Every endpoint any setting of the interface uses goes; the
+        // chosen setting's come in.
+        let mut drop_mask = 0u32;
+        for (e, _) in endpoints_of(config, |i| i.number == iface) {
+            let dci = e.number() * 2 + e.is_in() as u8;
+            if (2..=31).contains(&dci) && self.endpoint(&slot, dci).is_some() {
+                drop_mask |= 1 << dci;
+            }
+        }
+        // Stop what runs on them first.
+        for dci in 2..32u8 {
+            if drop_mask & (1 << dci) != 0 {
+                if let Some(ep) = self.endpoint(&slot, dci) {
+                    let running = ep.poll.lock().take().is_some() | ep.iso.lock().take().is_some();
+                    while ep.in_callback.load(Ordering::Acquire) {
+                        justdrv::sleep_ms(1);
+                    }
+                    if running {
+                        self.cancel(&slot, &ep);
+                    }
+                }
+            }
+        }
+        let input = slot.input.lock();
+        self.clear_input(&input);
+        let mut add = 1u32;
+        let mut new_eps = Vec::new();
+        for (e, comp) in endpoints_of(config, |i| i.number == iface && i.alternate == alt) {
+            match self.setup_ep(&input, &slot, &e, comp, add) {
+                Ok(Some(ep)) => {
+                    add |= 1 << ep.dci;
+                    new_eps.push(ep);
+                }
+                Ok(None) => {}
+                Err(e) => return e,
+            }
+        }
+        // The slot context: Context Entries covers every endpoint left.
+        let present = {
+            let eps = slot.eps.lock();
+            (0..32).filter(|&d| eps[d].is_some()).fold(0u32, |m, d| m | 1 << d)
+        };
+        let after = (present & !drop_mask) | add;
+        let max_dci = 31 - after.leading_zeros();
+        let slot_at = self.ctx_offset(1);
+        for i in 0..4 {
+            input.write::<u32>(slot_at + i * 4, slot.output.read::<u32>(i * 4));
+        }
+        input.write::<u32>(slot_at + 12, 0);
+        input.write::<u32>(slot_at, input.read::<u32>(slot_at) & !(0x1F << 27) | max_dci.max(1) << 27);
+        input.write::<u32>(0, drop_mask);
+        input.write::<u32>(4, add);
+        let phys = input.phys();
+        if let Err(e) = self.command_ok([phys as u32, (phys >> 32) as u32, 0, TRB_CONFIGURE_EP << 10 | (slot.id as u32) << 24]) {
+            return e;
+        }
+        let mut eps = slot.eps.lock();
+        for dci in 2..32 {
+            if drop_mask & (1 << dci) != 0 {
+                eps[dci] = None;
+            }
+        }
+        for ep in new_eps {
+            let dci = ep.dci as usize;
+            eps[dci] = Some(ep);
+        }
+        OK
     }
 
     fn reset_endpoint(&self, dev: Handle, endpoint: u8) -> Status {

@@ -460,6 +460,12 @@ pub(super) struct Shell {
     /// installations already shown starting (false) or ending (true).
     download: Option<(String, Option<u32>, bool)>,
     downloads_seen: Vec<(String, bool)>,
+    /// The file moving over Link shown in the bar: the phone, the file,
+    /// how far (thousandths) and whether it goes to the phone; and which
+    /// transfer it is (the phone's session and the file), so that one sent
+    /// away with Esc does not come back.
+    link: Option<(String, String, u32, bool)>,
+    link_key: Option<(u32, String)>,
     ask_focus: usize,
     /// The notification centre: the first one shown (the wheel scrolls),
     /// and how many came since it was last open.
@@ -536,6 +542,8 @@ impl Shell {
             bell: None,
             download: None,
             downloads_seen: Vec::new(),
+            link: None,
+            link_key: None,
             bell_focus: 1,
             ask_focus: 0,
             notes_top: 0,
@@ -2489,6 +2497,7 @@ impl Desktop {
         crate::gui::apps::clock::system_tick();
         self.bell_step(l);
         self.download_step(l);
+        self.transfer_step(l);
         if self.wave_moving() {
             self.damage_bar(l);
         }
@@ -3228,6 +3237,7 @@ impl Desktop {
             BarState::Off => {}
             BarState::Charge => self.draw_charge(c, o),
             BarState::Download => self.draw_download(c, o),
+            BarState::Transfer => self.draw_transfer(c, o),
             BarState::Prep => self.draw_prep(c, o),
             BarState::Ask => self.draw_ask(c, o),
             BarState::Alarm => self.draw_bell(c, o),
@@ -4134,6 +4144,67 @@ impl Desktop {
         if self.sh.bar.state == BarState::Download && self.sh.download.as_ref().is_some_and(|d| d.1.is_none()) {
             self.damage_bar(l);
         }
+    }
+
+    /// Files going to or coming from a phone over Link: the bar shows the
+    /// file while it moves, then goes back to the dock (Link's own
+    /// notification says it arrived). Only Link's public state is read.
+    fn transfer_step(&mut self, l: &mut Looper) {
+        if !crate::connect::enabled() {
+            return;
+        }
+        let now = crate::connect::phones().into_iter().find_map(|p| {
+            let (file, done, size, to) = p.transfer?;
+            let far = if size > 0 { (done.min(size) * 1000 / size) as u32 } else { 0 };
+            Some((p.sid, p.name, file, far, to))
+        });
+        let state = self.sh.bar.state;
+        match now {
+            Some((sid, phone, file, far, to)) => {
+                let key = (sid, file.clone());
+                if self.sh.link_key.as_ref() == Some(&key) {
+                    if self.sh.link.as_ref().is_some_and(|t| t.2 != far) {
+                        if let Some(t) = self.sh.link.as_mut() {
+                            t.2 = far;
+                        }
+                        if state == BarState::Transfer {
+                            self.damage_bar(l);
+                        }
+                    }
+                } else if state == BarState::Idle && !self.sh.locked {
+                    self.sh.link_key = Some(key);
+                    self.sh.link = Some((phone, file, far, to));
+                    self.go(l, BarState::Transfer);
+                }
+            }
+            None => {
+                self.sh.link_key = None;
+                if state == BarState::Transfer {
+                    self.go(l, BarState::Idle);
+                }
+            }
+        }
+    }
+
+    fn draw_transfer(&self, c: &mut Canvas, o: (i32, i32)) {
+        let Some((phone, file, far, to)) = &self.sh.link else { return };
+        let (h, _) = text::metrics(Font::Strong15);
+        let (sh, _) = text::metrics(Font::Small);
+        // The same rules as the download: a circle of 18 at 16 from the
+        // edges, concentric with the bar's corners (34).
+        let (cx, cy) = (o.0 + 16 + 18, o.1 + 34);
+        c.fill_circle(cx, cy, 18, 0xFF0A_84FF);
+        icons::centered(c, if *to { "upload" } else { "download" }, 18, cx, cy, WHITE);
+        let x = o.0 + 16 + 36 + 12;
+        let bar = Rect::new(o.0 + 440 - 18 - 90, o.1 + 31, 90, 6);
+        let pct = format!("{} %", far / 10);
+        let room = bar.x - 10 - text::width(Font::Small, &pct) - 12 - x;
+        text::draw(c, Font::Strong15, x, o.1 + 34 - h, &text::fit(Font::Strong15, file, room), WHITE);
+        let what = if *to { format!("Verso {phone}") } else { format!("Da {phone}") };
+        text::draw(c, Font::Small, x, o.1 + 36, &text::fit(Font::Small, &what, room), T2);
+        c.fill_round(bar, 3, 0x1AFF_FFFF);
+        c.fill_round(Rect::new(bar.x, bar.y, (bar.w * *far as i32 / 1000).max(6), 6), 3, 0xFF0A_84FF);
+        text::draw_right(c, Font::Small, bar.x - 10, o.1 + (68 - sh) / 2, &pct, T2);
     }
 
     fn draw_download(&self, c: &mut Canvas, o: (i32, i32)) {

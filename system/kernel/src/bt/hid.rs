@@ -5,7 +5,7 @@
 use super::ST;
 use alloc::vec::Vec;
 use justdk::hid::{self, Field};
-use justdk::{ABS_MAX, AXIS_WHEEL, AXIS_X, AXIS_Y, INPUT_ABS, INPUT_BUTTON, INPUT_KEY, INPUT_REL, KEY_PRESSED, KEY_RELEASED, KEY_REPEAT};
+use justdk::{ABS_MAX, AXIS_TOUCH, AXIS_WHEEL, AXIS_X, AXIS_Y, INPUT_ABS, INPUT_BUTTON, INPUT_KEY, INPUT_REL, KEY_PRESSED, KEY_RELEASED, KEY_REPEAT};
 
 const REPEAT_DELAY_MS: u64 = 500;
 const REPEAT_EVERY_MS: u64 = 33;
@@ -99,6 +99,9 @@ fn decode(h: &mut HidIn, data: &[u8]) -> Vec<Ev> {
         }
         if let Some(y) = r.abs_y {
             out.push((INPUT_ABS, AXIS_Y, y));
+        }
+        if let Some(t) = r.touch {
+            out.push((INPUT_ABS, AXIS_TOUCH, t as i32));
         }
         let changed = h.buttons ^ r.buttons;
         h.buttons = r.buttons;

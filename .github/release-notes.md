@@ -10,7 +10,7 @@ Nelle build di main, e nella prossima versione:
 - **Accessibilità**: una sezione nuova nelle Impostazioni con il contrasto elevato (finestre opache, testo e bordi più netti), la dimensione dell'interfaccia, la **lente d'ingrandimento** che segue il puntatore (2×, 3×, 4×, anche con Just++ e Just+-) e la **tastiera su schermo**, che galleggia sopra le finestre e scrive in quella davanti.
 - **Emoji e appunti**: le emoji a colori (Noto Color Emoji) si vedono in tutto il sistema; Just+. apre un pannello con emoji e simboli, Just+V la cronologia delle ultime 25 cose copiate, da incollare con un clic.
 - **Strumento di cattura**: Just+Maiusc+S ferma lo schermo; si ritaglia un'area, una finestra o tutto, anche con 3, 5 o 10 secondi di ritardo, e il ritaglio si apre per scriverci sopra.
-- **App nuove**: **Paint** (pennelli, forme, secchiello, contagocce, annulla), **Registratore di suoni** (registra dal microfono in WAV), **Gestione disco** (dischi e partizioni disegnati in scala, espelli) e **Fotocamera** (pronta, ma aspetta ancora un driver per le webcam USB).
+- **App nuove**: **Paint** (pennelli, forme, secchiello, contagocce, annulla), **Registratore di suoni** (registra dal microfono in WAV), **Gestione disco** (dischi e partizioni disegnati in scala, espelli) e **Fotocamera** (con le webcam USB).
 - **Schermata di blocco nuova**: a riposo c'è l'orologio grande e, nella barra, il prossimo evento del Calendario, la musica che suona e le notifiche arrivate. Basta premere un tasto per sbloccare: il PIN (di 4 o 6 cifre) o la password si scrivono con la tastiera, senza tastierino, sopra lo sfondo sfocato.
 - **Prima configurazione con just UI**: a sinistra la colonna dei passaggi fa da barra di avanzamento (quelli fatti si possono riaprire), e c'è il logo di justOS.
 - **Finestre divise**: le app con la barra laterale (File, Impostazioni, Negozio) la staccano in un pannello suo, con gli angoli che seguono quelli della finestra, così sembrano un pezzo solo.
@@ -46,6 +46,13 @@ Nelle build di main, e nella prossima versione:
 - **Chip**: una chiavetta USB collegata (aprila o espellila), la batteria quasi scarica, gli aggiornamenti pronti, il disco quasi pieno o un dispositivo Bluetooth connesso compaiono in alto a destra come pillole. Con un'app a tutto schermo il chip nuovo appare per qualche secondo al posto dell'orologio.
 - **Just Chords preinstallata**: la prima delle Just Apps, scritta in justScript. Cerca gli accordi su Ultimate Guitar e Accordi e Spartiti, li traspone (tono e capo), li scrive in C D E o in Do Re Mi, e tiene una libreria di canzoni salvate o incollate a mano.
 - **Rete per i programmi justScript**: `http.get` e `http.post` funzionano anche su justOS, in HTTP e HTTPS, se l'app ha il permesso della rete.
+- **Anteprima rapida in File**, come su macOS: Spazio su un file apre una scheda con la foto, le prime righe del testo o l'icona grande con tipo, dimensione e data; le frecce passano al file accanto, Invio lo apre, Spazio o Esc la chiudono.
+- **Apri con e app predefinite**: nel tasto destro di File *Apri con* sceglie un'altra app per una volta; in Impostazioni → *App predefinite* si sceglie chi apre le immagini (Anteprima o Paint) e le pagine web (Firefox o l'Editor di testo).
+- **Aggiornamenti nelle Impostazioni**: una sezione per cercare, scaricare e installare la versione nuova di justOS e riavviare, con le due copie del sistema e le app del Negozio da aggiornare.
+- **Schermi touch**: il dito muove e clicca, il tocco lungo è il tasto destro, e toccare un campo di testo apre la tastiera su schermo. Funziona anche lo schermo touch di QEMU (driver `virtioinput`).
+- **Webcam USB**: il driver `uvc` per le webcam (YUY2, NV12, MJPEG) con i trasferimenti isocroni di xHCI; la Fotocamera le usa e le accende solo mentre guarda. Non ancora provato su una webcam vera.
+- **File in arrivo con Link nella barra**: mentre un file va al telefono o arriva, la barra mostra nome, telefono e avanzamento.
+- **Pannelli galleggianti**: la tastiera su schermo e le emoji hanno solo il pulsante di chiusura.
 - **Icone nuove**: Foto (sei petali colorati), File (una cartella), Musica (un equalizzatore), Calcolatrice (i simboli), Negozio e Link (Connect ora si chiama così).
 
 ### Correzioni

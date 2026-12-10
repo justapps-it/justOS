@@ -64,6 +64,8 @@ const SETTINGS: &[(&str, &str, &str, &str)] = &[
     ("password sicurezza account", "Password", "Impostazioni", "settings"),
     ("blocco schermo lock automatico", "Blocco automatico", "Impostazioni", "settings"),
     ("nome utente account", "Nome", "Impostazioni", "settings"),
+    ("aggiornamenti update windows versione nuova", "Aggiornamenti", "Impostazioni", "settings"),
+    ("app predefinite apri con default programmi", "App predefinite", "Impostazioni", "settings"),
     ("accessibilità contrasto elevato lente ingrandimento tastiera schermo interfaccia grande", "Accessibilità", "Impostazioni", "settings"),
     ("info sistema processore memoria versione cpu ram", "Info sistema", "Processore, memoria, versione", "about"),
     ("monitor attività gestione task manager processi cpu prestazioni", "Gestione attività", "Processi e uso del processore", "monitor"),

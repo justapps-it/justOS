@@ -1,0 +1,8 @@
+# USB webcams: the USB video class (UVC), streaming over isochronous
+# endpoints (needs a controller that does them: xHCI).
+name        = uvc
+version     = 1.0.0
+class       = camera
+description = USB webcam (video class)
+author      = justOS
+match       = usb-class 0E:02  # video streaming interface

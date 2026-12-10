@@ -63,7 +63,7 @@ impl Camera {
     fn ask_buttons(area: Rect) -> (Rect, Rect) {
         let y = area.y + area.h / 2 + 40;
         let cx = area.x + area.w / 2;
-        (Rect::new(cx - 150, y, 144, 38), Rect::new(cx + 6, y, 144, 38))
+        (Rect::new(cx - 154, y, 144, 38), Rect::new(cx + 10, y, 144, 38))
     }
 
     fn hit(&self, area: Rect, x: i32, y: i32) -> Option<Hot> {
@@ -172,7 +172,7 @@ impl App for Camera {
                 let msg = if camera::list().is_empty() { "Nessuna fotocamera trovata" } else { "La fotocamera si sta avviando…" };
                 text::draw_centered(c, Font::Strong, cx, stage.y + stage.h / 2, msg, 0xFFFF_FFFF);
                 if camera::list().is_empty() {
-                    let why = "justOS non ha ancora un driver per le webcam USB: arriverà con un aggiornamento.";
+                    let why = "Collega una webcam USB: si accende da sola.";
                     text::draw_centered(c, Font::Small, cx, stage.y + stage.h / 2 + 26, why, 0xFF8E_8E93);
                 }
             }

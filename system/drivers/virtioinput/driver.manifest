@@ -1,0 +1,8 @@
+# Pointing devices of virtual machines (QEMU/KVM): virtio-mouse,
+# virtio-tablet and virtio-multitouch, the touch screen of a virtual tablet.
+name        = virtioinput
+version     = 1.0.0
+class       = input
+description = virtio mouse, tablet or touch screen
+author      = justOS
+match       = pci 1af4:1052     # modern only

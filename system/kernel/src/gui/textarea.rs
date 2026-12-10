@@ -525,6 +525,7 @@ impl TextArea {
     }
 
     pub fn draw(&mut self, c: &mut Canvas, r: Rect, focused: bool) {
+        crate::gui::ui::caret_shown(focused);
         let inner = self.inner(r);
         self.layout(inner.w);
         self.view_h = inner.h;

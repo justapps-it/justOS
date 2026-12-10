@@ -19,6 +19,7 @@ mod camera;
 mod disks;
 mod recorder;
 pub mod paint;
+pub mod defaults;
 mod emojis;
 mod photos;
 mod picker;
@@ -58,6 +59,7 @@ pub fn open_with(kind: &str, path: &str) -> Option<Box<dyn App>> {
         "textedit" if !dir => Box::new(textedit::TextEdit::new(Some(path))),
         "photos" | "viewer" if matches!(ext.as_str(), "qoi" | "png" | "jpg" | "jpeg" | "gif") => Box::new(Viewer::new(path)),
         "music" if ext == "wav" => Box::new(music::Music::with_file(path)),
+        "paint" if !dir => Box::new(paint::Paint::open(path)),
         _ => return None,
     })
 }
@@ -555,6 +557,11 @@ pub fn start_for(path: &str) -> Start {
     }
 }
 
+/// Whether the system has Firefox.
+pub fn firefox_installed() -> bool {
+    is_file(FIREFOX)
+}
+
 /// Firefox, when the system has it, opening `arg` (an address or the Linux
 /// path of a page).
 fn firefox(arg: &str) -> Option<Start> {
@@ -1034,6 +1041,11 @@ pub fn for_file(path: &str) -> Opener {
     }
     if crate::store::is_package(&name) {
         return Opener::Install(String::from(path));
+    }
+    // The app chosen in Impostazioni › App predefinite, when it is not
+    // justOS's own choice.
+    if let Some(app) = defaults::other_app(path).and_then(|id| open_with(id, path)) {
+        return Opener::App(app);
     }
     // Web pages in Firefox, when the system has it (it sees the files of
     // the system volume only).

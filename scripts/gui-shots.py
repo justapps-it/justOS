@@ -103,6 +103,23 @@ class Qmp:
             events.append({"type": "btn", "data": {"button": button, "down": down}})
         self.cmd("input-send-event", events=events)
 
+    def touch(self, x, y, phase):
+        """A finger on a virtio-multitouch screen (-device virtio-multitouch-pci):
+        phase "begin" puts it down at x, y, "update" moves it, "end" lifts it."""
+        # The finger lifts with tracking id -1, as on Linux; a "btn touch"
+        # would go to the first device with buttons (the PS/2 mouse).
+        mtt = lambda kind, **d: {"type": "mtt", "data": dict(
+            type=kind, slot=0, **{"tracking-id": -1 if kind == "end" else 1}, **d)}
+        events = []
+        if phase == "begin":
+            events.append(mtt("begin", axis="x", value=0))
+        if phase in ("begin", "update"):
+            events.append(mtt("data", axis="x", value=int(x * 32767 / (W - 1))))
+            events.append(mtt("data", axis="y", value=int(y * 32767 / (H - 1))))
+        if phase == "end":
+            events.append(mtt("end", axis="x", value=0))
+        self.cmd("input-send-event", events=events)
+
     def key(self, name):
         keys = name.split("-")
         self.cmd("send-key", keys=[{"type": "qcode", "data": k} for k in keys])
@@ -334,6 +351,14 @@ def main():
                     time.sleep(0.08)
                     q.pointer(x, y, False, button)
                     time.sleep(0.12)
+            elif op == "touch":
+                # touch X Y [MS]: a finger down, held MS (80) and lifted;
+                # needs -device virtio-multitouch-pci.
+                x, y = int(a[0]), int(a[1])
+                q.touch(x, y, "begin")
+                time.sleep(int(a[2]) / 1000 if len(a) > 2 else 0.08)
+                q.touch(x, y, "end")
+                time.sleep(0.12)
             elif op == "move":
                 q.pointer(int(a[0]), int(a[1]))
             elif op == "drag":

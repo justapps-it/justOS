@@ -59,6 +59,9 @@ pub struct Pointer {
     pub wheel: i32,
     /// The position is absolute (a tablet), not a sum of movements.
     pub absolute: bool,
+    /// The last touch came from a finger or a pen on the screen (not a
+    /// mouse): a long touch is the right button.
+    pub touch: bool,
 }
 
 struct State {
@@ -113,7 +116,7 @@ static STATE: IrqLock<State> = IrqLock::new(State {
     gui_queue: VecDeque::new(),
     logo_since: 0,
     logo_used: false,
-    pointer: Pointer { x: 0, y: 0, buttons: 0, wheel: 0, absolute: false },
+    pointer: Pointer { x: 0, y: 0, buttons: 0, wheel: 0, absolute: false, touch: false },
     pointer_seen: false,
     clicks: VecDeque::new(),
     serial: [0; 8],
@@ -286,12 +289,19 @@ pub fn driver_event(_device: u32, kind: u32, code: u32, value: i32) {
         INPUT_REL => {
             let mut s = STATE.lock();
             s.pointer_seen = true;
+            // A mouse moved: the pointer is no finger any more.
+            s.pointer.touch = false;
             match code {
                 justdk::AXIS_X => s.pointer.x = s.pointer.x.saturating_add(value),
                 justdk::AXIS_Y => s.pointer.y = s.pointer.y.saturating_add(value),
                 justdk::AXIS_WHEEL => s.pointer.wheel = s.pointer.wheel.saturating_add(value),
                 _ => {}
             }
+        }
+        justdk::INPUT_ABS if code == justdk::AXIS_TOUCH => {
+            let mut s = STATE.lock();
+            s.pointer_seen = true;
+            s.pointer.touch = true;
         }
         justdk::INPUT_ABS => {
             // Absolute positions are scaled to the screen.

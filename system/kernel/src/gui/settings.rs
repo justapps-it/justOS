@@ -6,6 +6,7 @@ use crate::fs;
 use crate::sync::IrqLock;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const FILE: &str = "sys:/system/settings";
@@ -73,6 +74,9 @@ pub struct Settings {
     pub contrast: bool,
     /// The first start's notification about "Da Windows a justOS" was shown.
     pub welcomed: bool,
+    /// The app chosen for a kind of file ([`super::apps::defaults`]): the
+    /// kind's key and the app.
+    pub open_with: Vec<(String, String)>,
 }
 
 impl Default for Settings {
@@ -107,6 +111,7 @@ impl Default for Settings {
             auto_theme: false,
             contrast: false,
             welcomed: false,
+            open_with: Vec::new(),
         }
     }
 }
@@ -208,6 +213,7 @@ fn load() -> Settings {
             "ip-dns" => s.ip_dns = String::from(v),
             "contrast" => s.contrast = v == "on",
             "welcomed" => s.welcomed = v == "yes",
+            k if k.starts_with("open-") => s.open_with.push((String::from(&k[5..]), String::from(v.trim()))),
             "theme" => {
                 s.light = v == "light";
                 s.auto_theme = v == "auto";
@@ -288,6 +294,9 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     }
     if s.welcomed {
         text.push_str("welcomed=yes\n");
+    }
+    for (k, v) in &s.open_with {
+        text.push_str(&format!("open-{k}={v}\n"));
     }
     if s.mirror {
         text.push_str("mirror=on\n");

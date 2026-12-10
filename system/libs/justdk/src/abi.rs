@@ -262,6 +262,11 @@ pub const KEY_REPEAT: i32 = 2;
 pub const AXIS_X: u32 = 0;
 pub const AXIS_Y: u32 = 1;
 pub const AXIS_WHEEL: u32 = 2;
+/// With [`INPUT_ABS`]: a finger or a pen touches the screen (`value` 1) or
+/// was lifted (0), sent before the left button's event. The pointer is
+/// then a finger: a long touch is the right button, touching a text field
+/// brings up the keyboard on the screen.
+pub const AXIS_TOUCH: u32 = 3;
 
 // ----------------------------------------------------------------------------
 // Network
@@ -630,6 +635,45 @@ pub struct KernelApi {
     /// there are, or [`E_NODEV`] when the firmware does not know the
     /// controller. The devices are powered on (`_PS0`) first.
     pub i2c_bus: unsafe extern "C" fn(device: u32, bus: *mut crate::i2c::I2cBus, slaves: *mut crate::i2c::I2cSlave, cap: usize) -> Status,
+    // Cameras
+    /// Registers a camera (see [`CameraDesc`]); returns its number. The
+    /// kernel starts it only while a program shows what it sees.
+    pub camera_register: unsafe extern "C" fn(device: u32, desc: *const CameraDesc) -> Status,
+    /// Hands the kernel a picture from camera `camera` (the number
+    /// `camera_register` returned): `len` bytes in `format` (`CAMERA_*`),
+    /// `width` x `height`. The kernel copies it; it converts only the
+    /// pictures a program looks at. Safe from any thread and from a USB
+    /// controller's callbacks (not from interrupt handlers).
+    pub camera_frame: unsafe extern "C" fn(camera: u32, format: u32, width: u32, height: u32, data: *const u8, len: usize),
+}
+
+// ----------------------------------------------------------------------------
+// Cameras
+
+/// Picture formats of [`KernelApi::camera_frame`]: 0xAARRGGBB words, top
+/// row first.
+pub const CAMERA_RGB32: u32 = 0;
+/// YUY2 (4:2:2: Y0 U Y1 V for two pixels).
+pub const CAMERA_YUY2: u32 = 1;
+/// NV12 (4:2:0: the Y plane, then U and V interleaved at half size).
+pub const CAMERA_NV12: u32 = 2;
+/// A Motion JPEG frame: a JPEG file, maybe without its Huffman tables.
+pub const CAMERA_MJPEG: u32 = 3;
+
+/// Starts or stops a camera: [`OK`] or an error.
+pub type CameraOp = unsafe extern "C" fn(ctx: *mut c_void) -> Status;
+
+/// A camera a driver hands to the kernel. The kernel calls `start` when a
+/// program wants pictures (then the driver sends them with
+/// `camera_frame`) and `stop` a little after the last one stopped looking;
+/// both from a kernel thread, never at the same time.
+#[repr(C)]
+pub struct CameraDesc {
+    pub ctx: *mut c_void,
+    pub start: CameraOp,
+    pub stop: CameraOp,
+    /// Name of the camera ("HD Webcam"), NUL-padded.
+    pub name: [u8; 40],
 }
 
 // ----------------------------------------------------------------------------

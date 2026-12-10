@@ -438,6 +438,44 @@ true` e implementa `Host::stop` (il controller si ferma) e `Host::restart`
 prima della sospensione toglie tutti i dispositivi collegati, al risveglio
 li trova di nuovo e li enumera, e i driver di classe ripartono con `probe`.
 
+### Webcam (UVC) e trasferimenti isocroni
+
+Le webcam USB sono di classe video (`0E`) e mandano le immagini con
+trasferimenti **isocroni**: a ogni intervallo un pacchetto, senza
+ripetizioni. Per questo `UsbInterface` ha in fondo due funzioni:
+
+- `set_alternate(ctx, interfaccia, alternativa)`: sceglie un'impostazione
+  alternativa dell'interfaccia. `justusb` chiede al controller di togliere
+  gli endpoint della vecchia e mettere quelli della nuova
+  (`Host::set_alternate`), poi manda `SET_INTERFACE`. L'alternativa 0 non
+  ha endpoint: la webcam spenta non occupa banda.
+- `iso_start(ctx, endpoint, callback, contesto)`: come `poll_start`, ma
+  sull'endpoint isocrono; il callback riceve ogni pacchetto arrivato.
+  `poll_stop` lo ferma.
+
+Per ora solo `xhci` le implementa (gli altri controller rispondono
+`E_UNSUPPORTED`). Prepara un anello di TD isocroni (un TRB Isoch per la
+prima pagina, TRB Normal per le altre, mai oltre un confine di 64 KiB),
+con la dimensione per intervallo presa dal descrittore compagno SuperSpeed
+o da `mps × (burst+1) × (mult+1)`; ogni TD finito viene consegnato e
+rimesso in coda, quelli saltati (underrun, overrun, servizio mancato)
+vengono rimessi in coda senza dati.
+
+Il driver `uvc` (regola `usb-class 0E:02`) legge con `justdk::uvc` i
+descrittori dello streaming (formati YUY2, NV12 e MJPEG, con le loro
+misure), sceglie la misura più vicina a 640×480 (prima YUY2, poi MJPEG,
+poi NV12), negozia con PROBE e COMMIT e prende l'alternativa più piccola
+che basta per il pacchetto massimo. Dai pacchetti toglie l'intestazione
+UVC e ricompone le immagini seguendo il bit FID ed EOF.
+
+Le webcam si registrano con `camera_register(dispositivo, &CameraDesc)`:
+nome, contesto e due funzioni `start` e `stop`. Il kernel le accende solo
+mentre un'app guarda (la Fotocamera) e le spegne dopo 2 secondi che
+nessuno guarda. Il driver manda le immagini con `camera_frame(id, formato,
+larghezza, altezza, dati)` nel formato della webcam (`CAMERA_RGB32`,
+`CAMERA_YUY2`, `CAMERA_NV12`, `CAMERA_MJPEG`); la conversione in pixel la
+fa il kernel solo quando un'app chiede l'ultima immagine.
+
 ### Bluetooth
 
 `btusb` è il driver dei controller Bluetooth USB: la classe standard
@@ -554,7 +592,8 @@ orizzontale (l'interfaccia di input ha solo la rotella verticale).
 
 ## Driver virtio
 
-`justvirtio` è la parte comune ai driver virtio (`virtioblk`, `virtionet`).
+`justvirtio` è la parte comune ai driver virtio (`virtioblk`, `virtionet`,
+`virtioinput`).
 Trova l'interfaccia moderna (virtio 1.0, con le capability PCI) o quella
 legacy (porte I/O), negozia le funzioni e prepara le code. Offre anche le
 interruzioni MSI-X o la linea classica. Un driver virtio nuovo deve solo
@@ -599,6 +638,7 @@ della scheda non funzionano.
 | `ohci` | controller USB 1.1 degli altri produttori (per classe PCI) | provato, anche con hub |
 | `usbhid` | tastiere, mouse e tavolette USB | provato |
 | `usbstorage` | chiavette e dischi USB (bulk-only, SCSI) | provato, anche come disco di sistema |
+| `uvc` | webcam USB (classe video, UVC 1.0–1.5): YUY2, NV12, MJPEG, su xHCI | scritto per intero (descrittori, negoziazione, isocroni, ricomposizione: `cargo test -p justdk`); QEMU non ha webcam USB, sull'hardware vero non verificato |
 | `btusb` | Bluetooth USB (classe E0/01/01), Realtek RTL8852BU/8852AU/8852CU/8761BU/8822CU con il firmware | provato su un RTL8852BU emulato (`make test-bt`); sul chip vero non verificato |
 | `e1000` | Intel 82540/82545/82574 | provato |
 | `e1000` | Intel 8254x, 8257x, 82583 | stessa interfaccia, non provato su hardware |
@@ -608,6 +648,7 @@ della scheda non funzionano.
 | `rtl8139` | Realtek RTL8139 e schede derivate | provato |
 | `pcnet` | AMD PCnet-PCI II e successive | provato |
 | `virtionet` | schede di rete virtio (legacy e moderna) | provato |
+| `virtioinput` | mouse, tavoletta e schermo touch virtio (`virtio-mouse`, `virtio-tablet`, `virtio-multitouch`): eventi Linux in coda 0, il primo dito è il puntatore, il tocco lungo il tasto destro | provato in QEMU (`-device virtio-multitouch-pci`) |
 | `rtl8169` | Realtek RTL8169 (I/O, linea classica), RTL8111/8168 (MSI, MSI-X), RTL8125 2,5 Gbit (MSI-X) | provato su modello |
 | `rtl8169` | Realtek RTL810x e le altre revisioni | stessa interfaccia, non provato su hardware |
 | `iwlwifi` | Wi-Fi Intel AX200, AX201, AX210, AX211 (e le CNVi Killer) | scritto per intero (accensione, firmware e PNVM da `system/firmware/iwlwifi`, comandi di inizio, contesti, stazioni e code, ricezione, trasmissione, `wifi_register`); ricerca, cifratura e velocità le fa il kernel. Ogni passo scrive `stage N` nel registro. Non provato su hardware |

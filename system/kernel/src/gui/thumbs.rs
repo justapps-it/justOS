@@ -204,7 +204,7 @@ pub fn decode(data: &[u8]) -> Option<Canvas> {
 /// The file, a piece at a time: the file system's lock is let go between
 /// pieces, so the interface never waits long for it. Stops early when the
 /// first piece already says the picture is too large.
-fn read(path: &fs::Path, size: u64) -> Option<Vec<u8>> {
+pub fn read(path: &fs::Path, size: u64) -> Option<Vec<u8>> {
     let size = size.min(MAX_FILE) as usize;
     let mut data = alloc::vec![0u8; size];
     let mut at = 0;

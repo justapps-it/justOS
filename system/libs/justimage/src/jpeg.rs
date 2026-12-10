@@ -194,8 +194,12 @@ pub fn size(d: &[u8]) -> Option<(u32, u32)> {
 
 pub fn decode(d: &[u8]) -> Option<Canvas> {
     let mut q = [[1u16; 64]; 4];
-    let mut dc: [Huff; 4] = Default::default();
-    let mut ac: [Huff; 4] = Default::default();
+    // The tables of the standard (K.3) until the file brings its own:
+    // Motion JPEG from webcams leaves them out.
+    use crate::jpeg_enc::{AC_CHROMA_BITS, AC_CHROMA_VALS, AC_LUMA_BITS, AC_LUMA_VALS, DC_CHROMA_BITS, DC_LUMA_BITS, DC_VALS};
+    let mut dc: [Huff; 4] = [Huff::new(&DC_LUMA_BITS, &DC_VALS), Huff::new(&DC_CHROMA_BITS, &DC_VALS), Huff::default(), Huff::default()];
+    let mut ac: [Huff; 4] =
+        [Huff::new(&AC_LUMA_BITS, &AC_LUMA_VALS), Huff::new(&AC_CHROMA_BITS, &AC_CHROMA_VALS), Huff::default(), Huff::default()];
     let mut comps: Vec<Comp> = Vec::new();
     let (mut w, mut h) = (0usize, 0usize);
     let mut progressive = false;

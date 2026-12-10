@@ -487,6 +487,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "uvc"
+version = "1.0.0"
+dependencies = [
+ "justdrv",
+]
+
+[[package]]
 name = "virtioblk"
 version = "1.1.0"
 dependencies = [
@@ -497,6 +504,14 @@ dependencies = [
 [[package]]
 name = "virtiogpu"
 version = "1.2.0"
+dependencies = [
+ "justdrv",
+ "justvirtio",
+]
+
+[[package]]
+name = "virtioinput"
+version = "1.0.0"
 dependencies = [
  "justdrv",
  "justvirtio",

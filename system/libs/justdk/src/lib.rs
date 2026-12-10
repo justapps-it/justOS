@@ -39,5 +39,6 @@ pub mod manifest;
 pub mod package;
 pub mod syscall;
 pub mod usb;
+pub mod uvc;
 
 pub use abi::*;

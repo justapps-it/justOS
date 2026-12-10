@@ -15,7 +15,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use justdrv::hid::{self, Field};
 use justdrv::usb::*;
-use justdrv::{DeviceInfo, IrqLock, Status, ABS_MAX, AXIS_WHEEL, AXIS_X, AXIS_Y, E_NODEV, INPUT_ABS, INPUT_BUTTON, INPUT_KEY, INPUT_REL};
+use justdrv::{DeviceInfo, IrqLock, Status, ABS_MAX, AXIS_TOUCH, AXIS_WHEEL, AXIS_X, AXIS_Y, E_NODEV, INPUT_ABS, INPUT_BUTTON, INPUT_KEY, INPUT_REL};
 use justdrv::{KEY_PRESSED, KEY_RELEASED, KEY_REPEAT, OK};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -118,6 +118,9 @@ impl Hid {
             }
             if let Some(y) = r.abs_y {
                 justdrv::input_event(dev, INPUT_ABS, AXIS_Y, y);
+            }
+            if let Some(t) = r.touch {
+                justdrv::input_event(dev, INPUT_ABS, AXIS_TOUCH, t as i32);
             }
             let changed = {
                 let mut k = self.keys.lock();

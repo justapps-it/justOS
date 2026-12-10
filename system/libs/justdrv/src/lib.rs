@@ -842,6 +842,18 @@ pub fn capture_register(device: u32, desc: &'static CaptureDesc) -> Status {
     unsafe { (api().capture_register)(device, desc) }
 }
 
+/// Registers a camera; returns its number or an error.
+pub fn camera_register(device: u32, desc: &'static CameraDesc) -> Status {
+    // SAFETY: kernel call with a valid descriptor.
+    unsafe { (api().camera_register)(device, desc) }
+}
+
+/// Hands the kernel a picture from `camera` in `format` (`CAMERA_*`).
+pub fn camera_frame(camera: u32, format: u32, width: u32, height: u32, data: &[u8]) {
+    // SAFETY: kernel call; the kernel copies the bytes before returning.
+    unsafe { (api().camera_frame)(camera, format, width, height, data.as_ptr(), data.len()) }
+}
+
 /// Registers a Bluetooth controller; returns its number or an error.
 pub fn hci_register(device: u32, desc: &'static HciDesc) -> Status {
     // SAFETY: kernel call with a valid descriptor.

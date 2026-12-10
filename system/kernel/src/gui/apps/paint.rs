@@ -102,6 +102,18 @@ impl Paint {
         Paint::with(Canvas::new(960, 600, 0xFFFF_FFFF), None, None)
     }
 
+    /// The picture at `path` (a QOI, PNG, JPEG or GIF), opened from File.
+    pub fn open(path: &str) -> Paint {
+        match load(path) {
+            Some(img) => Paint::with(img, None, Some(String::from(path))),
+            None => {
+                let mut p = Paint::new();
+                p.note = String::from("Impossibile aprire l'immagine");
+                p
+            }
+        }
+    }
+
     /// A snip, saved at `path` already.
     pub fn snip(shot: &Canvas, path: Option<String>) -> Paint {
         let img = flat(shot);
@@ -694,7 +706,14 @@ impl App for Paint {
         c.fill_round(st, 12, if ui::is_light() { 0xFFDD_DDE2 } else { 0xFF2A_2A30 });
         let v = self.view(area);
         c.shadow(v, 2, 10, 60);
-        c.draw_scaled(&self.img, v, 255);
+        if v.w * c.scale() < self.img.pixel_width() {
+            // Shrunk to fit: filtered, or thin lines and letters lose
+            // whole columns of pixels.
+            c.draw_resampled(&self.img, v.x * 256, v.y * 256, v.w * 256, v.h * 256, 255);
+        } else {
+            // As big or bigger: sharp pixels, for drawing.
+            c.draw_scaled(&self.img, v, 255);
+        }
         // The foot: the size, and what happened last.
         let foot = format!("{} × {} pixel", self.img.pixel_width(), self.img.pixel_height());
         let fy = st.bottom() + 15;
