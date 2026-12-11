@@ -24,7 +24,7 @@ serial export WINEDEBUG=err+all,fixme-all
 serial export M=inst
 serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\chrome.msi /qn & echo !M!-chrome=!errorlevel!"
 until 900 inst-chrome=
-serial ./wine64 cmd /v:on /c "start /wait Z:\home\vscodium.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=!runcode & echo !M!-vscodium=!errorlevel!"
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\vscodium.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-vscodium=!errorlevel!"
 until 900 inst-vscodium=
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\telegram.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-telegram=!errorlevel!"
 until 600 inst-telegram=
