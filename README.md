@@ -82,6 +82,19 @@ Permissions asked on first use, A/B updates that roll back by themselves, a pair
 
 <br>
 
+### Who makes it
+
+justOS is made by **two 16-year-old students** from Italy. We build it with the
+help of AI coding agents, and we say so openly. That didn't make it simple:
+an operating system from scratch is a lot of hard problems, from page tables
+and interrupts to file systems, drivers and Wine. Steering the agents,
+checking their work, finding out why something breaks on real hardware and
+deciding how the system should work took a lot of time and a lot of study on
+our part: we had to learn how a computer works from the ground up to get
+here.
+
+<br>
+
 <div align="center">
 <img src="docs/screenshots/readme/desktop.jpg" alt="The justOS desktop: greeting, calendar and system widgets on the left, the clock at the top, the dock at the bottom over a Dolomites wallpaper" width="100%">
 <sub>The desktop: widgets on the left, the clock at the top, and the bar at the bottom, here in its dock shape.</sub>
