@@ -1,0 +1,82 @@
+# Bigger Windows programs under Wine (Chromium, Electron, Qt, .NET, GTK):
+# as winapps.steps, each installer silently (inst-<name>=<code> in the
+# serial log), then each program in its window (<name>.png), then closed.
+#
+# download chrome.msi https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
+# download vscodium.exe gh:VSCodium/vscodium:VSCodiumSetup-x64-*.exe
+# download telegram.exe gh:telegramdesktop/tdesktop:tsetup-x64.*.exe
+# download pwsh.msi gh:PowerShell/PowerShell:PowerShell-*-win-x64.msi
+# download sharex.exe gh:ShareX/ShareX:ShareX-*-setup.exe
+# download zoom.msi https://zoom.us/client/latest/ZoomInstallerFull.msi?archType=x64
+# download gimp.exe https://download.gimp.org/gimp/v2.10/windows/gimp-2.10.38-setup.exe
+# download steam.exe https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+# The marker of the installers' exit codes comes from the environment, so
+# that the command line the console echoes does not have it already.
+serial export M=inst
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\chrome.msi /qn & echo !M!-chrome=!errorlevel!"
+until 900 inst-chrome=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\vscodium.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=!runcode & echo !M!-vscodium=!errorlevel!"
+until 900 inst-vscodium=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\telegram.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-telegram=!errorlevel!"
+until 600 inst-telegram=
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\pwsh.msi /qn & echo !M!-pwsh=!errorlevel!"
+until 900 inst-pwsh=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\sharex.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORUN & echo !M!-sharex=!errorlevel!"
+until 600 inst-sharex=
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\zoom.msi /qn & echo !M!-zoom=!errorlevel!"
+until 900 inst-zoom=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\gimp.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS & echo !M!-gimp=!errorlevel!"
+until 1200 inst-gimp=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\steam.exe /S & echo !M!-steam=!errorlevel!"
+until 600 inst-steam=
+shot installed
+serial ./wine64 cmd /c dir /b "C:\Program Files" "C:\Program Files (x86)"
+wait 10
+serial ./wine64 "C:\Program Files\Google\Chrome\Application\chrome.exe" --no-first-run about:version &
+wait 90
+shot chrome
+serial ./wine64 taskkill /f /im chrome.exe
+wait 15
+serial ./wine64 "C:\Program Files\VSCodium\VSCodium.exe" &
+wait 90
+shot vscodium
+serial ./wine64 taskkill /f /im VSCodium.exe
+wait 15
+serial ./wine64 "C:\Program Files\Telegram Desktop\Telegram.exe" &
+wait 60
+shot telegram
+serial ./wine64 taskkill /f /im Telegram.exe
+wait 10
+serial ./wine64 "C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -Command "'pwsh-' + 'ok ' + $PSVersionTable.PSVersion"
+wait 60
+serial ./wine64 "C:\Program Files\ShareX\ShareX.exe" &
+wait 90
+shot sharex
+serial ./wine64 taskkill /f /im ShareX.exe
+wait 10
+serial ./wine64 "C:\Program Files\Zoom\bin\Zoom.exe" &
+wait 60
+shot zoom
+serial ./wine64 taskkill /f /im Zoom.exe
+wait 10
+serial ./wine64 "C:\Program Files\GIMP 2\bin\gimp-2.10.exe" &
+wait 120
+shot gimp
+serial ./wine64 taskkill /f /im gimp-2.10.exe
+wait 10
+serial ./wine64 "C:\Program Files (x86)\Steam\steam.exe" &
+wait 180
+shot steam
+serial ./wine64 taskkill /f /im steam.exe
+wait 10
+serial shutdown
+wait 20

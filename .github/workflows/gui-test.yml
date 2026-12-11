@@ -87,6 +87,24 @@ jobs:
             echo "put /home/$(basename "$f")"
           done
 
+      # Public programs a script needs: lines "# download <name> <source>" in
+      # its .steps file, where the source is a URL or gh:<owner>/<repo>:<pattern>
+      # (that asset of the repository's latest release). Each goes in /home/<name>.
+      - name: Downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/dl
+          grep -E '^# download ' "scripts/gui/${{ inputs.steps }}.steps" | while read -r _ _ name src; do
+            case "$src" in
+              gh:*) spec=${src#gh:}; gh release download -R "${spec%%:*}" -p "${spec#*:}" -O "build/dl/$name" ;;
+              *) curl -fsSL --retry 3 -o "build/dl/$name" "$src" ;;
+            esac || { echo "::warning::not downloaded: $name ($src)"; continue; }
+            tools/target/release/justtool fs build/justos-gui.img put "build/dl/$name" "/home/$name"
+            echo "put /home/$name ($(du -h "build/dl/$name" | cut -f1), $src)"
+          done
+          rm -rf build/dl
+
       - name: Run
         run: |
           cat "scripts/gui/${{ inputs.setup }}.steps" "scripts/gui/${{ inputs.steps }}.steps" > build/gui.steps

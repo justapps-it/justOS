@@ -1,0 +1,99 @@
+# Common Windows programs under Wine, as someone coming from Windows would
+# install them: each installer runs silently (its exit code goes to the
+# serial log as inst-<name>=<code>), then each program is opened in a
+# window of its own, photographed (<name>.png) and closed. Runs after
+# setup.steps; the installers come from the projects' own sites and
+# releases (gui-test.yml's Downloads step).
+#
+# download npp.exe gh:notepad-plus-plus/notepad-plus-plus:npp.*.Installer.x64.exe
+# download 7zip.exe gh:ip7z/7zip:7z*-x64.exe
+# download keepassxc.msi gh:keepassxreboot/keepassxc:KeePassXC-*-Win64.msi
+# download audacity.exe gh:audacity/audacity:audacity-win-*-64bit.exe
+# download git.exe gh:git-for-windows/git:Git-*-64-bit.exe
+# download vlc.exe https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe
+# download python.exe https://www.python.org/ftp/python/3.13.1/python-3.13.1-amd64.exe
+# download winrar.exe https://www.rarlab.com/rar/winrar-x64-701.exe
+# download putty.exe https://the.earth.li/~sgtatham/putty/latest/w64/putty.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+# The marker of the installers' exit codes comes from the environment, so
+# that the command line the console echoes does not have it already.
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\npp.exe /S & echo !M!-npp=!errorlevel!"
+until 300 inst-npp=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\7zip.exe /S & echo !M!-7zip=!errorlevel!"
+until 300 inst-7zip=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\winrar.exe /S & echo !M!-winrar=!errorlevel!"
+until 300 inst-winrar=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\vlc.exe /S & echo !M!-vlc=!errorlevel!"
+until 600 inst-vlc=
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\keepassxc.msi /qn & echo !M!-keepassxc=!errorlevel!"
+until 600 inst-keepassxc=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\audacity.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-audacity=!errorlevel!"
+until 600 inst-audacity=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\git.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-git=!errorlevel!"
+until 900 inst-git=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\python.exe /quiet InstallAllUsers=1 PrependPath=1 Include_test=0 & echo !M!-python=!errorlevel!"
+until 900 inst-python=
+shot installed
+serial ./wine64 cmd /c dir /b "C:\Program Files"
+wait 10
+# Each program in its window.
+serial ./wine64 "C:\Program Files\Notepad++\notepad++.exe" &
+wait 45
+shot npp
+serial ./wine64 taskkill /f /im notepad++.exe
+wait 10
+serial ./wine64 "C:\Program Files\7-Zip\7zFM.exe" &
+wait 40
+shot 7zip
+serial ./wine64 taskkill /f /im 7zFM.exe
+wait 10
+serial ./wine64 "C:\Program Files\WinRAR\WinRAR.exe" &
+wait 40
+shot winrar
+serial ./wine64 taskkill /f /im WinRAR.exe
+wait 10
+serial ./wine64 "C:\Program Files\VideoLAN\VLC\vlc.exe" &
+wait 60
+shot vlc
+serial ./wine64 taskkill /f /im vlc.exe
+wait 10
+serial ./wine64 "C:\Program Files\KeePassXC\KeePassXC.exe" &
+wait 60
+shot keepassxc
+serial ./wine64 taskkill /f /im KeePassXC.exe
+wait 10
+serial ./wine64 "C:\Program Files\Audacity\Audacity.exe" &
+wait 90
+shot audacity
+serial ./wine64 taskkill /f /im Audacity.exe
+wait 10
+serial ./wine64 Z:\home\putty.exe &
+wait 30
+shot putty
+serial ./wine64 taskkill /f /im putty.exe
+wait 10
+serial ./wine64 "C:\Program Files\Git\cmd\git.exe" --version
+wait 30
+serial ./wine64 "C:\Program Files\Git\git-bash.exe" &
+wait 60
+shot gitbash
+serial ./wine64 taskkill /f /im mintty.exe
+wait 10
+serial ./wine64 "C:\Program Files\Python313\python.exe" -c "import sys, ssl, sqlite3, tkinter; print('python' + '-ok', sys.version)"
+wait 40
+serial ./wine64 "C:\Program Files\Python313\pythonw.exe" -m idlelib &
+wait 60
+shot idle
+serial ./wine64 taskkill /f /im pythonw.exe
+wait 10
+serial shutdown
+wait 20
