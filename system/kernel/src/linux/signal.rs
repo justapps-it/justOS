@@ -293,6 +293,29 @@ fn queue(st: &mut LinuxState, sig: u32, tid: Option<Tid>, info: [u8; 32]) {
     QUEUED.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The signals waiting in process `pid` and each thread's mask, in
+/// words (the shell's `sigs`). None if it is not a Linux program.
+pub fn describe(pid: u32) -> Option<alloc::vec::Vec<alloc::string::String>> {
+    use alloc::format;
+    with_state_of(pid, |st| {
+        let mut out = alloc::vec::Vec::new();
+        for (tid, t) in &st.sigthreads {
+            out.push(format!("thread {tid}: mask {:#x}{}", t.mask, if t.saved.is_some() { " (sigsuspend)" } else { "" }));
+        }
+        for p in &st.pending {
+            let to = p.tid.map_or_else(|| alloc::string::String::from("process"), |t| format!("thread {t}"));
+            let action = match action(st, p.sig) {
+                Action::Handle => "handled",
+                Action::Ignore => "ignored",
+                Action::Stop => "stops",
+                Action::Terminate => "ends it",
+            };
+            out.push(format!("pending signal {} for {to} ({action})", p.sig));
+        }
+        out
+    })
+}
+
 /// Sends `sig` to process `pid`, or to one of its threads. False if there
 /// is no such process.
 fn send(pid: u32, tid: Option<Tid>, sig: u32, info: [u8; 32]) -> bool {

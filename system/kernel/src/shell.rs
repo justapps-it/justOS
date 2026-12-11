@@ -67,6 +67,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("bt", "[scan|pair|connect|disconnect|forget <dispositivo>|on|off]", "Bluetooth: l'adattatore, i dispositivi, l'associazione"),
     ("mem", "", "quanta memoria è in uso"),
     ("ps", "", "programmi e thread in esecuzione"),
+    ("sigs", "[pid]", "segnali in attesa e maschere dei thread di un programma Linux (senza pid: i programmi con segnali in attesa)"),
     ("kill", "<pid>", "termina un programma"),
     ("jobs", "", "i programmi sospesi con Ctrl+Z o mandati avanti con bg"),
     ("fg", "[pid]", "riprende in primo piano un programma sospeso"),
@@ -625,9 +626,35 @@ impl Shell {
                 println!("{DIM}  tid  pid  state      cpu     name{RESET}");
                 for t in task::list() {
                     let pid = if t.pid == 0 { String::from("-") } else { t.pid.to_string() };
-                    println!("{:>5} {:>4}  {:<9}  {:>5}ms  {}", t.tid, pid, t.state.name(), t.cpu_ms, t.name);
+                    let call = t.in_call.map(|n| format!("  (syscall {n})")).unwrap_or_default();
+                    println!("{:>5} {:>4}  {:<9}  {:>5}ms  {}{call}", t.tid, pid, t.state.name(), t.cpu_ms, t.name);
                 }
             }
+            "sigs" => match rest.first().and_then(|p| p.parse::<u32>().ok()) {
+                Some(pid) => match crate::linux::signal::describe(pid) {
+                    Some(lines) => {
+                        for l in lines {
+                            println!("{l}");
+                        }
+                    }
+                    None => println!("sigs <pid>: non è un programma Linux"),
+                },
+                None => {
+                    // Every Linux program with a signal waiting.
+                    let mut pids: Vec<u32> = task::list().iter().map(|t| t.pid).filter(|&p| p != 0).collect();
+                    pids.sort_unstable();
+                    pids.dedup();
+                    for pid in pids {
+                        let lines = crate::linux::signal::describe(pid).unwrap_or_default();
+                        if lines.iter().any(|l| l.starts_with("pending")) {
+                            println!("{DIM}process {pid}{RESET}");
+                            for l in lines {
+                                println!("  {l}");
+                            }
+                        }
+                    }
+                }
+            },
             "cpus" => {
                 let (running, ready) = task::on_cpus();
                 for (i, tid) in running.iter().enumerate() {

@@ -1,0 +1,33 @@
+# Why a Windows program can outlive taskkill: VSCodium (Electron, several
+# processes) started, then ended with taskkill; ps (with the system call
+# each thread waits in) and sigs (signals not taken) before and after.
+#
+# download vscodium.exe gh:VSCodium/vscodium:VSCodiumSetup-x64-[0-9.]+\.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\vscodium.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-vscodium=!errorlevel!"
+until 900 inst-vscodium=
+serial ./wine64 "C:\Program Files\VSCodium\VSCodium.exe" &
+wait 90
+shot vscodium
+serial ps
+wait 5
+serial strace on 62,200,234 
+serial ./wine64 taskkill /f /t /im VSCodium.exe
+wait 15
+serial strace off
+serial ps
+wait 5
+serial sigs
+wait 5
+shot after
+serial ./wine64 tasklist
+wait 20

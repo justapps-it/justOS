@@ -986,6 +986,8 @@ pub struct ThreadInfo {
     pub user_ticks: u64,
     /// Times it was switched to.
     pub runs: u64,
+    /// The Linux system call it waits in, while it is not running.
+    pub in_call: Option<u32>,
 }
 
 pub fn list() -> Vec<ThreadInfo> {
@@ -1001,6 +1003,7 @@ pub fn list() -> Vec<ThreadInfo> {
             ticks: t.cpu_ticks,
             user_ticks: t.user_ticks,
             runs: t.runs,
+            in_call: (t.state != State::Running && t.in_call != 0).then(|| t.in_call - 1),
         })
         .collect()
 }
