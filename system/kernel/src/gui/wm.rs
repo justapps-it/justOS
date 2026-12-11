@@ -784,7 +784,12 @@ impl Window {
             if clip.intersect(&shown) == shown {
                 self.drawn_title = title.clone();
             }
-            let room = split.map_or(pill.x, |(sp, _)| sp.right()) - t.x - 40;
+            let mut room = split.map_or(pill.x, |(sp, _)| sp.right()) - t.x - 40;
+            // The menus follow a long title at a third of the row
+            // ([`menu_rects`](Self::menu_rects)): it ends before them.
+            if split.is_none() && !self.menu_rects().is_empty() {
+                room = room.min(t.w / 3);
+            }
             let name = text::fit(Font::Strong15, &title, room);
             let fg = if focused { th(TITLE_INK, 0xFF1D_1D1F) } else { th(TITLE_INK_DIM, 0xFF8E_8E93) };
             text::draw(c, Font::Strong15, t.x + 22, t.y + (TITLE_H - lh) / 2, &name, fg);
