@@ -39,6 +39,10 @@
 #    symbolic link with /usr/bin/ln. AutoCAD's Identity Manager and its
 #    Licensing Service make junctions for their Current folders, and
 #    without them all of AutoCAD's install rolls back;
+#  - taskkill-all-instances.patch (taskkill.exe, also built here):
+#    taskkill /im kills every process of that name, as on Windows; Wine's
+#    marked only the first, so VSCodium's second main process (and its
+#    window) outlived taskkill /f /t /im VSCodium.exe;
 #  - rpcrt4-ncalrpc-noauth.patch: without NTLM (Samba's ntlm_auth, not in
 #    justOS), a local RPC call (ncalrpc) that asks for it goes without
 #    authentication, as the server's registration does, instead of failing
@@ -120,7 +124,7 @@ WIN=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows
 KHRONOS=khronos-api_4.6+git20220505-1_all.deb
 KHRONOS_SUM=8564a5c60381df8b5dd789429e1fcac88901401ec4da40acdf6d64ded227ca81
 DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11"
-PROGRAMS="cmd"
+PROGRAMS="cmd taskkill"
 
 [ -f "$WIN/ntdll.dll" ] || exit 0
 if ! grep -q "^wine $VERSION~" "$OUT/usr/PACKAGES" 2>/dev/null; then

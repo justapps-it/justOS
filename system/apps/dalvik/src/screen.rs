@@ -257,8 +257,13 @@ impl Screen {
             Ok(()) => None,
             Err(Throw::Exit(code)) => Some(code),
             Err(Throw::Ex(ex)) => {
-                let s = vm.describe(&ex);
+                let mut s = vm.describe(&ex);
                 justrt::eprintln!("dalvik: {s}");
+                // dalvik only knows part of Android: the app likely wants
+                // the rest, which "App Android" (the store's ATL) has.
+                if s.contains("not available on justOS") || s.contains("NoClassDefFoundError") {
+                    s.push_str(" — Per le app Android complete installa «App Android» dal Negozio.");
+                }
                 self.error = Some(s);
                 vm.ui.dirty = true;
                 None

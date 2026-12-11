@@ -1,0 +1,34 @@
+description: taskkill /im marks every process of that name
+
+Wine 10.0 marked only the first process matching /im; Windows ends all of
+them (VSCodium runs two main processes, one survived).
+
+--- a/programs/taskkill/taskkill.c
++++ b/programs/taskkill/taskkill.c
+@@ -173,7 +173,7 @@
+ {
+     DWORD self_pid = GetCurrentProcessId();
+     const WCHAR *p = str;
+-    BOOL is_numeric;
++    BOOL is_numeric, found = FALSE;
+     unsigned int i;
+     DWORD pid;
+ 
+@@ -212,14 +212,16 @@
+         if (!wcsicmp(process_list[i].p.szExeFile, str) && !process_list[i].matched)
+         {
+             process_list[i].matched = TRUE;
++            found = TRUE;
+             if (process_list[i].p.th32ProcessID == self_pid)
+             {
+                 taskkill_message(STRING_SELF_TERMINATION);
+                 *status_code = 1;
+             }
+-            return;
+         }
+     }
++    if (found)
++        return;
+ 
+ not_found:
+     taskkill_message_printfW(STRING_SEARCH_FAILED, str);
