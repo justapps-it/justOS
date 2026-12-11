@@ -5,11 +5,11 @@
 # setup.steps; the installers come from the projects' own sites and
 # releases (gui-test.yml's Downloads step).
 #
-# download npp.exe gh:notepad-plus-plus/notepad-plus-plus:npp.*.Installer.x64.exe
-# download 7zip.exe gh:ip7z/7zip:7z*-x64.exe
-# download keepassxc.msi gh:keepassxreboot/keepassxc:KeePassXC-*-Win64.msi
-# download audacity.exe gh:audacity/audacity:audacity-win-*-64bit.exe
-# download git.exe gh:git-for-windows/git:Git-*-64-bit.exe
+# download npp.exe gh:notepad-plus-plus/notepad-plus-plus:npp\.[0-9.]+\.Installer\.x64\.exe
+# download 7zip.exe gh:ip7z/7zip:7z[0-9]+-x64\.exe
+# download keepassxc.msi gh:keepassxreboot/keepassxc:KeePassXC-[0-9.]+-Win64\.msi
+# download audacity.exe gh:audacity/audacity:audacity-win-[0-9.]+-(64bit|x64)\.exe
+# download git.exe gh:git-for-windows/git:Git-[0-9.]+-64-bit\.exe
 # download vlc.exe https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe
 # download python.exe https://www.python.org/ftp/python/3.13.1/python-3.13.1-amd64.exe
 # download winrar.exe https://www.rarlab.com/rar/winrar-x64-701.exe

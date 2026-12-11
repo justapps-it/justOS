@@ -88,8 +88,8 @@ jobs:
           done
 
       # Public programs a script needs: lines "# download <name> <source>" in
-      # its .steps file, where the source is a URL or gh:<owner>/<repo>:<pattern>
-      # (that asset of the repository's latest release). Each goes in /home/<name>.
+      # its .steps file, where the source is a URL or gh:<owner>/<repo>:<regex>
+      # (the first asset of the repository's latest release whose name matches). Each goes in /home/<name>.
       - name: Downloads
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,7 +97,10 @@ jobs:
           mkdir -p build/dl
           grep -E '^# download ' "scripts/gui/${{ inputs.steps }}.steps" | while read -r _ _ name src; do
             case "$src" in
-              gh:*) spec=${src#gh:}; gh release download -R "${spec%%:*}" -p "${spec#*:}" -O "build/dl/$name" ;;
+              gh:*) spec=${src#gh:}; repo=${spec%%:*}
+                    url=$(gh api "repos/$repo/releases/latest" --jq '.assets[].browser_download_url' | grep -E "/${spec#*:}\$" | head -1)
+                    [ -n "$url" ] || gh api "repos/$repo/releases/latest" --jq '"  assets of " + .tag_name + ": " + ([.assets[].name] | join(" "))'
+                    [ -n "$url" ] && curl -fsSL --retry 3 -o "build/dl/$name" "$url" ;;
               *) curl -fsSL --retry 3 -o "build/dl/$name" "$src" ;;
             esac || { echo "::warning::not downloaded: $name ($src)"; continue; }
             tools/target/release/justtool fs build/justos-gui.img put "build/dl/$name" "/home/$name"
