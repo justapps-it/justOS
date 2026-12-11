@@ -626,7 +626,7 @@ impl Shell {
                 println!("{DIM}  tid  pid  state      cpu     name{RESET}");
                 for t in task::list() {
                     let pid = if t.pid == 0 { String::from("-") } else { t.pid.to_string() };
-                    let call = t.in_call.map(|n| format!("  (syscall {n})")).unwrap_or_default();
+                    let call = t.in_call.map(|n| alloc::format!("  (syscall {n})")).unwrap_or_default();
                     println!("{:>5} {:>4}  {:<9}  {:>5}ms  {}{call}", t.tid, pid, t.state.name(), t.cpu_ms, t.name);
                 }
             }
