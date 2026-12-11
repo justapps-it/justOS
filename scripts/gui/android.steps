@@ -11,22 +11,22 @@
 # download binaryeye.apk gh:markusfisch/BinaryEye:[^/]*\.apk
 # download calculator.apk gh:FossifyOrg/Calculator:[^/]*\.apk
 # download notes.apk gh:FossifyOrg/Notes:[^/]*\.apk
-# download editor.apk gh:billthefarmer/editor:[^/]*\.apk
+# download clock.apk gh:FossifyOrg/Clock:[^/]*\.apk
 # download keepassdx.apk gh:Kunzisoft/KeePassDX:[^/]*libre[^/]*\.apk
 serial install android
-until 1800 /opt/android/atl-run
+until 900 /opt/android/atl-run
 wait 5
 serial ls sys:/home
 wait 5
 # The first app also compiles the runtime (~/.cache/art).
-serial sys:/home/editor.apk &
+serial sys:/home/calculator.apk &
 wait 240
-shot editor
+shot calculator
 key alt-f4
 wait 10
-serial sys:/home/calculator.apk &
+serial sys:/home/clock.apk &
 wait 90
-shot calculator
+shot clock
 key alt-f4
 wait 10
 serial sys:/home/notes.apk &

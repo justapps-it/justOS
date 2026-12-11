@@ -322,12 +322,28 @@ pub type Progress<'p> = &'p mut dyn FnMut(u64, Option<u64>) -> bool;
 pub type Sink<'s> = &'s mut dyn FnMut(&[u8]) -> bool;
 
 /// Sends a request and hands a successful reply's body to `sink` piece by
-/// piece; an unsuccessful one comes back whole in the response.
-#[allow(dead_code)] // for streamed answers
+/// piece, following redirects as [`fetch`] does (GitHub's release files
+/// are on another host); an unsuccessful reply comes back whole in the
+/// response.
 pub fn stream(req: &Request<'_>, sink: Sink<'_>) -> Result<Response, String> {
-    let url = Url::parse(req.url).ok_or_else(|| format!("not a web address: {}", req.url))?;
-    let (status, headers, body) = once(&url, req.method, req.headers, req.body, &mut |_, _| true, Some(sink))?;
-    Ok(Response { status, headers, body, url })
+    let mut url = Url::parse(req.url).ok_or_else(|| format!("not a web address: {}", req.url))?;
+    let mut method = req.method;
+    let mut body = req.body;
+    for _ in 0..10 {
+        let (status, headers, data) = once(&url, method, req.headers, body, &mut |_, _| true, Some(&mut *sink))?;
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if let Some(loc) = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("location")).map(|(_, v)| v.clone()) {
+                url = url.join(&loc).ok_or("bad redirect")?;
+                if status == 303 || ((status == 301 || status == 302) && method == "POST") {
+                    method = "GET";
+                    body = None;
+                }
+                continue;
+            }
+        }
+        return Ok(Response { status, headers, body: data, url });
+    }
+    Err("too many redirects".to_string())
 }
 
 /// Sends a request and reads the whole reply, following redirects.
