@@ -1,0 +1,35 @@
+# Git Bash (mintty) under Wine: its window opens and closes. Mintty is held
+# open after bash ends (-h always) to read what bash said, then bash is
+# started interactively without mintty, and the processes are listed.
+#
+# download git.exe gh:git-for-windows/git:Git-[0-9.]+-64-bit\.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\git.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-git=!errorlevel!"
+until 900 inst-git=
+serial export WINEDEBUG=err+all,warn+process,fixme-all
+serial ./wine64 "C:\Program Files\Git\usr\bin\mintty.exe" -h always /usr/bin/bash --login -i &
+wait 60
+shot held
+serial ps
+serial ./wine64 tasklist
+wait 10
+serial ./wine64 taskkill /f /im mintty.exe
+wait 10
+serial ./wine64 "C:\Program Files\Git\usr\bin\mintty.exe" -h always /usr/bin/bash -c "echo mintty-ok; tty; sleep 20" &
+wait 15
+shot echo
+wait 20
+serial ./wine64 "C:\Program Files\Git\bin\bash.exe" --login -i -c "echo login-ok; tty"
+wait 40
+serial ./wine64 "C:\Program Files\Git\git-bash.exe" &
+wait 20
+shot gitbash
+serial ps
