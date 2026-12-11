@@ -47,6 +47,47 @@ rm -rf "$TREE"; mkdir -p "$TREE"
     --update-cache --no-scripts --no-progress \
     add alpine-baselayout-data musl android-translation-layer \
         mesa-dri-gallium mesa-egl font-dejavu adwaita-icon-theme
+
+# api-impl.jar (ATL's Android API, in Java) built again from ATL's sources
+# at the commit Alpine packaged, with the methods real apps call that it
+# lacks (atl/api-stubs.java, e.g. Window.setExitTransition, whose absence
+# crashed Markor). The commit comes from the package's APKBUILD in aports,
+# at the aports commit the package records; the boot classpath and dx from
+# art_standalone-dev, installed into a tree of their own; javac is the host's.
+atl_api_impl() {
+    aports=$(awk '/^P:android-translation-layer$/{f=1} f&&/^c:/{print substr($0,3); exit}' "$TREE/lib/apk/db/installed")
+    commit=
+    for repo in testing community; do
+        commit=$(curl -sSf "https://gitlab.alpinelinux.org/alpine/aports/-/raw/$aports/$repo/android-translation-layer/APKBUILD" 2>/dev/null |
+            sed -n 's/^_commit="*\([0-9a-f]\{7,\}\)"*.*/\1/p') && [ -n "$commit" ] && break
+    done
+    [ -n "$commit" ] || { echo "atl.sh: no ATL commit in aports $aports" >&2; exit 1; }
+    echo "ATL $commit (aports $aports)"
+    src=$OUT/atl-src
+    rm -rf "$src"
+    git clone -q --filter=blob:none https://gitlab.com/android_translation_layer/android_translation_layer.git "$src"
+    git -C "$src" checkout -q "$commit"
+    python3 "$HERE/atl/apistubs.py" "$HERE/atl/api-stubs.java" "$src/src/api-impl"
+
+    dev=$OUT/dev
+    rm -rf "$dev"; mkdir -p "$dev"
+    "$OUT/apk.static" --arch x86_64 --root "$dev" --usermode --initdb --keys-dir "$OUT/keys" \
+        -X "$MIRROR/edge/main" -X "$MIRROR/edge/community" -X "$MIRROR/edge/testing" \
+        --update-cache --no-scripts --no-progress add art_standalone-dev
+    boot=$dev/usr/lib/java/core-all_classes.jar:$dev/usr/lib/java/core-junit_classes.jar:$dev/usr/lib/java/junit-runner_classes.jar
+    dx=$(find "$dev" -name 'dx.jar' | head -n 1)
+    [ -s "$dev/usr/lib/java/core-all_classes.jar" ] && [ -n "$dx" ] || { echo "atl.sh: art_standalone-dev without core-all_classes.jar or dx.jar" >&2; exit 1; }
+
+    # The sources meson compiles (src/api-impl/meson.build's srcs).
+    python3 -c 'import re,sys; print("\n".join(sys.argv[2]+"/"+f for f in re.findall(r"'"'"'([^'"'"']+\.java)'"'"'", open(sys.argv[1]).read())))' \
+        "$src/src/api-impl/meson.build" "$src/src/api-impl" > "$OUT/api-impl.srcs"
+    rm -rf "$OUT/api-impl"; mkdir -p "$OUT/api-impl"
+    javac -nowarn -bootclasspath "$boot" -source 1.8 -target 1.8 -encoding UTF-8 -Xlint:-options -parameters \
+        -d "$OUT/api-impl" @"$OUT/api-impl.srcs"
+    java -cp "$dx" com.android.dx.command.Main --dex --output="$TREE/usr/lib/java/dex/android_translation_layer/api-impl.jar" "$OUT/api-impl"
+    rm -rf "$OUT/api-impl" "$dev" "$src"
+}
+atl_api_impl
 rm -rf "$TREE/var/cache/apk" "$TREE/etc/apk/keys"
 mkdir -p "$TREE/etc/apk/keys" && cp "$OUT/keys"/*.pub "$TREE/etc/apk/keys/"
 

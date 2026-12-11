@@ -1,0 +1,43 @@
+# Builds the store's "App Android" archive (tools/linux/atl.sh: Alpine's
+# Android Translation Layer, with api-impl rebuilt) and attaches it to a
+# release, by hand (Actions > App Android > Run workflow). The log ends with
+# the archive's SHA-256 and size for rootfs/system/store-catalog.json.
+name: App Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to attach android-atl-<date>.tar.xz to"
+        required: true
+        default: "v0.17.0"
+
+permissions:
+  contents: write
+
+jobs:
+  atl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools openjdk-17-jdk-headless
+
+      - name: Archive
+        run: |
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          tools/linux/atl.sh build/atl
+
+      - name: Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name=android-atl-$(date -u +%Y%m%d).tar.xz
+          mv build/atl/android-atl.tar.xz "build/atl/$name"
+          gh release upload "${{ inputs.tag }}" "build/atl/$name" --clobber
+          echo "url https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}/$name"
+          sha256sum "build/atl/$name"
+          stat -c %s "build/atl/$name"
