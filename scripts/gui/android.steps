@@ -1,0 +1,64 @@
+# Real Android apps, as someone would get them: "App Android" (the Android
+# Translation Layer) installed from the store, then each .apk, downloaded
+# from its project's releases or from F-Droid (gui-test.yml's Downloads
+# step), opened in a window of its own, photographed (<name>.png) and
+# closed. Runs after setup.steps; what the apps print goes to the serial
+# log.
+#
+# download fdroid.apk https://f-droid.org/F-Droid.apk
+# download newpipe.apk gh:TeamNewPipe/NewPipe:NewPipe_v[0-9.]+\.apk
+# download markor.apk gh:gsantner/markor:[^/]*\.apk
+# download binaryeye.apk gh:markusfisch/BinaryEye:[^/]*\.apk
+# download calculator.apk gh:FossifyOrg/Calculator:[^/]*\.apk
+# download notes.apk gh:FossifyOrg/Notes:[^/]*\.apk
+# download editor.apk gh:billthefarmer/editor:[^/]*\.apk
+# download keepassdx.apk gh:Kunzisoft/KeePassDX:[^/]*libre[^/]*\.apk
+serial install android
+until 1800 /opt/android/atl-run
+wait 5
+serial ls sys:/home
+wait 5
+# The first app also compiles the runtime (~/.cache/art).
+serial sys:/home/editor.apk &
+wait 240
+shot editor
+key alt-f4
+wait 10
+serial sys:/home/calculator.apk &
+wait 90
+shot calculator
+key alt-f4
+wait 10
+serial sys:/home/notes.apk &
+wait 90
+shot notes
+key alt-f4
+wait 10
+serial sys:/home/markor.apk &
+wait 90
+shot markor
+key alt-f4
+wait 10
+serial sys:/home/binaryeye.apk &
+wait 90
+shot binaryeye
+key alt-f4
+wait 10
+serial sys:/home/keepassdx.apk &
+wait 90
+shot keepassdx
+key alt-f4
+wait 10
+serial sys:/home/newpipe.apk &
+wait 120
+shot newpipe
+key alt-f4
+wait 10
+serial sys:/home/fdroid.apk &
+wait 120
+shot fdroid
+key alt-f4
+wait 10
+serial ps
+wait 5
+shot end
