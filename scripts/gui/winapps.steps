@@ -10,7 +10,7 @@
 # download keepassxc.msi gh:keepassxreboot/keepassxc:KeePassXC-[0-9.]+-(Win64|x64)\.msi
 # download audacity.msi gh:audacity/audacity:audacity-win-[0-9.]+-(64bit|x64|x86_64)\.(exe|msi)
 # download git.exe gh:git-for-windows/git:Git-[0-9.]+-64-bit\.exe
-# download vlc.exe https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe
+# download vlc-setup.exe https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe
 # download python.exe https://www.python.org/ftp/python/3.13.1/python-3.13.1-amd64.exe
 # download winrar.exe https://www.rarlab.com/rar/winrar-x64-701.exe
 # download putty.exe https://the.earth.li/~sgtatham/putty/latest/w64/putty.exe
@@ -32,7 +32,7 @@ serial ./wine64 cmd /v:on /c "start /wait Z:\home\7zip.exe /S & echo !M!-7zip=!e
 until 300 inst-7zip=
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\winrar.exe /S & echo !M!-winrar=!errorlevel!"
 until 300 inst-winrar=
-serial ./wine64 cmd /v:on /c "start /wait Z:\home\vlc.exe /S & echo !M!-vlc=!errorlevel!"
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\vlc-setup.exe /S & echo !M!-vlc=!errorlevel!"
 until 600 inst-vlc=
 serial ps
 wait 5
