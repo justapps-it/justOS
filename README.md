@@ -49,7 +49,8 @@ A from-scratch system is usually a demo. justOS is meant for everyday use, so
 it ships with a **Linux compatibility layer** and its own **Wayland
 compositor** (a user-space program the kernel restarts if it fails). Debian's Firefox ESR comes preinstalled, and GTK programs,
 LibreOffice, GIMP and Blender install from the Store. **Wine 10** opens
-Windows `.exe` and `.msi` files with a double click.
+Windows `.exe` and `.msi` files with a double click: Microsoft 365's Word and
+Excel run.
 
 The interface is designed like a phone's: one **dynamic bar** at the bottom
 changes shape to become the dock, the search, the control center, a
@@ -208,6 +209,10 @@ in justScript.
 <td><img src="docs/screenshots/readme/app-gimp.jpg" alt="GIMP 3 welcome dialog" width="100%"><br><sub><b>GIMP 3</b>, a GTK program, with the justOS theme.</sub></td>
 <td><img src="docs/screenshots/readme/app-blender.jpg" alt="Blender 5.2 with the default cube" width="100%"><br><sub><b>Blender 5.2</b> from blender.org, rendered by the CPU (Mesa llvmpipe).</sub></td>
 </tr>
+<tr>
+<td><img src="docs/screenshots/readme/app-excel.jpg" alt="Microsoft Excel with an empty workbook" width="100%"><br><sub><b>Microsoft Excel</b> from Microsoft 365, installed with Microsoft's own installer and run by Wine.</sub></td>
+<td></td>
+</tr>
 </table>
 
 ### First boot
@@ -335,7 +340,7 @@ An honest account of what works and what doesn't yet.
 | Installation on the internal disk | ✅ Works | Whole disk or alongside Windows (UEFI); tested in QEMU, not yet on real hardware. |
 | Time zones, static IP address | ✅ Works | Daylight saving time, network time, static IP in Settings → Network. |
 | Phone (Link) | ✅ Works | Tested against a simulated phone; the Android app is not yet tested on a real phone. |
-| Windows programs | 🟡 Partly | 7-Zip, PuTTY and Notepad++ work, installers included. AutoCAD 2027: the installer reaches Autodesk's licensing service but doesn't finish yet. Recent 3D games are slow (no GPU). No guarantee for any given program. |
+| Windows programs | 🟡 Partly | Microsoft 365 installs with Microsoft's installer; Word and Excel open and work; PowerPoint is not verified yet. 7-Zip, PuTTY and Notepad++ work, installers included. AutoCAD 2027: the installer reaches Autodesk's licensing service but doesn't finish yet. Recent 3D games are slow (no GPU). No guarantee for any given program. |
 | Real hardware | 🟡 Partly | Many drivers are tested only in QEMU; details in [docs/driver.md](docs/driver.md#hardware-supportato). |
 | Bluetooth | 🟡 Partly | Keyboards, mice and A2DP audio with pairing, tested on an emulated controller. |
 | Touch screens | 🟡 Partly | Tested with QEMU's virtio touch screen; USB and I²C touch screens not yet on real hardware. |

@@ -667,6 +667,11 @@ fn default_env(own: &[String]) -> Vec<String> {
         // Sound: the kernel's PulseAudio server (libpulse would otherwise
         // look in the runtime folder, then try to start a server).
         .chain([alloc::format!("PULSE_SERVER=unix:{}", pulse::SOCKET)])
+        // Under QEMU's emulator (TCG) Mesa's software renderer goes
+        // without AVX: TCG gets AVX2's gathers (vpgatherdd) wrong, and
+        // llvmpipe's texture reads then fault far outside the texture
+        // (Excel stopped on its splash). On a real processor it keeps all.
+        .chain(crate::arch::cpu::emulated().then(|| String::from("GALLIUM_OVERRIDE_CPU_CAPS=sse4.1")))
         // GTK and GLib: settings in a file (there is no dconf service), so
         // that justOS's defaults in /etc/glib-2.0/settings/defaults apply
         // (the file chooser opens in the program's folder, not on an empty

@@ -72,7 +72,20 @@
 #  - d3d11-shared-resources.patch: textures shared by handle between the
 #    Direct3D devices of a program (Office draws on one, composes on another);
 #  - dxgi-sequential-keep-contents.patch: after a present the back buffer of a
-#    sequential swap chain holds the frame presented, which Office draws on.
+#    sequential swap chain holds the frame presented, which Office draws on;
+#  - winewayland-client-stacking.patch (winewayland.so, the Wayland driver,
+#    a Unix library also built here in place of Debian's): the surfaces of
+#    windows drawn with OpenGL or Direct3D are stacked as their windows, a
+#    child above its parent; Excel's sheet stayed blank under its desk.
+#    The driver must lay out the table of OpenGL functions as Debian's
+#    opengl32.so does: Debian makes wgl_driver.h anew from the registry of
+#    its khronos-api package (debian-opengl-generate.patch), so the same is
+#    done here with khronos-api 4.6+git20220505-1, the one Debian's wine
+#    10.0~repack-6 was built with (from deb.debian.org, checked against its
+#    SHA-256). It needs Wayland's, xkbcommon's and EGL's headers (Debian
+#    and Ubuntu: libwayland-dev libxkbcommon-dev libxkbregistry-dev
+#    libegl-dev) and Perl's XML::LibXML (libxml-libxml-perl); without them
+#    Debian's driver stays.
 #
 # Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
 # winebuild lays out delay imports (without it the build's ntdll.dll
@@ -101,6 +114,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VERSION=10.0
 SUM=c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601
 WIN=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows
+KHRONOS=khronos-api_4.6+git20220505-1_all.deb
+KHRONOS_SUM=8564a5c60381df8b5dd789429e1fcac88901401ec4da40acdf6d64ded227ca81
 DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11"
 PROGRAMS="cmd"
 
@@ -116,10 +131,20 @@ for tool in x86_64-w64-mingw32-gcc flex bison; do
     fi
 done
 
+# The Wayland driver, when its headers are here (else Debian's stays).
+WAYLAND=no
+if pkg-config --exists wayland-client wayland-egl xkbcommon xkbregistry egl 2>/dev/null \
+   && command -v wayland-scanner > /dev/null && perl -MXML::LibXML -e 1 2>/dev/null; then
+    WAYLAND=yes
+else
+    echo "winentdll: warning: no Wayland, xkbcommon or EGL headers or no XML::LibXML, winewayland.so stays Debian's (Excel's sheet stays blank)" >&2
+fi
+
 mkdir -p "$CACHE"
 CACHE=$(cd "$CACHE" && pwd)
 # The build is kept for these patches: any change to them builds again.
 STAMP=$(cat "$HERE"/wine/*.patch | sha256sum | cut -c1-16)
+[ $WAYLAND = no ] || STAMP=$STAMP-wl
 BUILT=$CACHE/dlls-$STAMP
 if [ ! -d "$BUILT" ]; then
     TAR=$CACHE/wine-$VERSION.tar.xz
@@ -135,16 +160,31 @@ if [ ! -d "$BUILT" ]; then
     for p in "$HERE"/wine/*.patch; do
         patch -d "$CACHE/src/wine-$VERSION" -p1 -s < "$p"
     done
+    GL=--without-opengl; WL=--without-wayland; UNIX=
+    if [ $WAYLAND = yes ]; then
+        DEB=$CACHE/$KHRONOS
+        if [ ! -f "$DEB" ] || ! echo "$KHRONOS_SUM  $DEB" | sha256sum -c --status; then
+            echo "winentdll: downloading $KHRONOS"
+            curl -sSfL -o "$DEB.part" "https://deb.debian.org/debian/pool/main/k/khronos-api/$KHRONOS"
+            echo "$KHRONOS_SUM  $DEB.part" | sha256sum -c --status || { echo "winentdll: $KHRONOS: wrong SHA-256" >&2; rm -f "$DEB.part"; exit 1; }
+            mv "$DEB.part" "$DEB"
+        fi
+        rm -rf "$CACHE/khronos" && mkdir -p "$CACHE/khronos"
+        (cd "$CACHE/khronos" && ar x "$DEB" && tar -xf data.tar.*)
+        sed -i "s#/usr/share/khronos-api/#$CACHE/khronos/usr/share/khronos-api/#" "$CACHE/src/wine-$VERSION/dlls/opengl32/make_opengl"
+        (cd "$CACHE/src/wine-$VERSION/dlls/opengl32" && ./make_opengl)
+        GL=--with-opengl; WL=--with-wayland; UNIX=dlls/winewayland.drv/winewayland.so
+    fi
     echo "winentdll: building $DLLS $PROGRAMS (log: $CACHE/build/build.log)"
     # Only what these DLLs need: no Unix libraries, one architecture.
     # Debian's paths, for the wineserver (it finds its NLS files by them).
     (cd "$CACHE/build" && "$CACHE/src/wine-$VERSION/configure" --enable-win64 --enable-archs=x86_64 \
         --prefix=/usr --bindir=/usr/lib/wine --datadir=/usr/share/wine \
         --without-x --without-freetype --without-gstreamer --without-cups --without-sane --without-krb5 \
-        --without-gphoto --without-pulse --without-alsa --without-vulkan --without-opengl --without-wayland \
+        --without-gphoto --without-pulse --without-alsa --without-vulkan $GL $WL \
         --without-dbus --without-netapi --without-unwind --without-gnutls --without-pcap --without-usb \
         --without-v4l2 --without-udev --without-capi --without-sdl --without-osmesa --without-ffmpeg \
-        > build.log 2>&1 && make -j"$(nproc)" $(for d in $DLLS; do echo dlls/$d/x86_64-windows/$d.dll; done) $(for d in $PROGRAMS; do echo programs/$d/x86_64-windows/$d.exe; done) server/wineserver >> build.log 2>&1) \
+        > build.log 2>&1 && make -j"$(nproc)" $(for d in $DLLS; do echo dlls/$d/x86_64-windows/$d.dll; done) $(for d in $PROGRAMS; do echo programs/$d/x86_64-windows/$d.exe; done) server/wineserver $UNIX >> build.log 2>&1) \
         || { echo "winentdll: the build failed, see $CACHE/build/build.log; its errors:" >&2
              grep -a -B2 -A6 "error:" "$CACHE/build/build.log" | head -60 >&2
              tail -15 "$CACHE/build/build.log" >&2; exit 1; }
@@ -153,12 +193,22 @@ if [ ! -d "$BUILT" ]; then
     for d in $PROGRAMS; do cp "$CACHE/build/programs/$d/x86_64-windows/$d.exe" "$BUILT.part/"; done
     cp "$CACHE/build/server/wineserver" "$BUILT.part/wineserver64"
     strip "$BUILT.part/wineserver64" 2>/dev/null || true
+    if [ -n "$UNIX" ]; then
+        cp "$CACHE/build/$UNIX" "$BUILT.part/winewayland.so"
+        strip "$BUILT.part/winewayland.so" 2>/dev/null || true
+    fi
     mv "$BUILT.part" "$BUILT"
-    rm -rf "$CACHE/src" "$CACHE/build"
+    rm -rf "$CACHE/src" "$CACHE/build" "$CACHE/khronos"
 fi
 for d in $DLLS; do cp "$BUILT/$d.dll" "$WIN/$d.dll"; done
 for d in $PROGRAMS; do cp "$BUILT/$d.exe" "$WIN/$d.exe"; done
 if [ -f "$OUT/usr/lib/wine/wineserver64" ]; then
     cp "$BUILT/wineserver64" "$OUT/usr/lib/wine/wineserver64"
 fi
-echo "winentdll: $DLLS, $PROGRAMS and the wineserver of Wine $VERSION with $(ls "$HERE"/wine/*.patch | wc -l) patches"
+UNIXDIR=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-unix
+WLDRV=
+if [ -f "$BUILT/winewayland.so" ] && [ -f "$UNIXDIR/winewayland.so" ]; then
+    cp "$BUILT/winewayland.so" "$UNIXDIR/winewayland.so"
+    WLDRV=", winewayland.so"
+fi
+echo "winentdll: $DLLS, $PROGRAMS$WLDRV and the wineserver of Wine $VERSION with $(ls "$HERE"/wine/*.patch | wc -l) patches"

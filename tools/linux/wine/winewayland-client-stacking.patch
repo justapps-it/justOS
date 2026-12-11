@@ -1,0 +1,59 @@
+winewayland.drv: Client surfaces stacked as their windows.
+
+Every client surface (a window drawn with OpenGL, Vulkan or Direct3D) was
+placed just above the toplevel's own surface when it was configured, so the
+one configured last went to the bottom of them. A parent window drawn with
+Direct3D then hid its children: Excel's desk (XLDESK) covered the sheet
+inside it, which stayed blank. Now each configure places all the client
+surfaces of the toplevel again from the window tree: a child above its
+parent, siblings in their z-order.
+
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -552,6 +552,31 @@
+ }
+ 
+ /**********************************************************************
++ *          restack_client_surfaces
++ *
++ * Places the client subsurfaces of a window and of its children, children
++ * last, each above the one placed before (*below): a child window above its
++ * parent, siblings in their z-order, from the bottom.
++ */
++static void restack_client_surfaces(HWND hwnd, HWND toplevel, struct wl_surface **below)
++{
++    struct wayland_win_data *data;
++    HWND child;
++
++    if ((data = wayland_win_data_get_nolock(hwnd)) && data->client_surface &&
++        data->client_surface->wl_subsurface && data->client_surface->toplevel == toplevel)
++    {
++        wl_subsurface_place_above(data->client_surface->wl_subsurface, *below);
++        *below = data->client_surface->wl_surface;
++    }
++
++    if (!(child = NtUserGetWindowRelative(hwnd, GW_CHILD))) return;
++    for (child = NtUserGetWindowRelative(child, GW_HWNDLAST); child;
++         child = NtUserGetWindowRelative(child, GW_HWNDPREV))
++        restack_client_surfaces(child, toplevel, below);
++}
++
++/**********************************************************************
+  *          wayland_surface_reconfigure_client
+  *
+  * Reconfigures the subsurface covering the client area.
+@@ -579,8 +604,13 @@
+ 
+     if (client->wl_subsurface)
+     {
++        struct wl_surface *below = surface->wl_surface;
++
+         wl_subsurface_set_position(client->wl_subsurface, x, y);
+-        wl_subsurface_place_above(client->wl_subsurface, surface->wl_surface);
++        /* Each client surface just above the window's own would put the one
++         * placed last at the bottom: a parent's (Excel's desk, drawn with
++         * Direct3D as the sheet inside it) would hide its children. */
++        restack_client_surfaces(surface->hwnd, surface->hwnd, &below);
+     }
+ 
+     if (width != 0 && height != 0)

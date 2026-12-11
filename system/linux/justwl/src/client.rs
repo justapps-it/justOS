@@ -252,6 +252,8 @@ struct Pending {
     scale: Option<i32>,
     /// set_input_region: Some(None) is all of the surface.
     input: Option<Option<Region>>,
+    /// set_opaque_region: Some(None) is none of it.
+    opaque: Option<Option<Region>>,
     /// wp_viewport's source and destination (Some(None): unset).
     view_src: Option<Option<[i32; 4]>>,
     view_dst: Option<Option<(i32, i32)>>,
@@ -337,6 +339,10 @@ struct Surface {
     mapped: bool,
     /// Where it takes input; None is all of it.
     input: Option<Region>,
+    /// Where the client says its content is opaque: there the buffer's
+    /// alpha is not looked at, as Weston does (Wine's Direct3D windows
+    /// leave it at 0 in buffers that have one, and showed nothing).
+    opaque: Option<Region>,
     role: Role,
     /// Its subsurfaces and itself, bottom to top.
     stack: Vec<u32>,
@@ -359,6 +365,7 @@ impl Surface {
             scale: 1,
             mapped: false,
             input: None,
+            opaque: None,
             role: Role::None,
             stack: vec![id],
             frames: Vec::new(),
@@ -955,7 +962,7 @@ impl Client {
             }
             return;
         }
-        let input = if op == 5 {
+        let input = if op == 4 || op == 5 {
             let r = a.uint();
             Some(match self.objs.get(&r).map(|o| &o.data) {
                 Some(Data::Region(reg)) => Some(reg.clone()),
@@ -972,9 +979,7 @@ impl Client {
                 s.pend.buffer = buffer;
             }
             2 => s.pend.damage = s.pend.damage.union(&sane_rect(a.int(), a.int(), a.int(), a.int())),
-            4 => {
-                let _ = a.uint(); // the opaque region: a hint
-            }
+            4 => s.pend.opaque = input,
             5 => s.pend.input = input,
             6 => self.commit(id),
             7 => {
@@ -1393,6 +1398,9 @@ impl Client {
         }
         if let Some(input) = pend.input {
             s.input = input;
+        }
+        if let Some(opaque) = pend.opaque {
+            s.opaque = opaque;
         }
         if let Some(v) = pend.view_src {
             s.view_src = v;
@@ -2065,16 +2073,35 @@ fn import(s: &mut Surface, b: &Buf, damage: Rect) -> bool {
         return full;
     }
     let mut row = vec![0u8; r.w as usize * 4];
+    // Pixels to units, for the opaque region.
+    let (sx0, sy0, sw, sh) = s.source_px();
+    let (uw, uh) = s.size();
+    let viewported = s.viewported();
+    let k = s.scale.max(1);
+    let opaque = s.opaque.take();
+    let unit = |x: i32, y: i32| {
+        if viewported {
+            ((x - sx0) as i64 * uw as i64 / sw.max(1) as i64, (y - sy0) as i64 * uh as i64 / sh.max(1) as i64)
+        } else {
+            ((x / k) as i64, (y / k) as i64)
+        }
+    };
     for y in r.y..r.bottom() {
         let at = b.off + y as u64 * b.stride as u64 + r.x as u64 * 4;
         let n = shm.read_at(at, &mut row, size);
         row[n..].fill(0);
         let dst = &mut s.px[(y * b.w + r.x) as usize..(y * b.w + r.right()) as usize];
-        for (d, p) in dst.iter_mut().zip(row.as_chunks::<4>().0) {
+        for (i, (d, p)) in dst.iter_mut().zip(row.as_chunks::<4>().0).enumerate() {
             let v = u32::from_le_bytes(*p);
-            *d = if b.format == FORMAT_XRGB { v | 0xff00_0000 } else { unpremultiply(v) };
+            let solid = b.format == FORMAT_XRGB
+                || opaque.as_ref().is_some_and(|o| {
+                    let (ux, uy) = unit(r.x + i as i32, y);
+                    o.contains(ux as i32, uy as i32)
+                });
+            *d = if solid { v | 0xff00_0000 } else { unpremultiply(v) };
         }
     }
+    s.opaque = opaque;
     full
 }
 
