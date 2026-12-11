@@ -47,6 +47,8 @@ serial ./wine64 cmd /c dir /b "C:\Program Files" "C:\Program Files (x86)"
 wait 10
 serial ./wine64 cmd /c dir /s /b C:\vlc.exe C:\KeePassXC.exe C:\Audacity.exe
 wait 60
+serial ./wine64 cmd /c dir /s "C:\Program Files\VideoLAN" "C:\Program Files\Audacity 4"
+wait 60
 # Each program in its window.
 serial ./wine64 "C:\Program Files\Notepad++\notepad++.exe" &
 wait 45
@@ -73,7 +75,7 @@ wait 60
 shot keepassxc
 serial ./wine64 taskkill /f /im KeePassXC.exe
 wait 10
-serial ./wine64 "C:\Program Files\Audacity\Audacity.exe" &
+serial ./wine64 "C:\Program Files\Audacity 4\Audacity.exe" &
 wait 90
 shot audacity
 serial ./wine64 taskkill /f /im Audacity.exe

@@ -1266,6 +1266,9 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         142 | 144 => 0, // sched_setparam, sched_setscheduler: accepted, changes nothing
         143 => zero_out(a[1], 4), // sched_getparam: priority 0
         145 => 0, // sched_getscheduler: SCHED_OTHER
+        // mlock, munlock, mlockall, munlockall: justOS never pages memory out,
+        // so every page is locked already (Wine's VirtualLock: Zoom's sqlcipher).
+        149..=152 => 0,
         146 => if matches!(a[0], 1 | 2) { 99 } else { 0 }, // sched_get_priority_max: FIFO, RR
         147 => if matches!(a[0], 1 | 2) { 1 } else { 0 },  // sched_get_priority_min
         157 => sys_prctl(a[0], a[1], a[2], a[3], a[4]),
@@ -1334,6 +1337,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         318 => sys_getrandom(a[0], a[1]),
         322 if a[0] as i32 == fd::AT_FDCWD || a[4] == 0 => sys_execve(a[1], a[2], a[3]), // execveat
         324 => 0, // membarrier
+        325 => 0, // mlock2: as mlock
         332 => fd::sys_statx(fd0, a[1], a[2], a[4]),
         435 => -err::ENOSYS, // clone3: callers fall back to clone
         436 => fd::sys_close_range(a[0] as u32, a[1] as u32, a[2] as u32),

@@ -4,7 +4,7 @@
 #
 # download chrome.msi https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
 # download vscodium.exe gh:VSCodium/vscodium:VSCodiumSetup-x64-[0-9.]+\.exe
-# download telegram.exe gh:telegramdesktop/tdesktop:tsetup-x64\.[0-9.]+\.exe
+# download telegram.exe https://telegram.org/dl/desktop/win64
 # download pwsh.msi gh:PowerShell/PowerShell:PowerShell-[0-9.]+-win-x64\.msi
 # download sharex.exe gh:ShareX/ShareX:ShareX-[0-9.]+-setup(-x64)?\.exe
 # download zoom.msi https://zoom.us/client/latest/ZoomInstallerFull.msi?archType=x64
@@ -26,7 +26,9 @@ serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\chrome.msi /qn /l*ie Z:\home\ch
 until 900 inst-chrome=
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\vscodium.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-vscodium=!errorlevel!"
 until 900 inst-vscodium=
-serial ./wine64 cmd /c type Z:\home\chrome-msi.log
+serial ./wine64 cmd /c dir /s /b C:\updater.log
+wait 20
+serial ./wine64 cmd /c type "C:\Program Files (x86)\Google\GoogleUpdater\updater.log" "C:\ProgramData\Google\GoogleUpdater\updater.log"
 wait 15
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\telegram.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-telegram=!errorlevel!"
 until 600 inst-telegram=

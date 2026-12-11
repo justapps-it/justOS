@@ -1,5 +1,10 @@
 //! BSD sockets for Linux programs: TCP and UDP over IPv4, on the kernel's
-//! network stack. Blocking and non-blocking (connect returns EINPROGRESS,
+//! network stack. IPv6 sockets (AF_INET6) are dual-stack ones on a network
+//! without IPv6, as on Linux: they reach IPv4 addresses written as IPv6
+//! ones (::ffff:a.b.c.d), :: and ::1, and any other IPv6 address is
+//! unreachable (ENETUNREACH), which tells programs to use IPv4; Chromium
+//! (Electron, Chrome, Zoom under Wine) gave up on its sockets when AF_INET6
+//! was refused. Blocking and non-blocking (connect returns EINPROGRESS,
 //! then the socket turns writable), so event loops built on epoll work.
 //! Local sockets (AF_UNIX) are in [`super::unix`]; the calls here pass
 //! them on.
@@ -13,6 +18,7 @@ use crate::sync::IrqLock;
 use alloc::vec::Vec;
 
 const AF_INET: u64 = 2;
+const AF_INET6: u64 = 10;
 const SOCK_STREAM: u64 = 1;
 const SOCK_DGRAM: u64 = 2;
 const SOCK_NONBLOCK: u64 = 0o4000;
@@ -39,6 +45,8 @@ pub struct Socket {
     /// Made in a network namespace of its own, which (as a new one on
     /// Linux, with its loopback down) reaches nothing.
     isolated: bool,
+    /// An AF_INET6 socket: its addresses are written as IPv6 ones.
+    v6: bool,
 }
 
 fn tcp_err(e: &str) -> i64 {
@@ -53,21 +61,41 @@ fn tcp_err(e: &str) -> i64 {
     }
 }
 
-/// Reads a `struct sockaddr_in`.
+/// Reads a `struct sockaddr_in`, or a `struct sockaddr_in6` with an IPv4
+/// address in it (mapped, ::, ::1).
 fn read_addr(ptr: u64, len: u64) -> Result<(Ip, u16), i64> {
     if len < 8 {
         return Err(-err::EINVAL);
     }
     let b = user_bytes(ptr, 8)?;
     let family = u16::from_le_bytes([b[0], b[1]]) as u64;
-    if family != AF_INET {
+    let port = u16::from_be_bytes([b[2], b[3]]);
+    if family == AF_INET {
+        return Ok((Ip([b[4], b[5], b[6], b[7]]), port));
+    }
+    if family != AF_INET6 {
         return Err(-err::EAFNOSUPPORT);
     }
-    Ok((Ip([b[4], b[5], b[6], b[7]]), u16::from_be_bytes([b[2], b[3]])))
+    // sin6_family, sin6_port, sin6_flowinfo, then the 16 bytes of the address.
+    if len < 24 {
+        return Err(-err::EINVAL);
+    }
+    let b = user_bytes(ptr, 24)?;
+    let a = &b[8..24];
+    if a[..10].iter().all(|&x| x == 0) && a[10] == 0xff && a[11] == 0xff {
+        Ok((Ip([a[12], a[13], a[14], a[15]]), port))
+    } else if a.iter().all(|&x| x == 0) {
+        Ok((Ip::ANY, port))
+    } else if a[..15].iter().all(|&x| x == 0) && a[15] == 1 {
+        Ok((Ip([127, 0, 0, 1]), port))
+    } else {
+        Err(-err::ENETUNREACH)
+    }
 }
 
-/// Writes a `struct sockaddr_in` where the program asked (with its length).
-fn write_addr(ptr: u64, lenp: u64, ip: Ip, port: u16) -> i64 {
+/// Writes a `struct sockaddr_in` where the program asked (with its length),
+/// or for an IPv6 socket a `struct sockaddr_in6` with the address mapped.
+fn write_addr(ptr: u64, lenp: u64, ip: Ip, port: u16, v6: bool) -> i64 {
     if ptr == 0 || lenp == 0 {
         return 0;
     }
@@ -75,17 +103,28 @@ fn write_addr(ptr: u64, lenp: u64, ip: Ip, port: u16) -> i64 {
         Ok(b) => u32::from_le_bytes(b[..4].try_into().unwrap()) as usize,
         Err(e) => return e,
     };
-    let mut sa = [0u8; 16];
-    sa[0..2].copy_from_slice(&(AF_INET as u16).to_le_bytes());
+    let mut sa = [0u8; 28];
+    let size = if v6 {
+        sa[0..2].copy_from_slice(&(AF_INET6 as u16).to_le_bytes());
+        if ip.0 != [0; 4] {
+            sa[18] = 0xff;
+            sa[19] = 0xff;
+            sa[20..24].copy_from_slice(&ip.0);
+        }
+        28
+    } else {
+        sa[0..2].copy_from_slice(&(AF_INET as u16).to_le_bytes());
+        sa[4..8].copy_from_slice(&ip.0);
+        16
+    };
     sa[2..4].copy_from_slice(&port.to_be_bytes());
-    sa[4..8].copy_from_slice(&ip.0);
-    let n = cap.min(16);
+    let n = cap.min(size);
     match user_bytes(ptr, n as u64) {
         Ok(b) => b.copy_from_slice(&sa[..n]),
         Err(e) => return e,
     }
     if let Ok(b) = user_bytes(lenp, 4) {
-        b.copy_from_slice(&16u32.to_le_bytes());
+        b.copy_from_slice(&(size as u32).to_le_bytes());
     }
     0
 }
@@ -133,7 +172,7 @@ pub fn sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
         let flags = O_RDWR | if ty & SOCK_NONBLOCK != 0 { O_NONBLOCK } else { 0 };
         return fd::install(Desc::new(Kind::Netlink(n), flags), ty & SOCK_CLOEXEC != 0);
     }
-    if domain != AF_INET {
+    if domain != AF_INET && domain != AF_INET6 {
         return -err::EAFNOSUPPORT;
     }
     let base = ty & 0xf;
@@ -143,7 +182,7 @@ pub fn sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
         _ => return -err::EINVAL,
     };
     let isolated = super::ns::net() != 0;
-    let s = Socket { stream, state: IrqLock::new(State::Fresh { port: 0 }), error: IrqLock::new(0), isolated };
+    let s = Socket { stream, state: IrqLock::new(State::Fresh { port: 0 }), error: IrqLock::new(0), isolated, v6: domain == AF_INET6 };
     let flags = O_RDWR | if ty & SOCK_NONBLOCK != 0 { O_NONBLOCK } else { 0 };
     fd::install(Desc::new(Kind::Socket(s), flags), ty & SOCK_CLOEXEC != 0)
 }
@@ -472,9 +511,9 @@ pub fn sys_accept4(fd: i32, addr: u64, lenp: u64, flags: u64) -> i64 {
         net::EVENTS.wait_for_timeout(50, || tcp::ready(l).0.then_some(()));
     };
     if let Some((_, ip, port)) = tcp::endpoints(conn) {
-        write_addr(addr, lenp, ip, port);
+        write_addr(addr, lenp, ip, port, s.v6);
     }
-    let ns = Socket { stream: true, state: IrqLock::new(State::Connected(conn)), error: IrqLock::new(0), isolated: false };
+    let ns = Socket { stream: true, state: IrqLock::new(State::Connected(conn)), error: IrqLock::new(0), isolated: false, v6: s.v6 };
     let fl = O_RDWR | if flags & SOCK_NONBLOCK != 0 { O_NONBLOCK } else { 0 };
     fd::install(Desc::new(Kind::Socket(ns), fl), flags & SOCK_CLOEXEC != 0)
 }
@@ -555,7 +594,7 @@ pub fn sys_recvfrom(fd: i32, ptr: u64, len: u64, flags: u64, addr: u64, lenp: u6
     }
     let (n, from) = sock(&d).recv(&d, buf, flags);
     if let Some((ip, port)) = from {
-        write_addr(addr, lenp, ip, port);
+        write_addr(addr, lenp, ip, port, sock(&d).v6);
     }
     n
 }
@@ -673,7 +712,7 @@ pub fn sys_recvmsg(fd: i32, msg: u64, flags: u64) -> i64 {
     scatter(iov, iovlen, &tmp);
     if let (Some((ip, port)), true) = (from, name != 0) {
         // msg_namelen is at offset 8 (a u32).
-        write_addr(name, msg + 8, ip, port);
+        write_addr(name, msg + 8, ip, port, matches!(&d.kind, Kind::Socket(s) if s.v6));
     }
     if local(&d).is_none() {
         // No control data, no flags.
@@ -739,7 +778,7 @@ pub fn sys_getsockname(fd: i32, addr: u64, lenp: u64) -> i64 {
         State::Listening(_, p) | State::Fresh { port: p } | State::Udp { port: p, .. } => p,
         State::Closed => 0,
     };
-    write_addr(addr, lenp, me, port)
+    write_addr(addr, lenp, me, port, sock(&d).v6)
 }
 
 pub fn sys_getpeername(fd: i32, addr: u64, lenp: u64) -> i64 {
@@ -759,7 +798,7 @@ pub fn sys_getpeername(fd: i32, addr: u64, lenp: u64) -> i64 {
         _ => None,
     };
     match peer {
-        Some((ip, port)) => write_addr(addr, lenp, ip, port),
+        Some((ip, port)) => write_addr(addr, lenp, ip, port, sock(&d).v6),
         None => -err::ENOTCONN,
     }
 }

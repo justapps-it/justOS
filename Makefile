@@ -293,6 +293,9 @@ root: live-root $(LINUX)/usr/PACKAGES
 	# Wine's ntdll.dll with justOS's changes (tools/linux/wine/), built from
 	# Wine's sources: needs MinGW, flex and bison, else Debian's stays.
 	$(if $(filter 0,$(WINE)),,sh tools/linux/winentdll.sh $(ROOT) $(BUILD)/winentdll)
+	# ICU (icuuc.dll, icuin.dll, icu.dll), as in Windows's system32, for
+	# programs built on Qt 6.
+	$(if $(filter 0,$(WINE)),,sh tools/linux/wineicu.sh $(ROOT) $(BUILD)/wineicu)
 	# Wine's Windows DLLs without the debugging sections Debian builds them
 	# with (812 of their 1302 MiB, copied again into every C: drive).
 	if [ -d $(ROOT)/usr/lib/x86_64-linux-gnu/wine ]; then tools/linux/pestrip.py $(ROOT)/usr/lib/x86_64-linux-gnu/wine; fi
