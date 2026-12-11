@@ -1,0 +1,42 @@
+# VLC's installer under Wine: silent (/S) with Wine's messages, then by
+# hand with its window, to see why Program Files\VideoLAN\VLC stays empty.
+#
+# download vlc.exe https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,warn+file,warn+module,warn+process,fixme-all
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\vlc.exe /S & echo !M!-vlc=!errorlevel!"
+until 600 inst-vlc=
+wait 60
+serial ps
+wait 5
+serial ./wine64 cmd /c dir /s /b "C:\Program Files\VideoLAN" C:\users\root\AppData\Local\Temp
+wait 30
+serial export WINEDEBUG=err+all,fixme-all
+serial ./wine64 Z:\home\vlc.exe &
+wait 60
+shot installer
+key ret
+wait 10
+shot installer2
+key ret
+wait 10
+shot installer3
+key ret
+wait 10
+shot installer4
+key ret
+wait 60
+shot installer5
+key ret
+wait 30
+shot installer6
+serial ./wine64 cmd /c dir /b "C:\Program Files\VideoLAN\VLC"
+wait 30
