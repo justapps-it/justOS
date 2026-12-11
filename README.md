@@ -93,6 +93,11 @@ deciding how the system should work took a lot of time and a lot of study on
 our part: we had to learn how a computer works from the ground up to get
 here.
 
+The design is ours too, and it was made **entirely by hand in Figma**: every
+screen, component and icon. It isn't locked inside justOS: the same
+components are available to everyone in [just UI](https://github.com/justapps-it/justUi),
+so you can use them in your own apps.
+
 <br>
 
 <div align="center">
