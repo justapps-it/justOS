@@ -55,9 +55,11 @@ wait 15
 serial ./wine64 "C:\Program Files\VSCodium\VSCodium.exe" &
 wait 90
 shot vscodium
-serial ./wine64 taskkill /f /im VSCodium.exe
+serial ./wine64 taskkill /f /t /im VSCodium.exe
 wait 15
-serial ./wine64 "C:\Program Files\Telegram Desktop\Telegram.exe" &
+serial ps
+wait 5
+serial ./wine64 "C:\users\root\AppData\Roaming\Telegram Desktop\Telegram.exe" &
 wait 60
 shot telegram
 serial ./wine64 taskkill /f /im Telegram.exe

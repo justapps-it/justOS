@@ -34,6 +34,10 @@ serial ./wine64 cmd /v:on /c "start /wait Z:\home\winrar.exe /S & echo !M!-winra
 until 300 inst-winrar=
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\vlc.exe /S & echo !M!-vlc=!errorlevel!"
 until 600 inst-vlc=
+serial ps
+wait 5
+serial ./wine64 cmd /c dir /s /b "C:\Program Files\VideoLAN"
+wait 20
 serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\keepassxc.msi /qn & echo !M!-keepassxc=!errorlevel!"
 until 600 inst-keepassxc=
 serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\audacity.msi /qn & echo !M!-audacity=!errorlevel!"
@@ -75,10 +79,10 @@ wait 60
 shot keepassxc
 serial ./wine64 taskkill /f /im KeePassXC.exe
 wait 10
-serial ./wine64 "C:\Program Files\Audacity 4\Audacity.exe" &
+serial ./wine64 "C:\Program Files\Audacity 4\bin\Audacity4.exe" &
 wait 90
 shot audacity
-serial ./wine64 taskkill /f /im Audacity.exe
+serial ./wine64 taskkill /f /t /im Audacity4.exe
 wait 10
 serial ./wine64 Z:\home\putty.exe &
 wait 30
@@ -87,6 +91,8 @@ serial ./wine64 taskkill /f /im putty.exe
 wait 10
 serial ./wine64 "C:\Program Files\Git\cmd\git.exe" --version
 wait 30
+serial ./wine64 "C:\Program Files\Git\bin\bash.exe" -c "echo bash-ok; uname -a"
+wait 40
 serial ./wine64 "C:\Program Files\Git\git-bash.exe" &
 wait 60
 shot gitbash
