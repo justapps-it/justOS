@@ -7,6 +7,8 @@
 <p>Its own boot loader, kernel, file system, drivers and interface:<br>
 and on top of them, Firefox, Linux programs and Windows programs.</p>
 
+<p><b>Made by two 16-year-old students</b>, with the help of AI agents.</p>
+
 [![Build](https://img.shields.io/github/actions/workflow/status/justapps-it/justOS/build.yml?branch=main&label=build&style=flat-square)](https://github.com/justapps-it/justOS/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/justapps-it/justOS?style=flat-square&color=2f6fed)](https://github.com/justapps-it/justOS/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/justapps-it/justOS/total?style=flat-square&color=2f6fed)](https://github.com/justapps-it/justOS/releases)
@@ -35,6 +37,22 @@ and on top of them, Firefox, Linux programs and Windows programs.</p>
 > ```sh
 > curl -LO https://github.com/justapps-it/justOS/releases/latest/download/justos.iso && qemu-system-x86_64 -m 2G -cdrom justos.iso
 > ```
+
+## ✦ Who makes it
+
+justOS is made by **two 16-year-old students** from Italy. We build it with the
+help of AI coding agents, and we say so openly. That didn't make it simple:
+an operating system from scratch is a lot of hard problems, from page tables
+and interrupts to file systems, drivers and Wine. Steering the agents,
+checking their work, finding out why something breaks on real hardware and
+deciding how the system should work took a lot of time and a lot of study on
+our part: we had to learn how a computer works from the ground up to get
+here.
+
+The design is ours too, and it was made **entirely by hand in Figma**: every
+screen, component and icon. It isn't locked inside justOS: the same
+components are available to everyone in [just UI](https://github.com/justapps-it/justUi),
+so you can use them in your own apps.
 
 ## ✦ What is justOS
 
@@ -79,24 +97,6 @@ Permissions asked on first use, A/B updates that roll back by themselves, a pair
 </td>
 </tr>
 </table>
-
-<br>
-
-### Who makes it
-
-justOS is made by **two 16-year-old students** from Italy. We build it with the
-help of AI coding agents, and we say so openly. That didn't make it simple:
-an operating system from scratch is a lot of hard problems, from page tables
-and interrupts to file systems, drivers and Wine. Steering the agents,
-checking their work, finding out why something breaks on real hardware and
-deciding how the system should work took a lot of time and a lot of study on
-our part: we had to learn how a computer works from the ground up to get
-here.
-
-The design is ours too, and it was made **entirely by hand in Figma**: every
-screen, component and icon. It isn't locked inside justOS: the same
-components are available to everyone in [just UI](https://github.com/justapps-it/justUi),
-so you can use them in your own apps.
 
 <br>
 
