@@ -1,0 +1,75 @@
+kernelbase: add SetThreadpoolTimerEx and SetThreadpoolWaitEx.
+
+Wine 10.0 leaves both out (kernelbase.spec has them as comments), so a
+program that calls them stops at once: Zoom's installer and Zoom itself
+("unimplemented function KERNEL32.dll.SetThreadpoolTimerEx, aborting").
+They set the timer or the wait as SetThreadpoolTimer and SetThreadpoolWait
+do and return whether the timer was set before; Wine's pool cannot tell
+that for a wait, which answers FALSE, as for a wait set the first time.
+
+--- a/dlls/kernel32/kernel32.spec	2026-12-11 20:53:06.688253687 +0000
++++ b/dlls/kernel32/kernel32.spec	2026-12-11 20:53:06.735809775 +0000
+@@ -1501,7 +1501,9 @@
+ @ stdcall SetThreadpoolThreadMaximum(ptr long) NTDLL.TpSetPoolMaxThreads
+ @ stdcall SetThreadpoolThreadMinimum(ptr long) NTDLL.TpSetPoolMinThreads
+ @ stdcall SetThreadpoolTimer(ptr ptr long long) NTDLL.TpSetTimer
++@ stdcall -import SetThreadpoolTimerEx(ptr ptr long long)
+ @ stdcall SetThreadpoolWait(ptr long ptr) NTDLL.TpSetWait
++@ stdcall -import SetThreadpoolWaitEx(ptr long ptr ptr)
+ @ stdcall -import SetTimeZoneInformation(ptr)
+ @ stub SetTimerQueueTimer
+ @ stdcall -arch=win64 SetUmsThreadInformation(ptr long ptr long)
+--- a/dlls/kernelbase/kernelbase.spec	2026-12-11 20:53:06.679664382 +0000
++++ b/dlls/kernelbase/kernelbase.spec	2026-12-11 20:53:06.735563346 +0000
+@@ -1539,9 +1539,9 @@
+ @ stdcall SetThreadpoolThreadMaximum(ptr long) ntdll.TpSetPoolMaxThreads
+ @ stdcall SetThreadpoolThreadMinimum(ptr long) ntdll.TpSetPoolMinThreads
+ @ stdcall SetThreadpoolTimer(ptr ptr long long) ntdll.TpSetTimer
+-# @ stub SetThreadpoolTimerEx
++@ stdcall SetThreadpoolTimerEx(ptr ptr long long)
+ @ stdcall SetThreadpoolWait(ptr long ptr) ntdll.TpSetWait
+-# @ stub SetThreadpoolWaitEx
++@ stdcall SetThreadpoolWaitEx(ptr long ptr ptr)
+ @ stdcall SetTimeZoneInformation(ptr)
+ @ stdcall SetTokenInformation(long long ptr long)
+ @ stdcall SetUnhandledExceptionFilter(ptr)
+--- a/dlls/kernelbase/thread.c	2026-12-11 20:53:06.671904217 +0000
++++ b/dlls/kernelbase/thread.c	2026-12-11 20:53:06.735225727 +0000
+@@ -1307,6 +1307,37 @@
+ 
+ 
+ /***********************************************************************
++ *           SetThreadpoolTimerEx   (kernelbase.@)
++ *
++ * SetThreadpoolTimer that says whether the timer was set before (and
++ * so is now set anew or cancelled), as Windows 8 and later do.
++ */
++BOOL WINAPI DECLSPEC_HOTPATCH SetThreadpoolTimerEx( TP_TIMER *timer, FILETIME *due_time,
++                                                    DWORD period, DWORD window_length )
++{
++    BOOL was_set = TpIsTimerSet( timer );
++
++    TpSetTimer( timer, (LARGE_INTEGER *)due_time, period, window_length );
++    return was_set;
++}
++
++
++/***********************************************************************
++ *           SetThreadpoolWaitEx   (kernelbase.@)
++ *
++ * SetThreadpoolWait with Windows 8's return value. Wine's pool cannot
++ * tell whether a wait was pending, so it says it was not, as Windows
++ * does for a wait set for the first time.
++ */
++BOOL WINAPI DECLSPEC_HOTPATCH SetThreadpoolWaitEx( TP_WAIT *wait, HANDLE handle, FILETIME *due_time,
++                                                   void *reserved )
++{
++    TpSetWait( wait, handle, (LARGE_INTEGER *)due_time );
++    return FALSE;
++}
++
++
++/***********************************************************************
+  *           CreateThreadpoolWait   (kernelbase.@)
+  */
+ PTP_WAIT WINAPI DECLSPEC_HOTPATCH CreateThreadpoolWait( PTP_WAIT_CALLBACK callback, PVOID userdata,

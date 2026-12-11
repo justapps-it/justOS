@@ -6,7 +6,7 @@
 # download vscodium.exe gh:VSCodium/vscodium:VSCodiumSetup-x64-[0-9.]+\.exe
 # download telegram.exe gh:telegramdesktop/tdesktop:tsetup-x64\.[0-9.]+\.exe
 # download pwsh.msi gh:PowerShell/PowerShell:PowerShell-[0-9.]+-win-x64\.msi
-# download sharex.exe gh:ShareX/ShareX:ShareX-[0-9.]+-setup\.exe
+# download sharex.exe gh:ShareX/ShareX:ShareX-[0-9.]+-setup(-x64)?\.exe
 # download zoom.msi https://zoom.us/client/latest/ZoomInstallerFull.msi?archType=x64
 # download gimp.exe https://download.gimp.org/gimp/v2.10/windows/gimp-2.10.38-setup.exe
 # download steam.exe https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe
@@ -22,10 +22,12 @@ serial export WINEDEBUG=err+all,fixme-all
 # The marker of the installers' exit codes comes from the environment, so
 # that the command line the console echoes does not have it already.
 serial export M=inst
-serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\chrome.msi /qn & echo !M!-chrome=!errorlevel!"
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\chrome.msi /qn /l*ie Z:\home\chrome-msi.log & echo !M!-chrome=!errorlevel!"
 until 900 inst-chrome=
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\vscodium.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-vscodium=!errorlevel!"
 until 900 inst-vscodium=
+serial ./wine64 cmd /c type Z:\home\chrome-msi.log
+wait 15
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\telegram.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-telegram=!errorlevel!"
 until 600 inst-telegram=
 serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\pwsh.msi /qn & echo !M!-pwsh=!errorlevel!"
@@ -41,6 +43,8 @@ until 600 inst-steam=
 shot installed
 serial ./wine64 cmd /c dir /b "C:\Program Files" "C:\Program Files (x86)"
 wait 10
+serial ./wine64 cmd /c dir /s /b C:\chrome.exe C:\Telegram.exe C:\pwsh.exe C:\ShareX.exe C:\Zoom.exe C:\steam.exe
+wait 60
 serial ./wine64 "C:\Program Files\Google\Chrome\Application\chrome.exe" --no-first-run about:version &
 wait 90
 shot chrome

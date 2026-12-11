@@ -65,6 +65,9 @@
 #    Office's virtual registry is kept (Word started and exited at once);
 #  - combase-activation-filter.patch: CoRegisterActivationFilter, which
 #    Word, Excel and PowerPoint call at start (exception 0xc06d007f);
+#  - kernelbase-threadpool-ex.patch: SetThreadpoolTimerEx and
+#    SetThreadpoolWaitEx (Windows 8), which Wine 10.0 leaves out: Zoom
+#    stops at its first call;
 #  - kernel32-set-file-short-name.patch: SetFileShortNameA/W, which Word
 #    calls at start, exist and fail as on a volume without short names;
 #  - msvcp140-tzdb.patch: std::chrono's time zone database (Word asks for

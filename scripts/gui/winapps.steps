@@ -7,8 +7,8 @@
 #
 # download npp.exe gh:notepad-plus-plus/notepad-plus-plus:npp\.[0-9.]+\.Installer\.x64\.exe
 # download 7zip.exe gh:ip7z/7zip:7z[0-9]+-x64\.exe
-# download keepassxc.msi gh:keepassxreboot/keepassxc:KeePassXC-[0-9.]+-Win64\.msi
-# download audacity.exe gh:audacity/audacity:audacity-win-[0-9.]+-(64bit|x64)\.exe
+# download keepassxc.msi gh:keepassxreboot/keepassxc:KeePassXC-[0-9.]+-(Win64|x64)\.msi
+# download audacity.msi gh:audacity/audacity:audacity-win-[0-9.]+-(64bit|x64|x86_64)\.(exe|msi)
 # download git.exe gh:git-for-windows/git:Git-[0-9.]+-64-bit\.exe
 # download vlc.exe https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.exe
 # download python.exe https://www.python.org/ftp/python/3.13.1/python-3.13.1-amd64.exe
@@ -36,15 +36,17 @@ serial ./wine64 cmd /v:on /c "start /wait Z:\home\vlc.exe /S & echo !M!-vlc=!err
 until 600 inst-vlc=
 serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\keepassxc.msi /qn & echo !M!-keepassxc=!errorlevel!"
 until 600 inst-keepassxc=
-serial ./wine64 cmd /v:on /c "start /wait Z:\home\audacity.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-audacity=!errorlevel!"
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\audacity.msi /qn & echo !M!-audacity=!errorlevel!"
 until 600 inst-audacity=
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\git.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-git=!errorlevel!"
 until 900 inst-git=
 serial ./wine64 cmd /v:on /c "start /wait Z:\home\python.exe /quiet InstallAllUsers=1 PrependPath=1 Include_test=0 & echo !M!-python=!errorlevel!"
 until 900 inst-python=
 shot installed
-serial ./wine64 cmd /c dir /b "C:\Program Files"
+serial ./wine64 cmd /c dir /b "C:\Program Files" "C:\Program Files (x86)"
 wait 10
+serial ./wine64 cmd /c dir /s /b C:\vlc.exe C:\KeePassXC.exe C:\Audacity.exe
+wait 60
 # Each program in its window.
 serial ./wine64 "C:\Program Files\Notepad++\notepad++.exe" &
 wait 45
