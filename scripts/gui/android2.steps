@@ -1,0 +1,38 @@
+# Android images and network under ATL: Binary Eye once as shipped (glycin's
+# messages on the serial log), then with glycin's loader sandbox turned off,
+# as the next atl-run does; F-Droid checks that GLib now sees the network
+# (netlink route dump).
+#
+# download fdroid.apk https://f-droid.org/F-Droid.apk
+# download binaryeye.apk gh:markusfisch/BinaryEye:[^/]*\.apk
+# download keepassdx.apk gh:Kunzisoft/KeePassDX:[^/]*libre[^/]*\.apk
+serial install android
+until 900 /opt/android/atl-run
+wait 5
+serial export G_MESSAGES_DEBUG=glycin,GdkPixbuf,GLib-GIO
+wait 2
+serial sys:/home/binaryeye.apk &
+wait 300
+shot binaryeye
+key alt-f4
+wait 10
+serial export GLYCIN_DISABLE_SANDBOX=1
+wait 2
+serial sys:/home/binaryeye.apk &
+wait 90
+shot binaryeye2
+key alt-f4
+wait 10
+serial sys:/home/keepassdx.apk &
+wait 90
+shot keepassdx
+key alt-f4
+wait 10
+serial sys:/home/fdroid.apk &
+wait 120
+shot fdroid
+key alt-f4
+wait 10
+serial ps
+wait 5
+shot end

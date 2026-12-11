@@ -5,8 +5,11 @@
 //! Without it `if_nameindex` gave NULL and Wine read through it.
 //!
 //! A request is answered at once: dumps of the links (`RTM_GETLINK`: the
-//! loopback and one Ethernet interface per network card) and of the IPv4
-//! addresses (`RTM_GETADDR`); any other dump is empty, any other request
+//! loopback and one Ethernet interface per network card), of the IPv4
+//! addresses (`RTM_GETADDR`) and of the IPv4 routes (`RTM_GETROUTE`: each
+//! configured card's subnet and its default route through the gateway;
+//! GLib's GNetworkMonitor, and with it Android apps under ATL, says
+//! "offline" without a default route); any other dump is empty, any other request
 //! gets an acknowledgement. Nothing is ever announced to the groups a
 //! socket binds to (nothing changes that a program must hear about).
 
@@ -27,6 +30,8 @@ const RTM_GETLINK: u16 = 18;
 const RTM_NEWLINK: u16 = 16;
 const RTM_GETADDR: u16 = 22;
 const RTM_NEWADDR: u16 = 20;
+const RTM_GETROUTE: u16 = 26;
+const RTM_NEWROUTE: u16 = 24;
 const MSG_PEEK: u64 = 2;
 const MSG_TRUNC: u64 = 0x20;
 
@@ -75,11 +80,15 @@ impl Netlink {
         if flags & NLM_F_DUMP == NLM_F_DUMP {
             match ty {
                 RTM_GETLINK => links(&mut out, seq, self.port),
-                RTM_GETADDR => {
-                    // The family asked for (rtgenmsg/ifaddrmsg): IPv4, or any.
+                RTM_GETADDR | RTM_GETROUTE => {
+                    // The family asked for (rtgenmsg/ifaddrmsg/rtmsg): IPv4, or any.
                     let family = req.get(16).copied().unwrap_or(0);
                     if family == 0 || family == 2 {
-                        addresses(&mut out, seq, self.port);
+                        if ty == RTM_GETADDR {
+                            addresses(&mut out, seq, self.port);
+                        } else {
+                            routes(&mut out, seq, self.port);
+                        }
                     }
                 }
                 _ => {}
@@ -88,7 +97,7 @@ impl Netlink {
         } else {
             // An error message with 0 is the acknowledgement; anything
             // that would change the interfaces is refused.
-            let code: i32 = if ty == RTM_GETLINK || ty == RTM_GETADDR || flags & NLM_F_ACK != 0 && ty < RTM_NEWLINK { 0 } else { -(err::EPERM as i32) };
+            let code: i32 = if ty == RTM_GETLINK || ty == RTM_GETADDR || ty == RTM_GETROUTE || flags & NLM_F_ACK != 0 && ty < RTM_NEWLINK { 0 } else { -(err::EPERM as i32) };
             let mut body = Vec::from(code.to_le_bytes());
             body.extend_from_slice(&req[..16.min(req.len())]);
             message(&mut out, NLMSG_ERROR, 0, seq, self.port, &body);
@@ -245,5 +254,34 @@ fn addresses(out: &mut Vec<u8>, seq: u32, port: u32) {
         z.push(0);
         attr(&mut body, 3, &z); // IFA_LABEL
         message(out, RTM_NEWADDR, NLM_F_MULTI, seq, port, &body);
+    }
+}
+
+fn routes(out: &mut Vec<u8>, seq: u32, port: u32) {
+    const RT_TABLE_MAIN: u8 = 254;
+    for (index, _, mac, config) in interfaces() {
+        let (Some(_), Some(c)) = (mac, config) else { continue };
+        let mask = u32::from_be_bytes(c.mask.0);
+        let prefix = mask.leading_ones() as u8;
+        let net = (u32::from_be_bytes(c.ip.0) & mask).to_be_bytes();
+        // struct rtmsg: family, dst_len, src_len, tos, table, protocol
+        // (kernel, dhcp), scope (link, universe), type (unicast), flags.
+        let mut body = alloc::vec![2u8, prefix, 0, 0, RT_TABLE_MAIN, 2, 253, 1];
+        body.extend_from_slice(&0u32.to_le_bytes());
+        attr(&mut body, 15, &(RT_TABLE_MAIN as u32).to_le_bytes()); // RTA_TABLE
+        attr(&mut body, 1, &net); // RTA_DST
+        attr(&mut body, 7, &c.ip.0); // RTA_PREFSRC
+        attr(&mut body, 4, &index.to_le_bytes()); // RTA_OIF
+        message(out, RTM_NEWROUTE, NLM_F_MULTI, seq, port, &body);
+        if c.gateway.0 == [0; 4] {
+            continue;
+        }
+        let mut body = alloc::vec![2u8, 0, 0, 0, RT_TABLE_MAIN, 16, 0, 1];
+        body.extend_from_slice(&0u32.to_le_bytes());
+        attr(&mut body, 15, &(RT_TABLE_MAIN as u32).to_le_bytes()); // RTA_TABLE
+        attr(&mut body, 5, &c.gateway.0); // RTA_GATEWAY
+        attr(&mut body, 7, &c.ip.0); // RTA_PREFSRC
+        attr(&mut body, 4, &index.to_le_bytes()); // RTA_OIF
+        message(out, RTM_NEWROUTE, NLM_F_MULTI, seq, port, &body);
     }
 }

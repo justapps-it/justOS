@@ -154,6 +154,11 @@ int main(int argc, char **argv) {
     /* justOS draws the window's frame: without this ATL adds a GTK header
      * bar of its own inside it (GTK 4 ignores server-side decorations). */
     setenv("ATL_DISABLE_WINDOW_DECORATIONS", "1", 0);
+    // gdk-pixbuf decodes images through glycin, which runs each loader in a
+    // bwrap sandbox with a seccomp filter; there the loaders died and every
+    // drawable came back empty (GDK_IS_PIXBUF assertions, then apps crashing
+    // on "needs a valid src"). The app is already confined to this chroot.
+    setenv("GLYCIN_DISABLE_SANDBOX", "1", 0);
 
     /* ATL's own options come after the app. */
     char **args = calloc(argc + 2, sizeof *args);
