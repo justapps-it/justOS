@@ -1,0 +1,37 @@
+# The pages of the setup assistant that come from justsetup: Aspetto,
+# JustOS Link (no phone: waiting, or no network), Profili (Strumenti Studio
+# chosen with the keyboard), the summary. Run on a new image, alone.
+wait 22
+key ret
+wait 1
+key ret
+wait 3
+key ret
+wait 1
+type Arc
+key ret
+wait 1
+key ret
+wait 1
+key ret
+wait 1
+key ret
+wait 1
+shot 01-aspetto
+key ret
+wait 2
+shot 02-link
+key ret
+wait 1.5
+key down
+key spc
+wait 0.5
+shot 03-profili
+key ret
+wait 1.5
+shot 04-fine
+key ret
+wait 8
+shot 05-scrivania
+serial profiles
+wait 2

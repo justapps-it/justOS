@@ -77,6 +77,14 @@ pub struct Settings {
     /// The app chosen for a kind of file ([`super::apps::defaults`]): the
     /// kind's key and the app.
     pub open_with: Vec<(String, String)>,
+    /// The dynamic bar steps aside while a window covers its place
+    /// (`bar=autohide`); otherwise it stays.
+    pub bar_autohide: bool,
+    /// The profiles chosen in the setup (Base first).
+    pub profiles: Vec<String>,
+    /// What the profiles turn on: `justsetup`'s feature keys, comma
+    /// separated.
+    pub features: String,
 }
 
 impl Default for Settings {
@@ -112,6 +120,9 @@ impl Default for Settings {
             contrast: false,
             welcomed: false,
             open_with: Vec::new(),
+            bar_autohide: false,
+            profiles: Vec::new(),
+            features: String::new(),
         }
     }
 }
@@ -145,6 +156,7 @@ pub fn turn_theme() -> bool {
         return false;
     }
     justkit::color::set_light(light);
+    super::apps::wine_theme(true);
     CHANGES.fetch_add(1, Ordering::Relaxed);
     true
 }
@@ -152,6 +164,7 @@ pub fn turn_theme() -> bool {
 /// What takes effect at once outside the settings.
 fn apply(s: &Settings) {
     justkit::color::set_light(light_now(s));
+    super::apps::wine_theme(true);
     super::ui::set_contrast(s.contrast);
     super::pace::set_choice(s.fluidity);
     crate::host::set(&s.device_name);
@@ -213,6 +226,9 @@ fn load() -> Settings {
             "ip-dns" => s.ip_dns = String::from(v),
             "contrast" => s.contrast = v == "on",
             "welcomed" => s.welcomed = v == "yes",
+            "bar" => s.bar_autohide = v == "autohide",
+            "profiles" => s.profiles = v.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect(),
+            "features" => s.features = String::from(v),
             k if k.starts_with("open-") => s.open_with.push((String::from(&k[5..]), String::from(v.trim()))),
             "theme" => {
                 s.light = v == "light";
@@ -294,6 +310,15 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     }
     if s.welcomed {
         text.push_str("welcomed=yes\n");
+    }
+    if s.bar_autohide {
+        text.push_str("bar=autohide\n");
+    }
+    if !s.profiles.is_empty() {
+        text.push_str(&format!("profiles={}\n", s.profiles.join(",")));
+    }
+    if !s.features.is_empty() {
+        text.push_str(&format!("features={}\n", s.features));
     }
     for (k, v) in &s.open_with {
         text.push_str(&format!("open-{k}={v}\n"));

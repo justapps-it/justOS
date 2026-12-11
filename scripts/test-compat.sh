@@ -2,7 +2,7 @@
 # Builds a small Linux program and three Windows programs (scripts/compat:
 # console, files and keyboard, and one with a window), puts them on a copy of
 # the image together with the store programs and two Java programs (a DEX
-# file and an Android app, already built: system/libs/justdex/tests), boots
+# file and two Android apps, one with an XML layout, already built: system/libs/justdex/tests), boots
 # justOS and checks that they run: the Linux ABI, the Windows loader (winrun),
 # the Dalvik interpreter, `install` and the BusyBox applets.
 #
@@ -140,6 +140,7 @@ EOF
 DEX=$HERE/../system/libs/justdex/tests
 "$JUSTTOOL" fs "$WORK/justos.img" put "$DEX/Basics.dex" /home/compat/Basics.dex >/dev/null
 "$JUSTTOOL" fs "$WORK/justos.img" put "$DEX/SelfTest.apk" /home/compat/SelfTest.apk >/dev/null
+"$JUSTTOOL" fs "$WORK/justos.img" put "$DEX/Layout.apk" /home/compat/Layout.apk >/dev/null
 
 # Build the session depending on what is available.
 {
@@ -170,6 +171,8 @@ EOF
     echo '@sleep 2'
     echo 'SelfTest.apk'
     echo '@sleep 2'
+    echo 'Layout.apk'
+    echo '@sleep 2'
     echo 'shutdown'
 } > "$WORK/session.txt"
 
@@ -185,6 +188,10 @@ EOF
     echo 'I/selftest: window open'
     echo 'I/selftest: label clic 2'
     echo 'I/selftest: destroyed after 2 clicks'
+    echo 'D/Layout: Premi Ciao dal layout! 3 ff6200ee true'
+    echo 'D/Layout: piè di pagina lun,mar,Layout'
+    echo 'D/Layout: label Premuto 2 volte'
+    echo 'D/Layout: closed after 2'
     [ $have_linux = 1 ] && { echo 'linux: heap ok'; echo 'linux: float=3.142'; echo 'linux: read back: written by a linux program'; echo 'linux: argv[1]=from-deb'; }
     [ $have_apt = 1 ] && cat <<EOF
 Servono anche 3 pacchetti

@@ -133,6 +133,11 @@ fn wait_front() -> Result<(), i64> {
         if let Some(e) = super::signal::interrupted() {
             return Err(e);
         }
+        // (After that check: a SIGKILL that woke a reader stopped here
+        // ends it instead of stopping it again.)
+        if crate::user::in_background_group(task::current_pid()) {
+            return Err(super::signal::tty_input());
+        }
         task::sleep_ms(20);
     }
     Ok(())
@@ -272,6 +277,9 @@ fn read_line(buf: &mut [u8]) -> i64 {
 }
 
 pub fn write(data: &[u8]) {
+    if crate::user::captured(data) {
+        return;
+    }
     crate::print!("{}", alloc::string::String::from_utf8_lossy(data));
 }
 
@@ -285,6 +293,7 @@ pub fn ioctl(req: u64, arg: u64) -> i64 {
     const TIOCGWINSZ: u64 = 0x5413;
     const TIOCSWINSZ: u64 = 0x5414;
     const TIOCSCTTY: u64 = 0x540E;
+    const TIOCGSID: u64 = 0x5429;
     match req {
         TCGETS => match user_bytes(arg, 36) {
             Ok(b) => {
@@ -317,10 +326,29 @@ pub fn ioctl(req: u64, arg: u64) -> i64 {
                 Err(e) => e,
             }
         }
-        TIOCSWINSZ | TIOCSCTTY | TIOCSPGRP => 0,
-        TIOCGPGRP => match user_bytes(arg, 4) {
+        TIOCSWINSZ | TIOCSCTTY => 0,
+        TIOCSPGRP => match user_bytes(arg, 4) {
             Ok(b) => {
-                b.copy_from_slice(&(task::current_pid() as i32).to_le_bytes());
+                let l = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                match super::ns::global(l as u32) {
+                    _ if l <= 0 => -err::EINVAL,
+                    Some(g) if crate::user::set_tty_group(g) => 0,
+                    // Not this terminal's job (a daemon): left as it was.
+                    Some(_) if !crate::user::in_job(task::current_pid()) => 0,
+                    _ => -err::EPERM,
+                }
+            }
+            Err(e) => e,
+        },
+        TIOCGPGRP | TIOCGSID => match user_bytes(arg, 4) {
+            Ok(b) => {
+                let me = task::current_pid();
+                let g = if req == TIOCGSID {
+                    crate::user::group_of(me).map_or(me, |(_, s)| s)
+                } else {
+                    crate::user::tty_group()
+                };
+                b.copy_from_slice(&(super::ns::local(g) as i32).to_le_bytes());
                 0
             }
             Err(e) => e,

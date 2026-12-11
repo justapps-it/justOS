@@ -19,6 +19,8 @@
 set -u
 cd "$(dirname "$0")/.."
 IMG=${1:-build/justos.img}
+# KVM where there is one (the timings assume it); else emulation, slower.
+ACCEL="-cpu max"; [ -w /dev/kvm ] && ACCEL="-enable-kvm -cpu host"
 J=tools/target/release/justtool
 mkdir -p build/tmp
 export TMPDIR=$PWD/build/tmp
@@ -90,7 +92,7 @@ EOT
 
 SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILEIN=$WORK/mic.raw SDL_DISKAUDIOFILE=$WORK/out.raw KEEP_DISK=$WORK/after.img \
     QEMU_TIMEOUT=${QEMU_TIMEOUT:-700} BOOT_WAIT=6 STEP_WAIT=1 scripts/test.sh "$WORK/w.img" "$WORK/cmds.txt" \
-    -m 2G -enable-kvm -cpu host -smp 2 \
+    -m 2G $ACCEL -smp 2 \
     -audiodev sdl,id=snd -device intel-hda -device hda-duplex,audiodev=snd > "$WORK/out.txt" 2>&1
 STATUS=$?
 rm -f "$WORK/w.img"

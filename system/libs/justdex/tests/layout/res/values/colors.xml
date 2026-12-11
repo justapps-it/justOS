@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#6200EE</color>
+    <color name="panel">#FFF0F0F0</color>
+    <dimen name="gap">8dp</dimen>
+    <dimen name="big">22sp</dimen>
+    <integer name="limit">3</integer>
+    <bool name="on">true</bool>
+</resources>

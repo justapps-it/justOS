@@ -76,6 +76,8 @@ pub enum Kind {
     Timer(Arc<super::timerfd::TimerFd>),
     /// signalfd.
     Signal(Arc<super::signal::SignalFd>),
+    /// /dev/justos/wayland: the compositor's end of the bridge to the desktop.
+    Wayland(Arc<super::wayland::Bridge>),
 }
 
 pub struct Desc {
@@ -494,6 +496,7 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/dev/tty" | "/dev/console" | "/dev/stdin" | "/dev/stdout" | "/dev/stderr" => Some(Kind::Console),
         _ if super::binder::device(text).is_some() => super::binder::device(text).map(|ctx| Kind::Binder(super::binder::open(ctx))),
         _ if super::ashmem::device(text) => Some(Kind::Ashmem(super::ashmem::open())),
+        justdk::wlbridge::DEVICE => super::wayland::open_device().map(Kind::Wayland),
         "/etc/resolv.conf" => {
             let dns = crate::net::dns_server().map(|ip| alloc::format!("{ip}")).unwrap_or_else(|| String::from("10.0.2.3"));
             data(alloc::format!("nameserver {dns}\n"))
@@ -502,8 +505,10 @@ fn virtual_file(text: &str) -> Option<Kind> {
         // The computer's name (as uname gives it in this UTS namespace).
         "/etc/hostname" | "/proc/sys/kernel/hostname" => data(alloc::format!("{}\n", super::ns::names().0)),
         "/proc/sys/kernel/domainname" => data(alloc::format!("{}\n", super::ns::names().1)),
-        "/etc/passwd" => data(String::from("root:x:0:0:root:/home:/bin/sh\n")),
-        "/etc/group" => data(String::from("root:x:0:\n")),
+        // Root, and the user that programs started from the desktop run as
+        // (see ns::as_user); both have /home.
+        "/etc/passwd" => data(alloc::format!("root:x:0:0:root:/home:/bin/sh\nuser:x:{0}:{0}:User:/home:/bin/sh\n", super::ns::USER_ID)),
+        "/etc/group" => data(alloc::format!("root:x:0:\nuser:x:{0}:\n", super::ns::USER_ID)),
         // The zone of Settings: tzdata's file for it, or one made from its
         // rule when that is missing.
         "/etc/localtime" => {
@@ -737,6 +742,7 @@ impl Waits {
         match &d.kind {
             Kind::PipeRead(p) | Kind::PipeWrite(p) => self.queue(&p.wq),
             Kind::Event(e) => self.queue(&e.wq),
+            Kind::Wayland(b) => self.queue(&b.wq),
             Kind::Inotify(i) => self.queue(&i.wq),
             Kind::Binder(b) => self.queue(&b.wq),
             Kind::Timer(t) => {
@@ -854,6 +860,7 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
             p.wq.notify_all();
             n as i64
         }
+        Kind::Wayland(b) => b.read(d, buf),
         Kind::Event(e) => {
             if buf.len() < 8 {
                 return -err::EINVAL;
@@ -1177,6 +1184,7 @@ pub fn stat_of_desc(d: &Desc) -> Result<StatInfo, i64> {
         Kind::Event(_) | Kind::Epoll(_) | Kind::Inotify(_) | Kind::Timer(_) | Kind::Signal(_) => simple(0o100600),
         Kind::Binder(_) => device(0o020666, BINDER_RDEV),
         Kind::Ashmem(_) => device(0o020666, super::ashmem::RDEV),
+        Kind::Wayland(_) => device(0o020600, 0x0a3f),
     }
 }
 
@@ -1191,6 +1199,10 @@ pub fn write_stat(ptr: u64, s: &StatInfo) -> i64 {
     put(buf, 8, s.ino);
     put(buf, 16, 1); // st_nlink
     buf[24..28].copy_from_slice(&s.mode.to_le_bytes());
+    // Every file is root's: seen from a user namespace, whom root maps to
+    // (a program run as a user owns them, as in its home on Linux).
+    buf[28..32].copy_from_slice(&super::ns::uid().to_le_bytes());
+    buf[32..36].copy_from_slice(&super::ns::gid().to_le_bytes());
     put(buf, 40, s.rdev);
     put(buf, 48, s.size);
     put(buf, 56, 4096); // st_blksize
@@ -1281,6 +1293,8 @@ pub fn sys_statx(dirfd: i32, path_ptr: u64, flags: u64, buf: u64) -> i64 {
     out[0..4].copy_from_slice(&0x7ffu32.to_le_bytes()); // stx_mask: the basic fields
     out[4..8].copy_from_slice(&4096u32.to_le_bytes()); // stx_blksize
     out[16..20].copy_from_slice(&1u32.to_le_bytes()); // stx_nlink
+    out[20..24].copy_from_slice(&super::ns::uid().to_le_bytes()); // stx_uid, as in stat
+    out[24..28].copy_from_slice(&super::ns::gid().to_le_bytes());
     out[28..30].copy_from_slice(&(s.mode as u16).to_le_bytes());
     out[32..40].copy_from_slice(&s.ino.to_le_bytes());
     out[40..48].copy_from_slice(&s.size.to_le_bytes());
@@ -1630,6 +1644,9 @@ pub fn sys_fcntl(fd: i32, cmd: u64, arg: u64) -> i64 {
     const F_SETLK: u64 = 6;
     const F_SETLKW: u64 = 7;
     const F_GETLK: u64 = 5;
+    const F_OFD_GETLK: u64 = 36;
+    const F_OFD_SETLK: u64 = 37;
+    const F_OFD_SETLKW: u64 = 38;
     const F_DUPFD_CLOEXEC: u64 = 1030;
     const F_ADD_SEALS: u64 = 1033;
     const F_GET_SEALS: u64 = 1034;
@@ -1652,7 +1669,18 @@ pub fn sys_fcntl(fd: i32, cmd: u64, arg: u64) -> i64 {
             d.flags.store(keep | (arg as u32 & (O_NONBLOCK | O_APPEND)), Ordering::Relaxed);
             0
         }
-        F_GETLK | F_SETLK | F_SETLKW => 0, // one process: no locks to fight over
+        // No locks to fight over (each program's own are kept by no one):
+        // a lock is always free, and a test says so, F_UNLCK in l_type
+        // (SQLite's WAL reads that before it uses its -shm file).
+        F_SETLK | F_SETLKW | F_OFD_SETLK | F_OFD_SETLKW => 0,
+        F_GETLK | F_OFD_GETLK => match user_bytes(arg, 32) {
+            Ok(b) => {
+                const F_UNLCK: u16 = 2;
+                b[0..2].copy_from_slice(&F_UNLCK.to_le_bytes());
+                0
+            }
+            Err(e) => e,
+        },
         F_ADD_SEALS => match &d.kind {
             Kind::Memfd { shm, .. } => shm.add_seals(arg as u32),
             _ => -err::EINVAL,
@@ -1703,6 +1731,7 @@ pub fn sys_ioctl(fd: i32, req: u64, arg: u64) -> i64 {
             Kind::Console => super::tty::ioctl(req, arg),
             Kind::Binder(b) => super::binder::ioctl(b, req, arg, d.nonblocking()),
             Kind::Ashmem(a) => super::ashmem::ioctl(a, req, arg),
+            Kind::Wayland(b) => super::wayland::ioctl(b, req, arg),
             _ => -err::ENOTTY,
         },
     }
@@ -1723,6 +1752,7 @@ pub fn readiness(d: &Desc) -> (bool, bool, bool) {
             (false, p.buf.lock().len() < PIPE_SIZE || gone, gone)
         }
         Kind::Event(e) => (e.count.load(Ordering::Relaxed) > 0, true, false),
+        Kind::Wayland(b) => (b.ready(), false, false),
         Kind::Socket(s) => s.readiness(),
         Kind::Netlink(n) => (n.readable(), true, false),
         Kind::Unix(u) => u.readiness(),
@@ -1746,6 +1776,7 @@ pub fn edges(d: &Desc, want: u32) -> Option<u64> {
     match &d.kind {
         Kind::PipeRead(p) | Kind::PipeWrite(p) => Some(p.wq.notified()),
         Kind::Event(e) => Some(e.wq.notified()),
+        Kind::Wayland(b) => Some(b.wq.notified()),
         Kind::Inotify(i) => Some(i.wq.notified()),
         Kind::Binder(b) => Some(b.wq.notified()),
         Kind::Timer(t) => Some(t.edges()),
@@ -1770,6 +1801,7 @@ pub fn kind_name(d: &Desc) -> &'static str {
         Kind::PipeRead(_) => "pipe-r",
         Kind::PipeWrite(_) => "pipe-w",
         Kind::Event(_) => "eventfd",
+        Kind::Wayland(_) => "wayland",
         Kind::Memfd { .. } => "memfd",
         Kind::Socket(_) => "socket",
         Kind::Netlink(_) => "netlink",

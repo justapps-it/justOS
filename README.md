@@ -46,8 +46,8 @@ from Linux, BSD or Windows. The system also uses no third-party crates: only
 the Rust compiler with `core` and `alloc`.
 
 A from-scratch system is usually a demo. justOS is meant for everyday use, so
-it ships with a **Linux compatibility layer** and a **Wayland compositor inside
-the kernel**. Debian's Firefox ESR comes preinstalled, and GTK programs,
+it ships with a **Linux compatibility layer** and its own **Wayland
+compositor** (a user-space program the kernel restarts if it fails). Debian's Firefox ESR comes preinstalled, and GTK programs,
 LibreOffice, GIMP and Blender install from the Store. **Wine 10** opens
 Windows `.exe` and `.msi` files with a double click.
 
@@ -234,7 +234,7 @@ name, date and time, privacy, wallpaper.
 |---|---|
 | **Boot** | JustBoot, written from scratch for BIOS (MBR and a second stage in assembly) and UEFI (an EFI application in Rust). One image boots from a USB stick, a hard disk or a CD. **Secure Boot** works through a shim signed by Microsoft: the justOS key is enrolled once in MokManager, and the loader, kernel and boot drivers are signed. |
 | **Kernel** | 64-bit, multiprocessor, with a preemptive scheduler (tested with up to 16 CPUs). ACPI with its own AML interpreter for battery, temperatures, the power button and sleep (S3, or s2idle on laptops without it). |
-| **Storage** | JustFS for the system. FAT12/16/32, exFAT and NTFS read and written; on NTFS compressed and sparse files are read, and kept as they are. IDE, SATA (AHCI), NVMe, virtio, USB sticks and SD cards. |
+| **Storage** | JustFS for the system. FAT12/16/32, exFAT and NTFS read and written; on NTFS compressed files stay compressed, sparse files sparse, and files with many names or many pieces (attribute lists) are written too; only encrypted files stay read only. IDE, SATA (AHCI), NVMe, virtio, USB sticks and SD cards. |
 | **Drivers** | 33 packaged drivers (`.jdp`), loaded according to the hardware found: USB (UHCI, OHCI, EHCI, xHCI, with isochronous transfers), USB webcams (UVC), Intel, Realtek, AMD and virtio network cards, HD Audio and AC'97, I²C touchpads with Windows-style gestures, touch screens (USB, I²C and virtio), Wi-Fi (WPA2/WPA3; Intel AX200–AX211, Realtek RTL8852BE), Bluetooth keyboards, mice and A2DP headphones. |
 | **Updates** | A/B, like on a phone: **Settings → Updates** looks for, downloads and installs the new version into the other system slot, which boots on trial; if it fails, the PC goes back to the old one. Store apps update from a signed index. |
 | **Installation** | From the USB stick or the CD: on the whole disk, or **alongside Windows** in the free space without erasing anything (UEFI). *Logo → Restart into Windows* goes back with one click. |
@@ -270,7 +270,7 @@ name, date and time, privacy, wallpaper.
 | **Firefox** | Firefox ESR is the default browser. It presents itself to websites as Firefox for Windows, so they offer Windows downloads, and those run. |
 | **Windows** | Double-clicking an `.exe`, `.msi` or `.bat` starts it with Wine 10, 64-bit and 32-bit, in justOS windows and with sound. OpenGL, Direct3D 9–12 and Vulkan are rendered by the CPU; .NET runs with Wine Mono and HTML with Wine Gecko. |
 | **justScript** | [justScript](https://github.com/justapps-it/justScript) programs (`.as`) start with a double click or from the Terminal, with no compile step. A program with a view gets a just UI window, menus and the theme; with a sidebar it looks like a system app. It can use HTTP and HTTPS once it has the network permission. |
-| **Android** | *App Android* in the Store installs the Android Translation Layer; an `.apk` then opens in a window. Early: many apps don't run yet. |
+| **Android** | *App Android* in the Store installs the Android Translation Layer; an `.apk` then opens in a window. Without it, simple apps (screens from XML layouts, strings and colours from their resources) run in justOS's own Dalvik interpreter. Early: many apps don't run yet. |
 | **Store** | Games, justScript apps, and programs installed from Debian with one click: LibreOffice, GIMP, Inkscape, Thunderbird, Gnumeric, Xournal++, FileZilla, Remmina and more, plus Blender from blender.org and command-line tools such as ripgrep, fd and bat. Filter by origin, install from the keyboard. |
 | **Phone** | **Link** (JustOS Connect): the Android app pairs with a six-digit code and then sends and receives files, shows and controls the computer's screen, works as a trackpad and keyboard, and brings notifications, battery and clipboard to the desktop. Encrypted, on the home network. |
 | **Writing programs** | Native programs in Rust talk to the kernel through `justdk` and open windows with `justui` (menus, theme, events). See [docs/programmi.md](docs/programmi.md). |
@@ -342,7 +342,7 @@ An honest account of what works and what doesn't yet.
 | USB webcams | 🔵 In progress | The UVC driver (YUY2, NV12, MJPEG) and xHCI isochronous transfers are written; QEMU has no webcam to test them with. |
 | Multiple monitors | 🟡 Partly | With virtio-gpu at the same resolution; one monitor on real graphics cards. |
 | Wi-Fi | 🔵 In progress | WPA2/WPA3 tested with a simulated access point; Intel and Realtek drivers not yet tried on a real card. |
-| Android apps | 🔵 In progress | Through the Android Translation Layer; a Dalvik interpreter for simple programs. |
+| Android apps | 🔵 In progress | Through the Android Translation Layer; a Dalvik interpreter for simple apps, XML layouts and resources included. |
 | Graphics acceleration | ⚪ Not yet | The desktop and 3D are rendered by the CPU. |
 | macOS apps | ⚪ No | `.pkg` files open, Mach-O programs don't run. |
 
@@ -360,7 +360,7 @@ flowchart TB
         linux["Firefox · Linux programs<br/><sub>ELF · glibc · GTK 3</sub>"]
         win["Windows programs<br/><sub>Wine 10</sub>"]
     end
-    compat["Linux layer<br/><sub>syscalls · sockets · Wayland compositor · binder</sub>"]
+    compat["Linux layer<br/><sub>syscalls · sockets · Wayland bridge · binder</sub>"]
     kernel["Kernel · Rust, 64-bit<br/><sub>memory · scheduler · ACPI/AML · network · window system · sandbox</sub>"]
     drivers["Drivers (.jdp)<br/><sub>loaded on demand</sub>"]
     fs["JustFS · FAT · exFAT · NTFS<br/><sub>volumes sys:, ram:, …</sub>"]

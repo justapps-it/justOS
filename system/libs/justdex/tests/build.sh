@@ -40,3 +40,14 @@ mkdir -p "$OUT/self"
 dex "$OUT/classes" "$OUT/self"
 python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); z.write(sys.argv[2], "classes.dex"); z.close()' SelfTest.apk "$OUT/classes.dex"
 ls -l ./*.dex ./*.apk
+
+# An app whose screen comes from res/layout (binary XML) and whose strings,
+# colours and numbers come from resources.arsc: packed by aapt.
+AAPT=${AAPT:-aapt}
+mkdir -p "$OUT/lay/gen" "$OUT/lay/classes"
+"$AAPT" package -f -m -J "$OUT/lay/gen" -M layout/AndroidManifest.xml -S layout/res -I "$ANDROID_JAR" -F "$OUT/lay/app.apk"
+"$JAVAC" -nowarn --release 8 -encoding UTF-8 -cp "$ANDROID_JAR" -d "$OUT/lay/classes" "$OUT/lay/gen/justos/layout/R.java" layout/src/justos/layout/MainActivity.java 2>&1 | grep -v '^warning\|^1 warning\|^Note:' || true
+dex "$OUT/lay/classes" "$OUT/lay/classes"
+(cd "$OUT/lay" && "$AAPT" add app.apk classes.dex >/dev/null)
+cp "$OUT/lay/app.apk" Layout.apk
+ls -l Layout.apk

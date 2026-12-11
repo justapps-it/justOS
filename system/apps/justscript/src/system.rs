@@ -108,15 +108,30 @@ impl System for JustSystem {
         self.write(to, &data, false)
     }
 
+    fn env(&mut self, name: &str) -> Option<String> {
+        let value = justrt::process::env(name)?;
+        // A path (HOME, TMPDIR…) as the program's own paths are written.
+        if matches!(name, "HOME" | "TMPDIR" | "PWD" | "XDG_RUNTIME_DIR") && value.starts_with('/') {
+            return Some(format!("sys:{value}"));
+        }
+        Some(value)
+    }
+
     fn cwd(&mut self) -> Result<String, String> {
         Ok(fs::current_dir())
     }
 
     fn run(&mut self, program: &str, args: &[String]) -> Result<Output, String> {
         let quoted: Vec<String> = args.iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() }).collect();
-        let pid = justrt::process::spawn(program, &quoted.join(" ")).map_err(|e| format!("{program}: {}", err(e)))?;
+        let pid = justrt::process::spawn_captured(program, &quoted.join(" ")).map_err(|e| match e {
+            justrt::Error::NotFound => format!("{program}: program not found"),
+            justrt::Error::Denied => format!("{program}: not allowed for this app"),
+            e => format!("{program}: {}", err(e)),
+        })?;
         let code = justrt::process::wait(pid).map_err(|e| format!("{program}: {}", err(e)))?;
-        Ok(Output { code, stdout: String::new(), stderr: String::new() })
+        // justOS keeps one stream: standard error is in `stdout` too.
+        let out = justrt::process::output(pid).unwrap_or_default();
+        Ok(Output { code, stdout: String::from_utf8_lossy(&out).into_owned(), stderr: String::new() })
     }
 
     fn notify(&mut self, app_title: &str, _app_id: &str, summary: &str, body: &str) -> Result<u32, String> {

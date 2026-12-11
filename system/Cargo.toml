@@ -3,7 +3,7 @@ resolver = "2"
 members = ["kernel", "libs/*", "drivers/*", "apps/*", "store/*"]
 
 [workspace.package]
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 publish = false
 authors = ["Matthias Peterlini"]
@@ -29,6 +29,7 @@ justwifi = { path = "libs/justwifi" }
 justshell = { path = "libs/justshell" }
 justsbc = { path = "libs/justsbc" }
 justkit = { path = "libs/justkit" }
+justsetup = { path = "libs/justsetup" }
 # justScript (scripts/sync-justscript.sh).
 arcc-core = { path = "libs/arcc-core" }
 arc-vm = { path = "libs/arc-vm" }

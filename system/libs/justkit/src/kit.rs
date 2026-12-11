@@ -23,7 +23,7 @@ pub mod size {
     pub const GLASS_RADIUS: i32 = 18;
     /// Text fields and the search bar.
     pub const INPUT_RADIUS: i32 = 12;
-    pub const SEARCH_RADIUS: i32 = 16;
+    pub const SEARCH_RADIUS: i32 = 12;
     /// Outer corners of a ButtonGroup.
     pub const GROUP_RADIUS: i32 = 20;
     /// Inner corners of joined segments; the neighbours of the active pill get 14.
@@ -694,7 +694,7 @@ impl<'a> Kit<'a> {
         let l = self.line(self.field_font(kind));
         match kind {
             FieldKind::Input => l * lines.max(1) + 24,
-            FieldKind::Search => l + 28,
+            FieldKind::Search => (l + 18).max(34),
             FieldKind::Code => l + 32,
         }
     }
@@ -706,7 +706,7 @@ impl<'a> Kit<'a> {
 
     /// Where the text of a field goes (after its icon).
     fn field_inner(&self, r: Rect, f: &Field<'_>) -> (Rect, Option<char>) {
-        let pad = if f.kind == FieldKind::Search { 19 } else { 16 };
+        let pad = if f.kind == FieldKind::Search { 12 } else { 16 };
         let ic = match (f.kind, f.password) {
             (FieldKind::Search, _) => f.icon.or_else(|| icon("search")),
             (FieldKind::Input, true) => f.icon.or_else(|| icon("lock")),
@@ -715,30 +715,40 @@ impl<'a> Kit<'a> {
         };
         let mut left = r.x + pad;
         if ic.is_some() {
-            left += if f.kind == FieldKind::Search { 18 + 10 } else { 16 + 9 };
+            left += if f.kind == FieldKind::Search { 16 + 8 } else { 16 + 9 };
         }
         let right = if f.password { self.eye_rect(r).x - 6 } else { r.right() - pad };
         (Rect::new(left, r.y, (right - left).max(0), r.h), ic)
     }
 
-    /// A text field: Input (dark, 12 round), SearchBar (glass, 16 round,
-    /// with a shadow), PasswordInput or CodeInput.
+    /// A text field: Input (dark, 12 round), SearchBar (a plain grey
+    /// field, 12 round, no edge nor shadow: a ring while typing),
+    /// PasswordInput or CodeInput.
     pub fn field(&self, c: &mut Canvas, r: Rect, f: &Field<'_>) {
         let search = f.kind == FieldKind::Search;
-        let (fill, border, rad) = if search {
-            (if f.focused { fg(7) } else { fg(4) }, if f.focused { fg(25) } else { fg(10) }, SEARCH_RADIUS)
-        } else {
-            (field(), if f.focused { fg(30) } else { fg(12) }, INPUT_RADIUS)
-        };
-        let fill = if f.disabled { fg(4) } else { f.fill.unwrap_or(fill) };
-        let border = if f.focused { border } else { f.border.unwrap_or(border) };
+        let rad = if search { SEARCH_RADIUS.min(r.h / 2) } else { INPUT_RADIUS };
         if search {
-            c.shadow(r, rad, 24, if f.focused { 150 } else { 100 });
-        }
-        c.fill_round(r, rad, fill);
-        c.stroke_round(r, rad, 1, border);
-        if search && f.focused {
-            c.stroke_round(r.grow(1), rad + 1, 1, fg(15));
+            // just UI's simple search field: grey 118,118,128 at 24 %
+            // (12 % on light), a little more while typing.
+            let a = match (light(), f.focused) {
+                (false, false) => 61,
+                (false, true) => 77,
+                (true, false) => 31,
+                (true, true) => 41,
+            };
+            let fill = if f.disabled { fg(4) } else { f.fill.unwrap_or(rgba(118, 118, 128, a)) };
+            c.fill_round(r, rad, fill);
+            if f.focused {
+                for k in 1..=2 {
+                    c.stroke_round(r.grow(k), rad + k, 1, fg(28));
+                }
+            }
+        } else {
+            let border = if f.focused { fg(30) } else { fg(12) };
+            let fill = if f.disabled { fg(4) } else { f.fill.unwrap_or(field()) };
+            let border = if f.focused { border } else { f.border.unwrap_or(border) };
+            c.fill_round(r, rad, fill);
+            c.stroke_round(r, rad, 1, border);
         }
         if f.hover && !f.focused && !f.disabled {
             c.fill_round(r, rad, fg(3));
@@ -749,8 +759,8 @@ impl<'a> Kit<'a> {
         let lines = if f.kind == FieldKind::Input { f.lines.max(1) } else { 1 };
         let top = if lines == 1 { r.y + (r.h - line) / 2 } else { r.y + 12 };
         if let Some(ch) = ic {
-            let size = if search { 18 } else { 16 };
-            self.glyph(c, ch, size, r.x + if search { 19 } else { 16 }, top + line / 2 - size / 2, fg(40));
+            let size = 16;
+            self.glyph(c, ch, size, r.x + if search { 12 } else { 16 }, top + line / 2 - size / 2, fg(if search { 55 } else { 40 }));
         }
         if f.password {
             let e = self.eye_rect(r);

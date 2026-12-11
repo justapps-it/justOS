@@ -278,7 +278,7 @@ impl Vm {
         }
     }
 
-    fn new_array_of(ty: &str, data: Vec<Val>) -> Val {
+    pub(crate) fn new_array_of(ty: &str, data: Vec<Val>) -> Val {
         Val::R(new_ref(Obj::Arr { ty: Rc::from(ty), data }))
     }
 
@@ -376,7 +376,7 @@ impl Vm {
         Ok(out)
     }
 
-    fn format_args(&mut self, fmt: &str, args: &Val) -> JResult<String> {
+    pub(crate) fn format_args(&mut self, fmt: &str, args: &Val) -> JResult<String> {
         let list = Self::array(args).map(|a| a.1).unwrap_or_default();
         let mut out = Vec::new();
         for a in &list {

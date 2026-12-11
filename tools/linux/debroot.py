@@ -42,7 +42,7 @@ import tarfile
 import tempfile
 import urllib.request
 
-MIRROR = "http://deb.debian.org/debian"
+MIRROR = os.environ.get("DEBIAN_MIRROR", "https://deb.debian.org/debian")
 
 # Packages that dependencies name but a justOS tree never needs: package
 # management, init and login machinery, and interpreters only maintainer
@@ -190,7 +190,15 @@ def resolve(wanted, pkgs, provides, skip):
             got = pick(alts)
             if got and got not in seen:
                 queue.append(got)
+        # As the store does (kernel/src/apt.rs, COMPANIONS): Qt's Wayland
+        # plugin comes with Qt.
+        for with_, add in COMPANIONS:
+            if name == with_ and add in pkgs and add not in seen and add not in skip:
+                queue.append(add)
     return chosen
+
+
+COMPANIONS = [("libqt5gui5", "qtwayland5"), ("libqt5gui5t64", "qtwayland5"), ("libqt6gui6", "qt6-wayland")]
 
 
 # ----------------------------------------------------------------------------

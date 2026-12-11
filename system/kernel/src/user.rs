@@ -114,6 +114,13 @@ struct Process {
     /// pid of the program justOS started, which the processes it made
     /// inherit; 0 after `setsid` (a daemon, off the terminal).
     job: u32,
+    /// Its Linux process group (setpgid): its own pid at first, inherited
+    /// on fork.
+    pgid: u32,
+    /// Its session: 0 for the terminal's (where justOS starts programs,
+    /// none of them leading it, as a shell's children do not), or the pid
+    /// of the process that called setsid. Inherited on fork.
+    sid: u32,
     /// The name a Linux program gave its first thread (PR_SET_NAME).
     label: Option<String>,
     /// A Linux program (or one a Linux program forked): the sandbox asks
@@ -151,7 +158,66 @@ static CHROOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool
 static PROCS: IrqLock<BTreeMap<u32, Process>> = IrqLock::new(BTreeMap::new());
 static NEXT_PID: IrqLock<u32> = IrqLock::new(1);
 static FOREGROUND: IrqLock<Option<u32>> = IrqLock::new(None);
+/// The terminal's foreground process group inside the foreground job, once
+/// a program picked one with tcsetpgrp (None: the group of the job's first
+/// program).
+static TTY_PGRP: IrqLock<Option<u32>> = IrqLock::new(None);
 static EXITED: WaitQueue = WaitQueue::new();
+
+/// Programs whose console output is kept (`SPAWN_CAPTURE`): each process
+/// to the program that was started that way, its own or an ancestor.
+static CAPTURE: IrqLock<BTreeMap<u32, u32>> = IrqLock::new(BTreeMap::new());
+/// What those programs wrote, by the program started with the flag: the
+/// process that started it (only it reads it) and the bytes not read yet.
+static CAPTURED: IrqLock<BTreeMap<u32, (u32, Vec<u8>)>> = IrqLock::new(BTreeMap::new());
+/// Processes in a `SPAWN` with `SPAWN_CAPTURE`: the program they start
+/// keeps its output from its first instruction.
+static CAPTURING: IrqLock<Vec<u32>> = IrqLock::new(Vec::new());
+/// The most kept for one program; what comes after is dropped.
+const CAPTURE_MAX: usize = 8 << 20;
+
+/// Console output of the current process: kept when it was started with
+/// `SPAWN_CAPTURE` (true), else for the caller to show (false).
+pub(crate) fn captured(data: &[u8]) -> bool {
+    let me = task::current_pid();
+    let Some(root) = CAPTURE.lock().get(&me).copied() else {
+        return false;
+    };
+    if let Some((_, kept)) = CAPTURED.lock().get_mut(&root) {
+        let room = CAPTURE_MAX.saturating_sub(kept.len());
+        kept.extend_from_slice(&data[..data.len().min(room)]);
+    }
+    true
+}
+
+/// Is the current process starting a program whose output is kept (or is
+/// its own output kept)? Then a justScript program prints, not opens a window.
+fn capturing() -> bool {
+    let me = task::current_pid();
+    CAPTURING.lock().contains(&me) || CAPTURE.lock().contains_key(&me)
+}
+
+/// A new process `child` of the current one: its output goes where its
+/// parent's goes.
+fn inherit_capture(child: u32) {
+    let me = task::current_pid();
+    if CAPTURING.lock().contains(&me) {
+        CAPTURED.lock().insert(child, (me, Vec::new()));
+        CAPTURE.lock().insert(child, child);
+        return;
+    }
+    let mut map = CAPTURE.lock();
+    if let Some(root) = map.get(&me).copied() {
+        map.insert(child, root);
+    }
+}
+
+/// Process `pid` has ended: it no longer writes, and what was kept for it
+/// of the programs it started is dropped.
+fn drop_capture(pid: u32) {
+    CAPTURE.lock().remove(&pid);
+    CAPTURED.lock().retain(|_, (owner, _)| *owner != pid);
+}
 
 pub(crate) fn fs_error(e: fs::Error) -> Error {
     match e {
@@ -264,15 +330,31 @@ pub fn spawn(path: &Path, args: &str, cwd: Path) -> Result<u32, Error> {
 /// program; "NAME=value" sets one, "NAME=" leaves a default out). The
 /// programs it starts get them too. Returns its process id.
 pub fn spawn_env(path: &Path, args: &str, cwd: Path, env: Vec<String>) -> Result<u32, Error> {
+    spawn_with(path, args, cwd, env, false)
+}
+
+/// [`spawn_env`] for a program the person starts from the desktop: a Linux
+/// program runs as a user, not as root ([`crate::linux::ns::as_user`]).
+pub fn spawn_desktop(path: &Path, args: &str, cwd: Path, mut env: Vec<String>) -> Result<u32, Error> {
+    // The user's name, as /etc/passwd has it, unless the program sets its own.
+    for (name, value) in [("USER", "user"), ("LOGNAME", "user")] {
+        if !env.iter().any(|v| v.split_once('=').map(|(n, _)| n) == Some(name)) {
+            env.push(alloc::format!("{name}={value}"));
+        }
+    }
+    spawn_with(path, args, cwd, env, true)
+}
+
+fn spawn_with(path: &Path, args: &str, cwd: Path, env: Vec<String>, as_user: bool) -> Result<u32, Error> {
     // One level, as Linux: an interpreter that is a script itself is not
     // followed further.
     match script(path, args)? {
-        Some((interpreter, args)) => spawn_file(&interpreter, &args, cwd, env),
-        None => spawn_file(path, args, cwd, env),
+        Some((interpreter, args)) => spawn_file(&interpreter, &args, cwd, env, as_user),
+        None => spawn_file(path, args, cwd, env, as_user),
     }
 }
 
-fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>) -> Result<u32, Error> {
+fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>, as_user: bool) -> Result<u32, Error> {
     let name = path.name();
     let (app, cwd) = app_for(path, cwd);
     let mut magic = [0u8; 4];
@@ -284,7 +366,7 @@ fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>) -> Result<u3
             let shown = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
             let file = crate::linux::show_path(path);
             let file = if file.contains(char::is_whitespace) { alloc::format!("\"{file}\"") } else { file };
-            return start(image, String::from(shown), &alloc::format!("{file} {args}"), cwd, Kind::Linux, &atl, app, env);
+            return start(image, String::from(shown), &alloc::format!("{file} {args}"), cwd, Kind::Linux, &atl, app, env, as_user);
         }
     }
     let runner = if magic[..2] == *b"MZ" {
@@ -305,13 +387,13 @@ fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>) -> Result<u3
         let runner = fs::abs(runner).map_err(fs_error)?;
         let image = fs::read_file(&runner).map_err(fs_error)?;
         let shown = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        let flag = if runner.name() == "justscript.app" { "--window " } else { "" };
-        return start(image, String::from(shown), &alloc::format!("{flag}{} {args}", quoted(path)), cwd, Kind::Native, path, app, env);
+        let flag = if runner.name() == "justscript.app" && !capturing() { "--window " } else { "" };
+        return start(image, String::from(shown), &alloc::format!("{flag}{} {args}", quoted(path)), cwd, Kind::Native, path, app, env, as_user);
     }
     let image = fs::read_file(path).map_err(fs_error)?;
     let kind = if name.to_ascii_lowercase().ends_with(".app") { Kind::Native } else { Kind::Linux };
     let shown = if kind == Kind::Native { &name[..name.len() - 4] } else { name };
-    start(image, String::from(shown), args, cwd, kind, path, app, env)
+    start(image, String::from(shown), args, cwd, kind, path, app, env, as_user)
 }
 
 /// A script that starts with `#!` (Debian's packages bring many, in Perl,
@@ -354,6 +436,7 @@ fn start(
     exe: &Path,
     app: Option<crate::sandbox::App>,
     env: Vec<String>,
+    as_user: bool,
 ) -> Result<u32, Error> {
     if image.len() < 64 || &image[..4] != b"\x7fELF" {
         return Err(Error::BadProgram);
@@ -382,16 +465,22 @@ fn start(
             shared_vm: false,
             orphan: false,
             job: pid,
+            pgid: pid,
+            sid: 0,
             label: None,
             linux: kind == Kind::Linux,
         },
     );
+    inherit_capture(pid);
     let start = Box::into_raw(Box::new(Start { image, args: String::from(args), kind, exe: alloc::format!("{exe}"), env }));
     match task::spawn_suspended(&name, user_start, start as *mut c_void, cr3, pid) {
         Some(tid) => {
             if let Some(p) = PROCS.lock().get_mut(&pid) {
                 p.tid = tid;
                 p.threads.push(tid);
+            }
+            if as_user && kind == Kind::Linux {
+                crate::linux::ns::as_user(pid);
             }
             task::wake_new(tid);
             Ok(pid)
@@ -423,10 +512,10 @@ fn next_pid() -> u32 {
 /// [`task::wake_new`] once its Linux state is set up.
 pub(crate) fn fork(child: TrapFrame, fs: u64, share_vm: bool, share_fs: bool) -> Result<(u32, Tid), Error> {
     let me = task::current_pid();
-    let (name, cr3, view, app, picked, exe, heap_next, job) = {
+    let (name, cr3, view, app, picked, exe, heap_next, job, pgid, sid) = {
         let procs = PROCS.lock();
         let p = procs.get(&me).ok_or(Error::Unknown)?;
-        (p.name.clone(), p.cr3, p.fs.clone(), p.app.clone(), p.picked.clone(), p.exe.clone(), p.heap_next, p.job)
+        (p.name.clone(), p.cr3, p.fs.clone(), p.app.clone(), p.picked.clone(), p.exe.clone(), p.heap_next, p.job, p.pgid, p.sid)
     };
     let view = if share_fs {
         view
@@ -458,11 +547,14 @@ pub(crate) fn fork(child: TrapFrame, fs: u64, share_vm: bool, share_fs: bool) ->
             shared_vm: share_vm,
             orphan: false,
             job,
+            pgid,
+            sid,
             label: None,
             // Only Linux programs fork.
             linux: true,
         },
     );
+    inherit_capture(pid);
     let arg = Box::into_raw(Box::new(ThreadStart { frame: child, fs, segs: own_segments(), fpu: own_fpu() }));
     match task::spawn_suspended(&name, thread_start, arg as *mut c_void, child_cr3, pid) {
         Some(tid) => {
@@ -960,6 +1052,7 @@ fn teardown(pid: u32, cr3: u64) -> ! {
         State::Running => None,
     });
     let reap = ended.is_some_and(|(parent, code)| crate::linux::signal::child_ended(parent, pid, code));
+    drop_capture(pid);
     settle(pid, reap);
     EXITED.notify_all();
     task::exit();
@@ -1104,6 +1197,7 @@ pub enum Ran {
 /// Waits for program `pid` in the foreground (it reads the keyboard, Ctrl+C
 /// and Ctrl+Z reach it) until it ends or stops.
 pub fn wait_foreground(pid: u32) -> Ran {
+    *TTY_PGRP.lock() = None;
     *FOREGROUND.lock() = Some(pid);
     let ran = EXITED.wait_for(|| match PROCS.lock().get(&pid) {
         Some(p) => match p.state {
@@ -1114,6 +1208,7 @@ pub fn wait_foreground(pid: u32) -> Ran {
         None => Some(Ran::Ended(-1)),
     });
     *FOREGROUND.lock() = None;
+    *TTY_PGRP.lock() = None;
     if let Ran::Ended(_) = ran {
         PROCS.lock().remove(&pid);
         crate::linux::released(pid);
@@ -1136,7 +1231,7 @@ pub fn run_script_foreground(path: &Path, args: &str, cwd: Path) -> Result<Ran, 
     let name = path.name();
     let shown = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let (app, cwd) = app_for(path, cwd);
-    let pid = start(image, String::from(shown), &alloc::format!("{} {args}", quoted(path)), cwd, Kind::Native, path, app, Vec::new())?;
+    let pid = start(image, String::from(shown), &alloc::format!("{} {args}", quoted(path)), cwd, Kind::Native, path, app, Vec::new(), false)?;
     Ok(wait_foreground(pid))
 }
 
@@ -1145,25 +1240,109 @@ pub fn run_script_foreground(path: &Path, args: &str, cwd: Path) -> Result<Ran, 
 /// how the shell runs `ls` out of a single `busybox` image.
 pub fn run_applet_foreground(path: &Path, argv0: &str, args: &str, cwd: Path) -> Result<Ran, Error> {
     let image = fs::read_file(path).map_err(fs_error)?;
-    let pid = start(image, String::from(argv0), args, cwd, Kind::Linux, path, current_app(), Vec::new())?;
+    let pid = start(image, String::from(argv0), args, cwd, Kind::Linux, path, current_app(), Vec::new(), false)?;
     Ok(wait_foreground(pid))
 }
 
-/// Whether a process is in the foreground job: the program the shell runs
-/// or one it made (orphans too). Only those read the keyboard as a
-/// terminal: the rest are background jobs, as the processes a program left
-/// behind are once it ended, and must not take the keys typed for the shell.
+/// Whether a process reads the terminal: in the foreground job (the program
+/// the shell runs or one it made, orphans too) and in its foreground
+/// process group. Only those read the keyboard as a terminal: the rest are
+/// background jobs, as the processes a program left behind are once it
+/// ended, and must not take the keys typed for the shell.
 pub fn in_foreground(pid: u32) -> bool {
+    let Some(fg) = *FOREGROUND.lock() else { return false };
+    let group = TTY_PGRP.lock().unwrap_or(fg);
+    PROCS.lock().get(&pid).is_some_and(|p| p.job == fg && p.pgid == group)
+}
+
+/// In the foreground job (in any of its groups).
+pub fn in_job(pid: u32) -> bool {
     let Some(fg) = *FOREGROUND.lock() else { return false };
     PROCS.lock().get(&pid).is_some_and(|p| p.job == fg)
 }
 
+/// In the foreground job but not in the terminal's foreground process
+/// group: a job a shell put in the background, which gets SIGTTIN when it
+/// reads the terminal.
+pub fn in_background_group(pid: u32) -> bool {
+    let Some(fg) = *FOREGROUND.lock() else { return false };
+    let group = TTY_PGRP.lock().unwrap_or(fg);
+    PROCS.lock().get(&pid).is_some_and(|p| p.job == fg && p.pgid != group)
+}
+
 /// setsid: the calling process leaves its job and the terminal, as daemons
-/// do (Wine's server).
-pub fn leave_job() {
-    if let Some(p) = PROCS.lock().get_mut(&task::current_pid()) {
-        p.job = 0;
+/// do (Wine's server), and leads a new session and process group. EPERM
+/// (None) if it leads a group with other processes in it (a program
+/// justOS started leads its own group, as a shell's would, but may still
+/// call it while alone in it).
+pub fn leave_job() -> Option<u32> {
+    let me = task::current_pid();
+    let mut procs = PROCS.lock();
+    if procs.get(&me)?.pgid == me && procs.iter().any(|(&id, p)| id != me && p.pgid == me && p.state == State::Running) {
+        return None;
     }
+    let p = procs.get_mut(&me)?;
+    p.job = 0;
+    p.pgid = me;
+    p.sid = me;
+    Some(me)
+}
+
+/// A process's group and session (the terminal's is told as its job's
+/// first program, which a Linux shell would lead).
+pub fn group_of(pid: u32) -> Option<(u32, u32)> {
+    PROCS.lock().get(&pid).map(|p| (p.pgid, if p.sid != 0 { p.sid } else if p.job != 0 { p.job } else { pid }))
+}
+
+/// The running processes of group `pgid`.
+pub fn group_members(pgid: u32) -> Vec<u32> {
+    PROCS.lock().iter().filter(|(_, p)| p.pgid == pgid && p.state == State::Running).map(|(&id, _)| id).collect()
+}
+
+/// setpgid: `pid` (the caller or a child of it, in its session) joins or
+/// makes group `pgid`. Err: EPERM (true) or ESRCH (false).
+pub fn set_group(pid: u32, pgid: u32) -> Result<(), bool> {
+    let me = task::current_pid();
+    let mut procs = PROCS.lock();
+    let (sid, job) = procs.get(&me).map(|p| (p.sid, p.job)).ok_or(false)?;
+    let target = procs.get(&pid).ok_or(false)?;
+    if pid != me && target.parent != Some(me) {
+        return Err(false);
+    }
+    // A session leader keeps its group; a group to join must be in the
+    // same session.
+    if target.sid != sid || target.sid == pid {
+        return Err(true);
+    }
+    if pgid != pid && !procs.values().any(|p| p.pgid == pgid && p.sid == sid && p.job == job) {
+        return Err(true);
+    }
+    procs.get_mut(&pid).ok_or(false)?.pgid = pgid;
+    Ok(())
+}
+
+/// tcsetpgrp from a process of the foreground job: which of its groups
+/// reads the terminal. False if the caller is not in it or the group is
+/// not in its session.
+pub fn set_tty_group(pgid: u32) -> bool {
+    let me = task::current_pid();
+    let Some(fg) = *FOREGROUND.lock() else { return false };
+    let ok = {
+        let procs = PROCS.lock();
+        procs.get(&me).is_some_and(|p| p.job == fg && procs.values().any(|q| q.pgid == pgid && q.sid == p.sid && q.job == p.job))
+    };
+    if ok {
+        *TTY_PGRP.lock() = Some(pgid);
+    }
+    ok
+}
+
+/// tcgetpgrp: the terminal's foreground group (the job's first program's
+/// until one is picked), or the caller's own with no foreground job.
+pub fn tty_group() -> u32 {
+    let me = task::current_pid();
+    let group = TTY_PGRP.lock().or(*FOREGROUND.lock());
+    group.or_else(|| group_of(me).map(|(g, _)| g)).unwrap_or(me)
 }
 
 /// Ctrl+Z: SIGTSTP for the foreground program and the processes it made,
@@ -1181,8 +1360,19 @@ pub fn suspend_foreground() -> bool {
             }
             todo.extend(procs.iter().filter(|(_, c)| c.parent == Some(id)).map(|(&c, _)| c));
         }
+        // Once a shell picked the terminal's group, the keys are for it.
+        if let Some(g) = *TTY_PGRP.lock() {
+            tree.retain(|id| procs.get(id).is_some_and(|p| p.pgid == g));
+        }
         tree
     };
+    if TTY_PGRP.lock().is_some() {
+        let mut any = false;
+        for id in tree {
+            any |= crate::linux::signal::terminal_stop(id);
+        }
+        return any;
+    }
     if !crate::linux::signal::terminal_stop(pid) {
         return false;
     }
@@ -1206,6 +1396,10 @@ pub fn interrupt_foreground() -> bool {
                 tree.push(id);
             }
             todo.extend(procs.iter().filter(|(_, c)| c.parent == Some(id)).map(|(&c, _)| c));
+        }
+        // Once a shell picked the terminal's group, the keys are for it.
+        if let Some(g) = *TTY_PGRP.lock() {
+            tree.retain(|id| procs.get(id).is_some_and(|p| p.pgid == g));
         }
         tree
     };
@@ -1249,6 +1443,7 @@ pub fn kill(pid: u32) -> bool {
     // Their threads in blocking calls look at it now, and so do those
     // waiting for children or for a vfork child.
     for id in killed {
+        crate::freeze::forget(id);
         task::wake_process(id);
     }
     EXITED.notify_all();
@@ -1296,8 +1491,9 @@ fn kill_with(pid: u32, code: Option<i64>) {
             }
         }
     }
-    // A stopped Linux program goes on, to end.
+    // A stopped or frozen program goes on, to end.
     crate::linux::signal::forget_stopped(pid);
+    crate::freeze::forget(pid);
     task::wake_process(pid);
     EXITED.notify_all();
 }
@@ -1323,7 +1519,32 @@ pub fn check_kill(frame: &mut TrapFrame) {
         cpu::enable_irq();
         terminate(-130);
     }
+    // A frozen program waits here, out of its code, until it is thawed.
+    if crate::freeze::count() != 0 {
+        cpu::enable_irq();
+        crate::freeze::hold();
+        if kill_requested() {
+            terminate(-130);
+        }
+    }
     crate::linux::signal::at_interrupt(frame);
+}
+
+/// Process `pid` and the ones it started (and theirs), those running.
+pub(crate) fn tree(pid: u32) -> Vec<u32> {
+    let procs = PROCS.lock();
+    let mut tree = Vec::new();
+    let mut todo = alloc::vec![pid];
+    while let Some(id) = todo.pop() {
+        if tree.contains(&id) {
+            continue;
+        }
+        if procs.get(&id).is_some_and(|p| p.state == State::Running) {
+            tree.push(id);
+        }
+        todo.extend(procs.iter().filter(|(_, c)| c.parent == Some(id)).map(|(&c, _)| c));
+    }
+    tree
 }
 
 pub fn count() -> usize {
@@ -1760,7 +1981,9 @@ fn call(n: u64, a: [u64; 5]) -> Result<u64, Error> {
         sys::WRITE => {
             let data = user_slice(a[1], a[2])?;
             if a[0] == sys::CONSOLE {
-                crate::print!("{}", String::from_utf8_lossy(data));
+                if !captured(data) {
+                    crate::print!("{}", String::from_utf8_lossy(data));
+                }
                 return Ok(a[2]);
             }
             let (path, pos, write) = with_handle(a[0], |h| h.file().map(|(path, pos, write)| (path.clone(), *pos, write)))??;
@@ -1957,9 +2180,43 @@ fn call(n: u64, a: [u64; 5]) -> Result<u64, Error> {
             let name = user_str(a[0], a[1])?.to_string();
             let args = user_str(a[2], a[3])?.to_string();
             let cwd = cwd()?;
-            let path = find_program(&name, &cwd).ok_or(Error::NotFound)?;
+            // Then Debian's programs, by name, as the Terminal finds them.
+            let path = find_program(&name, &cwd).or_else(|| find_linux_program(&name)).ok_or(Error::NotFound)?;
             crate::sandbox::check(&path, false)?;
-            spawn(&path, &args, cwd).map(|p| p as u64)
+            let capture = a[4] & sys::SPAWN_CAPTURE != 0;
+            let me = task::current_pid();
+            if capture {
+                CAPTURING.lock().push(me);
+            }
+            let pid = spawn(&path, &args, cwd);
+            if capture {
+                let mut v = CAPTURING.lock();
+                if let Some(i) = v.iter().position(|&p| p == me) {
+                    v.swap_remove(i);
+                }
+            }
+            pid.map(u64::from)
+        }
+        sys::ENV => {
+            let name = user_str(a[0], a[1])?;
+            let value = crate::linux::env_var(name).ok_or(Error::NotFound)?;
+            let buf = user_slice(a[2], a[3])?;
+            let n = value.len().min(buf.len());
+            buf[..n].copy_from_slice(&value.as_bytes()[..n]);
+            Ok(value.len() as u64)
+        }
+        sys::PROC_OUTPUT => {
+            let me = task::current_pid();
+            let buf = user_slice(a[1], a[2])?;
+            let mut map = CAPTURED.lock();
+            let (owner, kept) = map.get_mut(&(a[0] as u32)).ok_or(Error::NotFound)?;
+            if *owner != me {
+                return Err(Error::NotFound);
+            }
+            let n = kept.len().min(buf.len());
+            buf[..n].copy_from_slice(&kept[..n]);
+            kept.drain(..n);
+            Ok(n as u64)
         }
         sys::WAIT => wait(a[0] as u32).map(|c| c as u64).ok_or(Error::NotFound),
         sys::MAP => {
@@ -2128,6 +2385,10 @@ pub fn syscall(frame: &mut TrapFrame) {
     if kill_requested() {
         terminate(-130);
     }
+    crate::freeze::hold();
+    if kill_requested() {
+        terminate(-130);
+    }
     cpu::disable_irq();
 }
 
@@ -2139,6 +2400,9 @@ pub fn fault(frame: &mut TrapFrame, what: &str) {
     let cr2 = cpu::read_cr2();
     cpu::enable_irq();
     let extra = match frame.vector {
+        14 if crate::linux::try_state(|_| ()).is_some() => {
+            alloc::format!(" (address {cr2:#x}, {}, error {:#x})", crate::linux::mm::area_at(task::current_pid(), cr2), frame.error)
+        }
         14 => alloc::format!(" (address {cr2:#x})"),
         // An invalid opcode: the bytes from the one before it, to tell which.
         6 => match user_slice(frame.rip.wrapping_sub(1), 9) {

@@ -1,9 +1,15 @@
 //! The first start: a short guided setup shown until it has been completed
-//! once. Nine steps: welcome, keyboard, network, account, the
-//! computer's name, date and time, privacy and updates, wallpaper, done.
+//! once. Eleven steps: welcome, keyboard, network, account, the
+//! computer's name, date and time, privacy and updates, appearance (theme,
+//! size, bar, wallpaper), JustOS Link, the profiles, done. Which step comes
+//! next, what the Link step and the profiles do and what the setup ends
+//! with is `justsetup::oobe`'s (tested on the host): this file draws it and
+//! does its effects.
 //! The justOS logo (`res::draw_logo`) tops a sidebar that lists the steps
 //! (a just UI ButtonGroup) with a progress bar. Nothing is kept until the last step
-//! ("Inizia"); an interrupted setup starts again from the beginning.
+//! ("Inizia"); an interrupted setup starts again from the beginning. Then
+//! the programs of the profiles install in the background
+//! (`crate::profiles`), shown on the dynamic bar.
 
 use super::gfx::{Canvas, Rect};
 use super::res;
@@ -11,6 +17,7 @@ use super::settings;
 use super::text::{self, Font};
 use super::ui::{self, Anim, Event, Looper, View};
 use super::Display;
+use crate::connect;
 use crate::dev::input::{self, Key};
 use crate::dev::keymap::Layout;
 use crate::fs;
@@ -21,8 +28,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU8, Ordering};
+use justsetup::oobe::{self, BarMode, Effect, Input, Oobe, Outcome, Scale, Step, Theme};
+use justsetup::plan;
 
-const STEPS: usize = 9;
+const STEPS: usize = Step::ALL.len();
 const WELCOME: usize = 0;
 const KEYS: usize = 1;
 const NET: usize = 2;
@@ -30,28 +39,24 @@ const ACCOUNT: usize = 3;
 const DEVICE: usize = 4;
 const CLOCK: usize = 5;
 const PRIVACY: usize = 6;
-const WALL: usize = 7;
-const DONE: usize = 8;
+const APPEAR: usize = 7;
+const LINK: usize = 8;
+const PROFILES: usize = 9;
+const DONE: usize = 10;
 
-/// The steps in the sidebar: name and Lucide icon.
-const NAMES: [(&str, &str); STEPS] = [
-    ("Benvenuto", "hand"),
-    ("Tastiera", "keyboard"),
-    ("Rete", "wifi"),
-    ("Account", "user-round"),
-    ("Dispositivo", "laptop"),
-    ("Data e ora", "clock"),
-    ("Privacy", "shield-check"),
-    ("Sfondo", "image"),
-    ("Fine", "sparkles"),
-];
+// The page numbers are `justsetup`'s steps.
+const _: () = assert!(STEPS == 11 && DONE == STEPS - 1);
 
 /// The sidebar: its width, where its first step is, a step's height and
 /// pitch (as in the Settings' sidebar).
 const SIDEBAR: i32 = 240;
 const SIDE_TOP: i32 = 104;
-const SIDE_ROW: i32 = 36;
-const SIDE_STEP: i32 = 39;
+/// The corners of the two panels: 30 outside, 10 where they meet.
+const FRAME_RAD: i32 = 30;
+const SIDE_RADS: [i32; 4] = [FRAME_RAD, 10, 10, FRAME_RAD];
+const MAIN_RADS: [i32; 4] = [10, FRAME_RAD, FRAME_RAD, 10];
+const SIDE_ROW: i32 = 34;
+const SIDE_STEP: i32 = 38;
 
 /// How long a step takes to slide in.
 const SLIDE_MS: u64 = 200;
@@ -69,7 +74,9 @@ const HEADS: [(&str, &str); STEPS] = [
     ("Nome del dispositivo", "Così il computer si chiama in casa e in rete."),
     ("Data e ora", "Controlla che l'orologio sia giusto."),
     ("Privacy e aggiornamenti", "Decidi che cosa può fare da solo."),
-    ("Scegli lo sfondo", "Ne puoi scegliere un altro quando vuoi."),
+    ("Aspetto", "Tema, dimensioni, barra e sfondo: si cambiano anche dopo."),
+    ("JustOS Link", "Abbina il telefono: file, notifiche e chiamate sul computer."),
+    ("Scegli i profili", "Anche più d'uno: i programmi si installano da soli."),
     ("", ""),
 ];
 
@@ -115,6 +122,17 @@ struct Setup {
     thumbs: Vec<Canvas>,
     mouse: (i32, i32),
     done: bool,
+    /// The steps, the Link step and the profiles.
+    oobe: Oobe,
+    /// Whether JustOS Link was on before the Link step turned it on.
+    link_was: Option<bool>,
+    /// The phones paired before the Link step: a new one is the pairing.
+    paired_before: Vec<String>,
+    online: bool,
+    /// The profile with the keyboard's focus.
+    prof_focus: usize,
+    /// How many programs the profiles chosen will install.
+    todo: usize,
 }
 
 const SWITCHES: [(&str, &str); 3] = [
@@ -182,20 +200,28 @@ fn start_check() {
 impl Setup {
     /// The whole window: the sidebar with the steps, then the page.
     fn frame(&self) -> Rect {
-        let (fw, fh) = ((SIDEBAR + 660).min(self.w - 40), 540.min(self.h - 40));
+        let (fw, fh) = ((SIDEBAR + 660).min(self.w - 40), 600.min(self.h - 40));
         Rect::new((self.w - fw) / 2, (self.h - fh) / 2, fw, fh)
     }
 
-    /// The page of the step, right of the sidebar.
+    /// The sidebar's panel of glass: the frame is split in two, as an
+    /// app's window with a sidebar, a pane's gap apart.
+    fn side_panel(&self) -> Rect {
+        let f = self.frame();
+        Rect::new(f.x, f.y, SIDEBAR - crate::gui::wm::GAP / 2, f.h)
+    }
+
+    /// The page of the step: the other panel, right of the sidebar.
     fn card(&self) -> Rect {
         let f = self.frame();
-        Rect::new(f.x + SIDEBAR, f.y, f.w - SIDEBAR, f.h)
+        let x = self.side_panel().right() + crate::gui::wm::GAP;
+        Rect::new(x, f.y, f.right() - x, f.h)
     }
 
     /// Step `i` in the sidebar.
     fn side_rect(&self, i: usize) -> Rect {
         let f = self.frame();
-        Rect::new(f.x + 14, f.y + SIDE_TOP + i as i32 * SIDE_STEP, SIDEBAR - 28, SIDE_ROW)
+        Rect::new(f.x + 14, f.y + SIDE_TOP + i as i32 * SIDE_STEP, self.side_panel().w - 28, SIDE_ROW)
     }
 
     /// The step of the sidebar under (`x`, `y`) that can be opened: one
@@ -224,6 +250,7 @@ impl Setup {
             WELCOME => "Iniziamo",
             DONE => "Inizia",
             NET if !net::online() => "Continua senza rete",
+            LINK if !matches!(self.oobe.link(), oobe::Link::Paired { .. }) => "Salta",
             _ => "Avanti",
         }
     }
@@ -270,10 +297,23 @@ impl Setup {
                     v.push(Rect::new(card.x + 40, top + i * 72, card.w - 80, 62));
                 }
             }
-            WALL => {
-                for i in 0..res::WALLPAPERS.len() as i32 {
-                    // Five in a row: two rows hold the nine.
-                    v.push(Rect::new(cx - 270 + (i % 5) * 110, top + 4 + (i / 5) * 104, 100, 64));
+            APPEAR => {
+                // Theme and size side by side, the bar under the theme,
+                // the wallpapers in a row.
+                let (x0, w) = (card.x + 40, card.w - 80);
+                let half = (w - 20) / 2;
+                v.extend(ui::segments(Rect::new(x0, top + 22, half, 40), 3));
+                v.extend(ui::segments(Rect::new(x0 + half + 20, top + 22, half, 40), 3));
+                v.extend(ui::segments(Rect::new(x0, top + 112, half, 40), 2));
+                let n = res::WALLPAPERS.len() as i32;
+                let tw = (w - (n - 1) * 8) / n;
+                for i in 0..n {
+                    v.push(Rect::new(x0 + i * (tw + 8), top + 202, tw, tw * 64 / 100));
+                }
+            }
+            PROFILES => {
+                for i in 0..self.oobe.profiles().len() as i32 {
+                    v.push(Rect::new(card.x + 40, top + i * 82, card.w - 80, 72));
                 }
             }
             _ => {}
@@ -300,41 +340,146 @@ impl Setup {
                     self.clock = clock_now();
                 }
             }
+            PROFILES => self.count_todo(),
             _ => {}
         }
     }
 
-    fn go(&mut self, to: usize) {
-        if to == self.step || self.trans.is_some() {
+    /// What the user typed, for the steps' checks and the outcome.
+    fn sync_account(&mut self) {
+        let a = &mut self.oobe.account;
+        a.name.clone_from(&self.name);
+        a.password.clone_from(&self.password);
+        a.confirm.clone_from(&self.confirm);
+        a.device.clone_from(&self.device);
+    }
+
+    /// Gives `input` to the steps, does what it asks and slides to the
+    /// step it leads to.
+    fn drive(&mut self, input: Input<'_>) {
+        self.sync_account();
+        let from = self.step;
+        let Ok(fx) = self.oobe.handle(input) else { return };
+        for e in fx {
+            self.effect(e);
+        }
+        self.moved(from);
+    }
+
+    fn moved(&mut self, from: usize) {
+        let to = self.oobe.step().index();
+        if to == from || self.done {
             return;
         }
-        if self.step == CLOCK && to > CLOCK {
+        if from == CLOCK && to > CLOCK {
             self.apply_clock();
         }
-        let from = self.step;
         self.step = to;
         self.enter(to);
         self.trans = Some((Anim::new(SLIDE_MS), from, if to > from { 1 } else { -1 }));
+    }
+
+    fn effect(&mut self, e: Effect) {
+        match e {
+            Effect::LinkOn => {
+                if self.link_was.is_none() {
+                    self.link_was = Some(connect::enabled());
+                }
+                connect::set_enabled(true);
+                self.paired_before = connect::paired().into_iter().map(|(id, _)| id).collect();
+            }
+            Effect::LinkRestore => {
+                if let Some(was) = self.link_was.take() {
+                    connect::set_enabled(was);
+                }
+            }
+            Effect::Finish(o) => self.finish(o),
+        }
+    }
+
+    /// Back to step `to`, one already done (the sidebar).
+    fn go(&mut self, to: usize) {
+        if to >= self.step || self.trans.is_some() {
+            return;
+        }
+        self.sync_account();
+        let from = self.step;
+        while self.oobe.step().index() > to {
+            match self.oobe.handle(Input::Back) {
+                Ok(fx) => {
+                    for e in fx {
+                        self.effect(e);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        self.moved(from);
     }
 
     fn next(&mut self) {
         if !self.can_go_on() || self.trans.is_some() {
             return;
         }
-        if self.step == DONE {
-            self.finish();
+        if self.step == LINK && !matches!(self.oobe.link(), oobe::Link::Paired { .. }) {
+            self.drive(Input::Skip);
         } else {
-            self.go(self.step + 1);
+            self.drive(Input::Next);
         }
     }
 
     fn back(&mut self) {
-        if self.step > 0 {
-            self.go(self.step - 1);
+        if self.trans.is_none() {
+            self.drive(Input::Back);
         }
     }
 
+    /// What JustOS Link says, for the Link step: a phone that asked, its
+    /// code gone, a phone paired. Only Link's public calls.
+    fn poll_link(&mut self) {
+        let link = self.oobe.link().clone();
+        if matches!(link, oobe::Link::Paired { .. } | oobe::Link::Idle | oobe::Link::Offline) {
+            return;
+        }
+        if let Some((_, name)) = connect::paired().into_iter().find(|(id, _)| !self.paired_before.contains(id)) {
+            return self.drive(Input::LinkPaired { phone: &name });
+        }
+        match (connect::pairing_code(), &link) {
+            (Some((code, _)), oobe::Link::Code { code: shown, .. }) if code == *shown => {}
+            (Some((code, phone)), _) => self.drive(Input::LinkCode { code: &code, phone: &phone }),
+            (None, oobe::Link::Code { .. }) => self.drive(Input::LinkCodeGone),
+            _ => {}
+        }
+    }
+
+    fn set_theme(&mut self, t: Theme) {
+        self.oobe.appearance.theme = t;
+        // Seen at once: the setup itself turns light or dark.
+        let light = match t {
+            Theme::Light => true,
+            Theme::Dark => false,
+            Theme::Auto => (7..19).contains(&time::from_epoch(time::now()).hour),
+        };
+        justkit::color::set_light(light);
+    }
+
+    fn toggle_profile(&mut self, i: usize) {
+        let Some(id) = self.oobe.profiles().get(i).map(|p| p.id.clone()) else { return };
+        self.prof_focus = i;
+        let _ = self.oobe.handle(Input::Toggle(&id));
+        self.count_todo();
+    }
+
+    fn chosen(&self) -> Vec<String> {
+        self.oobe.profiles().iter().filter(|p| self.oobe.is_chosen(&p.id)).map(|p| p.id.clone()).collect()
+    }
+
+    fn count_todo(&mut self) {
+        self.todo = plan::plan(self.oobe.profiles(), &self.chosen(), crate::profiles::installed).len();
+    }
+
     fn set_wallpaper(&mut self, i: usize) {
+        self.oobe.appearance.wallpaper = i;
         if i != self.wall {
             self.wall = i;
             let (s, b) = res::wallpaper(res::WALLPAPERS[i].0, self.w, self.h);
@@ -375,14 +520,24 @@ impl Setup {
         self.clock_edited = true;
     }
 
-    fn finish(&mut self) {
+    fn finish(&mut self, o: Outcome) {
         let layout = self.layout;
-        let (name, wall) = (String::from(self.name.trim()), res::WALLPAPERS[self.wall].0);
-        let device = self.device.clone();
-        let hash = settings::password_hash(&self.password);
-        let pin = settings::pin_len(&self.password);
+        let wall = res::WALLPAPERS[o.appearance.wallpaper.min(res::WALLPAPERS.len() - 1)].0;
+        let name = String::from(o.account.name.trim());
+        let device = o.account.device.clone();
+        let hash = settings::password_hash(&o.account.password);
+        let pin = settings::pin_len(&o.account.password);
         let [_, sound, widgets] = self.switches;
+        let a = o.appearance.clone();
+        let profiles = o.profiles.clone();
+        let features = o.features.to_text();
         settings::update(|s| {
+            s.light = a.theme == Theme::Light;
+            s.auto_theme = a.theme == Theme::Auto;
+            s.scale = a.scale.setting();
+            s.bar_autohide = a.bar == BarMode::AutoHide;
+            s.profiles = profiles;
+            s.features = features;
             s.name = name;
             s.layout = layout;
             s.wallpaper = String::from(wall);
@@ -401,6 +556,7 @@ impl Setup {
                 }
             }
         }
+        crate::profiles::install(self.oobe.profiles(), &o.profiles);
         self.done = true;
     }
 
@@ -474,13 +630,20 @@ impl Setup {
                 Key::Char(' ') => self.switches[self.switch_focus] ^= true,
                 _ => {}
             },
-            WALL => {
+            APPEAR => {
                 let n = res::WALLPAPERS.len();
                 match k.key {
                     Key::Left if self.wall > 0 => self.set_wallpaper(self.wall - 1),
                     Key::Right if self.wall + 1 < n => self.set_wallpaper(self.wall + 1),
-                    Key::Up if self.wall >= 5 => self.set_wallpaper(self.wall - 5),
-                    Key::Down if self.wall + 5 < n => self.set_wallpaper(self.wall + 5),
+                    _ => {}
+                }
+            }
+            PROFILES => {
+                let n = self.oobe.profiles().len().max(1);
+                match k.key {
+                    Key::Up => self.prof_focus = (self.prof_focus + n - 1) % n,
+                    Key::Down | Key::Tab => self.prof_focus = (self.prof_focus + 1) % n,
+                    Key::Char(' ') => self.toggle_profile(self.prof_focus),
                     _ => {}
                 }
             }
@@ -517,7 +680,13 @@ impl Setup {
                 self.switch_focus = i;
                 self.switches[i] ^= true;
             }
-            WALL => self.set_wallpaper(i),
+            APPEAR => match i {
+                0..=2 => self.set_theme([Theme::Dark, Theme::Light, Theme::Auto][i]),
+                3..=5 => self.oobe.appearance.scale = [Scale::Auto, Scale::Normal, Scale::Large][i - 3],
+                6 | 7 => self.oobe.appearance.bar = if i == 6 { BarMode::Fixed } else { BarMode::AutoHide },
+                _ => self.set_wallpaper(i - 8),
+            },
+            PROFILES => self.toggle_profile(i),
             _ => {}
         }
     }
@@ -574,7 +743,21 @@ impl View for Setup {
                 self.damage(l);
             }
             Event::Tick => {
-                // The network and the clock change by themselves.
+                // The network and the clock change by themselves; Link
+                // answers the phone.
+                let on = net::online();
+                if on != self.online {
+                    self.online = on;
+                    self.drive(Input::Online(on));
+                    self.damage(l);
+                }
+                if self.step == LINK && self.trans.is_none() {
+                    let before = self.oobe.link().clone();
+                    self.poll_link();
+                    if *self.oobe.link() != before {
+                        self.damage(l);
+                    }
+                }
                 match self.step {
                     NET => {
                         if net::online() {
@@ -609,7 +792,15 @@ impl View for Setup {
         if !r.overlaps(&ui::with_shadow(frame)) {
             return;
         }
-        ui::glass(c, &self.blur, frame, 30, 0xB023_1A2E);
+        // Two panels, as an app with a sidebar: big corners outside, small
+        // ones where they face each other across the gap.
+        let side = self.side_panel();
+        for (p, rads, tint) in [(side, SIDE_RADS, 0xC01A_1422), (card, MAIN_RADS, 0xB023_1A2E)] {
+            ui::drop_shadow(c, p, FRAME_RAD, 30, 110);
+            c.blit_round_corners(&self.blur, p, rads, tint);
+            c.stroke_round_corners(p, rads, 1, ui::GLASS_EDGE);
+            c.sheen_round_corners(p, rads, 1, ui::sheen());
+        }
         self.draw_sidebar(c);
         let saved = c.clip();
         c.set_clip(saved.intersect(&Rect::new(card.x + 2, card.y + 2, card.w - 4, card.h - 4)));
@@ -760,23 +951,9 @@ impl Setup {
                     ui::text_dim(),
                 );
             }
-            WALL => {
-                for (i, o) in parts.iter().enumerate() {
-                    let sel = i == self.wall;
-                    if sel {
-                        c.stroke_round(o.grow(4), 18, 3, ui::ACCENT);
-                    }
-                    draw_thumb(c, &self.thumbs[i], *o, 14);
-                    text::draw_centered(
-                        c,
-                        Font::Strong,
-                        o.x + o.w / 2,
-                        o.bottom() + 8,
-                        res::WALLPAPERS[i].1,
-                        if sel { ui::text() } else { ui::text_dim() },
-                    );
-                }
-            }
+            APPEAR => self.draw_appearance(c, card, &parts),
+            LINK => self.draw_link(c, cx, top, card, ox),
+            PROFILES => self.draw_profiles(c, cx, card, &parts),
             _ => {
                 let title = format!("Tutto pronto, {}!", self.name.trim());
                 let y = card.y + 168;
@@ -787,6 +964,11 @@ impl Setup {
                     ("Sfondo", String::from(res::WALLPAPERS[self.wall].1)),
                     ("Tastiera", String::from(if self.layout == Layout::It { "Italiano" } else { "English (US)" })),
                     ("Rete", String::from(if net::online() { "Connesso" } else { "Nessuna rete" })),
+                    ("Telefono", match self.oobe.link() {
+                        oobe::Link::Paired { phone } => phone.clone(),
+                        _ => String::from("Non abbinato"),
+                    }),
+                    ("Profili", self.oobe.profiles().iter().filter(|p| self.oobe.is_chosen(&p.id)).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")),
                 ];
                 let mut ry = y + 70;
                 for (k, v) in rows {
@@ -797,6 +979,134 @@ impl Setup {
                 }
             }
         }
+    }
+
+    fn draw_appearance(&self, c: &mut Canvas, card: Rect, parts: &[Rect]) {
+        let a = &self.oobe.appearance;
+        let group = |from: usize, to: usize| {
+            let (f, l) = (parts[from], parts[to - 1]);
+            Rect::new(f.x, f.y, l.right() - f.x, f.h)
+        };
+        let theme = match a.theme {
+            Theme::Dark => 0,
+            Theme::Light => 1,
+            Theme::Auto => 2,
+        };
+        let scale = match a.scale {
+            Scale::Auto => 0,
+            Scale::Normal => 1,
+            Scale::Large => 2,
+        };
+        let (g0, g1, g2) = (group(0, 3), group(3, 6), group(6, 8));
+        ui::caps(c, g0.x + 4, g0.y - 24, "Tema", ui::text_faint());
+        ui::segmented(c, g0, &["Scuro", "Chiaro", "Auto"], theme);
+        ui::caps(c, g1.x + 4, g1.y - 24, "Dimensioni", ui::text_faint());
+        ui::segmented(c, g1, &["Auto", "Normali", "Grandi"], scale);
+        ui::caps(c, g2.x + 4, g2.y - 24, "Barra", ui::text_faint());
+        let bar = usize::from(a.bar == BarMode::AutoHide);
+        ui::segmented(c, g2, &["Sempre visibile", "Si nasconde"], bar);
+        // What the bar choice means, right of it.
+        let why = if bar == 0 {
+            "Resta in basso; le finestre si fermano sopra di lei."
+        } else {
+            "Si fa da parte sotto una finestra: torna col puntatore in basso."
+        };
+        let (lh, _) = text::metrics(Font::Small);
+        let nx = g1.x;
+        let lines = text::wrap(Font::Small, why, card.right() - 40 - nx);
+        let mut y = g2.y + (g2.h - lh * lines.len() as i32) / 2 - 2;
+        for line in lines {
+            text::draw(c, Font::Small, nx + 4, y, &line, ui::text_dim());
+            y += lh + 2;
+        }
+        let thumbs = &parts[8..];
+        if let Some(first) = thumbs.first() {
+            let label = format!("Sfondo · {}", res::WALLPAPERS[self.wall].1);
+            ui::caps(c, first.x + 4, first.y - 24, &label, ui::text_faint());
+        }
+        for (i, o) in thumbs.iter().enumerate() {
+            if i == self.wall {
+                c.stroke_round(o.grow(3), 12, 3, ui::ACCENT);
+            }
+            draw_thumb(c, &self.thumbs[i], *o, 10);
+        }
+    }
+
+    fn draw_link(&self, c: &mut Canvas, cx: i32, top: i32, card: Rect, ox: i32) {
+        let r = Rect::new(card.x + 40 + ox, top, card.w - 80, 210);
+        c.fill_round(r, 22, ui::well());
+        c.stroke_round(r, 22, 1, ui::line());
+        let (icon, color, title, sub) = match self.oobe.link() {
+            oobe::Link::Offline => (
+                "wifi-off",
+                ui::ORANGE,
+                String::from("Nessuna rete"),
+                String::from("Il telefono cerca il computer nella rete di casa: collega il cavo, poi torna qui."),
+            ),
+            oobe::Link::Code { phone, .. } => (
+                "smartphone",
+                ui::ACCENT,
+                format!("Scrivi questo codice su «{phone}»"),
+                String::from("Così il telefono sa che è proprio questo computer."),
+            ),
+            oobe::Link::Paired { phone } => (
+                "circle-check",
+                ui::GREEN,
+                format!("Abbinato a «{phone}»"),
+                String::from("File, notifiche e chiamate del telefono arrivano qui."),
+            ),
+            _ => (
+                "smartphone",
+                ui::text(),
+                String::from("Apri JustOS Link sul telefono"),
+                format!("Tocca «{}» nell'elenco dei computer: qui compare un codice.", self.device),
+            ),
+        };
+        ui::glyph(c, icon, 34, cx - 17, r.y + 24, color);
+        let title = text::fit(Font::Heading, &title, r.w - 40);
+        text::draw_centered(c, Font::Heading, cx, r.y + 72, &title, ui::text());
+        if let oobe::Link::Code { code, .. } = self.oobe.link() {
+            // Two groups of three: easier to copy.
+            let shown: String = code.chars().enumerate().flat_map(|(i, ch)| [if i == 3 { Some(' ') } else { None }, Some(ch)]).flatten().collect();
+            text::draw_centered(c, Font::Title, cx, r.y + 110, &shown, ui::text());
+            self.note(c, cx, r.y + 168, r.w - 60, &sub, ui::text_dim());
+        } else {
+            self.note(c, cx, r.y + 112, r.w - 80, &sub, ui::text_dim());
+        }
+        self.note(c, cx, r.bottom() + 18, card.w - 120, "Puoi farlo anche dopo, dalle Impostazioni.", ui::text_faint());
+    }
+
+    fn draw_profiles(&self, c: &mut Canvas, cx: i32, card: Rect, parts: &[Rect]) {
+        let profiles = self.oobe.profiles();
+        if profiles.is_empty() {
+            let msg = "Non trovo i profili sul disco: c'è solo il sistema di base.";
+            self.note(c, cx, card.y + 170, card.w - 120, msg, ui::text_dim());
+            return;
+        }
+        let (lh, _) = text::metrics(Font::Small);
+        for (i, (p, r)) in profiles.iter().zip(parts).enumerate() {
+            let on = self.oobe.is_chosen(&p.id);
+            let focus = self.prof_focus == i;
+            c.fill_round(*r, 18, if on { ui::sel() } else { ui::well() });
+            c.stroke_round(*r, 18, if focus { 2 } else { 1 }, if focus { ui::ACCENT } else { ui::line() });
+            ui::glyph(c, &p.icon, 26, r.x + 22, r.y + (r.h - 26) / 2, if on { ui::ACCENT } else { ui::text_dim() });
+            text::draw(c, Font::Strong, r.x + 66, r.y + 14, &text::fit(Font::Strong, &p.name, r.w - 190), ui::text());
+            let sub = text::fit(Font::Small, &p.summary, r.w - 190);
+            text::draw(c, Font::Small, r.x + 66, r.y + 40, &sub, ui::text_dim());
+            if p.required {
+                text::draw_right(c, Font::Small, r.right() - 22, r.y + (r.h - lh) / 2, "Sempre incluso", ui::text_faint());
+            } else {
+                ui::toggle(c, Rect::new(r.right() - 76, r.y, 56, r.h), on);
+            }
+        }
+        let y = parts.last().map_or(card.y + 170, |r| r.bottom() + 16);
+        let line = match self.todo {
+            0 => String::from("Niente da scaricare: è già tutto sul computer."),
+            1 => String::from("1 programma si installerà da solo, in sottofondo."),
+            n => format!("{n} programmi si installeranno da soli, in sottofondo."),
+        };
+        let line = if self.todo > 0 && !self.online { format!("{line} Appena c'è la rete.") } else { line };
+        self.note(c, cx, y, card.w - 100, &line, ui::text_dim());
     }
 
     fn draw_net(&self, c: &mut Canvas, cx: i32, top: i32, card: Rect, parts: &[Rect], ox: i32) {
@@ -852,14 +1162,11 @@ impl Setup {
     /// along the setup is.
     fn draw_sidebar(&self, c: &mut Canvas) {
         let f = self.frame();
-        let side = Rect::new(f.x, f.y, SIDEBAR, f.h);
-        c.fill_round_corners(side, [30, 0, 0, 30], 0x2E00_0000);
-        c.fill(Rect::new(side.right() - 1, f.y + 1, 1, f.h - 2), ui::line());
         res::draw_logo(c, f.x + 26, f.y + 50, 30);
         ui::caps(c, f.x + 26, f.y + SIDE_TOP - 26, "Configurazione", ui::text_faint());
         let k = ui::kit();
         let (mx, my) = self.mouse;
-        for (i, (name, icon)) in NAMES.iter().enumerate() {
+        for (i, (name, icon)) in Step::ALL.iter().map(|s| s.label()).enumerate() {
             let r = self.side_rect(i);
             let radii = justkit::group_corners(i, STEPS, Some(self.step), 20, justkit::kit::size::SEGMENT_RADIUS, false);
             let done = i < self.step;
@@ -868,12 +1175,13 @@ impl Setup {
             k.segment(c, r, radii, name, ui::symbol(icon), i == self.step, hover, i > self.step, false);
         }
         // How far along: the bar fills step by step.
+        let side = self.side_panel();
         let y = f.bottom() - 58;
         let line = format!("Passo {} di {}", self.step + 1, STEPS);
         text::draw(c, Font::Small, f.x + 26, y, &line, ui::text_dim());
         let pct = format!("{}%", self.step * 100 / (STEPS - 1));
         text::draw_right(c, Font::Small, side.right() - 26, y, &pct, ui::text_faint());
-        let bar = Rect::new(f.x + 26, y + 26, SIDEBAR - 52, 6);
+        let bar = Rect::new(f.x + 26, y + 26, side.w - 52, 6);
         c.fill_round(bar, 3, ui::cell());
         let w = bar.w * self.step as i32 / (STEPS as i32 - 1);
         if w > 0 {
@@ -972,6 +1280,24 @@ pub fn run(d: &mut Display) {
         thumbs,
         mouse: (-1, -1),
         done: false,
+        oobe: Oobe::new(crate::profiles::load(), net::online()),
+        link_was: None,
+        paired_before: Vec::new(),
+        online: net::online(),
+        prof_focus: 0,
+        todo: 0,
+    };
+    setup.oobe.appearance = oobe::Appearance {
+        theme: if s.auto_theme {
+            Theme::Auto
+        } else if s.light {
+            Theme::Light
+        } else {
+            Theme::Dark
+        },
+        scale: [Scale::Auto, Scale::Normal, Scale::Large][s.scale.min(2) as usize],
+        bar: if s.bar_autohide { BarMode::AutoHide } else { BarMode::Fixed },
+        wallpaper: wall,
     };
     let mut l = Looper::new(d);
     l.damage_all(d);

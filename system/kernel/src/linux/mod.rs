@@ -29,7 +29,7 @@ pub mod fd;
 mod inotify;
 pub mod mm;
 mod netlink;
-mod ns;
+pub mod ns;
 pub mod opener;
 mod poll;
 mod ptrace;
@@ -638,6 +638,16 @@ fn lang() -> &'static str {
     }
 }
 
+/// A variable of the environment a program started from the desktop gets
+/// (the defaults, `export` over them, the user's name): for programs of
+/// justOS itself, which have no environment of their own (`ENV`).
+pub fn env_var(name: &str) -> Option<String> {
+    if matches!(name, "USER" | "LOGNAME") {
+        return Some(String::from("user"));
+    }
+    default_env(&[]).into_iter().find_map(|v| v.split_once('=').filter(|(n, _)| *n == name).map(|(_, v)| v.to_string()))
+}
+
 /// The environment of a Linux program justOS starts (one started by
 /// another Linux program gets what that one passes to execve).
 ///
@@ -1098,6 +1108,10 @@ pub fn syscall(frame: &mut TrapFrame) {
     if user::kill_requested() {
         user::terminate(-130);
     }
+    crate::freeze::hold();
+    if user::kill_requested() {
+        user::terminate(-130);
+    }
     signal::deliver(frame, Some(n));
     crate::arch::cpu::disable_irq();
 }
@@ -1220,14 +1234,17 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         101 => ptrace::sys_ptrace(a[0], a[1], a[2], a[3]),
         102 | 107 => ns::uid() as i64, // getuid, geteuid
         104 | 108 => ns::gid() as i64, // getgid, getegid
-        112 => {
+        112 => match user::leave_job() {
             // setsid: a new session, without the terminal.
-            user::leave_job();
-            ns::local(task::current_pid()) as i64
-        }
-        105 | 106 | 109 | 113 | 114 | 116 | 117 | 119 => 0, // set*id, setpgid...
+            Some(me) => ns::local(me) as i64,
+            None => -err::EPERM,
+        },
+        109 => sys_setpgid(a[0] as i32 as i64, a[1] as i32 as i64),
+        105 | 106 | 113 | 114 | 116 | 117 | 119 => 0, // set*id...
         110 => ns::local(user::parent_pid()) as i64,
-        111 | 121 | 124 => ns::local(task::current_pid()) as i64, // getpgrp, getpgid, getsid
+        111 => sys_getpgid(0, false), // getpgrp
+        121 => sys_getpgid(a[0] as i32 as i64, false),
+        124 => sys_getpgid(a[0] as i32 as i64, true), // getsid
         115 => 0,                                                 // getgroups: none
         118 => sys_getresid(a[0], a[1], a[2], ns::uid()),
         120 => sys_getresid(a[0], a[1], a[2], ns::gid()),
@@ -2142,4 +2159,42 @@ fn sys_statfs(volume: Option<String>, ptr: u64) -> i64 {
     out[72..80].copy_from_slice(&BLOCK.to_le_bytes()); // f_frsize
     out[64..72].copy_from_slice(&255u64.to_le_bytes()); // f_namelen
     0
+}
+
+/// The process a pid argument names: 0 is the caller.
+fn named_pid(pid: i64) -> Option<u32> {
+    match pid {
+        0 => Some(task::current_pid()),
+        p if p > 0 => ns::global(p as u32),
+        _ => None,
+    }
+}
+
+/// setpgid: a process (0: the caller) joins group `pgid` (0: its own).
+fn sys_setpgid(pid: i64, pgid: i64) -> i64 {
+    if pgid < 0 {
+        return -err::EINVAL;
+    }
+    let Some(target) = named_pid(pid) else { return -err::ESRCH };
+    let group = if pgid == 0 {
+        target
+    } else {
+        match ns::global(pgid as u32) {
+            Some(g) => g,
+            None => return -err::EPERM,
+        }
+    };
+    match user::set_group(target, group) {
+        Ok(()) => 0,
+        Err(true) => -err::EPERM,
+        Err(false) => -err::ESRCH,
+    }
+}
+
+/// getpgid (0: the caller), or getsid with `session`.
+fn sys_getpgid(pid: i64, session: bool) -> i64 {
+    match named_pid(pid).and_then(user::group_of) {
+        Some((pgid, sid)) => ns::local(if session { sid } else { pgid }) as i64,
+        None => -err::ESRCH,
+    }
 }

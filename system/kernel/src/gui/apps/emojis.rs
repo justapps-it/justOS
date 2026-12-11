@@ -202,11 +202,7 @@ impl Panel {
     /// Pastes text `i` of the history into the window in front.
     fn paste(i: usize) {
         let Some(t) = ui::clip_history().get(i).cloned() else { return };
-        ui::copy(&t);
-        // The terminal pastes with Maiusc too (Ctrl+V is a key of its own
-        // there).
-        let terminal = crate::gui::wm::open_windows().iter().rev().find(|w| !w.minimized && w.icon != "emoji").is_some_and(|w| w.icon == "terminal");
-        input::inject(KeyEvent { key: Key::Char('v'), ctrl: true, alt: false, shift: terminal });
+        paste_text(&t);
     }
 
     fn remember(ch: char) {
@@ -407,4 +403,15 @@ impl App for Panel {
         }
         Action::None
     }
+}
+
+/// Puts `text` on the clipboard (first in its history) and pastes it into
+/// the window in front, as Ctrl+V there would. The bar's history (Just+V)
+/// pastes with it too.
+pub fn paste_text(text: &str) {
+    ui::copy(text);
+    // The terminal pastes with Maiusc too (Ctrl+V is a key of its own
+    // there).
+    let terminal = crate::gui::wm::open_windows().iter().rev().find(|w| !w.minimized && w.icon != "emoji").is_some_and(|w| w.icon == "terminal");
+    input::inject(KeyEvent { key: Key::Char('v'), ctrl: true, alt: false, shift: terminal });
 }

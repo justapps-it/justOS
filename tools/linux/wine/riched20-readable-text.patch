@@ -1,0 +1,45 @@
+riched20: Text the background hides takes the theme's text colour.
+
+A document's own text colour (RTF's colour table, mostly black) was drawn
+as it is, so on justOS's dark theme (COLOR_WINDOW dark, COLOR_WINDOWTEXT
+white) iTunes's licence, and other RTF licences of installers, came black
+on dark grey. When the text's brightness is within 64 of its background's,
+and the system's text colour stands further from it, the system's is used,
+much as Windows does with a high contrast theme. On a light theme black on
+white is far apart, and nothing changes.
+
+--- a/dlls/riched20/paint.c	2026-12-10 19:01:41.522977395 +0000
++++ b/dlls/riched20/paint.c	2026-12-10 19:01:41.543913720 +0000
+@@ -203,6 +203,14 @@
+     return offs;
+ }
+ 
++static COLORREF get_back_color( ME_Context *c, ME_Style *style, BOOL highlight );
++
++/* Brightness of a colour, 0 to 255. */
++static int color_luma( COLORREF color )
++{
++    return (GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114) / 1000;
++}
++
+ static COLORREF get_text_color( ME_Context *c, ME_Style *style, BOOL highlight )
+ {
+     COLORREF color;
+@@ -214,7 +222,17 @@
+     else if ((style->fmt.dwMask & CFM_COLOR) && (style->fmt.dwEffects & CFE_AUTOCOLOR))
+         color = ITextHost_TxGetSysColor( c->editor->texthost, COLOR_WINDOWTEXT );
+     else
++    {
++        /* justOS: a colour the document gives (black, most often) that is
++         * not seen on the background (a dark theme's) gives way to the
++         * theme's text colour. */
++        COLORREF back = get_back_color( c, style, FALSE );
++        COLORREF sys = ITextHost_TxGetSysColor( c->editor->texthost, COLOR_WINDOWTEXT );
++        int gap = abs( color_luma( style->fmt.crTextColor ) - color_luma( back ) );
++
+         color = style->fmt.crTextColor;
++        if (gap < 64 && abs( color_luma( sys ) - color_luma( back ) ) > gap) color = sys;
++    }
+ 
+     return color;
+ }

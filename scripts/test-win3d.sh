@@ -24,6 +24,8 @@ cd "$(dirname "$0")/.."
 IMG=${1:-build/justos.img}
 J=tools/target/release/justtool
 OUT=${SHOTS:-build/win3d-test}
+# KVM where there is one (the timings assume it); else emulation, slower.
+ACCEL="-cpu max"; [ -w /dev/kvm ] && ACCEL="-enable-kvm -cpu host"
 mkdir -p build/tmp
 export TMPDIR=$PWD/build/tmp
 WORK=$(mktemp -d)
@@ -61,6 +63,10 @@ wait 1
 key ret
 wait 1
 key ret
+wait 1
+key ret
+wait 1
+key ret
 wait 1.5
 key ret
 wait 4
@@ -89,7 +95,7 @@ EOT
 } > "$WORK/steps.txt"
 
 flock /tmp/justos-qemu.lock timeout 1500 python3 scripts/gui-shots.py "$WORK/w.img" "$WORK/steps.txt" "$OUT" \
-    -m 3G -smp 4 -enable-kvm -cpu host > "$WORK/shots.txt" 2>&1
+    -m 3G -smp 4 $ACCEL > "$WORK/shots.txt" 2>&1
 rm -f "$WORK/w.img"
 # Wine's console puts cursor codes between the characters, and moves the
 # cursor instead of writing spaces: the program's lines are matched

@@ -21,7 +21,7 @@ export TMPDIR=$PWD/build/tmp
 cp --sparse=always "$IMG" build/winprep-test.img
 $J fs build/winprep-test.img put $W/x86_64-windows/notepad.exe /home/provawin.exe >/dev/null
 cat > "$OUT/tour.txt" <<'EOF'
-wait 12
+wait 22
 key ret
 wait 1.8
 key ret
@@ -29,10 +29,12 @@ wait 1.8
 key ret
 wait 1.8
 key ret
-wait 1.8
-key ret
-wait 1.8
+wait 3
 type Arc
+key ret
+wait 1.8
+key ret
+wait 1.8
 key ret
 wait 1.8
 key ret
@@ -69,6 +71,6 @@ fail=0
 check() { if ! echo "$LOG" | grep -q "$1"; then echo "FAIL: $2"; fail=1; else echo "ok:   $2"; fi; }
 check "winprep: making the prefix" "the preparation started"
 check "winprep: ready after" "the preparation finished"
-check 'wayland: window ".*\(Notepad\|Blocco Note\)' "the program's window came"
-if echo "$LOG" | grep -q 'wayland: window "Wine"'; then echo "FAIL: a window named Wine was created"; fail=1; else echo "ok:   no window named Wine"; fi
+check '\(wayland\|justwl\): window ".*\(Notepad\|Blocco Note\)' "the program's window came"
+if echo "$LOG" | grep -Eq '(wayland|justwl): window "Wine"'; then echo "FAIL: a window named Wine was created"; fail=1; else echo "ok:   no window named Wine"; fi
 exit $fail

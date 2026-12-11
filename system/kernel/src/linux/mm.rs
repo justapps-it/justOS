@@ -1077,6 +1077,23 @@ pub fn describe(pid: u32, addr: u64) -> String {
     found.unwrap_or_else(|| alloc::format!("{addr:#x} (not mapped)"))
 }
 
+/// The area around `addr` in process `pid`, for the journal when a page
+/// fault goes to the program: its bounds and protection, or where the
+/// nearest areas end and start when none holds it.
+pub fn area_at(pid: u32, addr: u64) -> String {
+    super::with_state_of(pid, |st| {
+        let below = st.vmas.range(..=addr).next_back().map(|(&s, v)| (s, v.end, v.prot));
+        match below {
+            Some((s, e, prot)) if addr < e => alloc::format!("area {s:#x}-{e:#x} prot {prot}"),
+            _ => {
+                let above = st.vmas.range(addr..).next().map(|(&s, _)| s);
+                alloc::format!("no area: the one below ends at {:#x}, the next starts at {:#x}", below.map_or(0, |b| b.1), above.unwrap_or(0))
+            }
+        }
+    })
+    .unwrap_or_default()
+}
+
 /// The areas of process `pid`, for /proc/<pid>/maps, by address: start,
 /// end, protection, offset in the file and its name (or [heap], [stack]).
 pub fn areas(pid: u32) -> Vec<(u64, u64, u32, u64, String)> {

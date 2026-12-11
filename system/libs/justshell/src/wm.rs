@@ -232,8 +232,12 @@ pub enum PeekBy {
     Key,
 }
 
-/// The activation band at the bottom edge.
-pub const EDGE_PX: i32 = 6;
+/// The activation band at the bottom edge: the last pixels only, so a
+/// click near the bottom of a full-screen app does not bring the bar up.
+pub const EDGE_PX: i32 = 2;
+/// How long the pointer rests on the edge before the bar comes (as on
+/// macOS: passing by does not call it, pushing against the edge does).
+pub const PEEK_DELAY_MS: u64 = 250;
 pub const HIDE_DELAY_MS: u64 = 450;
 
 /// The full-screen window and the bar's peek over it.
@@ -242,6 +246,8 @@ pub struct Fullscreen {
     pub window: Option<u32>,
     pub peek: Option<PeekBy>,
     hide_at: Option<u64>,
+    /// The pointer reached the edge: the bar comes then, if it stays.
+    peek_at: Option<u64>,
 }
 
 impl Fullscreen {
@@ -280,6 +286,7 @@ impl Fullscreen {
     pub fn reset_peek(&mut self) {
         self.peek = None;
         self.hide_at = None;
+        self.peek_at = None;
     }
 
     /// The bar is hidden: full screen, the dock at rest, no peek.
@@ -300,10 +307,15 @@ impl Fullscreen {
         let edge = sh - 1 - y;
         if edge < EDGE_PX {
             self.hide_at = None;
-            let changed = self.peek != Some(PeekBy::Mouse);
-            self.peek = Some(PeekBy::Mouse);
-            return changed;
+            match self.peek {
+                // Shown already (by the key): the pointer keeps it now.
+                Some(_) => self.peek = Some(PeekBy::Mouse),
+                None if self.peek_at.is_none() => self.peek_at = Some(now + PEEK_DELAY_MS),
+                None => {}
+            }
+            return false;
         }
+        self.peek_at = None;
         if self.peek != Some(PeekBy::Mouse) {
             return false;
         }
@@ -323,9 +335,24 @@ impl Fullscreen {
         self.hide_at
     }
 
+    /// When the bar comes, the pointer resting on the edge till then.
+    pub fn peek_due(&self) -> Option<u64> {
+        self.peek_at
+    }
+
     /// Time passes: the pointer's peek ends after the delay, if the bar is
     /// still at rest (an open control centre stays). True if it changed.
     pub fn tick(&mut self, now: u64, idle: bool) -> bool {
+        if let Some(t) = self.peek_at {
+            if now >= t {
+                self.peek_at = None;
+                if self.window.is_some() && self.peek.is_none() {
+                    self.peek = Some(PeekBy::Mouse);
+                    return true;
+                }
+            }
+            return false;
+        }
         match self.hide_at {
             Some(t) if now >= t => {
                 self.hide_at = None;
@@ -345,6 +372,7 @@ impl Fullscreen {
             return false;
         }
         self.hide_at = None;
+        self.peek_at = None;
         self.peek = if self.peek.is_some() { None } else { Some(PeekBy::Key) };
         true
     }
@@ -524,7 +552,14 @@ mod tests {
         assert!(!fs.pointer(1023, 1024, 1.0, 0), "no full screen, no peek");
         fs.enter(1);
         assert!(!fs.pointer(1000, 1024, 1.0, 0));
-        assert!(fs.pointer(1024 - 6, 1024, 1.0, 0));
+        assert!(!fs.pointer(1024 - 6, 1024, 1.0, 0), "near the edge is not on it");
+        assert_eq!(fs.peek_due(), None);
+        // On the edge: the bar comes once the pointer has rested there.
+        assert!(!fs.pointer(1023, 1024, 1.0, 0));
+        assert_eq!(fs.peek_due(), Some(PEEK_DELAY_MS));
+        assert!(!fs.pointer(1023, 1024, 1.0, 100), "resting does not restart the wait");
+        assert!(!fs.tick(PEEK_DELAY_MS - 1, true));
+        assert!(fs.tick(PEEK_DELAY_MS, true));
         assert_eq!(fs.peek, Some(PeekBy::Mouse));
         // Still in the bar's zone: stays.
         fs.pointer(1024 - 100, 1024, 1.0, 100);
@@ -538,10 +573,23 @@ mod tests {
     }
 
     #[test]
+    fn passing_by_the_edge_does_not_peek() {
+        let mut fs = Fullscreen::default();
+        fs.enter(1);
+        fs.pointer(1023, 1024, 1.0, 0);
+        fs.pointer(900, 1024, 1.0, 80);
+        assert_eq!(fs.peek_due(), None);
+        assert!(!fs.tick(1000, true));
+        assert_eq!(fs.peek, None);
+        assert!(fs.bar_hidden(true));
+    }
+
+    #[test]
     fn peek_stays_while_the_bar_is_busy() {
         let mut fs = Fullscreen::default();
         fs.enter(1);
         fs.pointer(1023, 1024, 1.0, 0);
+        fs.tick(PEEK_DELAY_MS, true);
         fs.pointer(100, 1024, 1.0, 10);
         assert!(!fs.tick(1000, false));
         assert_eq!(fs.peek, Some(PeekBy::Mouse));

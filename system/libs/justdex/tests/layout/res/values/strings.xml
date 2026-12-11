@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Layout</string>
+    <string name="hello">Ciao dal layout!</string>
+    <string name="press">Premi</string>
+    <string name="name_hint">Il tuo nome</string>
+    <string name="pressed">Premuto %d volte</string>
+</resources>

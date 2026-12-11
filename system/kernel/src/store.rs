@@ -641,6 +641,40 @@ pub fn start_install(app: CatalogApp) {
     }
 }
 
+/// Installs `app` now, waiting its turn in the store's queue, under the
+/// store's own job (so the Negozio and the dynamic bar follow it); the bar
+/// shows `label`. For the profiles' installation, which runs one program
+/// after the other and needs to know how each ended.
+pub fn install_queued(app: &CatalogApp, label: String) -> Result<(), String> {
+    JOBS.lock().insert(app.id.clone(), Job { phase: "In attesa", name: label, ..Default::default() });
+    let turn = Turn::wait();
+    let r = install_remote(app);
+    drop(turn);
+    if let Some(j) = JOBS.lock().get_mut(&app.id) {
+        j.result = Some(r.clone());
+    }
+    r
+}
+
+/// Installs the Debian package `name` (with what it needs), as `deb get`
+/// does, in the store's queue; the job is "deb:`name`", shown as `label`.
+pub fn install_deb_queued(name: &str, label: String) -> Result<(), String> {
+    let id = format!("deb:{name}");
+    JOBS.lock().insert(id.clone(), Job { phase: "In attesa", name: label, ..Default::default() });
+    let turn = Turn::wait();
+    let r = install_debs(&id, &[name], &deb_names(), 1000);
+    drop(turn);
+    if let Some(j) = JOBS.lock().get_mut(&id) {
+        j.result = Some(r.clone());
+    }
+    r
+}
+
+/// Whether the Debian package `name` is installed.
+pub fn deb_installed(name: &str) -> bool {
+    crate::apt::installed().iter().any(|p| p.name == name)
+}
+
 fn install_remote(app: &CatalogApp) -> Result<(), String> {
     if !app.tarball.is_empty() {
         return install_tarball(app);

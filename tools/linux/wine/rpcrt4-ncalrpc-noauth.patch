@@ -1,0 +1,69 @@
+rpcrt4: Local calls go without NTLM when there is none.
+
+RpcBindingSetAuthInfoEx with RPC_C_AUTHN_WINNT needs Wine's NTLM package,
+which needs Samba's ntlm_auth; without it the call failed with
+RPC_S_UNKNOWN_AUTHN_SERVICE (1747), and so did RpcServerRegisterAuthInfo.
+Microsoft 365's installer (OfficeClickToRun) asks for NTLM between its
+own processes, over ncalrpc, and stopped there. On ncalrpc, between two
+processes of the same computer, the binding now goes without
+authentication, and the server's registration succeeds without the
+package. Other protocols (over the network) still fail as before.
+
+--- a/dlls/rpcrt4/rpc_binding.c
++++ b/dlls/rpcrt4/rpc_binding.c
+@@ -1733,8 +1733,18 @@
+ 
+   if (i == package_count)
+   {
+-    FIXME("unsupported AuthnSvc %lu\n", AuthnSvc);
+     FreeContextBuffer(packages);
++    /* justOS: without NTLM (Samba's ntlm_auth), a local call (ncalrpc, two
++     * processes of the same computer, where Windows authenticates the caller
++     * by its process) goes without authentication, rather than failing. */
++    if (AuthnSvc == RPC_C_AUTHN_WINNT && bind->Protseq && !strcmp(bind->Protseq, "ncalrpc"))
++    {
++      WARN("no NTLM: local call without authentication\n");
++      if (bind->AuthInfo) RpcAuthInfo_Release(bind->AuthInfo);
++      bind->AuthInfo = NULL;
++      return RPC_S_OK;
++    }
++    FIXME("unsupported AuthnSvc %lu\n", AuthnSvc);
+     return RPC_S_UNKNOWN_AUTHN_SERVICE;
+   }
+ 
+@@ -1864,8 +1874,18 @@
+ 
+   if (i == package_count)
+   {
+-    FIXME("unsupported AuthnSvc %lu\n", AuthnSvc);
+     FreeContextBuffer(packages);
++    /* justOS: without NTLM (Samba's ntlm_auth), a local call (ncalrpc, two
++     * processes of the same computer, where Windows authenticates the caller
++     * by its process) goes without authentication, rather than failing. */
++    if (AuthnSvc == RPC_C_AUTHN_WINNT && bind->Protseq && !strcmp(bind->Protseq, "ncalrpc"))
++    {
++      WARN("no NTLM: local call without authentication\n");
++      if (bind->AuthInfo) RpcAuthInfo_Release(bind->AuthInfo);
++      bind->AuthInfo = NULL;
++      return RPC_S_OK;
++    }
++    FIXME("unsupported AuthnSvc %lu\n", AuthnSvc);
+     return RPC_S_UNKNOWN_AUTHN_SERVICE;
+   }
+ 
+--- a/dlls/rpcrt4/rpc_server.c
++++ b/dlls/rpcrt4/rpc_server.c
+@@ -1447,6 +1447,13 @@
+     TRACE("(%s,%lu,%p,%p)\n", debugstr_w(ServerPrincName), AuthnSvc, GetKeyFn, Arg);
+ 
+     status = find_security_package(AuthnSvc, &packages, &package);
++    /* justOS: without NTLM, a server that asks for it still starts; its
++     * local callers (ncalrpc) come without authentication. */
++    if (status == RPC_S_UNKNOWN_AUTHN_SERVICE && AuthnSvc == RPC_C_AUTHN_WINNT)
++    {
++        WARN("no NTLM: callers come without authentication\n");
++        return RPC_S_OK;
++    }
+     if (status != RPC_S_OK)
+         return status;
+ 

@@ -1,0 +1,115 @@
+combase: implement CoRegisterActivationFilter.
+
+Microsoft 365's Word, Excel and PowerPoint register an activation filter
+early in their start, through ole32. Wine left the function a stub in
+combase and out of ole32, so the delay-loaded import failed and Word
+ended with exception 0xc06d007f. The process keeps the first filter it is
+given, as Windows does, and every class object asked for by CLSID goes
+through the filter's HandleActivation first: a failure refuses the
+activation, a replacement CLSID is activated in its place (an empty one,
+which Office's filter gives for the classes it keeps, changes nothing).
+
+--- a/dlls/combase/combase.c	2026-12-11 00:31:29.473356140 +0000
++++ b/dlls/combase/combase.c	2026-12-11 00:40:58.133707085 +0000
+@@ -1694,19 +1694,79 @@
+             count, results);
+ }
+ 
+-static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
++/* IActivationFilter (objidl.idl in the Windows SDK; not in Wine's headers). */
++typedef struct activation_filter activation_filter;
++struct activation_filter_vtbl
++{
++    HRESULT (WINAPI *QueryInterface)(activation_filter *, REFIID, void **);
++    ULONG (WINAPI *AddRef)(activation_filter *);
++    ULONG (WINAPI *Release)(activation_filter *);
++    HRESULT (WINAPI *HandleActivation)(activation_filter *, DWORD, REFCLSID, CLSID *);
++};
++struct activation_filter
++{
++    const struct activation_filter_vtbl *lpVtbl;
++};
++
++static activation_filter *process_activation_filter;
++
++/***********************************************************************
++ *           CoRegisterActivationFilter    (combase.@)
++ */
++HRESULT WINAPI CoRegisterActivationFilter(activation_filter *filter)
++{
++    activation_filter *old;
++
++    TRACE("%p\n", filter);
++
++    if (!filter)
++        return E_INVALIDARG;
++
++    filter->lpVtbl->AddRef(filter);
++    if ((old = InterlockedCompareExchangePointer((void **)&process_activation_filter, filter, NULL)))
++    {
++        /* Windows keeps the first filter of the process. */
++        filter->lpVtbl->Release(filter);
++        return E_ACCESSDENIED;
++    }
++    return S_OK;
++}
++
++static HRESULT com_get_class_object(REFCLSID asked_clsid, DWORD clscontext,
+         COSERVERINFO *server_info, REFIID riid, void **obj)
+ {
++    const CLSID *rclsid = asked_clsid;
+     struct class_reg_data clsreg = { 0 };
+     HRESULT hr = E_UNEXPECTED;
+     IUnknown *registered_obj;
+     struct apartment *apt;
++    activation_filter *filter;
++    CLSID replacement;
+ 
+     if (!obj)
+         return E_INVALIDARG;
+ 
+     *obj = NULL;
+ 
++    if ((filter = process_activation_filter))
++    {
++        /* ACTIVATIONTYPE_UNCATEGORIZED: the class is asked for by its CLSID. */
++        replacement = *rclsid;
++        hr = filter->lpVtbl->HandleActivation(filter, 0, rclsid, &replacement);
++        if (FAILED(hr))
++        {
++            TRACE("filter refused %s, hr %#lx\n", debugstr_guid(rclsid), hr);
++            return hr;
++        }
++        /* A filter that keeps the class may leave the replacement empty. */
++        if (!IsEqualCLSID(&replacement, &GUID_NULL) && !IsEqualCLSID(&replacement, rclsid))
++        {
++            TRACE("filter replaced %s with %s\n", debugstr_guid(rclsid), debugstr_guid(&replacement));
++            rclsid = &replacement;
++        }
++        hr = E_UNEXPECTED;
++    }
++
+     if (!(apt = apartment_get_current_or_mta()))
+     {
+         ERR("apartment not initialised\n");
+--- a/dlls/combase/combase.spec	2026-12-11 00:31:29.473426280 +0000
++++ b/dlls/combase/combase.spec	2026-12-11 00:31:42.535547611 +0000
+@@ -138,7 +138,7 @@
+ @ stdcall CoQueryClientBlanket(ptr ptr ptr ptr ptr ptr ptr)
+ @ stdcall CoQueryProxyBlanket(ptr ptr ptr ptr ptr ptr ptr ptr)
+ @ stub CoReactivateObject
+-@ stub CoRegisterActivationFilter
++@ stdcall CoRegisterActivationFilter(ptr)
+ @ stdcall CoRegisterChannelHook(ptr ptr)
+ @ stdcall CoRegisterClassObject(ptr ptr long long ptr)
+ @ stdcall CoRegisterInitializeSpy(ptr ptr)
+--- a/dlls/ole32/ole32.spec	2026-12-11 00:31:29.476754688 +0000
++++ b/dlls/ole32/ole32.spec	2026-12-11 00:31:42.535660086 +0000
+@@ -65,6 +65,7 @@
+ @ stdcall CoQueryClientBlanket(ptr ptr ptr ptr ptr ptr ptr) combase.CoQueryClientBlanket
+ @ stdcall CoQueryProxyBlanket(ptr ptr ptr ptr ptr ptr ptr ptr) combase.CoQueryProxyBlanket
+ @ stub CoQueryReleaseObject
++@ stdcall CoRegisterActivationFilter(ptr) combase.CoRegisterActivationFilter
+ @ stdcall CoRegisterChannelHook(ptr ptr) combase.CoRegisterChannelHook
+ @ stdcall CoRegisterClassObject(ptr ptr long long ptr) combase.CoRegisterClassObject
+ @ stdcall CoRegisterInitializeSpy(ptr ptr) combase.CoRegisterInitializeSpy

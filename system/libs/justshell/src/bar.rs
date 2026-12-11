@@ -61,6 +61,10 @@ pub enum BarState {
     Notes,
     CcWifi,
     CcBt,
+    /// The control centre's "Attività" page: the programs that run, how
+    /// much processor and memory each takes, and a button to pause one
+    /// (App Freeze) or let it go on.
+    CcApps,
     Hud,
     Notify,
     Silent,
@@ -85,6 +89,12 @@ pub enum BarState {
     /// phone, how far. It stays while the file moves (Link says when it
     /// has arrived, with a notification).
     Transfer,
+    /// The clipboard's history (Just+V): a search field and what was
+    /// copied, the newest first.
+    Clips,
+    /// A file carried over the bar: what can be done with it ("Invia al
+    /// telefono", "Comprimi", "Estrai testo"), one action per tile.
+    Drop,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,7 +115,7 @@ impl BarState {
             Lock => (LOCK_W, 64.0, 32.0),
             Unlock => (UNLOCK_W, 64.0, 32.0),
             Control | Notes => (712.0, 316.0, 28.0),
-            CcWifi | CcBt => (440.0, 384.0, 28.0),
+            CcWifi | CcBt | CcApps => (440.0, 384.0, 28.0),
             Hud => (400.0, 68.0, 34.0),
             Notify => (490.0, 92.0, 34.0),
             Silent => (300.0, 56.0, 28.0),
@@ -118,12 +128,14 @@ impl BarState {
             Download | Transfer => (440.0, 68.0, 34.0),
             Prep => (520.0, 104.0, 38.0),
             Ask | Alarm => (560.0, 152.0, 31.0),
+            Clips => (520.0, 404.0, 30.0),
+            Drop => (560.0, 116.0, 32.0),
         };
         Shape { w, h, r }
     }
 
     pub fn is_cc(self) -> bool {
-        matches!(self, Self::Control | Self::Notes | Self::CcWifi | Self::CcBt)
+        matches!(self, Self::Control | Self::Notes | Self::CcWifi | Self::CcBt | Self::CcApps)
     }
 
     /// A solid dark bar instead of glass.
@@ -133,7 +145,7 @@ impl BarState {
 
     /// The desktop behind is dimmed.
     pub fn dims_desktop(self) -> bool {
-        self.is_cc() || matches!(self, Self::Music | Self::Power | Self::Ask | Self::Alarm)
+        self.is_cc() || matches!(self, Self::Music | Self::Power | Self::Ask | Self::Alarm | Self::Clips)
     }
 
     /// The windows fade out and take no input.
@@ -157,7 +169,7 @@ impl BarState {
     /// the dock. None where Esc does nothing.
     pub fn back(self) -> Option<BarState> {
         match self {
-            Self::CcWifi | Self::CcBt => Some(Self::Control),
+            Self::CcWifi | Self::CcBt | Self::CcApps => Some(Self::Control),
             Self::Unlock => Some(Self::Lock),
             Self::Control
             | Self::Notes
@@ -169,6 +181,8 @@ impl BarState {
             | Self::Charge
             | Self::Download
             | Self::Transfer
+            | Self::Clips
+            | Self::Drop
             | Self::Prep => Some(Self::Idle),
             _ => None,
         }
@@ -538,8 +552,8 @@ mod tests {
     use crate::fabs;
     use BarState::*;
 
-    const ALL: [BarState; 21] = [
-        Idle, Launch, Lock, Unlock, Control, Notes, CcWifi, CcBt, Hud, Notify, Silent, Music, Power, Spin, Boot, Off, Charge, Prep, Ask,
+    const ALL: [BarState; 24] = [
+        Idle, Launch, Lock, Unlock, Control, Notes, CcWifi, CcBt, CcApps, Clips, Drop, Hud, Notify, Silent, Music, Power, Spin, Boot, Off, Charge, Prep, Ask,
         Alarm, Download,
     ];
 
@@ -556,6 +570,9 @@ mod tests {
         assert_eq!(t(Control), (712.0, 316.0, 28.0));
         assert_eq!(t(CcWifi), (440.0, 384.0, 28.0));
         assert_eq!(t(CcBt), (440.0, 384.0, 28.0));
+        assert_eq!(t(CcApps), (440.0, 384.0, 28.0));
+        assert_eq!(t(Clips), (520.0, 404.0, 30.0));
+        assert_eq!(t(Drop), (560.0, 116.0, 32.0));
         assert_eq!(t(Hud), (400.0, 68.0, 34.0));
         assert_eq!(t(Notify), (490.0, 92.0, 34.0));
         assert_eq!(t(Silent), (300.0, 56.0, 28.0));
@@ -572,10 +589,14 @@ mod tests {
 
     #[test]
     fn kinds_of_state() {
-        assert!(Control.is_cc() && Notes.is_cc() && CcWifi.is_cc() && CcBt.is_cc() && !Idle.is_cc());
+        assert!(Control.is_cc() && Notes.is_cc() && CcWifi.is_cc() && CcBt.is_cc() && CcApps.is_cc() && !Idle.is_cc());
+        assert!(!Clips.is_cc() && !Drop.is_cc() && Clips.dims_desktop() && !Drop.dims_desktop());
         assert!(Spin.is_dark() && Boot.is_dark() && Off.is_dark() && !Lock.is_dark());
         assert!(Music.dims_desktop() && Power.dims_desktop() && Control.dims_desktop() && !Notify.dims_desktop());
         assert_eq!(CcBt.back(), Some(Control));
+        assert_eq!(CcApps.back(), Some(Control));
+        assert_eq!(Clips.back(), Some(Idle));
+        assert_eq!(Drop.back(), Some(Idle));
         assert_eq!(Control.back(), Some(Idle));
         assert_eq!(Lock.back(), None);
     }

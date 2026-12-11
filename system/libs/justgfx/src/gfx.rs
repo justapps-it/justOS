@@ -459,6 +459,48 @@ impl Canvas {
         }
     }
 
+    /// Runs `draw`, then gives back what was under the four corners of `r`
+    /// outside its rounded shape (radii as in
+    /// [`fill_round_corners`](Self::fill_round_corners)): whatever `draw`
+    /// paints, even a picture that fills `r` to its square corners, stays
+    /// inside the rounded rectangle, with smooth edges.
+    pub fn with_round_corners(&mut self, r: Rect, rads: [i32; 4], draw: impl FnOnce(&mut Canvas)) {
+        let pr = self.up(r);
+        let lim = |v: i32| (v * self.scale).min(pr.w / 2).min(pr.h / 2).max(0);
+        let rads = rads.map(lim);
+        // The corner boxes, on the canvas: top left, top right, bottom
+        // right, bottom left.
+        let boxes = [
+            Rect::new(pr.x, pr.y, rads[0], rads[0]),
+            Rect::new(pr.right() - rads[1], pr.y, rads[1], rads[1]),
+            Rect::new(pr.right() - rads[2], pr.bottom() - rads[2], rads[2], rads[2]),
+            Rect::new(pr.x, pr.bottom() - rads[3], rads[3], rads[3]),
+        ]
+        .map(|b| b.intersect(&self.pixel_bounds()));
+        let mut saved = Vec::new();
+        for b in &boxes {
+            for y in b.y..b.bottom() {
+                for x in b.x..b.right() {
+                    saved.push(self.pixel(x, y));
+                }
+            }
+        }
+        draw(self);
+        let mut i = 0;
+        for (k, b) in boxes.iter().enumerate() {
+            for y in b.y..b.bottom() {
+                for x in b.x..b.right() {
+                    let cov = round_cover(&pr, rads[k], x, y);
+                    if cov < 16 {
+                        let now = self.pixel(x, y);
+                        self.px[(y * self.pw + x) as usize] = mix(saved[i], now, cov * 255 / 16);
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+
     /// A soft radial glow of `c` around (`cx`, `cy`), fading out at `radius`;
     /// `strength` is the opacity at the centre (0..=255).
     pub fn glow(&mut self, cx: i32, cy: i32, radius: i32, c: u32, strength: u32) {

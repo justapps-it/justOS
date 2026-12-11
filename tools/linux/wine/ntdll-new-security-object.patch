@@ -1,0 +1,259 @@
+ntdll: valid security descriptors pass RtlValidRelativeSecurityDescriptor.
+
+RtlValidRelativeSecurityDescriptor compared the BOOLEAN that
+RtlValidSecurityDescriptor returns with STATUS_SUCCESS, so it called every
+valid descriptor invalid and every invalid one valid. offreg.dll checks the
+descriptors of a hive with it, so OROpenHive refused every hive
+(ERROR_BADDB), even an empty one it had just saved. Microsoft 365's
+Click-to-Run took its virtual registry hives for broken ones and recreated
+them empty, and Word, finding none of its keys, exited at once. The
+descriptor's offsets, SIDs and ACLs are now checked against its length.
+
+RtlNewSecurityObjectEx set the DACL and SACL offsets of the new
+descriptor but not SE_DACL_PRESENT or SE_SACL_PRESENT, and ignored the
+parent and the creator; offreg stores that descriptor for every new key.
+The owner and group now come from the creator or the token, and the DACL
+from the creator or from the parent's inheritable entries.
+
+--- a/dlls/ntdll/sec.c	2026-12-10 23:04:57.359285458 +0000
++++ b/dlls/ntdll/sec.c	2026-12-10 23:07:46.161120553 +0000
+@@ -547,8 +547,49 @@
+ BOOLEAN WINAPI RtlValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor,
+     ULONG length, SECURITY_INFORMATION info)
+ {
+-    FIXME("%p,%lu,%ld: semi-stub\n", descriptor, length, info);
+-    return RtlValidSecurityDescriptor(descriptor) == STATUS_SUCCESS;
++    const SECURITY_DESCRIPTOR_RELATIVE *sd = descriptor;
++    const BYTE *base = descriptor;
++    const SID *sid;
++    const ACL *acl;
++
++    TRACE("%p,%lu,%ld\n", descriptor, length, info);
++
++    if (!sd || length < sizeof(*sd)) return FALSE;
++    if (sd->Revision != SECURITY_DESCRIPTOR_REVISION || !(sd->Control & SE_SELF_RELATIVE)) return FALSE;
++
++    if (sd->Owner)
++    {
++        if (sd->Owner > length - FIELD_OFFSET(SID, SubAuthority)) return FALSE;
++        sid = (const SID *)(base + sd->Owner);
++        if (!RtlValidSid( (PSID)sid ) || RtlLengthSid( (PSID)sid ) > length - sd->Owner) return FALSE;
++    }
++    else if (info & OWNER_SECURITY_INFORMATION) return FALSE;
++
++    if (sd->Group)
++    {
++        if (sd->Group > length - FIELD_OFFSET(SID, SubAuthority)) return FALSE;
++        sid = (const SID *)(base + sd->Group);
++        if (!RtlValidSid( (PSID)sid ) || RtlLengthSid( (PSID)sid ) > length - sd->Group) return FALSE;
++    }
++    else if (info & GROUP_SECURITY_INFORMATION) return FALSE;
++
++    if ((sd->Control & SE_DACL_PRESENT) && sd->Dacl)
++    {
++        if (sd->Dacl > length - sizeof(ACL)) return FALSE;
++        acl = (const ACL *)(base + sd->Dacl);
++        if (acl->AclSize > length - sd->Dacl || !RtlValidAcl( (PACL)acl )) return FALSE;
++    }
++    else if ((info & DACL_SECURITY_INFORMATION) && !(sd->Control & SE_DACL_PRESENT)) return FALSE;
++
++    if ((sd->Control & SE_SACL_PRESENT) && sd->Sacl)
++    {
++        if (sd->Sacl > length - sizeof(ACL)) return FALSE;
++        acl = (const ACL *)(base + sd->Sacl);
++        if (acl->AclSize > length - sd->Sacl || !RtlValidAcl( (PACL)acl )) return FALSE;
++    }
++    else if ((info & SACL_SECURITY_INFORMATION) && !(sd->Control & SE_SACL_PRESENT)) return FALSE;
++
++    return TRUE;
+ }
+ 
+ /**************************************************************************
+@@ -1107,47 +1148,155 @@
+ /******************************************************************************
+  *  RtlNewSecurityObjectEx              [NTDLL.@]
+  */
++/* Look up a part of a self-relative or absolute descriptor. */
++static void *sd_part( PSECURITY_DESCRIPTOR sd, int which, BOOLEAN *defaulted )
++{
++    BOOLEAN present = FALSE, def = FALSE;
++    void *part = NULL;
++
++    if (!sd) return NULL;
++    switch (which)
++    {
++    case 0: RtlGetOwnerSecurityDescriptor( sd, (PSID *)&part, &def ); break;
++    case 1: RtlGetGroupSecurityDescriptor( sd, (PSID *)&part, &def ); break;
++    case 2: if (RtlGetDaclSecurityDescriptor( sd, &present, (PACL *)&part, &def ) || !present) part = NULL; break;
++    }
++    if (defaulted) *defaulted = def;
++    return part;
++}
++
++/* Get the owner or the primary group of a token, as a heap copy. */
++static PSID token_sid( HANDLE token, TOKEN_INFORMATION_CLASS class )
++{
++    HANDLE tok = token;
++    BYTE buf[256];
++    ULONG len;
++    PSID sid = NULL, copy;
++    NTSTATUS status;
++
++    if (!tok && NtOpenThreadToken( NtCurrentThread(), TOKEN_QUERY, TRUE, &tok ) &&
++        NtOpenProcessToken( NtCurrentProcess(), TOKEN_QUERY, &tok ))
++        return NULL;
++    status = NtQueryInformationToken( tok, class, buf, sizeof(buf), &len );
++    if (tok != token) NtClose( tok );
++    if (status) return NULL;
++    sid = class == TokenOwner ? ((TOKEN_OWNER *)buf)->Owner : ((TOKEN_PRIMARY_GROUP *)buf)->PrimaryGroup;
++    if (!(copy = RtlAllocateHeap( GetProcessHeap(), 0, RtlLengthSid( sid )))) return NULL;
++    RtlCopySid( RtlLengthSid( sid ), copy, sid );
++    return copy;
++}
++
++/* Build the DACL a new object gets from the inheritable entries of its parent. */
++static ULONG inherit_acl( const ACL *parent, BOOLEAN is_container, PGENERIC_MAPPING mapping, ACL *out )
++{
++    const ACE_HEADER *ace;
++    ULONG size = sizeof(ACL), count = 0, i;
++    BYTE *dst = out ? (BYTE *)(out + 1) : NULL;
++
++    if (!parent) return 0;
++    ace = (const ACE_HEADER *)(parent + 1);
++    for (i = 0; i < parent->AceCount; i++, ace = (const ACE_HEADER *)((const BYTE *)ace + ace->AceSize))
++    {
++        BYTE flags = ace->AceFlags;
++
++        if (is_container)
++        {
++            if (flags & CONTAINER_INHERIT_ACE)
++            {
++                flags &= ~INHERIT_ONLY_ACE;
++                if (flags & NO_PROPAGATE_INHERIT_ACE)
++                    flags &= ~(CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE);
++            }
++            else if ((flags & OBJECT_INHERIT_ACE) && !(flags & NO_PROPAGATE_INHERIT_ACE))
++                flags |= INHERIT_ONLY_ACE;
++            else continue;
++        }
++        else
++        {
++            if (!(flags & OBJECT_INHERIT_ACE)) continue;
++            flags &= ~(CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE | INHERIT_ONLY_ACE);
++        }
++        if (dst)
++        {
++            ACE_HEADER *copy = (ACE_HEADER *)dst;
++            memcpy( copy, ace, ace->AceSize );
++            copy->AceFlags = flags | INHERITED_ACE;
++            if (mapping && !(flags & INHERIT_ONLY_ACE) &&
++                (ace->AceType == ACCESS_ALLOWED_ACE_TYPE || ace->AceType == ACCESS_DENIED_ACE_TYPE))
++                RtlMapGenericMask( &((ACCESS_ALLOWED_ACE *)copy)->Mask, mapping );
++            dst += ace->AceSize;
++        }
++        size += ace->AceSize;
++        count++;
++    }
++    if (!count) return 0;
++    if (out)
++    {
++        RtlCreateAcl( out, size, parent->AclRevision );
++        out->AceCount = count;
++    }
++    return size;
++}
++
+ NTSTATUS WINAPI RtlNewSecurityObjectEx(PSECURITY_DESCRIPTOR parent, PSECURITY_DESCRIPTOR creator,
+     PSECURITY_DESCRIPTOR *descr, GUID *type, BOOLEAN is_container, ULONG flags, HANDLE token, PGENERIC_MAPPING mapping )
+ {
+     SECURITY_DESCRIPTOR_RELATIVE *relative;
+-    DWORD needed, offset;
+-    NTSTATUS status;
++    PSID owner, group, token_owner = NULL, token_group = NULL;
++    const ACL *creator_dacl, *parent_dacl;
++    BOOLEAN dacl_defaulted = FALSE;
++    DWORD needed, offset, dacl_size;
+     BYTE *buffer;
+ 
+-    FIXME("%p, %p, %p, %p, %d, %#lx, %p %p - semi-stub\n", parent, creator, descr, type, is_container, flags, token, mapping);
++    TRACE("%p, %p, %p, %p, %d, %#lx, %p %p\n", parent, creator, descr, type, is_container, flags, token, mapping);
+ 
+-    needed = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+-    needed += sizeof(world_sid);
+-    needed += sizeof(world_sid);
+-    needed += world_access_acl_size;
+-    needed += world_access_acl_size;
++    /* Owner and group come from the creator's descriptor, else from the token. */
++    if (!(owner = sd_part( creator, 0, NULL ))) owner = token_owner = token_sid( token, TokenOwner );
++    if (!(group = sd_part( creator, 1, NULL ))) group = token_group = token_sid( token, TokenPrimaryGroup );
++    if (!owner) owner = (PSID)&world_sid;
++    if (!group) group = (PSID)&world_sid;
++
++    /* An explicit DACL of the creator wins; a defaulted one only when the parent
++     * passes nothing down; otherwise the parent's inheritable entries. */
++    creator_dacl = sd_part( creator, 2, &dacl_defaulted );
++    parent_dacl = sd_part( parent, 2, NULL );
++    if (creator_dacl && (!dacl_defaulted || !inherit_acl( parent_dacl, is_container, NULL, NULL )))
++        dacl_size = creator_dacl->AclSize;
++    else
++    {
++        creator_dacl = NULL;
++        if (!(dacl_size = inherit_acl( parent_dacl, is_container, NULL, NULL )))
++            dacl_size = world_access_acl_size;
++    }
+ 
+-    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, needed ))) return STATUS_NO_MEMORY;
+-    relative = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
+-    if ((status = RtlCreateSecurityDescriptor( relative, SECURITY_DESCRIPTOR_REVISION )))
++    needed = sizeof(SECURITY_DESCRIPTOR_RELATIVE) + RtlLengthSid( owner ) + RtlLengthSid( group ) + dacl_size;
++    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, needed )))
+     {
+-        RtlFreeHeap( GetProcessHeap(), 0, buffer );
+-        return status;
++        RtlFreeHeap( GetProcessHeap(), 0, token_owner );
++        RtlFreeHeap( GetProcessHeap(), 0, token_group );
++        return STATUS_NO_MEMORY;
+     }
+-    relative->Control |= SE_SELF_RELATIVE;
++    relative = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
++    relative->Revision = SECURITY_DESCRIPTOR_REVISION;
++    relative->Control = SE_SELF_RELATIVE | SE_DACL_PRESENT;
+     offset = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+ 
+-    memcpy( buffer + offset, &world_sid, sizeof(world_sid) );
++    RtlCopySid( RtlLengthSid( owner ), buffer + offset, owner );
+     relative->Owner = offset;
+-    offset += sizeof(world_sid);
++    offset += RtlLengthSid( owner );
+ 
+-    memcpy( buffer + offset, &world_sid, sizeof(world_sid) );
++    RtlCopySid( RtlLengthSid( group ), buffer + offset, group );
+     relative->Group = offset;
+-    offset += sizeof(world_sid);
++    offset += RtlLengthSid( group );
+ 
+-    get_world_access_acl( (ACL *)(buffer + offset) );
++    if (creator_dacl) memcpy( buffer + offset, creator_dacl, dacl_size );
++    else if (!inherit_acl( parent_dacl, is_container, mapping, (ACL *)(buffer + offset) ))
++        get_world_access_acl( (ACL *)(buffer + offset) );
++    else relative->Control |= SE_DACL_AUTO_INHERITED;
+     relative->Dacl = offset;
+-    offset += world_access_acl_size;
+-
+-    get_world_access_acl( (ACL *)(buffer + offset) );
+-    relative->Sacl = offset;
+ 
++    RtlFreeHeap( GetProcessHeap(), 0, token_owner );
++    RtlFreeHeap( GetProcessHeap(), 0, token_group );
+     *descr = relative;
+     return STATUS_SUCCESS;
+ }
+@@ -1168,7 +1317,7 @@
+  */
+ NTSTATUS WINAPI RtlDeleteSecurityObject( PSECURITY_DESCRIPTOR *descr )
+ {
+-    FIXME("%p stub.\n", descr);
++    TRACE("%p\n", descr);
+     RtlFreeHeap( GetProcessHeap(), 0, *descr );
+     return STATUS_SUCCESS;
+ }

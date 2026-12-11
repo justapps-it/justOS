@@ -2,10 +2,9 @@ justOS: un sistema operativo per PC x86-64 scritto da zero in Rust, su cui giran
 
 ![La scrivania di justOS](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/scrivania.png)
 
-## Dopo la 0.16.0
+## Novità della 0.17.0
 
-Nelle build di main, e nella prossima versione:
-
+- **Microsoft Word, quello vero**: Word di Microsoft 365 parte con Wine, senza emulazioni, in una finestra di justOS. Si scrive nei documenti. Segue il tema del sistema (scuro o chiaro), anche nei colori di Windows con cui Word disegna la pagina, e riempie la finestra e si ridimensiona con lei; la riga del titolo resta quella di Word, con i pulsanti di justOS nella pillola, colorata come la riga del titolo. Le finestre di dialogo di Office si aprono nella loro finestra, senza le ombre nere e il doppio bordo. Wine disegna con Wayland, attraverso il compositore `justwl`, che gira fuori dal kernel. L'accesso con l'account Microsoft, che attiva la licenza, non è ancora provato.
 - **Per chi arriva da Windows**: le scorciatoie di Windows funzionano come lì (Just+D mostra la scrivania, Just+L blocca, Just+V gli appunti, Just+. le emoji, Just+Maiusc+S la cattura, Alt+F4, Ctrl+Maiusc+Esc), la ricerca trova le app anche con i nomi di Windows, e al primo avvio una notifica porta alla guida *Da Windows a justOS*. Monitor attività ora si chiama Gestione attività.
 - **Accessibilità**: una sezione nuova nelle Impostazioni con il contrasto elevato (finestre opache, testo e bordi più netti), la dimensione dell'interfaccia, la **lente d'ingrandimento** che segue il puntatore (2×, 3×, 4×, anche con Just++ e Just+-) e la **tastiera su schermo**, che galleggia sopra le finestre e scrive in quella davanti.
 - **Emoji e appunti**: le emoji a colori (Noto Color Emoji) si vedono in tutto il sistema; Just+. apre un pannello con emoji e simboli, Just+V la cronologia delle ultime 25 cose copiate, da incollare con un clic.
@@ -46,6 +45,9 @@ Nelle build di main, e nella prossima versione:
 - **Chip**: una chiavetta USB collegata (aprila o espellila), la batteria quasi scarica, gli aggiornamenti pronti, il disco quasi pieno o un dispositivo Bluetooth connesso compaiono in alto a destra come pillole. Con un'app a tutto schermo il chip nuovo appare per qualche secondo al posto dell'orologio.
 - **Just Chords preinstallata**: la prima delle Just Apps, scritta in justScript. Cerca gli accordi su Ultimate Guitar e Accordi e Spartiti, li traspone (tono e capo), li scrive in C D E o in Do Re Mi, e tiene una libreria di canzoni salvate o incollate a mano.
 - **Rete per i programmi justScript**: `http.get` e `http.post` funzionano anche su justOS, in HTTP e HTTPS, se l'app ha il permesso della rete.
+- **`os.run` e `os.env` nei programmi justScript**: `os.run` avvia i programmi di justOS e quelli di Debian (`ls`, `git`, `sh`…) e restituisce il codice d'uscita e quello che hanno scritto; `os.env` legge `HOME`, `USER`, `LANG`, `PATH` e le variabili date con `export` nel Terminale. Nel kernel: `SPAWN` con `SPAWN_CAPTURE` tiene l'output del programma (e dei programmi che avvia) per `PROC_OUTPUT`, e la chiamata `ENV` dà le variabili d'ambiente ai programmi di justOS.
+- **Layout XML e risorse nelle app Android**: `dalvik` legge i layout in XML binario dell'`.apk` (`setContentView(R.layout.…)`, `<include>`, `<merge>`, `findViewById`, `LayoutInflater`, `android:onClick`) e la tabella `resources.arsc` (stringhe anche con argomenti, colori, dimensioni, numeri, array, `getIdentifier`). Provato con un'app impacchettata da `aapt` sull'host e in justOS (`make test-compat`).
+- **Gruppi di processi nel Terminale per i programmi Linux**: `setpgid`, `getpgid`, `setsid`, `getsid` e `tcsetpgrp`/`tcgetpgrp` funzionano davvero; `kill(-pgid)` raggiunge tutto il gruppo, Ctrl+C e Ctrl+Z vanno al gruppo in primo piano e chi legge il terminale da dietro riceve `SIGTTIN` (o `EIO` se lo ignora). Corretto anche `kill` con un pid negativo, che prima non arrivava a nessuno.
 - **Anteprima rapida in File**, come su macOS: Spazio su un file apre una scheda con la foto, le prime righe del testo o l'icona grande con tipo, dimensione e data; le frecce passano al file accanto, Invio lo apre, Spazio o Esc la chiudono.
 - **Apri con e app predefinite**: nel tasto destro di File *Apri con* sceglie un'altra app per una volta; in Impostazioni → *App predefinite* si sceglie chi apre le immagini (Anteprima o Paint) e le pagine web (Firefox o l'Editor di testo).
 - **Aggiornamenti nelle Impostazioni**: una sezione per cercare, scaricare e installare la versione nuova di justOS e riavviare, con le due copie del sistema e le app del Negozio da aggiornare.
@@ -64,7 +66,7 @@ Nelle build di main, e nella prossima versione:
 
 ## Novità della 0.16.0
 
-- **Dischi di Windows**: le chiavette e i dischi in FAT12, FAT16, FAT32 ed exFAT si leggono e si scrivono (nomi lunghi, maiuscole e minuscole come su Windows); i dischi NTFS si leggono, anche con i file compressi e sparsi.
+- **Dischi di Windows**: le chiavette e i dischi in FAT12, FAT16, FAT32 ed exFAT si leggono e si scrivono (nomi lunghi, maiuscole e minuscole come su Windows); i dischi NTFS si leggono e si scrivono: i file compressi restano compressi, quelli sparsi restano sparsi, e si scrivono anche i file con molti nomi o in molti pezzi (liste di attributi); solo i file cifrati restano in sola lettura.
 - **Touchpad dei portatili**: i touchpad I²C (HID over I2C, controller Intel e AMD) funzionano con i gesti di Windows: tocco per il clic, due dita per scorrere e per il tasto destro, tre dita, tocco e trascina, clickpad, palmi ignorati e accelerazione.
 - **Avvio sicuro**: justOS parte con Secure Boot acceso, tramite shim firmato da Microsoft; la prima volta MokManager chiede di registrare la chiave di justOS (JUSTOS.CER). JustBoot, il kernel e i driver d'avvio sono firmati e verificati. Lo stato si vede in Informazioni sul sistema.
 - **Wi-Fi Intel**: driver per le schede AX200, AX201, AX210 e AX211, con il firmware ufficiale di Intel; e il driver Realtek RTL8852BE ha ricezione e trasmissione. Non sono ancora stati provati su schede vere: se ne hai una, raccontaci com'è andata.
@@ -118,9 +120,15 @@ Nelle build di main, e nella prossima versione:
   - gli script d'installazione dei pacchetti Debian funzionano (debconf, ucf, gli aggiornamenti delle cache di icone, font e schemi);
   - i programmi Qt disegnano direttamente sullo schermo di justOS;
   - i giochi in /usr/games si trovano;
-  - c'è /proc/version.
+  - c'è /proc/version;
+  - i programmi avviati dalla scrivania girano come utente normale e non come amministratore (VLC si rifiutava di partire);
+  - i programmi Qt installano da soli il loro modulo Wayland;
+  - i lucchetti sui file rispondono come su Linux (il database dei progetti di Audacity si apre).
 - Nel Terminale `uninstall <nome>` rimuove anche i pacchetti Debian, e `install <nome>` mostra la percentuale.
-- Non ancora: VLC (non parte come amministratore, e per ora i programmi Linux lo sono) e Audacity (si chiude dopo la schermata d'avvio).
+- **Audacity** parte dal Negozio con la sua finestra.
+- Non ancora: la finestra di VLC. VLC 3 la apre solo attraverso un server X (XWayland), che justOS non ha ancora; per ora VLC parte senza interfaccia.
+
+![Audacity installato dal Negozio](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/audacity.png)
 
 ![LibreOffice installato dal Negozio](https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/libreoffice.png)
 

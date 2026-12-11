@@ -1,0 +1,113 @@
+msxml3: \uXXXX in a schema's patterns stands for the character.
+
+MSXML, like .NET, takes \uXXXX in the pattern facets of an XML Schema;
+libxml2's regular expressions have no such escape, so the schema did not
+load ("is not a valid regular expression"). App-V's schema, which Office's
+Click-to-Run checks its package configuration with, has such patterns, and
+the installation stopped with error 17002 (OISVAPI::ConfigurePackage,
+xmlutils.cpp). Before the schema is parsed, each escape becomes the
+character, behind a backslash when it is a metacharacter; one below U+0009,
+which XML cannot hold, becomes U+0009.
+
+--- a/dlls/msxml3/schema.c	2026-12-10 21:55:55.639856658 +0000
++++ b/dlls/msxml3/schema.c	2026-12-10 21:55:59.927013773 +0000
+@@ -23,6 +23,9 @@
+ 
+ #include <assert.h>
+ #include <stdarg.h>
++#include <ctype.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <libxml/xmlerror.h>
+ #include <libxml/tree.h>
+ #include <libxml/xmlschemas.h>
+@@ -852,6 +855,81 @@
+     return TRUE;
+ }
+ 
++/* Writes c into out as UTF-8, behind a backslash if the regular expressions
++ * of XML Schema take it for a metacharacter; returns the bytes written. */
++static int put_pattern_char(xmlChar *out, unsigned int c)
++{
++    int len = 0;
++
++    if (c < 0x80 && strchr("\\|.-^?*+{}()[]", (int)c))
++        out[len++] = '\\';
++    len += xmlCopyCharMultiByte(out + len, (int)c);
++    return len;
++}
++
++/* MSXML takes \uXXXX in the patterns of a schema, as .NET does; libxml2's
++ * regular expressions have no such escape and refuse the schema (App-V's,
++ * which Office's Click-to-Run loads, has [^\u0000-\u0020...]+). The escapes
++ * become the characters. A character below U+0009 (none of them can stand in
++ * XML) becomes U+0009, so a range starting at \u0000 still leaves out the
++ * same characters of a document. */
++static void unescape_pattern(xmlNodePtr node)
++{
++    xmlChar *value = xmlGetProp(node, BAD_CAST "value"), *out, *dst;
++    const xmlChar *src;
++    BOOL changed = FALSE;
++
++    if (!value) return;
++    if (!(out = xmlMalloc(xmlStrlen(value) * 2 + 1)))
++    {
++        xmlFree(value);
++        return;
++    }
++
++    for (src = value, dst = out; *src; )
++    {
++        if (src[0] == '\\' && src[1] == 'u' && isxdigit(src[2]) && isxdigit(src[3]) &&
++            isxdigit(src[4]) && isxdigit(src[5]))
++        {
++            char hex[5] = { src[2], src[3], src[4], src[5], 0 };
++            unsigned int c = strtoul(hex, NULL, 16);
++
++            if (c < 0x9) c = 0x9;
++            dst += put_pattern_char(dst, c);
++            src += 6;
++            changed = TRUE;
++        }
++        else if (src[0] == '\\' && src[1])
++        {
++            *dst++ = *src++;
++            *dst++ = *src++;
++        }
++        else
++            *dst++ = *src++;
++    }
++    *dst = 0;
++
++    if (changed)
++    {
++        TRACE("pattern %s is now %s\n", debugstr_a((const char *)value), debugstr_a((const char *)out));
++        xmlSetProp(node, BAD_CAST "value", out);
++    }
++    xmlFree(out);
++    xmlFree(value);
++}
++
++static void unescape_patterns(xmlNodePtr node)
++{
++    for (; node; node = node->next)
++    {
++        if (node->type != XML_ELEMENT_NODE) continue;
++        if (xmlStrEqual(node->name, BAD_CAST "pattern") && node->ns &&
++            xmlStrEqual(node->ns->href, BAD_CAST "http://www.w3.org/2001/XMLSchema"))
++            unescape_pattern(node);
++        unescape_patterns(node->children);
++    }
++}
++
+ static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI, MSXML_VERSION v)
+ {
+     cache_entry* entry = malloc(sizeof(cache_entry));
+@@ -859,6 +937,7 @@
+     xmlDocPtr new_doc = xmlCopyDoc(doc, 1);
+ 
+     link_datatypes(new_doc);
++    unescape_patterns(xmlDocGetRootElement(new_doc));
+ 
+     /* TODO: if the nsURI is different from the default xmlns or targetNamespace,
+      *       do we need to do something special here? */

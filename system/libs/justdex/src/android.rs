@@ -7,6 +7,7 @@
 //! the interpreter draws it and passes clicks and typing back
 //! ([`Vm::click`], [`Vm::type_text`]).
 
+use crate::res::{Element, Value};
 use crate::{java_name, new_ref, Inst, JResult, Native, Obj, Ref, Val, Vm};
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -52,6 +53,8 @@ pub struct View {
     pub max: i32,
     pub bold: bool,
     pub tag: Val,
+    /// `android:onClick` in a layout: the activity's method to call.
+    pub on_click_method: Option<String>,
 }
 
 impl View {
@@ -77,6 +80,7 @@ impl View {
             max: 100,
             bold: false,
             tag: Val::NULL,
+            on_click_method: None,
         }
     }
 }
@@ -123,6 +127,14 @@ pub fn alias(class: &str) -> Option<&'static str> {
         "Landroidx/appcompat/widget/AppCompatCheckBox;" => "Landroid/widget/CheckBox;",
         "Landroidx/appcompat/widget/SwitchCompat;" => "Landroid/widget/Switch;",
         "Landroidx/appcompat/widget/AppCompatImageView;" => "Landroid/widget/ImageView;",
+        "Lcom/google/android/material/textfield/TextInputEditText;" => "Landroid/widget/EditText;",
+        "Landroidx/appcompat/widget/LinearLayoutCompat;" => "Landroid/widget/LinearLayout;",
+        "Landroidx/constraintlayout/widget/ConstraintLayout;"
+        | "Landroidx/coordinatorlayout/widget/CoordinatorLayout;"
+        | "Landroidx/cardview/widget/CardView;"
+        | "Lcom/google/android/material/card/MaterialCardView;"
+        | "Lcom/google/android/material/textfield/TextInputLayout;" => "Landroid/widget/FrameLayout;",
+        "Landroidx/core/widget/NestedScrollView;" => "Landroid/widget/ScrollView;",
         _ => return None,
     })
 }
@@ -289,7 +301,7 @@ pub(crate) fn static_method(vm: &mut Vm, class: &str, name: &str, sig: &str, arg
             Val::int(0)
         }
         "Landroid/widget/Toast;" if name == "makeText" => {
-            let text = if sig.contains(";II)") { format!("{}", args[1].i()) } else { vm.to_jstring(&args[1])? };
+            let text = if sig.contains(";II)") { vm.res_string(args[1].i())? } else { vm.to_jstring(&args[1])? };
             let o = new_ref(Obj::Inst(Inst { class: Rc::from("Landroid/widget/Toast;"), fields: BTreeMap::new(), native: Native::Toast(text) }));
             if let Obj::Inst(i) = &mut *o.borrow_mut() {
                 i.fields.insert(Rc::from("$long"), Val::bool(args.get(2).is_some_and(|d| d.i() == 1)));
@@ -304,6 +316,7 @@ pub(crate) fn static_method(vm: &mut Vm, class: &str, name: &str, sig: &str, arg
         "Landroid/text/TextUtils;" => match name {
             "isEmpty" => Val::bool(a0.is_null() || Vm::str_of(&a0).is_some_and(|s| s.is_empty())),
             "equals" => Val::bool(vm.jequals(&a0, &args[1])? || (a0.is_null() && args[1].is_null())),
+            "join" => vm.call_static("Ljava/lang/String;", "join", "(Ljava/lang/CharSequence;[Ljava/lang/CharSequence;)Ljava/lang/String;", args.to_vec())?,
             _ => return Ok(None),
         },
         "Landroid/graphics/Color;" => match name {
@@ -330,6 +343,8 @@ pub(crate) fn static_method(vm: &mut Vm, class: &str, name: &str, sig: &str, arg
             }
             _ => return Ok(None),
         },
+        INFLATER if name == "from" => plain(INFLATER),
+        "Landroid/view/View;" if name == "inflate" => inflate_into(vm, args[1].i(), &args[2], !args[2].is_null())?,
         "Landroid/view/View;" if name == "generateViewId" => {
             vm.ui.next_id += 1;
             Val::int(0x0100_0000 + vm.ui.next_id)
@@ -351,13 +366,19 @@ pub(crate) fn method(vm: &mut Vm, o: &Ref, _class: &str, name: &str, sig: &str, 
         },
         _ => 0,
     };
+    let cls = Vm::class_of(o);
+    if &*cls == RESOURCES || &*cls == INFLATER || which == 1 || which == 2 {
+        if let Some(v) = res_method(vm, &cls, name, sig, args)? {
+            return Ok(Some(v));
+        }
+    }
     let now = vm.host.uptime_ms();
     Ok(Some(match which {
         1 => {
             let changed = |vm: &mut Vm| vm.ui.dirty = true;
             match name {
                 "setText" | "append" | "setHint" => {
-                    let s = if sig.starts_with("(I") { format!("{}", a0.i()) } else { vm.to_jstring(&a0)? };
+                    let s = if sig.starts_with("(I") { vm.res_string(a0.i())? } else { vm.to_jstring(&a0)? };
                     with_view(o, |v| match name {
                         "setText" => v.text = s,
                         "append" => v.text.push_str(&s),
@@ -535,18 +556,17 @@ pub(crate) fn method(vm: &mut Vm, o: &Ref, _class: &str, name: &str, sig: &str, 
         }
         2 => match name {
             "setContentView" => {
-                let Val::R(v) = &a0 else {
-                    return vm.throw(
-                        "Ljava/lang/UnsupportedOperationException;",
-                        "setContentView(R.layout...): justOS cannot read XML layouts yet; build the screen in code",
-                    );
+                let v = match &a0 {
+                    Val::R(v) => v.clone(),
+                    _ if sig.starts_with("(I") => vm.inflate(a0.i())?,
+                    _ => return vm.npe("setContentView(null)"),
                 };
-                vm.ui.content = Some(v.clone());
+                vm.ui.content = Some(v);
                 vm.ui.dirty = true;
                 Val::NULL
             }
             "setTitle" => {
-                let t = if sig == "(I)V" { format!("{}", a0.i()) } else { vm.to_jstring(&a0)? };
+                let t = if sig == "(I)V" { vm.res_string(a0.i())? } else { vm.to_jstring(&a0)? };
                 vm.ui.title = Some(t);
                 vm.ui.dirty = true;
                 Val::NULL
@@ -574,7 +594,7 @@ pub(crate) fn method(vm: &mut Vm, o: &Ref, _class: &str, name: &str, sig: &str, 
             }
             "getApplicationContext" | "getBaseContext" | "getApplication" => this,
             "getPackageName" => vm.jstring("justos.app".into()),
-            "getSystemService" | "getIntent" | "getActionBar" | "getSupportActionBar" | "getWindow" | "getResources" | "getSharedPreferences" => Val::NULL,
+            "getSystemService" | "getIntent" | "getActionBar" | "getSupportActionBar" | "getWindow" | "getSharedPreferences" => Val::NULL,
             n if n.starts_with("on") => Val::NULL,
             _ => return Ok(None),
         },
@@ -687,8 +707,8 @@ impl Vm {
 
     /// The user clicked a view.
     pub fn click(&mut self, v: &Ref) -> JResult<()> {
-        let (kind, listener) = match view(v) {
-            Some(x) if x.enabled => (x.kind, x.on_click.clone()),
+        let (kind, listener, method) = match view(v) {
+            Some(x) if x.enabled => (x.kind, x.on_click.clone(), x.on_click_method.clone()),
             _ => return Ok(()),
         };
         if kind == ViewKind::Check {
@@ -698,6 +718,9 @@ impl Vm {
         }
         if !listener.is_null() {
             self.call_virtual(&listener, "onClick", "(Landroid/view/View;)V", alloc::vec![Val::R(v.clone())])?;
+        } else if let (Some(m), Some(a)) = (method, self.ui.activity.clone()) {
+            // android:onClick="name": the activity's public name(View).
+            self.call_virtual(&Val::R(a), &m, "(Landroid/view/View;)V", alloc::vec![Val::R(v.clone())])?;
         }
         self.ui.dirty = true;
         Ok(())
@@ -732,4 +755,309 @@ impl Vm {
     pub fn next_timer(&self) -> Option<u64> {
         self.ui.timers.iter().map(|t| t.due).min()
     }
+}
+
+const RESOURCES: &str = "Landroid/content/res/Resources;";
+const INFLATER: &str = "Landroid/view/LayoutInflater;";
+
+/// A plain library object (`Resources`, `LayoutInflater`).
+fn plain(class: &str) -> Val {
+    Val::R(new_ref(Obj::Inst(Inst { class: Rc::from(class), fields: BTreeMap::new(), native: Native::None })))
+}
+
+/// The text of a layout value: a literal or `@string/...`.
+fn res_text(vm: &Vm, v: &Value) -> Option<String> {
+    match vm.res.resolve(v) {
+        Value::Str(s) => Some(s.clone()),
+        Value::Int(i) => Some(format!("{i}")),
+        Value::Float(f) | Value::Dim(f, _) => Some(format!("{f}")),
+        Value::Bool(b) => Some(format!("{b}")),
+        Value::Ref(id) => vm.res.string(*id),
+        _ => None,
+    }
+}
+
+fn res_color(vm: &Vm, v: &Value) -> Option<u32> {
+    match vm.res.resolve(v) {
+        Value::Color(c) => Some(*c),
+        Value::Str(s) => parse_color(s),
+        _ => None,
+    }
+}
+
+fn res_num(vm: &Vm, v: &Value) -> Option<f32> {
+    match vm.res.resolve(v) {
+        Value::Dim(f, _) | Value::Float(f) => Some(*f),
+        Value::Int(i) => Some(*i as f32),
+        _ => None,
+    }
+}
+
+/// The class a layout tag names: `TextView` is `android.widget.TextView`,
+/// `view` takes its `class` attribute, a full name is the program's own.
+fn tag_class(e: &Element) -> String {
+    let tag = match (e.name.as_str(), e.attr("class")) {
+        ("view", Some(Value::Str(c))) => c.as_str(),
+        (t, _) => t,
+    };
+    if tag.contains('.') {
+        return format!("L{};", tag.replace('.', "/"));
+    }
+    for pkg in ["android/widget/", "android/view/"] {
+        let c = format!("L{pkg}{tag};");
+        if kind_of(&c).is_some() {
+            return c;
+        }
+    }
+    format!("Landroid/widget/{tag};")
+}
+
+/// Creates the view of one element.
+fn create(vm: &mut Vm, e: &Element) -> JResult<Option<Ref>> {
+    let class = tag_class(e);
+    let ctx = vm.ui.activity.clone().map(Val::R).unwrap_or(Val::NULL);
+    let o = if vm.class(&class).is_some() {
+        // The program's own view: its (Context, AttributeSet) constructor.
+        let two = "(Landroid/content/Context;Landroid/util/AttributeSet;)V";
+        if vm.find_method(&class, "<init>", two).is_some() {
+            vm.construct(&class, two, alloc::vec![ctx, Val::NULL])?
+        } else {
+            vm.construct(&class, "(Landroid/content/Context;)V", alloc::vec![ctx])?
+        }
+    } else if kind_of(alias(&class).unwrap_or(&class)).is_some() {
+        vm.new_object(&class)?
+    } else {
+        // A widget this library does not have: a box for its children.
+        let stand_in = if e.children.is_empty() { "Landroid/view/View;" } else { "Landroid/widget/FrameLayout;" };
+        vm.new_object(stand_in)?
+    };
+    let is_view = view(&o).is_some();
+    Ok(is_view.then_some(o))
+}
+
+/// The attributes of a layout element on its view.
+fn apply(vm: &mut Vm, o: &Ref, e: &Element) {
+    let mut tag = None;
+    for (name, v) in &e.attrs {
+        let name = name.as_str();
+        let text = res_text(vm, v);
+        let color = res_color(vm, v);
+        let num = res_num(vm, v);
+        let int = vm.res.resolve(v).int();
+        let flag = matches!(vm.res.resolve(v), Value::Bool(true));
+        with_view(o, |x| match name {
+            "id" => {
+                if let Value::Ref(id) = v {
+                    x.id = *id as i32;
+                }
+            }
+            "text" => x.text = text.unwrap_or_default(),
+            "hint" => x.hint = text.unwrap_or_default(),
+            "textSize" => x.text_size = num.unwrap_or(0.0),
+            "textColor" => x.text_color = color.or(x.text_color),
+            "background" => x.bg = color.or(x.bg),
+            "textStyle" => x.bold = int.unwrap_or(0) & 1 == 1,
+            "gravity" => x.gravity = int.unwrap_or(0),
+            "orientation" => x.vertical = int == Some(1),
+            "visibility" => x.visibility = [0, 4, 8].get(int.unwrap_or(0) as usize).copied().unwrap_or(0),
+            "enabled" => x.enabled = flag,
+            "checked" => x.checked = flag,
+            "max" => x.max = int.unwrap_or(100),
+            "progress" => x.progress = int.unwrap_or(0),
+            "padding" => x.padding = [num.unwrap_or(0.0) as i32; 4],
+            "paddingLeft" | "paddingStart" => x.padding[0] = num.unwrap_or(0.0) as i32,
+            "paddingTop" => x.padding[1] = num.unwrap_or(0.0) as i32,
+            "paddingRight" | "paddingEnd" => x.padding[2] = num.unwrap_or(0.0) as i32,
+            "paddingBottom" => x.padding[3] = num.unwrap_or(0.0) as i32,
+            "paddingHorizontal" => {
+                x.padding[0] = num.unwrap_or(0.0) as i32;
+                x.padding[2] = x.padding[0];
+            }
+            "paddingVertical" => {
+                x.padding[1] = num.unwrap_or(0.0) as i32;
+                x.padding[3] = x.padding[1];
+            }
+            "onClick" => x.on_click_method = text,
+            "tag" => tag = text,
+            _ => {}
+        });
+    }
+    if let Some(t) = tag {
+        let t = vm.jstring(t);
+        with_view(o, |x| x.tag = t);
+    }
+}
+
+/// The views of one element: one, or the children of a `<merge>`.
+pub(crate) fn inflate_element(vm: &mut Vm, e: &Element, depth: usize) -> JResult<Vec<Ref>> {
+    if depth > 64 {
+        return vm.throw("Landroid/view/InflateException;", "layouts include each other");
+    }
+    match e.name.as_str() {
+        "requestFocus" | "tag" | "fragment" => return Ok(Vec::new()),
+        "include" => {
+            let Some(Value::Ref(id)) = e.attr("layout").cloned() else { return Ok(Vec::new()) };
+            let Some(inner) = vm.res.layout(id) else { return Ok(Vec::new()) };
+            let views = inflate_element(vm, &inner, depth + 1)?;
+            if let (Some(Value::Ref(new_id)), [v]) = (e.attr("id"), views.as_slice()) {
+                with_view(v, |x| x.id = *new_id as i32);
+            }
+            if let (Some(Value::Int(vis)), [v]) = (e.attr("visibility"), views.as_slice()) {
+                with_view(v, |x| x.visibility = [0, 4, 8].get(*vis as usize).copied().unwrap_or(0));
+            }
+            return Ok(views);
+        }
+        "merge" => {
+            let mut out = Vec::new();
+            for c in &e.children {
+                out.extend(inflate_element(vm, c, depth + 1)?);
+            }
+            return Ok(out);
+        }
+        _ => {}
+    }
+    let Some(o) = create(vm, e)? else { return Ok(Vec::new()) };
+    apply(vm, &o, e);
+    for c in &e.children {
+        let kids = inflate_element(vm, c, depth + 1)?;
+        with_view(&o, |x| x.children.extend(kids));
+    }
+    Ok(alloc::vec![o])
+}
+
+impl Vm {
+    /// The views of layout `id` (`R.layout.x`).
+    pub fn inflate(&mut self, id: i32) -> JResult<Ref> {
+        let Some(root) = self.res.layout(id as u32) else {
+            return self.throw("Landroid/content/res/Resources$NotFoundException;", &format!("Resource ID #0x{:x}", id as u32));
+        };
+        let mut views = inflate_element(self, &root, 0)?;
+        if views.len() == 1 {
+            return Ok(views.remove(0));
+        }
+        // A <merge> without a parent: a vertical box.
+        let o = self.new_object("Landroid/widget/FrameLayout;")?;
+        with_view(&o, |x| x.children = views);
+        Ok(o)
+    }
+
+    /// `getString(id)`, as Android throws for a missing one.
+    fn res_string(&mut self, id: i32) -> JResult<String> {
+        match self.res.string(id as u32) {
+            Some(s) => Ok(s),
+            None => self.throw("Landroid/content/res/Resources$NotFoundException;", &format!("String resource ID #0x{:x}", id as u32)),
+        }
+    }
+
+    /// `getString(id, args...)`: the string formatted as `String.format`.
+    fn res_format(&mut self, args: &[Val]) -> JResult<Val> {
+        let s = self.res_string(args[0].i())?;
+        let s = match args.get(1) {
+            Some(a) => self.format_args(&s, a)?,
+            None => s,
+        };
+        Ok(self.jstring(s))
+    }
+
+    fn not_found<T>(&mut self, id: i32) -> JResult<T> {
+        self.throw("Landroid/content/res/Resources$NotFoundException;", &format!("Resource ID #0x{:x}", id as u32))
+    }
+}
+
+/// `inflate(id, parent, attach)` of `LayoutInflater` and `View.inflate`.
+fn inflate_into(vm: &mut Vm, id: i32, parent: &Val, attach: bool) -> JResult<Val> {
+    let v = vm.inflate(id)?;
+    match parent {
+        Val::R(p) if attach => {
+            with_view(p, |x| x.children.push(v));
+            vm.ui.dirty = true;
+            Ok(parent.clone())
+        }
+        _ => Ok(Val::R(v)),
+    }
+}
+
+/// The methods of `Resources`, of `LayoutInflater` and the resource
+/// methods of `Context`.
+fn res_method(vm: &mut Vm, class: &str, name: &str, sig: &str, args: &[Val]) -> JResult<Option<Val>> {
+    let id = args.first().map(|a| a.i()).unwrap_or(0);
+    if class == INFLATER {
+        return Ok(match name {
+            "inflate" => {
+                let parent = args.get(1).cloned().unwrap_or(Val::NULL);
+                let attach = args.get(2).map(|a| a.z()).unwrap_or(!parent.is_null());
+                Some(inflate_into(vm, id, &parent, attach)?)
+            }
+            "cloneInContext" => Some(plain(INFLATER)),
+            _ => None,
+        });
+    }
+    let is_res = class == RESOURCES;
+    Ok(Some(match name {
+        "getString" if sig.starts_with("(I") => vm.res_format(args)?,
+        "getText" if sig.starts_with("(I") => {
+            let s = vm.res_string(id)?;
+            vm.jstring(s)
+        }
+        "getQuantityString" if is_res => {
+            let s = vm.res_string(id)?;
+            let s = match args.get(2) {
+                Some(a) => vm.format_args(&s, a)?,
+                None => s,
+            };
+            vm.jstring(s)
+        }
+        "getColor" => match vm.res.get(id as u32).and_then(|v| v.int()) {
+            Some(c) => Val::int(c),
+            None => return vm.not_found(id),
+        },
+        "getInteger" | "getBoolean" if is_res => match vm.res.get(id as u32).and_then(|v| v.int()) {
+            Some(i) if name == "getBoolean" => Val::bool(i != 0),
+            Some(i) => Val::int(i),
+            None => return vm.not_found(id),
+        },
+        "getDimension" | "getDimensionPixelSize" | "getDimensionPixelOffset" if is_res => match vm.res.get(id as u32).cloned().as_ref().and_then(|v| res_num(vm, v)) {
+            Some(f) if name == "getDimension" => Val::float(f),
+            Some(f) => Val::int(f as i32),
+            None => return vm.not_found(id),
+        },
+        "getStringArray" | "getTextArray" | "getIntArray" if is_res => {
+            let Some(items) = vm.res.array(id as u32) else { return vm.not_found(id) };
+            if name == "getIntArray" {
+                let data = items.iter().map(|v| Val::int(v.int().unwrap_or(0))).collect();
+                Vm::new_array_of("[I", data)
+            } else {
+                let mut data = Vec::new();
+                for v in &items {
+                    let s = res_text(vm, v).unwrap_or_default();
+                    data.push(vm.jstring(s));
+                }
+                Vm::new_array_of("[Ljava/lang/String;", data)
+            }
+        }
+        "getIdentifier" if is_res => {
+            let n = Vm::str_of(&args[0]).unwrap_or_default();
+            let kind = args.get(1).and_then(Vm::str_of).unwrap_or_default();
+            // "type/name" or "package:type/name" in the name alone.
+            let n = String::from(n.rsplit(':').next().unwrap_or(""));
+            let (kind, n) = match n.split_once('/') {
+                Some((k, n)) => (String::from(k), String::from(n)),
+                None => (kind, n),
+            };
+            Val::int(vm.res.id(&kind, &n).unwrap_or(0) as i32)
+        }
+        "getResourceEntryName" | "getResourceTypeName" | "getResourceName" if is_res => {
+            let Some((kind, n)) = vm.res.name(id as u32) else { return vm.not_found(id) };
+            let s = match name {
+                "getResourceEntryName" => String::from(n),
+                "getResourceTypeName" => String::from(kind),
+                _ => format!("justos.app:{kind}/{n}"),
+            };
+            vm.jstring(s)
+        }
+        "getResources" => plain(RESOURCES),
+        "getLayoutInflater" => plain(INFLATER),
+        "getDrawable" | "getColorStateList" | "getDisplayMetrics" | "getConfiguration" | "getTheme" if is_res || name == "getDrawable" => Val::NULL,
+        _ => return Ok(None),
+    }))
 }

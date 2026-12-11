@@ -160,8 +160,8 @@ chiamate `WIN_CREATE`/`WIN_PRESENT`/`WIN_EVENT`.
 | Permessi in stile mobile | ✅ nessuno di base; cartelle, dischi, fotocamera, microfono, posizione, rete, notifiche (`just.permissions`) |
 | Pacchetti Debian (`.deb`) | ✅ con le dipendenze dall'archivio di Debian, come `apt install ./file.deb`: indice firmato (RSA ed Ed25519, chiavi di `debian-archive-keyring`), file controllati con SHA-256; `deb get <nome>` nel Terminale (`kernel/src/apt.rs`, `libs/justdeb`) |
 | Programmi Linux (ELF) | ✅ statici e dinamici con la glibc di Debian, finestre Wayland, GTK 3, Firefox ESR; in italiano, con la localizzazione `it_IT.UTF-8` e le traduzioni (`kernel/src/linux`, `make test-linux`, `make test-gtk`) |
-| Programmi Windows (PE) | 🟡 Wine 10 per i programmi a 64 e a 32 bit, console e finestre, di serie nell'immagine di disco (doppio clic su un `.exe`); OpenGL, Direct3D 9/10/11/12 e Vulkan disegnati dal processore (Mesa llvmpipe e lavapipe, `make test-win3d`); .NET con Wine Mono e HTML con Wine Gecko; caratteri con le misure di quelli di Windows; provati 7-Zip, PuTTY, Notepad++. Mancano l'accelerazione vera e AVX nel kernel; `winrun` per i programmi semplici e nel CD live |
-| Android (DEX/APK) | 🟡 `dalvik`, programmi semplici; driver binder e `/dev/ashmem` per il sistema Android vero (`kernel/src/linux/binder.rs`, `ashmem.rs`) |
+| Programmi Windows (PE) | 🟡 Wine 10 per i programmi a 64 e a 32 bit, console e finestre, di serie nell'immagine di disco (doppio clic su un `.exe`); OpenGL, Direct3D 9/10/11/12 e Vulkan disegnati dal processore (Mesa llvmpipe e lavapipe, `make test-win3d`); .NET con Wine Mono e HTML con Wine Gecko; caratteri con le misure di quelli di Windows; provati 7-Zip, PuTTY, Notepad++. AVX e AVX-512 attivi nel kernel (XSAVE); manca l'accelerazione vera, che vuole una scheda video con driver 3D; `winrun` per i programmi semplici e nel CD live |
+| Android (DEX/APK) | 🟡 `dalvik`, programmi semplici anche con layout XML e risorse (`resources.arsc`); l'Android Translation Layer per le altre; driver binder e `/dev/ashmem` per il sistema Android vero (`kernel/src/linux/binder.rs`, `ashmem.rs`) |
 
 **Il browser.** justOS non ha un motore web suo: il browser è Firefox ESR,
 quello di Debian, che gira senza modifiche sullo strato Linux (librerie
@@ -207,7 +207,7 @@ avida porta a un vicolo cieco.
 |---|---|
 | USB (UHCI, OHCI, EHCI, xHCI), tastiera, mouse, tavoletta, chiavette | ✅ |
 | Dischi SATA, NVMe, virtio, schede SD | ✅ |
-| Chiavette, schede e dischi di Windows: FAT12/16/32 ed exFAT in lettura e scrittura, NTFS in lettura | ✅ provati con i volumi fatti dagli strumenti di Linux e con `fsck` su quello che scrive justOS |
+| Chiavette, schede e dischi di Windows: FAT12/16/32, exFAT e NTFS in lettura e scrittura (anche i file compressi e sparsi di NTFS) | ✅ provati con i volumi fatti dagli strumenti di Linux e con `fsck` su quello che scrive justOS |
 | Ethernet (e1000, igb, rtl8139/8169, pcnet, virtio-net) con DHCP | ✅ |
 | Audio (AC'97, HD Audio) | ✅ riproduzione, con un mixer per suoni di sistema e programmi; registrazione dall'ingresso HD Audio |
 | Audio dei programmi Linux e Windows (PulseAudio) | ✅ riproduzione e registrazione (Firefox, Wine, `paplay`, `parec`), microfono con il suo permesso; mancano la memoria condivisa e gli eventi |

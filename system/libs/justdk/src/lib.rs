@@ -20,6 +20,8 @@
 //! For user programs:
 //!
 //! * [`syscall`] — system call numbers, error codes and key codes.
+//! * [`wlbridge`] — how the Wayland compositor gives its windows to the
+//!   desktop.
 //!
 //! The run-time support for driver modules (heap, panic handler, entry
 //! point, hardware helpers) is the separate `justdrv` crate.
@@ -38,6 +40,7 @@ pub mod i2c;
 pub mod manifest;
 pub mod package;
 pub mod syscall;
+pub mod wlbridge;
 pub mod usb;
 pub mod uvc;
 

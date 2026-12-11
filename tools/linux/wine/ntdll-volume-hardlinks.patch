@@ -1,0 +1,24 @@
+ntdll: An NTFS volume says it takes hard links.
+
+Wine makes hard links (FileLinkInformation) but its volumes do not say
+so, and the Office installer, which puts its files in place as hard
+links, stops at staging. Say FILE_SUPPORTS_HARD_LINKS and
+FILE_UNICODE_ON_DISK for the volumes Wine calls NTFS.
+
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -6978,7 +6978,13 @@
+             memcpy(info->FileSystemName, fat32W, info->FileSystemNameLength);
+             break;
+         default:
+-            info->FileSystemAttributes = FILE_CASE_PRESERVED_NAMES | FILE_PERSISTENT_ACLS;
++            /* justOS: say what an NTFS volume under Wine does do: names keep
++             * their case and Unicode, and a file can have more than one name
++             * (NtSetInformationFile makes hard links). The Office installer
++             * puts its files in place as hard links and stops when the volume
++             * does not say it can. */
++            info->FileSystemAttributes = FILE_CASE_PRESERVED_NAMES | FILE_PERSISTENT_ACLS
++                                       | FILE_UNICODE_ON_DISK | FILE_SUPPORTS_HARD_LINKS;
+             info->MaximumComponentNameLength = 255;
+             info->FileSystemNameLength = min( sizeof(ntfsW), length - offsetof( FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName ) );
+             memcpy(info->FileSystemName, ntfsW, info->FileSystemNameLength);

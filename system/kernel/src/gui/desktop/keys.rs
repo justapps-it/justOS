@@ -191,9 +191,9 @@ impl Desktop {
             // brings the windows back).
             Some('l') => return self.lock_screen(l),
             Some('d') => return self.show_desktop(l),
-            // Emoji and symbols, and the clipboard's history.
+            // Emoji and symbols; the clipboard's history, in the bar.
             Some('.') | Some(';') => return self.toggle_picker(l, "picker-emoji"),
-            Some('v') => return self.toggle_picker(l, "picker-clips"),
+            Some('v') => return self.toggle_clips(l),
             Some(',') => return self.open_id(l, "settings"),
             _ => {}
         }

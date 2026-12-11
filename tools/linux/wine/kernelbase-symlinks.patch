@@ -10,10 +10,13 @@ AutoCAD. Here the link is a Unix symbolic link made by /usr/bin/ln (Wine
 starts Unix programs given as \\?\unix\ paths), which Wine's file functions
 follow; FSCTL_SET_REPARSE_POINT, in kernelbase's DeviceIoControl, replaces
 the empty folder or file of its handle with the link (rm -d, then ln).
+CreateSymbolicLinkW answers TRUE for a link that is there and leads to its
+target already: Office's Click-to-Run makes some links twice, and its
+installation stops if the second one fails.
 
 --- a/dlls/kernelbase/file.c
 +++ b/dlls/kernelbase/file.c
-@@ -975,13 +975,274 @@
+@@ -975,13 +975,286 @@
  }
  
  
@@ -283,6 +286,18 @@ the empty folder or file of its handle with the link (rm -d, then ln).
 +    }
 +    if (GetFileAttributesW( link ) != INVALID_FILE_ATTRIBUTES)
 +    {
++        ULONGLONG link_index, target_index;
++
++        /* Office's Click-to-Run lists a link of two of its packages twice
++         * (root\office16\AppvIsvSubsystems32.dll) and makes it for each;
++         * a link that leads to the target already is the link asked for. */
++        if (RtlDetermineDosPathNameType_U( target ) != RELATIVE_PATH &&
++            symlink_file_index( link, &link_index ) &&
++            symlink_file_index( target, &target_index ) && link_index == target_index)
++        {
++            TRACE( "%s leads to %s already\n", debugstr_w(link), debugstr_w(target) );
++            return TRUE;
++        }
 +        SetLastError( ERROR_ALREADY_EXISTS );
 +        return FALSE;
 +    }
@@ -290,7 +305,7 @@ the empty folder or file of its handle with the link (rm -d, then ln).
  }
  
  
-@@ -4255,6 +4516,23 @@
+@@ -4255,6 +4528,23 @@
      TRACE( "(%p,%lx,%p,%ld,%p,%ld,%p,%p)\n",
             handle, code, in_buff, in_count, out_buff, out_count, returned, overlapped );
  

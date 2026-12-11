@@ -35,8 +35,12 @@ pub const UPTIME: u64 = 11;
 pub const SLEEP: u64 = 12;
 /// () -> seconds since 2000-01-01
 pub const NOW: u64 = 13;
-/// (path, len, args, len) -> process id
+/// (path, len, args, len, flags) -> process id. With `SPAWN_CAPTURE` what
+/// the program (and the programs it starts) writes to the console is kept
+/// for `PROC_OUTPUT` instead of shown.
 pub const SPAWN: u64 = 14;
+/// `SPAWN` flag: keep the program's console output.
+pub const SPAWN_CAPTURE: u64 = 1;
 /// (pid) -> exit code
 pub const WAIT: u64 = 15;
 pub const YIELD: u64 = 16;
@@ -171,6 +175,15 @@ pub const HTTP: u64 = 44;
 /// fit, copied once into a buffer large enough (`TooLarge` if it still
 /// isn't, `NotFound` if there is none).
 pub const HTTP_READ: u64 = 45;
+/// (pid, buf, cap) -> length: takes up to `cap` bytes of what a program
+/// started with `SPAWN_CAPTURE` has written so far (0 when there is
+/// nothing more; `NotFound` for a program not started that way by this one).
+pub const PROC_OUTPUT: u64 = 47;
+/// (name, len, buf, cap) -> length of the value (copied as far as it fits):
+/// a variable of the environment programs started from the desktop get
+/// (`HOME`, `LANG`, `PATH`, the Terminal's `export`s…); `NotFound` if unset.
+/// Paths in it are Linux paths, on the system volume.
+pub const ENV: u64 = 48;
 
 pub const PORT_MSG_MAX: u64 = 64 << 10;
 pub const PORT_QUEUE_MAX: usize = 64;

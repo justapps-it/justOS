@@ -3,23 +3,20 @@
 //! multiple of four bytes. Descriptors travel beside the bytes (with
 //! SCM_RIGHTS), in the order the messages use them.
 
-use crate::linux::fd::Desc;
-use alloc::collections::VecDeque;
-use alloc::string::String;
-use alloc::sync::Arc;
-use alloc::vec::Vec;
+use std::collections::VecDeque;
+use std::os::fd::OwnedFd;
 
 /// The arguments of one request.
 pub struct Args<'a> {
     data: &'a [u8],
     at: usize,
-    fds: &'a mut VecDeque<Arc<Desc>>,
+    fds: &'a mut VecDeque<OwnedFd>,
     /// An argument was missing or malformed.
     pub bad: bool,
 }
 
 impl<'a> Args<'a> {
-    pub fn new(data: &'a [u8], fds: &'a mut VecDeque<Arc<Desc>>) -> Args<'a> {
+    pub fn new(data: &'a [u8], fds: &'a mut VecDeque<OwnedFd>) -> Args<'a> {
         Args { data, at: 0, fds, bad: false }
     }
 
@@ -62,7 +59,7 @@ impl<'a> Args<'a> {
         self.string().unwrap_or_default()
     }
 
-    pub fn fd(&mut self) -> Option<Arc<Desc>> {
+    pub fn fd(&mut self) -> Option<OwnedFd> {
         let d = self.fds.pop_front();
         if d.is_none() {
             self.bad = true;
@@ -75,7 +72,7 @@ impl<'a> Args<'a> {
 #[derive(Default)]
 pub struct Out {
     pub data: Vec<u8>,
-    pub fds: Vec<Arc<Desc>>,
+    pub fds: Vec<OwnedFd>,
 }
 
 /// One event being written.
@@ -134,7 +131,7 @@ impl Event<'_> {
         self
     }
 
-    pub fn fd(self, d: Arc<Desc>) -> Self {
+    pub fn fd(self, d: OwnedFd) -> Self {
         self.out.fds.push(d);
         self
     }

@@ -1,5 +1,6 @@
 # First start of a new image: the setup assistant (language, keyboard,
-# user "Arc", no password, ...), accepted with Enter, then the desktop.
+# user "Arc", no password, ..., the appearance, JustOS Link skipped, only
+# the Base profile), accepted with Enter, then the desktop.
 wait 22
 key ret
 wait 1
@@ -8,6 +9,10 @@ wait 3
 key ret
 wait 1
 type Arc
+key ret
+wait 1
+key ret
+wait 1
 key ret
 wait 1
 key ret

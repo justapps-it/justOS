@@ -89,24 +89,10 @@ fn check(fs: &mut NtfsFs<MemDisk>) {
 fn write(name: &str) {
     let mut fs = rw(image(name));
     if name == "ntfs512" {
-        // A file spread over records (through an attribute list) is left
-        // as it is.
-        let id = fs.lookup("/Nomi/originale.txt").unwrap();
-        assert_eq!(fs.write(id, 0, b"x"), Err(Error::ReadOnly));
-        assert_eq!(fs.truncate(id, 0), Err(Error::ReadOnly));
-        let nomi = fs.lookup("/Nomi").unwrap();
-        assert_eq!(fs.remove(nomi, "originale.txt"), Err(Error::ReadOnly));
         // A volume nearly full: room first, freeing two large files.
         fs.remove(ROOT, "riempitivo.bin").unwrap();
         fs.remove(ROOT, "frammentato.bin").unwrap();
         assert!(fs.lookup("/frammentato.bin").is_err());
-    }
-    if name == "ntfs4k" {
-        // Compressed and sparse files are left as Windows wrote them.
-        for f in ["/Compressa/testo.txt", "/sparso.bin"] {
-            let id = fs.lookup(f).unwrap();
-            assert_eq!(fs.write(id, 0, b"x"), Err(Error::ReadOnly));
-        }
     }
     let (_, free0) = fs.space();
 
@@ -214,6 +200,161 @@ fn write(name: &str) {
         fs.sync().unwrap();
         std::fs::write(format!("{dir}/{name}.img"), &fs.device().data).unwrap();
         std::fs::write(format!("{dir}/grosso.bin"), pattern(300_000, 7)).unwrap();
+    }
+}
+
+fn lines(n: usize) -> Vec<u8> {
+    let mut s = String::new();
+    for i in 0..n {
+        s += &format!("riga {i:05} del file grande..........................................\n");
+    }
+    s.into_bytes()
+}
+
+/// Compressed and sparse files changed, and what they should then read.
+fn change_packed(fs: &mut NtfsFs<MemDisk>) -> Vec<(&'static str, Vec<u8>)> {
+    let mut want = Vec::new();
+    // Compressed text: a word in the middle, more at the end, then shorter.
+    let mut t = lines(4000);
+    let id = fs.lookup("/Compressa/testo.txt").unwrap();
+    fs.write(id, 70_001, b"SCRITTO DA justOS").unwrap();
+    t[70_001..70_018].copy_from_slice(b"SCRITTO DA justOS");
+    let more = pattern(100_000, 5);
+    fs.write(id, t.len() as u64, &more).unwrap();
+    t.extend_from_slice(&more);
+    fs.truncate(id, 333_333).unwrap();
+    t.truncate(333_333);
+    want.push(("/Compressa/testo.txt", t));
+    // Random bytes (stored as they are): a unit of zeros becomes a hole.
+    let mut r = read(fs, "/Compressa/casuale.bin");
+    let id = fs.lookup("/Compressa/casuale.bin").unwrap();
+    fs.write(id, 0, &vec![0u8; 65_536]).unwrap();
+    r[..65_536].fill(0);
+    want.push(("/Compressa/casuale.bin", r));
+    // A compressed file with a hole: something into the hole, and longer
+    // with nothing written.
+    let mut b = read(fs, "/Compressa/buco.bin");
+    let id = fs.lookup("/Compressa/buco.bin").unwrap();
+    fs.write(id, 150_000, b"in mezzo").unwrap();
+    b[150_000..150_008].copy_from_slice(b"in mezzo");
+    fs.truncate(id, 400_000).unwrap();
+    b.resize(400_000, 0);
+    fs.write(id, 399_990, b"0123456789").unwrap();
+    b[399_990..].copy_from_slice(b"0123456789");
+    want.push(("/Compressa/buco.bin", b));
+    // Sparse: into the hole, past the end, then shorter.
+    let mut sp = b"inizio".to_vec();
+    sp.resize(10_485_760, 0);
+    sp.extend_from_slice(b"fine");
+    let id = fs.lookup("/sparso.bin").unwrap();
+    fs.write(id, 5_000_000, &pattern(10_000, 9)).unwrap();
+    sp[5_000_000..5_010_000].copy_from_slice(&pattern(10_000, 9));
+    fs.write(id, 12_000_000, b"oltre").unwrap();
+    sp.resize(12_000_000, 0);
+    sp.extend_from_slice(b"oltre");
+    fs.truncate(id, 11_000_000).unwrap();
+    sp.truncate(11_000_000);
+    fs.write(id, 3, b"--").unwrap();
+    sp[3..5].copy_from_slice(b"--");
+    want.push(("/sparso.bin", sp));
+    want
+}
+
+#[test]
+fn write_packed() {
+    let mut fs = rw(image("ntfs4k"));
+    let (_, free0) = fs.space();
+    let want = change_packed(&mut fs);
+    for (f, w) in &want {
+        assert!(read(&mut fs, f) == *w, "{f}");
+    }
+    fs.sync().unwrap();
+    // The sparse file stays sparse, the compressed ones compressed.
+    let (_, free1) = fs.space();
+    assert!((free0 as i64 - free1 as i64).abs() < 1 << 20, "{free0} {free1}");
+    let data = fs.device().data.clone();
+    let mut again = NtfsFs::mount(MemDisk { data: data.clone(), read_only: true }).unwrap();
+    for (f, w) in &want {
+        assert!(read(&mut again, f) == *w, "{f} read again");
+    }
+    assert_eq!(again.space().1, free1, "free space as counted while writing");
+    if let Ok(dir) = std::env::var("NTFS_OUT") {
+        std::fs::write(format!("{dir}/ntfs4k-packed.img"), &data).unwrap();
+        for (f, w) in &want {
+            std::fs::write(format!("{dir}/packed-{}", f.rsplit('/').next().unwrap()), w).unwrap();
+        }
+    }
+}
+
+fn alias(i: usize) -> String {
+    format!("un altro nome piuttosto lungo per lo stesso file {i}.txt")
+}
+
+/// The file with forty-one names (its record goes on in eleven others,
+/// through its attribute list) changed, renamed, names taken away.
+fn change_listed(fs: &mut NtfsFs<MemDisk>) -> Vec<u8> {
+    let mut want = lines(300);
+    let id = fs.lookup("/Nomi/originale.txt").unwrap();
+    fs.write(id, 0, b"MODIFICATO").unwrap();
+    want[..10].copy_from_slice(b"MODIFICATO");
+    let more = pattern(50_000, 4);
+    fs.write(id, want.len() as u64, &more).unwrap();
+    want.extend_from_slice(&more);
+    let nomi = fs.lookup("/Nomi").unwrap();
+    for i in 0..20 {
+        fs.remove(nomi, &alias(i)).unwrap();
+    }
+    fs.rename(nomi, "originale.txt", nomi, "rinominato.txt").unwrap();
+    fs.rename(nomi, &alias(39), ROOT, "fuori.txt").unwrap();
+    fs.truncate(id, 40_000).unwrap();
+    want.truncate(40_000);
+    want
+}
+
+fn check_listed(fs: &mut NtfsFs<MemDisk>, want: &[u8]) {
+    let mut n = names(fs, "/Nomi");
+    n.sort();
+    let mut expect: Vec<String> = (20..39).map(alias).collect();
+    expect.push("rinominato.txt".into());
+    expect.sort();
+    assert_eq!(n, expect);
+    assert!(read(fs, "/fuori.txt") == want);
+    assert!(read(fs, "/Nomi/rinominato.txt") == want);
+    assert!(read(fs, &format!("/Nomi/{}", alias(25))) == want);
+    assert!(fs.lookup("/Nomi/originale.txt").is_err());
+}
+
+#[test]
+fn write_listed() {
+    let mut fs = rw(image("ntfs512"));
+    let (_, free0) = fs.space();
+    let want = change_listed(&mut fs);
+    check_listed(&mut fs, &want);
+    fs.sync().unwrap();
+    let data = fs.device().data.clone();
+    let mut again = NtfsFs::mount(MemDisk { data: data.clone(), read_only: true }).unwrap();
+    check_listed(&mut again, &want);
+    if let Ok(dir) = std::env::var("NTFS_OUT") {
+        std::fs::write(format!("{dir}/ntfs512-listed.img"), &data).unwrap();
+        std::fs::write(format!("{dir}/listed.bin"), &want).unwrap();
+    }
+    // All its names gone: the file and its records go.
+    let mut fs = rw(data);
+    let nomi = fs.lookup("/Nomi").unwrap();
+    for i in 20..39 {
+        fs.remove(nomi, &alias(i)).unwrap();
+    }
+    fs.remove(nomi, "rinominato.txt").unwrap();
+    assert!(read(&mut fs, "/fuori.txt") == want);
+    fs.remove(ROOT, "fuori.txt").unwrap();
+    assert!(names(&mut fs, "/Nomi").is_empty());
+    fs.sync().unwrap();
+    let (_, free1) = fs.space();
+    assert!(free1 >= free0, "{free0} {free1}");
+    let again = NtfsFs::mount(MemDisk { data: fs.device().data.clone(), read_only: true }).unwrap();
+    assert_eq!(again.space().1, free1);
+    if let Ok(dir) = std::env::var("NTFS_OUT") {
+        std::fs::write(format!("{dir}/ntfs512-unlisted.img"), &fs.device().data).unwrap();
     }
 }
 

@@ -73,8 +73,10 @@ fn main(args: &str) -> i32 {
             return 1;
         }
     };
-    drop(data);
     let mut vm = Vm::new(dexes, Box::new(JustHost));
+    // An .apk's strings, colours and layouts (R.layout..., R.string...).
+    vm.res = justdex::res::Resources::from_apk(&data);
+    drop(data);
     let apk = path.to_ascii_lowercase().ends_with(".apk");
     let main_class = vm.main_class();
     let activity = vm.activity_class();

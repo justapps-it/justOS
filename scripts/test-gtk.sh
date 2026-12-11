@@ -3,7 +3,7 @@
 # the image, from LINUX_PKGS) is started from the serial console; its window
 # has to appear, drawn with the justOS theme (just UI: the body colour of
 # justOS's windows, none of Adwaita's blue), and go away with Ctrl+Q.
-# The GUI is driven with scripts/gui-shots.py, through the ten-step setup (keys) as in
+# The GUI is driven with scripts/gui-shots.py, through the eleven-step setup (keys) as in
 # scripts/gui/tour.txt. The taskbar can have the same colour, so the window's
 # pixels are those a screenshot before it does not have.
 #
@@ -37,6 +37,10 @@ wait 1
 key ret
 wait 1
 key ret
+wait 1
+key ret
+wait 1
+key ret
 wait 1.5
 key ret
 wait 4
@@ -56,7 +60,7 @@ OUT=${SHOTS:-$WORK/shots}
 LOG=$OUT/serial.log
 
 FAILED=0
-sed 's/\x1b\[[0-9;]*m//g' "$LOG" 2>/dev/null | grep -q 'wayland: window ".*" [0-9]*x[0-9]* of process' ||
+sed 's/\x1b\[[0-9;]*m//g' "$LOG" 2>/dev/null | grep -Eq '(wayland|justwl): window ".*" [0-9]*x[0-9]* of process' ||
     { echo "  missing: the program's window (wayland: window ...)"; FAILED=1; }
 grep -q "stopped:\|panic" "$LOG" 2>/dev/null && { grep "stopped:\|panic" "$LOG" | sed 's/^/  /' | head -5; FAILED=1; }
 
@@ -85,7 +89,9 @@ near = lambda p: all(abs(a - b) <= 3 for a, b in zip(p, body))
 # Adwaita's accent: its checks, radios, switches, bars and links.
 blue = {bytes.fromhex(c) for c in ("1f76e1", "1b6acb", "3584e4", "15539e")}
 added = sum(1 for b, w in zip(before, window) if near(w) and not near(b))
-left = sum(1 for b, c in zip(before, closed) if near(c) and not near(b))
+# Only where the window was: the desktop around it changes meanwhile (the
+# clock, the memory widget, a notification going away).
+left = sum(1 for b, w, c in zip(before, window, closed) if near(c) and near(w) and not near(b))
 adwaita = sum(1 for w in window if w in blue)
 for what, n, good in (("theme of the window", added, added >= 2000), ("Adwaita blue", adwaita, adwaita < 50),
                       ("window left after Ctrl+Q", left, left < 300)):

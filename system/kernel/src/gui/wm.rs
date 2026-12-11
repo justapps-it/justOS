@@ -37,6 +37,14 @@ const PANE_JOIN: i32 = 6;
 /// The buttons: 28 across, 8 apart, in a pill 40 high.
 const CTL_BTN: i32 = 28;
 const CTL_GAP: i32 = 8;
+/// The buttons over a program's own title row ([`App::own_title`]), and
+/// that row's height when the program's is not known.
+const OWN_BTN: i32 = 22;
+const OWN_ROW: i32 = 36;
+/// Their gap, and the pill's padding around them, to fit in that row.
+const OWN_GAP: i32 = 6;
+const OWN_PAD_X: i32 = 4;
+const OWN_PAD_Y: i32 = 3;
 const CTL_PAD_X: i32 = 6;
 const CTL_PAD_Y: i32 = 6;
 /// The pill: white 9 % with a white line of 12 %.
@@ -411,6 +419,28 @@ pub trait App {
     fn floating(&self) -> bool {
         false
     }
+    /// The program draws a title row of its own at the top of its content,
+    /// with its own window buttons at the right (Microsoft Office's
+    /// windows): the frame has no title row then, and its button pill
+    /// sits over the top right of the content, over the program's buttons.
+    fn own_title(&self) -> bool {
+        false
+    }
+    /// The colour of that title row (opaque), when it is known: the frame
+    /// and the button pill take it, light or dark, whatever the theme.
+    fn title_colour(&self) -> Option<u32> {
+        None
+    }
+    /// And its height (0: not known).
+    fn title_height(&self) -> i32 {
+        0
+    }
+    /// After a press on the content: the program asked for the window to
+    /// be moved with the pointer (a press on its own title row). Asked
+    /// once: true starts the move.
+    fn take_move(&mut self) -> bool {
+        false
+    }
 }
 
 /// A window: its frame on the screen (title row included), its content and
@@ -433,6 +463,9 @@ pub struct Window {
     /// The menu title under the pointer, and the one open.
     pub menu_hot: Option<usize>,
     pub menu_open: Option<usize>,
+    /// Whether the frame was last fitted to a program that draws its own
+    /// title row ([`Window::fit_title`]).
+    pub own: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -487,7 +520,25 @@ impl Window {
             drawn_title: String::new(),
             menu_hot: None,
             menu_open: None,
+            own: false,
         }
+    }
+
+    /// A program that starts or stops drawing its own title row (Wine says
+    /// which program a window is after it is open): the frame grows or
+    /// shrinks by the row so that the content keeps its size. Says whether
+    /// it changed.
+    pub fn fit_title(&mut self) -> bool {
+        let own = self.app.own_title();
+        if own == self.own {
+            return false;
+        }
+        self.own = own;
+        if self.mode.free() {
+            let d = TITLE_H - GAP;
+            self.rect.h += if own { -d } else { d };
+        }
+        true
     }
 
     /// Is it on desktop `space` and not minimised?
@@ -510,12 +561,31 @@ impl Window {
         !self.mode.free()
     }
 
+    /// The height of the title row: none but the frame's edge for a
+    /// program that draws its own ([`App::own_title`]).
+    /// Light (true) or dark (false) by the program's own title row, for a
+    /// program that draws one and whose colour is known; None: the theme.
+    fn tone(&self) -> Option<bool> {
+        let c = self.app.title_colour()?;
+        let (r, g, b) = ((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+        Some(r * 299 + g * 587 + b * 114 > 140_000)
+    }
+
+    pub fn top(&self) -> i32 {
+        if self.app.own_title() {
+            GAP
+        } else {
+            TITLE_H
+        }
+    }
+
     pub fn title_rect(&self) -> Rect {
-        Rect::new(self.rect.x, self.rect.y, self.rect.w, TITLE_H)
+        Rect::new(self.rect.x, self.rect.y, self.rect.w, self.top())
     }
 
     pub fn body(&self) -> Rect {
-        Rect::new(self.rect.x + GAP, self.rect.y + TITLE_H, self.rect.w - 2 * GAP, self.rect.h - TITLE_H - GAP)
+        let top = self.top();
+        Rect::new(self.rect.x + GAP, self.rect.y + top, self.rect.w - 2 * GAP, self.rect.h - top - GAP)
     }
 
     /// The pill of window buttons at the right of the title row.
@@ -523,6 +593,18 @@ impl Window {
     /// the close button: it is never minimised or made full screen.
     pub fn controls(&self) -> Rect {
         let n = if self.app.floating() { 1 } else { 3 };
+        if self.app.own_title() {
+            // A smaller pill, in the middle of the program's title row,
+            // over its own buttons at the right.
+            let w = n * OWN_BTN + (n - 1) * OWN_GAP + 2 * OWN_PAD_X;
+            let h = OWN_BTN + 2 * OWN_PAD_Y;
+            let b = self.body();
+            let row = match self.app.title_height() {
+                0 => OWN_ROW,
+                h => h,
+            };
+            return Rect::new(b.right() - w - 6, b.y + (row - h) / 2, w, h);
+        }
         let w = n * CTL_BTN + (n - 1) * CTL_GAP + 2 * CTL_PAD_X;
         let h = CTL_BTN + 2 * CTL_PAD_Y;
         Rect::new(self.rect.right() - GAP - w, self.rect.y + (TITLE_H - h) / 2, w, h)
@@ -531,7 +613,7 @@ impl Window {
     /// The titles of the menus: the app's, then "Finestra" (none for a
     /// floating panel, which is a tool, not a window to arrange).
     pub fn menu_titles(&self) -> Vec<&'static str> {
-        if self.app.floating() {
+        if self.app.floating() || self.app.own_title() {
             return Vec::new();
         }
         let mut v: Vec<&'static str> = self.app.menus().iter().map(|m| m.title).collect();
@@ -570,7 +652,10 @@ impl Window {
     /// Minimise, full screen, close.
     pub fn buttons(&self) -> [Rect; 3] {
         let p = self.controls();
-        let b = |i: i32| Rect::new(p.x + CTL_PAD_X + i * (CTL_BTN + CTL_GAP), p.y + CTL_PAD_Y, CTL_BTN, CTL_BTN);
+        let b = |i: i32| match self.app.own_title() {
+            true => Rect::new(p.x + OWN_PAD_X + i * (OWN_BTN + OWN_GAP), p.y + OWN_PAD_Y, OWN_BTN, OWN_BTN),
+            false => Rect::new(p.x + CTL_PAD_X + i * (CTL_BTN + CTL_GAP), p.y + CTL_PAD_Y, CTL_BTN, CTL_BTN),
+        };
         if self.app.floating() {
             // Only the close button; the other two are nowhere.
             let none = Rect::new(p.x, p.y, 0, 0);
@@ -644,6 +729,11 @@ impl Window {
         let rad = if full { 0 } else { FRAME_RAD };
         let side = self.app.sidebar().min(body.w / 2);
         let split = (side > 0 && !full).then(|| self.split_panels(side));
+        let own = self.app.own_title();
+        if own {
+            // No title row of the frame's to keep in step with the title.
+            self.drawn_title = self.app.title();
+        }
         if clip.overlaps(&self.bounds()) {
             // Dark glass: the blurred wallpaper under the tint, a white
             // line inside the edge and a lighter one along the top; for a
@@ -668,12 +758,20 @@ impl Window {
                     c.shadow(frame, rad, 40, if focused { 140 } else { 90 });
                     c.shadow(frame, rad, 8, if focused { 80 } else { 50 });
                 }
-                c.blit_round(blur, frame, rad, if focused { glass(FRAME_TINT, 0xC4F4_F4F7) } else { glass(FRAME_TINT_IDLE, 0xDCF4_F4F7) });
+                // A program with its own title row: the frame is of its
+                // colour, so that the row seems to reach the edge.
+                let tone = self.tone();
+                match self.app.title_colour().filter(|_| own) {
+                    Some(col) => c.fill_round(frame, rad, col),
+                    None => c.blit_round(blur, frame, rad, if focused { glass(FRAME_TINT, 0xC4F4_F4F7) } else { glass(FRAME_TINT_IDLE, 0xDCF4_F4F7) }),
+                }
                 if !full {
-                    c.stroke_round(frame, rad, 1, th(FRAME_EDGE, 0x2400_0000));
-                    c.sheen_round(frame, rad, 1, th(FRAME_SHEEN, 0x80FF_FFFF));
+                    c.stroke_round(frame, rad, 1, pick(tone, FRAME_EDGE, 0x2400_0000));
+                    c.sheen_round(frame, rad, 1, pick(tone, FRAME_SHEEN, 0x80FF_FFFF));
                 }
             }
+        }
+        if clip.overlaps(&self.bounds()) && !own {
             let t = self.title_rect();
             let (lh, _) = text::metrics(Font::Strong15);
             let pill = self.controls();
@@ -706,29 +804,8 @@ impl Window {
                 let ink = if open || self.menu_hot == Some(i) { ink } else { gfx_fade(ink, 80) };
                 text::draw_centered(c, MENU_FONT, r.x + r.w / 2, r.y + (r.h - mh) / 2, titles[i], ink);
             }
-            let full_icon = if full { "minimize-2" } else { "maximize-2" };
-            let k = ui::kit();
-            c.fill_round(pill, pill.h / 2, th(CTL_PILL, 0x0F00_0000));
-            c.stroke_round(pill, pill.h / 2, 1, th(CTL_PILL_EDGE, 0x1400_0000));
-            for (i, (b, icon)) in self.buttons().iter().zip(["chevron-down", full_icon, "x"]).enumerate() {
-                if b.w == 0 {
-                    continue;
-                }
-                let hot = self.hover == Some(i);
-                let (fill, edge, ink) = match (i == 2, hot) {
-                    (true, true) => (CTL_CLOSE_HOT, 0x33FF_FFFF, ui::WHITE),
-                    (true, false) => (CTL_CLOSE, 0x33FF_FFFF, ui::WHITE),
-                    (_, true) => (th(CTL_FILL_HOT, 0xF5E6_E6EA), th(0x33FF_FFFF, 0x2600_0000), ui::text()),
-                    (_, false) => (
-                        th(CTL_FILL, 0xEBFF_FFFF),
-                        th(CTL_EDGE, 0x1A00_0000),
-                        if focused { th(0xFFE4_E4E7, 0xFF3A_3A3C) } else { 0xFF88_8888 },
-                    ),
-                };
-                let (cx, cy, r) = (b.x + b.w / 2, b.y + b.h / 2, b.w / 2);
-                c.fill_circle(cx, cy, r, fill);
-                c.stroke_round(*b, r, 1, edge);
-                k.icon_mid(c, icon, 15, cx, cy, ink);
+            if !own {
+                self.draw_controls(c, focused);
             }
         }
         if clip.overlaps(&body) {
@@ -747,9 +824,80 @@ impl Window {
             let saved = c.clip();
             c.set_clip(saved.intersect(&body));
             crate::gui::ui::drawing_window(Some(focused));
-            self.app.draw(c, body, blur, focused);
+            if side == 0 && !full {
+                // The content keeps the pane's rounded corners, even a
+                // picture that fills it to the edge (a Windows or Linux
+                // program's window).
+                let top = if own { PANE_RAD } else { PANE_TOP };
+                let rads = [top, top, PANE_RAD, PANE_RAD];
+                c.with_round_corners(body, rads, |c| self.app.draw(c, body, blur, focused));
+            } else {
+                self.app.draw(c, body, blur, focused);
+            }
             crate::gui::ui::drawing_window(None);
             c.set_clip(saved);
+        }
+        // Over the content, for a program with a title row of its own.
+        if own && clip.overlaps(&self.controls()) {
+            self.draw_controls(c, focused);
+        }
+    }
+
+    /// The pill of window buttons.
+    fn draw_controls(&self, c: &mut Canvas, focused: bool) {
+        let full = self.full();
+        let pill = self.controls();
+        let full_icon = if full { "minimize-2" } else { "maximize-2" };
+        let k = ui::kit();
+        let tone = self.tone();
+        let th = |d: u32, l: u32| pick(tone, d, l);
+        // Over a program's own title row the pill is made of that row's
+        // colour: a little lighter on a dark row, a little darker on a
+        // light one, its buttons a step more.
+        let own = self.app.own_title();
+        let row = self.app.title_colour();
+        let shade = |dark: u32, light: u32| match (row, tone) {
+            (Some(c), Some(true)) => mix(c, 0xFF00_0000, light),
+            (Some(c), _) => mix(c, 0xFFFF_FFFF, dark),
+            (None, _) => th(0xFF2C_2C30, 0xFFE6_E6EA),
+        };
+        if own {
+            c.fill_round(pill, pill.h / 2, shade(9, 5));
+            c.stroke_round(pill, pill.h / 2, 1, shade(18, 12));
+        } else {
+            c.fill_round(pill, pill.h / 2, th(CTL_PILL, 0x0F00_0000));
+            c.stroke_round(pill, pill.h / 2, 1, th(CTL_PILL_EDGE, 0x1400_0000));
+        }
+        for (i, (b, icon)) in self.buttons().iter().zip(["chevron-down", full_icon, "x"]).enumerate() {
+            if b.w == 0 {
+                continue;
+            }
+            let hot = self.hover == Some(i);
+            let (fill, edge, ink) = match (i == 2, hot) {
+                (false, true) if own => (shade(28, 16), 0, th(0xFFFF_FFFF, 0xFF1D_1D1F)),
+                (false, false) if own => (
+                    shade(17, 9),
+                    0,
+                    if focused { th(0xFFE6_E6E8, 0xFF3A_3A3C) } else { th(0xFF8A_8A8E, 0xFF9A_9A9E) },
+                ),
+                (true, _) if own => (if hot { CTL_CLOSE_HOT } else { CTL_CLOSE }, 0, ui::WHITE),
+                (true, true) => (CTL_CLOSE_HOT, 0x33FF_FFFF, ui::WHITE),
+                (true, false) => (CTL_CLOSE, 0x33FF_FFFF, ui::WHITE),
+                (_, true) => (th(CTL_FILL_HOT, 0xF5E6_E6EA), th(0x33FF_FFFF, 0x2600_0000), th(0xFFFF_FFFF, 0xFF1D_1D1F)),
+                (_, false) => (
+                    th(CTL_FILL, 0xEBFF_FFFF),
+                    th(CTL_EDGE, 0x1A00_0000),
+                    if focused { th(0xFFE4_E4E7, 0xFF3A_3A3C) } else { 0xFF88_8888 },
+                ),
+            };
+            let (cx, cy, r) = (b.x + b.w / 2, b.y + b.h / 2, b.w / 2);
+            if fill != 0 {
+                c.fill_circle(cx, cy, r, fill);
+            }
+            if edge != 0 {
+                c.stroke_round(*b, r, 1, edge);
+            }
+            k.icon_mid(c, icon, if self.app.own_title() { 13 } else { 15 }, cx, cy, ink);
         }
     }
 
@@ -770,12 +918,34 @@ impl Window {
     /// The smallest frame: 460 x 320 for a window that can be resized (or
     /// its own size, if smaller), its size for one that cannot.
     pub fn min_size(&self) -> (i32, i32) {
-        let (w, h) = Window::outer_size(self.app.size().0, self.app.size().1);
+        let (w, mut h) = Window::outer_size(self.app.size().0, self.app.size().1);
+        if self.own {
+            h -= TITLE_H - GAP;
+        }
         if self.app.resizable() {
             (MIN_W.min(w), MIN_H.min(h))
         } else {
             (w, h)
         }
+    }
+}
+
+/// `dark` or `light` as `tone` says (Some(true): light), else as the theme.
+#[inline]
+/// `c` moved `pct` hundredths of the way to `to` (opaque).
+fn mix(c: u32, to: u32, pct: u32) -> u32 {
+    let ch = |s: u32| {
+        let (a, b) = ((c >> s) & 0xFF, (to >> s) & 0xFF);
+        ((a * (100 - pct) + b * pct) / 100) << s
+    };
+    0xFF00_0000 | ch(16) | ch(8) | ch(0)
+}
+
+fn pick(tone: Option<bool>, dark: u32, light: u32) -> u32 {
+    match tone {
+        Some(true) => light,
+        Some(false) => dark,
+        None => th(dark, light),
     }
 }
 

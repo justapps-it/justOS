@@ -177,3 +177,81 @@ fn numbers_as_java_writes_them() {
     assert_eq!(text::float(3.0), "3.0");
     assert_eq!(text::format("%08.3f|%+d|%s|%-4d|", &[text::Arg::Float(-3.14159), text::Arg::Int(5), text::Arg::Text("x".into(), false), text::Arg::Int(7)]).unwrap(), "-003.142|+5|x|7   |");
 }
+
+#[test]
+fn reads_binary_xml_and_the_resource_table() {
+    let r = res::Resources::from_apk(include_bytes!("../tests/Layout.apk"));
+    let hello = r.id("string", "hello").unwrap();
+    assert_eq!(r.string(hello).as_deref(), Some("Ciao dal layout!"));
+    assert_eq!(r.get(r.id("color", "accent").unwrap()), Some(&res::Value::Color(0xFF62_00EE)));
+    assert_eq!(r.get(r.id("dimen", "big").unwrap()), Some(&res::Value::Dim(22.0, 2)));
+    assert_eq!(r.get(r.id("integer", "limit").unwrap()), Some(&res::Value::Int(3)));
+    let main = r.layout(r.id("layout", "main").unwrap()).unwrap();
+    assert_eq!(main.name, "LinearLayout");
+    assert_eq!(main.children.len(), 7);
+    assert_eq!(main.children[1].attr("text"), Some(&res::Value::Str("Nessun clic".into())));
+    assert_eq!(main.children[0].attr("text"), Some(&res::Value::Ref(hello)));
+}
+
+#[test]
+fn an_activity_from_an_xml_layout() {
+    let apk = include_bytes!("../tests/Layout.apk");
+    let (mut vm, host) = vm(apk, "");
+    vm.res = res::Resources::from_apk(apk);
+    let id = |vm: &Vm, n: &str| vm.res.id("id", n).unwrap() as i32;
+    let class = vm.activity_class().unwrap();
+    assert_eq!(&*class, "Ljustos/layout/MainActivity;");
+    vm.start_activity(&class).unwrap();
+    assert_eq!(host.0.borrow().err, "D/Layout: Premi Ciao dal layout! 3 ff6200ee true\nD/Layout: piè di pagina lun,mar,Layout\n");
+    assert_eq!(vm.ui.title.as_deref(), Some("Layout"));
+    let root = vm.ui.content.clone().unwrap();
+    {
+        let r = android::view(&root).unwrap();
+        assert!(r.vertical);
+        assert_eq!(r.padding, [8; 4]);
+        assert_eq!(r.bg, Some(0xFFF0_F0F0));
+        assert_eq!(r.children.len(), 7);
+        let row = android::view(&r.children[3]).unwrap();
+        assert!(!row.vertical);
+        assert_eq!(row.children.len(), 2);
+    }
+    let title = find_view(&root, id(&vm, "title")).unwrap();
+    {
+        let t = android::view(&title).unwrap();
+        assert_eq!((t.text.as_str(), t.text_size, t.text_color, t.bold, t.gravity), ("Ciao dal layout!", 22.0, Some(0xFF62_00EE), true, 0x11));
+    }
+    assert_eq!(text_of(&find_view(&root, id(&vm, "name")).unwrap()), "Layout");
+    assert_eq!(android::view(&find_view(&root, id(&vm, "name")).unwrap()).unwrap().hint, "Il tuo nome");
+    assert!(android::view(&find_view(&root, id(&vm, "check")).unwrap()).unwrap().checked);
+    let bar = find_view(&root, id(&vm, "bar")).unwrap();
+    assert_eq!((android::view(&bar).unwrap().progress, android::view(&bar).unwrap().max), (4, 10));
+    assert_eq!(android::view(&find_view(&root, id(&vm, "hidden")).unwrap()).unwrap().visibility, 8);
+    assert_eq!(text_of(&find_view(&root, id(&vm, "footer")).unwrap()), "piè di pagina");
+
+    let label = find_view(&root, id(&vm, "label")).unwrap();
+    assert_eq!(text_of(&find_view(&root, id(&vm, "press")).unwrap()), "Premi");
+    // android:onClick="pressed" (the Debian aapt that builds the test app
+    // drops it from the layout, aapt2 keeps it).
+    let e = res::Element { name: "Button".into(), attrs: vec![("onClick".into(), res::Value::Str("pressed".into()))], children: vec![] };
+    let press = android::inflate_element(&mut vm, &e, 0).unwrap().remove(0);
+    vm.click(&press).unwrap();
+    assert_eq!(text_of(&label), "Premuto 1 volte");
+    vm.click(&press).unwrap();
+    vm.click(&press).unwrap();
+    assert_eq!(text_of(&label), "Premuto 3 volte");
+    assert!(!android::view(&press).unwrap().enabled);
+    vm.click(&press).unwrap();
+    assert_eq!(text_of(&label), "Premuto 3 volte");
+
+    // LayoutInflater and getIdentifier.
+    let footer = vm.inflate(vm.res.id("layout", "footer").unwrap() as i32).unwrap();
+    assert_eq!(text_of(&footer), "piè di pagina");
+    assert!(vm.inflate(0x7f00_9999).is_err());
+
+    // The app's own timer presses twice more and closes it.
+    host.0.borrow_mut().clock = 300;
+    vm.run_timers().unwrap();
+    assert!(vm.ui.finished);
+    vm.stop_activity().unwrap();
+    assert!(host.0.borrow().err.ends_with("D/Layout: label Premuto 5 volte\nD/Layout: closed after 5\n"));
+}

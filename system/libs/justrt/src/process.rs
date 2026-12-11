@@ -13,6 +13,39 @@ pub fn spawn(name: &str, args: &str) -> Result<u32> {
     sys::check(sys::call(sys::SPAWN, name.as_ptr() as u64, name.len() as u64, args.as_ptr() as u64, args.len() as u64, 0)).map(|p| p as u32)
 }
 
+/// Starts a program whose console output is kept: read it with [`output`].
+pub fn spawn_captured(name: &str, args: &str) -> Result<u32> {
+    sys::check(sys::call(sys::SPAWN, name.as_ptr() as u64, name.len() as u64, args.as_ptr() as u64, args.len() as u64, sys::SPAWN_CAPTURE)).map(|p| p as u32)
+}
+
+/// Everything a program started with [`spawn_captured`] has written so far
+/// (after [`wait`], all of it).
+pub fn output(pid: u32) -> Result<alloc::vec::Vec<u8>> {
+    let mut all = alloc::vec::Vec::new();
+    let mut buf = alloc::vec![0u8; 16 << 10];
+    loop {
+        let n = sys::check(sys::call(sys::PROC_OUTPUT, u64::from(pid), buf.as_mut_ptr() as u64, buf.len() as u64, 0, 0))? as usize;
+        if n == 0 {
+            return Ok(all);
+        }
+        all.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// A variable of the environment (`HOME`, `LANG`, `PATH`, the Terminal's
+/// `export`s…); `None` if it is not set.
+pub fn env(name: &str) -> Option<alloc::string::String> {
+    let mut buf = alloc::vec![0u8; 256];
+    loop {
+        let n = sys::check(sys::call(sys::ENV, name.as_ptr() as u64, name.len() as u64, buf.as_mut_ptr() as u64, buf.len() as u64, 0)).ok()? as usize;
+        if n <= buf.len() {
+            buf.truncate(n);
+            return alloc::string::String::from_utf8(buf).ok();
+        }
+        buf.resize(n, 0);
+    }
+}
+
 /// Waits for a program to end; returns its exit code.
 pub fn wait(pid: u32) -> Result<i64> {
     let r = sys::call(sys::WAIT, pid as u64, 0, 0, 0, 0);

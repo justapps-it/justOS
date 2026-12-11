@@ -326,7 +326,7 @@ impl Store {
     }
 
     fn search_rect(area: Rect) -> Rect {
-        Rect::new(area.x + 12, area.y + 12, SIDEBAR - 24, 42)
+        Rect::new(area.x + 12, area.y + 14, SIDEBAR - 24, 38)
     }
 
     fn back_btn(area: Rect) -> Rect {

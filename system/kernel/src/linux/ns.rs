@@ -4,7 +4,8 @@
 //!
 //! - User: user and group ids of its own, mapped onto the ids outside
 //!   through /proc/<pid>/uid_map and gid_map, and a full set of
-//!   capabilities that count inside. (Programs here run as root, uid 0.)
+//!   capabilities that count inside. (Programs here run as root, uid 0;
+//!   those the desktop starts see themselves as a user, [`as_user`].)
 //! - PID: process and thread ids of its own, from 1 ([`local`], [`global`]).
 //!   The first process is the namespace's init: when it ends, the others
 //!   there are killed and no more can start there.
@@ -752,6 +753,28 @@ pub fn set_name(domain: bool, ptr: u64, len: u64) -> i64 {
         names.0 = name;
     }
     0
+}
+
+/// The id a program the desktop starts has: what Linux gives the first user.
+pub const USER_ID: u32 = 1000;
+
+/// Process `pid`, not started yet, runs as a user and not as root: in a user
+/// namespace of its own where it is [`USER_ID`] (uid and gid), mapped onto
+/// root outside, so that it can still use the system's files, and without
+/// capabilities. Programs that will not run as root (VLC) run so, and those
+/// that warn about it (Chromium's sandbox) do not. Its children are users
+/// too.
+pub fn as_user(pid: u32) {
+    let mut p = first();
+    let u = UserNs::child(&p.user);
+    {
+        let mut m = u.maps.lock();
+        m.uid = Some(alloc::vec![Extent { inside: USER_ID, outside: 0, count: 1 }]);
+        m.gid = Some(alloc::vec![Extent { inside: USER_ID, outside: 0, count: 1 }]);
+    }
+    p.user = Arc::new(u);
+    p.caps = Caps { eff: 0, perm: 0, inh: 0 };
+    PROCS.lock().insert(pid, p);
 }
 
 /// After execve: root (uid 0 in its user namespace) has every capability;

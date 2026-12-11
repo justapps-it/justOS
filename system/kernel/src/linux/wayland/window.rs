@@ -1,141 +1,56 @@
-//! A Wayland toplevel as a window of the desktop: the desktop draws its
-//! frame (title, buttons, glass) like every other window's, and the
-//! content is what the client's surfaces composed to. Pointer and keyboard
-//! go back to the client's thread as [`Input`].
+//! A window of the compositor as a window of the desktop: the desktop draws
+//! its frame (title, buttons, glass) like every other window's, and the
+//! content is the last frame the compositor presented. Pointer, keys, size
+//! and focus go back to the compositor as bridge events.
 
+use super::Bridge;
 use crate::dev::input::KeyEvent;
 use crate::gui::gfx::{Canvas, Rect};
 use crate::gui::wm::{Action, App};
 use crate::sync::{IrqLock, Mutex};
-use crate::task::WaitQueue;
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use justdk::syscall::{MOD_ALT, MOD_CTRL, MOD_SHIFT};
+use justdk::wlbridge::{self as wb, Event};
 
-/// evdev button codes.
-pub const BTN_LEFT: u32 = 0x110;
-pub const BTN_RIGHT: u32 = 0x111;
-
-/// What happened to a window, for its client's thread.
-pub enum Input {
-    /// The pointer is at (x, y) of the content.
-    Motion(i32, i32),
-    Button(u32, bool),
-    Leave,
-    Key(KeyEvent),
-    Scroll(i32),
-    /// The desktop shows the content at this size now.
-    Resize(i32, i32),
-    Focus(bool),
-    /// The desktop drew the last frame: time for the frame callbacks.
-    Drawn,
-    /// The user closed the window.
-    Close,
-}
-
-/// A window's state, shared by the desktop and the client's thread.
+/// A window's state, shared by the desktop and the bridge.
 pub struct Win {
     pub title: String,
-    /// The content size the client drew (units).
+    /// The content size the compositor drew (units).
     pub size: (i32, i32),
     pub resizable: bool,
-    /// The composed content.
+    /// The last frame.
     pub frame: Canvas,
     /// Changes with each new frame.
     pub generation: u64,
     /// The size the desktop shows it at, and whether it has the focus.
     pub area: (i32, i32),
     pub focused: bool,
-    /// The client let go of it, or went away.
+    /// The compositor closed it, or ended.
     pub ended: bool,
-    /// Its toplevel's key (see [`App::ident`]), and its parent's
-    /// (`xdg_toplevel.set_parent`; 0: none).
-    pub key: u64,
+    /// Its handle (also its [`App::ident`]), and its parent's (0: none).
+    pub handle: u64,
     pub parent: u64,
-}
-
-impl Win {
-    pub fn new(title: String, w: i32, h: i32, key: u64, parent: u64) -> Arc<Mutex<Win>> {
-        Arc::new(Mutex::new(Win {
-            title,
-            size: (w, h),
-            resizable: true,
-            frame: Canvas::new_layer(w, h),
-            generation: 0,
-            area: (w, h),
-            focused: false,
-            ended: false,
-            key,
-            parent,
-        }))
-    }
-}
-
-/// Input of all the windows of one client.
-pub struct Inbox {
-    pub queue: IrqLock<VecDeque<(u32, Input)>>,
-    /// Told when input comes: the client's thread waits on it.
-    pub wq: WaitQueue,
-}
-
-impl Inbox {
-    pub fn new() -> Arc<Inbox> {
-        Arc::new(Inbox { queue: IrqLock::new(VecDeque::new()), wq: WaitQueue::new() })
-    }
-
-    pub fn push(&self, id: u32, ev: Input) {
-        {
-            let mut q = self.queue.lock();
-            // Moves pile up: keep only the latest.
-            if let (Input::Motion(..), Some((last_id, last @ Input::Motion(..)))) = (&ev, q.back_mut()) {
-                if *last_id == id {
-                    *last = ev;
-                    drop(q);
-                    self.wq.notify_all();
-                    return;
-                }
-            }
-            if q.len() < 512 {
-                q.push_back((id, ev));
-            }
-        }
-        self.wq.notify_all();
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.queue.lock().is_empty()
-    }
-
-    pub fn take(&self) -> VecDeque<(u32, Input)> {
-        core::mem::take(&mut *self.queue.lock())
-    }
+    /// It draws a title row of its own ([`App::own_title`]).
+    pub own_title: bool,
+    /// The client asked for a move ([`App::take_move`]).
+    pub move_asked: bool,
 }
 
 struct Opening {
     win: Arc<Mutex<Win>>,
-    inbox: Arc<Inbox>,
-    id: u32,
+    bridge: Weak<Bridge>,
     icon: String,
 }
 
-/// Windows mapped since the desktop last looked.
+/// Windows opened since the desktop last looked.
 static NEW: IrqLock<Vec<Opening>> = IrqLock::new(Vec::new());
 
-/// The windows shown, with the process whose client made each: a question
-/// of the sandbox about a process opens over its window.
-static OWNERS: IrqLock<Vec<(u32, alloc::sync::Weak<Mutex<Win>>)>> = IrqLock::new(Vec::new());
-
-/// Asks the desktop to show a window of the client of process `pid`; `id`
-/// is its toplevel's surface.
-pub fn open(win: Arc<Mutex<Win>>, inbox: Arc<Inbox>, id: u32, icon: String, pid: u32) {
-    {
-        let mut owners = OWNERS.lock();
-        owners.retain(|(_, w)| w.strong_count() > 0);
-        owners.push((pid, Arc::downgrade(&win)));
-    }
-    NEW.lock().push(Opening { win, inbox, id, icon });
+/// Asks the desktop to show a window.
+pub fn open(win: Arc<Mutex<Win>>, bridge: Weak<Bridge>, icon: String) {
+    NEW.lock().push(Opening { win, bridge, icon });
     crate::dev::input::wake_gui_soon();
 }
 
@@ -145,27 +60,39 @@ pub fn take_new() -> Vec<Box<dyn App>> {
     list.into_iter()
         .map(|o| {
             let kind = crate::gui::window::intern(&o.icon);
-            Box::new(WlWindow { kind, icon: o.icon, win: o.win, inbox: o.inbox, id: o.id, seen: u64::MAX, inside: false, button: 0 })
+            Box::new(WlWindow { kind, icon: o.icon, win: o.win, bridge: o.bridge, seen: u64::MAX, inside: false, button: 0 })
                 as Box<dyn App>
         })
         .collect()
+}
+
+/// The modifiers held now, as `MOD_*` bits.
+fn held() -> u64 {
+    let (ctrl, alt, shift) = crate::dev::input::mods();
+    (if ctrl { MOD_CTRL } else { 0 }) | (if alt { MOD_ALT } else { 0 }) | (if shift { MOD_SHIFT } else { 0 })
 }
 
 struct WlWindow {
     kind: &'static str,
     icon: String,
     win: Arc<Mutex<Win>>,
-    inbox: Arc<Inbox>,
-    id: u32,
+    bridge: Weak<Bridge>,
     seen: u64,
     inside: bool,
     /// The button held since a press on the content.
-    button: u32,
+    button: u64,
 }
 
 impl WlWindow {
-    fn push(&self, ev: Input) {
-        self.inbox.push(self.id, ev);
+    fn push(&self, kind: u64, a: u64, b: u64) {
+        if let Some(bridge) = self.bridge.upgrade() {
+            let handle = self.win.lock().handle;
+            bridge.push(Event { handle, kind, a, b, c: 0 });
+        }
+    }
+
+    fn motion(&self, x: i32, y: i32) {
+        self.push(wb::EV_MOTION, x as i64 as u64, y as i64 as u64);
     }
 }
 
@@ -196,41 +123,47 @@ impl App for WlWindow {
             let mut w = self.win.lock();
             if w.area != (area.w, area.h) {
                 w.area = (area.w, area.h);
-                evs.push(Input::Resize(area.w, area.h));
+                evs.push((wb::EV_RESIZE, area.w.max(0) as u64, area.h.max(0) as u64));
             }
             if w.focused != focused {
                 w.focused = focused;
-                evs.push(Input::Focus(focused));
+                evs.push((wb::EV_FOCUS, focused as u64, held()));
             }
             if self.seen != w.generation {
                 self.seen = w.generation;
-                evs.push(Input::Drawn);
+                evs.push((wb::EV_DRAWN, 0, 0));
             }
             let old = c.clip();
             c.set_clip(old.intersect(&area));
             c.draw_image(&w.frame, area.x, area.y, 255);
+            if w.own_title {
+                hide_edge(c, &w.frame, area);
+                cover_buttons(c, &w.frame, area);
+            }
             c.set_clip(old);
         }
-        for e in evs {
-            self.push(e);
+        for (k, a, b) in evs {
+            self.push(k, a, b);
         }
     }
 
     fn press(&mut self, x: i32, y: i32, _double: bool, _area: Rect) -> Action {
-        self.push(Input::Motion(x, y));
-        self.button = BTN_LEFT;
-        self.push(Input::Button(BTN_LEFT, true));
+        self.motion(x, y);
+        self.button = wb::BTN_LEFT;
+        self.push(wb::EV_BUTTON, wb::BTN_LEFT, 1);
         Action::None
     }
 
     fn drag(&mut self, x: i32, y: i32, _area: Rect) -> bool {
-        self.push(Input::Motion(x, y));
+        self.motion(x, y);
         false
     }
 
     fn release(&mut self, _area: Rect) -> Action {
+        // A move asked for after the button went up is too late.
+        self.win.lock().move_asked = false;
         if self.button != 0 {
-            self.push(Input::Button(self.button, false));
+            self.push(wb::EV_BUTTON, self.button, 0);
             self.button = 0;
         }
         Action::None
@@ -240,11 +173,11 @@ impl App for WlWindow {
         match at {
             Some((x, y)) => {
                 self.inside = true;
-                self.push(Input::Motion(x, y));
+                self.motion(x, y);
             }
             None if self.inside => {
                 self.inside = false;
-                self.push(Input::Leave);
+                self.push(wb::EV_LEAVE, 0, 0);
             }
             None => {}
         }
@@ -252,19 +185,22 @@ impl App for WlWindow {
     }
 
     fn menu(&mut self, x: i32, y: i32, _area: Rect) -> Action {
-        self.push(Input::Motion(x, y));
-        self.push(Input::Button(BTN_RIGHT, true));
-        self.push(Input::Button(BTN_RIGHT, false));
+        self.motion(x, y);
+        self.push(wb::EV_BUTTON, wb::BTN_RIGHT, 1);
+        self.push(wb::EV_BUTTON, wb::BTN_RIGHT, 0);
         Action::None
     }
 
     fn key(&mut self, ev: KeyEvent) -> Action {
-        self.push(Input::Key(ev));
+        let code = crate::user::key_code(ev);
+        if code as u32 != 0 {
+            self.push(wb::EV_KEY, code, held());
+        }
         Action::None
     }
 
     fn scroll(&mut self, lines: i32) -> bool {
-        self.push(Input::Scroll(lines));
+        self.push(wb::EV_SCROLL, lines as i64 as u64, 0);
         false
     }
 
@@ -277,18 +213,106 @@ impl App for WlWindow {
     }
 
     fn close(&mut self) {
-        self.push(Input::Close);
+        self.push(wb::EV_CLOSE, 0, 0);
     }
 
     fn alive(&self) -> bool {
-        !self.win.lock().ended
+        !self.win.lock().ended && self.bridge.strong_count() > 0
     }
 
     fn ident(&self) -> u64 {
-        self.win.lock().key
+        self.win.lock().handle
+    }
+
+    fn own_title(&self) -> bool {
+        self.win.lock().own_title
+    }
+
+    fn title_colour(&self) -> Option<u32> {
+        let w = self.win.lock();
+        let k = w.frame.scale().max(1);
+        let (fw, fh) = (w.frame.pixel_width() / k, w.frame.pixel_height() / k);
+        (w.own_title && fw > 8 && fh > 8).then(|| w.frame.get(fw - 3, 2) | 0xFF00_0000)
+    }
+
+    fn title_height(&self) -> i32 {
+        let w = self.win.lock();
+        if w.own_title { title_row(&w.frame) } else { 0 }
+    }
+
+    fn take_move(&mut self) -> bool {
+        core::mem::take(&mut self.win.lock().move_asked)
     }
 
     fn parent(&self) -> u64 {
         self.win.lock().parent
     }
+}
+
+/// The height of a program's own title row (units): down the right edge,
+/// as far as the row's colour goes (Office's buttons reach the edge and
+/// are of the row's colour until the pointer is on them; the desktop's
+/// buttons cover them). 0: not known.
+fn title_row(frame: &Canvas) -> i32 {
+    let k = frame.scale().max(1);
+    let (w, h) = (frame.pixel_width() / k, frame.pixel_height() / k);
+    if w < 200 || h < 80 {
+        return 0;
+    }
+    let colour = frame.get(w - 3, 2) & 0xFF_FFFF;
+    let near = |c: u32| (0..3).all(|i| ((c >> (8 * i)) & 0xFF).abs_diff((colour >> (8 * i)) & 0xFF) <= 6);
+    let rows = (2..72).take_while(|&y| near(frame.get(w - 3, y))).count() as i32 + 2;
+    // On a dark theme Office's tab row is of the title row's colour too:
+    // past 48 units the two are one, and the title row is Office's usual.
+    match rows {
+        ..24 => 0,
+        24..48 => rows,
+        _ => 36,
+    }
+}
+
+/// The program's own window buttons, at the top right of its title row,
+/// covered with the row's colour: the desktop's buttons go over them.
+/// Office's are 46 units across each (at the usual 96 dots per inch); the
+/// cover is a little wider.
+/// Windows programs that draw their own title (Office's dialogs) also draw
+/// a one-pixel line around themselves; inside justOS's frame it would be a
+/// second border, so it takes the colour just inside it.
+fn hide_edge(c: &mut Canvas, frame: &Canvas, area: Rect) {
+    let k = frame.scale().max(1);
+    let (w, h) = ((frame.pixel_width() / k).min(area.w), (frame.pixel_height() / k).min(area.h));
+    if w < 48 || h < 48 {
+        return;
+    }
+    let rgb = |x: i32, y: i32| frame.get(x, y) & 0xFF_FFFF;
+    let line = rgb(w / 2, h - 1);
+    let inner = rgb(w / 2, h - 3);
+    if line == inner {
+        return;
+    }
+    let n = 12;
+    let on_edge = (0..=n).all(|i| {
+        let (x, y) = (w * i / (n + 1) + w / (2 * (n + 1)), h * i / (n + 1) + h / (2 * (n + 1)));
+        rgb(x, h - 1) == line && rgb(0, y) == line && rgb(w - 1, y) == line
+    });
+    if !on_edge {
+        return;
+    }
+    let colour = inner | 0xFF00_0000;
+    c.fill(Rect::new(area.x, area.y, w, 1), colour);
+    c.fill(Rect::new(area.x, area.y + h - 1, w, 1), colour);
+    c.fill(Rect::new(area.x, area.y, 1, h), colour);
+    c.fill(Rect::new(area.x + w - 1, area.y, 1, h), colour);
+}
+
+fn cover_buttons(c: &mut Canvas, frame: &Canvas, area: Rect) {
+    const W: i32 = 150;
+    let k = frame.scale().max(1);
+    let shown = (frame.pixel_width() / k).min(area.w);
+    let h = title_row(frame);
+    if shown < W + 40 || h == 0 {
+        return;
+    }
+    let colour = frame.get(shown - 3, 2) | 0xFF00_0000;
+    c.fill(Rect::new(area.x + shown - W, area.y, W, h), colour);
 }

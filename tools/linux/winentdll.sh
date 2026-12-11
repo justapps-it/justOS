@@ -38,7 +38,41 @@
 #    FSCTL_SET_REPARSE_POINT (junctions and symbolic links) make a Unix
 #    symbolic link with /usr/bin/ln. AutoCAD's Identity Manager and its
 #    Licensing Service make junctions for their Current folders, and
-#    without them all of AutoCAD's install rolls back.
+#    without them all of AutoCAD's install rolls back;
+#  - rpcrt4-ncalrpc-noauth.patch: without NTLM (Samba's ntlm_auth, not in
+#    justOS), a local RPC call (ncalrpc) that asks for it goes without
+#    authentication, as the server's registration does, instead of failing
+#    with 1747: Microsoft 365's installer (OfficeClickToRun) talks so
+#    between its own processes;
+#  - riched20-readable-text.patch: a document's text colour that its
+#    background hides (black RTF licences on the dark theme) takes the
+#    theme's text colour;
+#  - ntdll-volume-hardlinks.patch: a volume Wine calls NTFS says it takes
+#    hard links (FILE_SUPPORTS_HARD_LINKS), which Wine makes, so installers
+#    that put their files in place as hard links go ahead;
+#  - msxml3-xml-namespaces.patch: the xml of an element declares the
+#    namespaces it takes from its ancestors, as Windows does; without it
+#    Microsoft 365's installation stops at 63% (error 17002);
+#  - msxml3-schema-unicode-escapes.patch: \uXXXX in a schema's patterns,
+#    which MSXML takes and libxml2 does not, stands for the character, so
+#    App-V's schema loads (Microsoft 365 again, error 17002);
+#  - sppc-licenses.patch: licenses are taken without a licensing service,
+#    so Office's integrator installs them (Microsoft 365 at 92%, 17002);
+#  - appxdeploymentclient-packagemanager6.patch: the package manager has
+#    IPackageManager6, so Office's service no longer crashes at 95%;
+#  - ntdll-new-security-object.patch: valid descriptors are called valid
+#    and new ones are whole, so offreg.dll opens the hives it writes and
+#    Office's virtual registry is kept (Word started and exited at once);
+#  - combase-activation-filter.patch: CoRegisterActivationFilter, which
+#    Word, Excel and PowerPoint call at start (exception 0xc06d007f);
+#  - kernel32-set-file-short-name.patch: SetFileShortNameA/W, which Word
+#    calls at start, exist and fail as on a volume without short names;
+#  - msvcp140-tzdb.patch: std::chrono's time zone database (Word asks for
+#    it at start) from the Windows zones, with IANA names mapped as CLDR does;
+#  - d3d11-shared-resources.patch: textures shared by handle between the
+#    Direct3D devices of a program (Office draws on one, composes on another);
+#  - dxgi-sequential-keep-contents.patch: after a present the back buffer of a
+#    sequential swap chain holds the frame presented, which Office draws on.
 #
 # Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
 # winebuild lays out delay imports (without it the build's ntdll.dll
@@ -67,7 +101,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VERSION=10.0
 SUM=c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601
 WIN=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows
-DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase"
+DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11"
 PROGRAMS="cmd"
 
 [ -f "$WIN/ntdll.dll" ] || exit 0

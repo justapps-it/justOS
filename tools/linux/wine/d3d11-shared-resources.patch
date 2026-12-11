@@ -1,0 +1,673 @@
+dxgi, d3d11: textures shared by handle between devices.
+
+Word (Microsoft 365) draws with Direct2D on one Direct3D device and
+composes on another one, which opens the drawn textures by the handle
+IDXGIResource::GetSharedHandle gives. Both were stubs, so Office's
+compositor threw on every frame: the ribbon stayed black and Word ended
+when typing. The devices are in one process, so the handle names the
+resource in a table of dxgi. A wined3d resource can only be used by its
+own device (its command thread), so OpenSharedResource on another device
+creates a texture of that device, which joins the source's group.
+The devices take turns on a shared texture with IDXGIKeyedMutex, which
+every DXGI resource now offers, one key per group: ReleaseSync waits for
+the device's GPU work and marks its texture as the latest; AcquireSync
+waits for the key and, if another member wrote last, copies the contents
+over through a CPU readable texture of that member's device.
+--- a/dlls/dxgi/dxgi_private.h	2026-12-11 01:43:55.523035748 +0000
++++ b/dlls/dxgi/dxgi_private.h	2026-12-11 02:21:23.437037251 +0000
+@@ -195,10 +195,23 @@
+ BOOL dxgi_validate_swapchain_desc(const DXGI_SWAP_CHAIN_DESC1 *desc);
+ 
+ /* IDXGISurface/IDXGIResource */
++struct dxgi_shared_group
++{
++    LONG refcount;
++    SRWLOCK lock;
++    CONDITION_VARIABLE cv;
++    UINT64 key;
++    BOOL held;
++    struct dxgi_resource *last;
++    UINT64 version;
++    unsigned int member_count;
++};
++
+ struct dxgi_resource
+ {
+     IDXGISurface1 IDXGISurface1_iface;
+     IDXGIResource IDXGIResource_iface;
++    IDXGIKeyedMutex IDXGIKeyedMutex_iface;
+     IUnknown IUnknown_iface;
+     IUnknown *outer_unknown;
+     LONG refcount;
+@@ -206,6 +219,12 @@
+     IDXGIDevice *device;
+     struct wined3d_resource *wined3d_resource;
+     HDC dc;
++    /* IDXGIKeyedMutex. A resource opened on another device through a shared
++     * handle is a texture of that device; it joins the group of the source
++     * resource, and the contents follow the key from member to member. */
++    struct dxgi_shared_group *group;
++    UINT64 seen_version;
++    struct wined3d_texture *staging;
+ };
+ 
+ HRESULT dxgi_resource_init(struct dxgi_resource *resource, IDXGIDevice *device,
+--- a/dlls/dxgi/resource.c	2026-12-11 01:31:28.857094177 +0000
++++ b/dlls/dxgi/resource.c	2026-12-11 02:21:30.708349029 +0000
+@@ -21,6 +21,174 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
+ 
++/* Shared handles. Office renders with Direct2D on one device and composes the
++ * result on another device, passing textures between them by shared handle.
++ * The devices live in one process, so a handle names the resource itself; the
++ * wined3d GL contexts of all devices share their objects, so the texture can
++ * be bound on any of them. */
++static CRITICAL_SECTION shared_cs;
++static CRITICAL_SECTION_DEBUG shared_cs_debug =
++{
++    0, 0, &shared_cs,
++    { &shared_cs_debug.ProcessLocksList, &shared_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": shared_cs") }
++};
++static CRITICAL_SECTION shared_cs = { &shared_cs_debug, -1, 0, 0, 0, 0 };
++static struct dxgi_resource **shared_resources;
++static unsigned int shared_count, shared_size;
++
++#define SHARED_HANDLE_BASE 0x40000000u
++
++static HANDLE shared_handle_add(struct dxgi_resource *resource)
++{
++    unsigned int i, free_slot = ~0u;
++    HANDLE handle;
++
++    EnterCriticalSection(&shared_cs);
++    for (i = 0; i < shared_count; ++i)
++    {
++        if (shared_resources[i] == resource)
++            break;
++        if (!shared_resources[i] && free_slot == ~0u)
++            free_slot = i;
++    }
++    if (i == shared_count)
++    {
++        if (free_slot != ~0u)
++            i = free_slot;
++        else
++        {
++            if (shared_count == shared_size)
++            {
++                unsigned int size = shared_size ? shared_size * 2 : 64;
++                struct dxgi_resource **n = realloc(shared_resources, size * sizeof(*n));
++
++                if (!n)
++                {
++                    LeaveCriticalSection(&shared_cs);
++                    return NULL;
++                }
++                shared_resources = n;
++                shared_size = size;
++            }
++            i = shared_count++;
++        }
++        shared_resources[i] = resource;
++    }
++    handle = ULongToHandle(SHARED_HANDLE_BASE + (i + 1) * 4);
++    LeaveCriticalSection(&shared_cs);
++    return handle;
++}
++
++static void shared_handle_remove(struct dxgi_resource *resource)
++{
++    unsigned int i;
++
++    EnterCriticalSection(&shared_cs);
++    for (i = 0; i < shared_count; ++i)
++    {
++        if (shared_resources[i] == resource)
++            shared_resources[i] = NULL;
++    }
++    LeaveCriticalSection(&shared_cs);
++}
++
++/* Called by d3d11 for OpenSharedResource(). Returns the outer object of the
++ * resource the handle names, with a reference. */
++HRESULT CDECL wine_dxgi_get_shared_resource(HANDLE handle, IUnknown **outer)
++{
++    ULONG_PTR value = HandleToULong(handle);
++    unsigned int i;
++    HRESULT hr = E_INVALIDARG;
++
++    *outer = NULL;
++    if (value <= SHARED_HANDLE_BASE || (value - SHARED_HANDLE_BASE) % 4)
++        return E_INVALIDARG;
++    i = (value - SHARED_HANDLE_BASE) / 4 - 1;
++
++    EnterCriticalSection(&shared_cs);
++    if (i < shared_count && shared_resources[i])
++    {
++        *outer = shared_resources[i]->outer_unknown;
++        IUnknown_AddRef(*outer);
++        hr = S_OK;
++    }
++    LeaveCriticalSection(&shared_cs);
++    TRACE("handle %p -> %p.\n", handle, *outer);
++    return hr;
++}
++
++static struct dxgi_shared_group *dxgi_shared_group_create(struct dxgi_resource *resource)
++{
++    struct dxgi_shared_group *group;
++
++    if (!(group = calloc(1, sizeof(*group))))
++        return NULL;
++    group->refcount = 1;
++    InitializeSRWLock(&group->lock);
++    InitializeConditionVariable(&group->cv);
++    group->last = resource;
++    group->member_count = 1;
++    return group;
++}
++
++static void dxgi_resource_leave_group(struct dxgi_resource *resource)
++{
++    struct dxgi_shared_group *group = resource->group;
++
++    if (!group)
++        return;
++    AcquireSRWLockExclusive(&group->lock);
++    if (group->last == resource)
++        group->last = NULL;
++    --group->member_count;
++    ReleaseSRWLockExclusive(&group->lock);
++    if (!InterlockedDecrement(&group->refcount))
++        free(group);
++    resource->group = NULL;
++}
++
++/* Called by d3d11 when a shared handle is opened on another device: the new
++ * texture there joins the group of the resource the handle names. */
++HRESULT CDECL wine_dxgi_join_shared(HANDLE handle, IUnknown *member)
++{
++    struct dxgi_resource *source = NULL, *resource;
++    struct dxgi_shared_group *group;
++    ULONG_PTR value = HandleToULong(handle);
++    IDXGIResource *dxgi;
++    unsigned int i;
++
++    if (value <= SHARED_HANDLE_BASE || (value - SHARED_HANDLE_BASE) % 4)
++        return E_INVALIDARG;
++    i = (value - SHARED_HANDLE_BASE) / 4 - 1;
++    if (FAILED(IUnknown_QueryInterface(member, &IID_IDXGIResource, (void **)&dxgi)))
++        return E_INVALIDARG;
++    resource = CONTAINING_RECORD(dxgi, struct dxgi_resource, IDXGIResource_iface);
++
++    EnterCriticalSection(&shared_cs);
++    if (i < shared_count)
++        source = shared_resources[i];
++    if (!source || !(group = source->group) || source == resource)
++    {
++        LeaveCriticalSection(&shared_cs);
++        IDXGIResource_Release(dxgi);
++        return E_INVALIDARG;
++    }
++    InterlockedIncrement(&group->refcount);
++    LeaveCriticalSection(&shared_cs);
++
++    dxgi_resource_leave_group(resource);
++    AcquireSRWLockExclusive(&group->lock);
++    ++group->member_count;
++    resource->seen_version = ~(UINT64)0;
++    resource->group = group;
++    ReleaseSRWLockExclusive(&group->lock);
++
++    TRACE("Resource %p joined the group of %p.\n", resource, source);
++    IDXGIResource_Release(dxgi);
++    return S_OK;
++}
++
+ /* Inner IUnknown methods */
+ 
+ static inline struct dxgi_resource *impl_from_IUnknown(IUnknown *iface)
+@@ -50,6 +218,12 @@
+         *out = &resource->IDXGIResource_iface;
+         return S_OK;
+     }
++    else if (IsEqualGUID(riid, &IID_IDXGIKeyedMutex))
++    {
++        IDXGIKeyedMutex_AddRef(&resource->IDXGIKeyedMutex_iface);
++        *out = &resource->IDXGIKeyedMutex_iface;
++        return S_OK;
++    }
+ 
+     WARN("%s not implemented, returning E_NOINTERFACE\n", debugstr_guid(riid));
+ 
+@@ -76,6 +250,14 @@
+ 
+     if (!refcount)
+     {
++        shared_handle_remove(resource);
++        dxgi_resource_leave_group(resource);
++        if (resource->staging)
++        {
++            wined3d_mutex_lock();
++            wined3d_texture_decref(resource->staging);
++            wined3d_mutex_unlock();
++        }
+         wined3d_private_store_cleanup(&resource->private_store);
+         free(resource);
+     }
+@@ -343,9 +525,16 @@
+ /* IDXGIResource methods */
+ static HRESULT STDMETHODCALLTYPE dxgi_resource_GetSharedHandle(IDXGIResource *iface, HANDLE *shared_handle)
+ {
+-    FIXME("iface %p, shared_handle %p stub!\n", iface, shared_handle);
++    struct dxgi_resource *resource = impl_from_IDXGIResource(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, shared_handle %p.\n", iface, shared_handle);
++
++    if (!shared_handle)
++        return E_INVALIDARG;
++    if (!(*shared_handle = shared_handle_add(resource)))
++        return E_OUTOFMEMORY;
++    TRACE("Returning handle %p.\n", *shared_handle);
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_resource_GetUsage(IDXGIResource *iface, DXGI_USAGE *usage)
+@@ -423,6 +612,280 @@
+     dxgi_resource_inner_Release,
+ };
+ 
++/* IDXGIKeyedMutex. A shared texture is passed between devices by key:
++ * AcquireSync(key) waits until the texture was last released with that key
++ * and nobody holds it; ReleaseSync(key) hands it on. Before handing it on,
++ * the releasing device waits for its GPU work, because each device runs on
++ * its own command thread and the next one must see finished contents. */
++
++static inline struct dxgi_resource *impl_from_IDXGIKeyedMutex(IDXGIKeyedMutex *iface)
++{
++    return CONTAINING_RECORD(iface, struct dxgi_resource, IDXGIKeyedMutex_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_QueryInterface(IDXGIKeyedMutex *iface, REFIID riid, void **out)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_QueryInterface(&resource->IDXGIResource_iface, riid, out);
++}
++
++static ULONG STDMETHODCALLTYPE dxgi_keyed_mutex_AddRef(IDXGIKeyedMutex *iface)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_AddRef(&resource->IDXGIResource_iface);
++}
++
++static ULONG STDMETHODCALLTYPE dxgi_keyed_mutex_Release(IDXGIKeyedMutex *iface)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_Release(&resource->IDXGIResource_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_SetPrivateData(IDXGIKeyedMutex *iface,
++        REFGUID guid, UINT data_size, const void *data)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_SetPrivateData(&resource->IDXGIResource_iface, guid, data_size, data);
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_SetPrivateDataInterface(IDXGIKeyedMutex *iface,
++        REFGUID guid, const IUnknown *object)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_SetPrivateDataInterface(&resource->IDXGIResource_iface, guid, object);
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_GetPrivateData(IDXGIKeyedMutex *iface,
++        REFGUID guid, UINT *data_size, void *data)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_GetPrivateData(&resource->IDXGIResource_iface, guid, data_size, data);
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_GetParent(IDXGIKeyedMutex *iface, REFIID riid, void **parent)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_GetParent(&resource->IDXGIResource_iface, riid, parent);
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_GetDevice(IDXGIKeyedMutex *iface, REFIID riid, void **device)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    return IDXGIResource_GetDevice(&resource->IDXGIResource_iface, riid, device);
++}
++
++static void STDMETHODCALLTYPE dxgi_keyed_mutex_query_destroyed(void *parent) {}
++
++static const struct wined3d_parent_ops dxgi_keyed_mutex_query_parent_ops =
++{
++    dxgi_keyed_mutex_query_destroyed,
++};
++
++static void dxgi_resource_wait_idle(struct dxgi_resource *resource)
++{
++    struct dxgi_device *device = CONTAINING_RECORD((IWineDXGIDevice *)resource->device,
++            struct dxgi_device, IWineDXGIDevice_iface);
++    struct wined3d_device_context *context;
++    struct wined3d_query *query;
++    unsigned int tries;
++    HRESULT hr;
++    BOOL done;
++
++    wined3d_mutex_lock();
++    context = wined3d_device_get_immediate_context(device->wined3d_device);
++    if (FAILED(wined3d_query_create(device->wined3d_device, WINED3D_QUERY_TYPE_EVENT,
++            NULL, &dxgi_keyed_mutex_query_parent_ops, &query)))
++    {
++        wined3d_device_context_flush(context);
++        wined3d_mutex_unlock();
++        return;
++    }
++    wined3d_device_context_issue_query(context, query, WINED3DISSUE_END);
++    wined3d_mutex_unlock();
++
++    /* Bounded, so a lost GPU cannot hang the caller. */
++    for (tries = 0; tries < 2000; ++tries)
++    {
++        done = FALSE;
++        wined3d_mutex_lock();
++        hr = wined3d_query_get_data(query, &done, sizeof(done), WINED3DGETDATA_FLUSH);
++        wined3d_mutex_unlock();
++        if (FAILED(hr) || (hr == S_OK && done))
++            break;
++        Sleep(tries < 50 ? 0 : 1);
++    }
++
++    wined3d_mutex_lock();
++    wined3d_query_decref(query);
++    wined3d_mutex_unlock();
++}
++
++static struct wined3d_device *dxgi_resource_device(struct dxgi_resource *resource)
++{
++    return CONTAINING_RECORD((IWineDXGIDevice *)resource->device,
++            struct dxgi_device, IWineDXGIDevice_iface)->wined3d_device;
++}
++
++static void STDMETHODCALLTYPE dxgi_staging_destroyed(void *parent) {}
++
++static const struct wined3d_parent_ops dxgi_staging_parent_ops =
++{
++    dxgi_staging_destroyed,
++};
++
++/* Copies the contents of "src" (a texture of another device) into "dst",
++ * through a CPU readable texture of the source device. */
++static void dxgi_resource_transfer(struct dxgi_resource *dst, struct dxgi_resource *src)
++{
++    struct wined3d_device_context *src_context, *dst_context;
++    struct wined3d_resource_desc desc, dst_desc;
++    struct wined3d_resource *staging;
++    struct wined3d_map_desc map;
++    HRESULT hr;
++
++    wined3d_mutex_lock();
++    wined3d_resource_get_desc(src->wined3d_resource, &desc);
++    wined3d_resource_get_desc(dst->wined3d_resource, &dst_desc);
++    if (desc.resource_type != WINED3D_RTYPE_TEXTURE_2D || dst_desc.resource_type != desc.resource_type
++            || dst_desc.width != desc.width || dst_desc.height != desc.height
++            || dst_desc.format != desc.format || desc.multisample_type)
++    {
++        FIXME("Cannot pass contents from %p to %p.\n", src, dst);
++        wined3d_mutex_unlock();
++        return;
++    }
++    src_context = wined3d_device_get_immediate_context(dxgi_resource_device(src));
++    dst_context = wined3d_device_get_immediate_context(dxgi_resource_device(dst));
++    if (!src->staging)
++    {
++        desc.bind_flags = 0;
++        desc.usage = 0;
++        desc.access = WINED3D_RESOURCE_ACCESS_CPU | WINED3D_RESOURCE_ACCESS_MAP_R;
++        if (FAILED(hr = wined3d_texture_create(dxgi_resource_device(src), &desc,
++                1, 1, 0, NULL, NULL, &dxgi_staging_parent_ops, &src->staging)))
++        {
++            ERR("Failed to create a staging texture, hr %#lx.\n", hr);
++            src->staging = NULL;
++            wined3d_mutex_unlock();
++            return;
++        }
++    }
++    staging = wined3d_texture_get_resource(src->staging);
++    wined3d_device_context_copy_sub_resource_region(src_context, staging, 0, 0, 0, 0,
++            src->wined3d_resource, 0, NULL, 0);
++    if (SUCCEEDED(hr = wined3d_device_context_map(src_context, staging, 0, &map, NULL, WINED3D_MAP_READ)))
++    {
++        wined3d_device_context_update_sub_resource(dst_context, dst->wined3d_resource, 0, NULL,
++                map.data, map.row_pitch, map.slice_pitch, 0);
++        wined3d_device_context_unmap(src_context, staging, 0);
++    }
++    else
++        ERR("Failed to map the staging texture, hr %#lx.\n", hr);
++    wined3d_mutex_unlock();
++    TRACE("Passed contents from %p to %p.\n", src, dst);
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_AcquireSync(IDXGIKeyedMutex *iface, UINT64 key, DWORD timeout)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    struct dxgi_shared_group *group = resource->group;
++    struct dxgi_resource *last = NULL;
++    ULONGLONG start = GetTickCount64();
++    HRESULT hr = S_OK;
++
++    TRACE("iface %p, key %s, timeout %lu.\n", iface, wine_dbgstr_longlong(key), timeout);
++
++    if (!group)
++        return E_FAIL;
++
++    AcquireSRWLockExclusive(&group->lock);
++    while (group->held || group->key != key)
++    {
++        DWORD wait = INFINITE;
++
++        if (timeout != INFINITE)
++        {
++            ULONGLONG elapsed = GetTickCount64() - start;
++
++            if (elapsed >= timeout)
++            {
++                hr = WAIT_TIMEOUT;
++                break;
++            }
++            wait = timeout - elapsed;
++        }
++        SleepConditionVariableSRW(&group->cv, &group->lock, wait, 0);
++    }
++    if (hr == S_OK)
++    {
++        group->held = TRUE;
++        if (group->last && group->last != resource && resource->seen_version != group->version)
++        {
++            last = group->last;
++            IUnknown_AddRef(last->outer_unknown);
++        }
++        resource->seen_version = group->version;
++    }
++    ReleaseSRWLockExclusive(&group->lock);
++
++    /* The key is held, so "last" cannot write to the texture now. */
++    if (last)
++    {
++        dxgi_resource_transfer(resource, last);
++        IUnknown_Release(last->outer_unknown);
++    }
++
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_ReleaseSync(IDXGIKeyedMutex *iface, UINT64 key)
++{
++    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
++    struct dxgi_shared_group *group = resource->group;
++
++    TRACE("iface %p, key %s.\n", iface, wine_dbgstr_longlong(key));
++
++    if (!group)
++        return E_FAIL;
++
++    AcquireSRWLockExclusive(&group->lock);
++    if (!group->held)
++    {
++        ReleaseSRWLockExclusive(&group->lock);
++        return DXGI_ERROR_INVALID_CALL;
++    }
++    ReleaseSRWLockExclusive(&group->lock);
++
++    dxgi_resource_wait_idle(resource);
++
++    AcquireSRWLockExclusive(&group->lock);
++    if (group->member_count > 1)
++    {
++        group->last = resource;
++        resource->seen_version = ++group->version;
++    }
++    group->key = key;
++    group->held = FALSE;
++    ReleaseSRWLockExclusive(&group->lock);
++    WakeAllConditionVariable(&group->cv);
++
++    return S_OK;
++}
++
++static const struct IDXGIKeyedMutexVtbl dxgi_keyed_mutex_vtbl =
++{
++    dxgi_keyed_mutex_QueryInterface,
++    dxgi_keyed_mutex_AddRef,
++    dxgi_keyed_mutex_Release,
++    dxgi_keyed_mutex_SetPrivateData,
++    dxgi_keyed_mutex_SetPrivateDataInterface,
++    dxgi_keyed_mutex_GetPrivateData,
++    dxgi_keyed_mutex_GetParent,
++    dxgi_keyed_mutex_GetDevice,
++    dxgi_keyed_mutex_AcquireSync,
++    dxgi_keyed_mutex_ReleaseSync,
++};
++
+ HRESULT dxgi_resource_init(struct dxgi_resource *resource, IDXGIDevice *device,
+         IUnknown *outer, BOOL needs_surface, struct wined3d_resource *wined3d_resource)
+ {
+@@ -437,6 +900,10 @@
+     else
+         resource->IDXGISurface1_iface.lpVtbl = NULL;
+     resource->IDXGIResource_iface.lpVtbl = &dxgi_resource_vtbl;
++    resource->IDXGIKeyedMutex_iface.lpVtbl = &dxgi_keyed_mutex_vtbl;
++    resource->group = dxgi_shared_group_create(resource);
++    resource->seen_version = 0;
++    resource->staging = NULL;
+     resource->IUnknown_iface.lpVtbl = &dxgi_resource_inner_unknown_vtbl;
+     resource->refcount = 1;
+     wined3d_private_store_init(&resource->private_store);
+--- a/dlls/dxgi/dxgi.spec	2026-12-11 01:31:28.865188015 +0000
++++ b/dlls/dxgi/dxgi.spec	2026-12-11 02:21:23.440864711 +0000
+@@ -4,3 +4,5 @@
+ @ stdcall DXGID3D10CreateDevice(ptr ptr ptr long ptr long ptr)
+ @ stdcall DXGID3D10RegisterLayers(ptr long)
+ @ stdcall DXGIGetDebugInterface1(long ptr ptr)
++@ cdecl wine_dxgi_get_shared_resource(ptr ptr)
++@ cdecl wine_dxgi_join_shared(ptr ptr)
+--- a/dlls/d3d11/device.c	2026-12-11 01:31:28.873183943 +0000
++++ b/dlls/d3d11/device.c	2026-12-11 02:21:51.152401806 +0000
+@@ -4391,12 +4391,65 @@
+     return S_OK;
+ }
+ 
++HRESULT CDECL wine_dxgi_get_shared_resource(HANDLE handle, IUnknown **outer);
++HRESULT CDECL wine_dxgi_join_shared(HANDLE handle, IUnknown *member);
++
++/* The handle names a resource of this process (see dxgi). A wined3d resource
++ * can only be used by its own device, so another device gets a texture of its
++ * own; dxgi passes the contents along with the keyed mutex. */
++static HRESULT d3d_device_open_shared_resource(struct d3d_device *device, HANDLE handle, REFIID iid, void **out)
++{
++    struct d3d_texture2d *src, *texture;
++    ID3D11Texture2D *src_iface;
++    D3D11_TEXTURE2D_DESC desc;
++    IUnknown *outer;
++    HRESULT hr;
++
++    if (!out)
++        return E_INVALIDARG;
++    *out = NULL;
++    if (FAILED(hr = wine_dxgi_get_shared_resource(handle, &outer)))
++    {
++        WARN("Unknown shared handle %p.\n", handle);
++        return hr;
++    }
++    if (FAILED(IUnknown_QueryInterface(outer, &IID_ID3D11Texture2D, (void **)&src_iface))
++            || !(src = unsafe_impl_from_ID3D11Texture2D(src_iface)))
++    {
++        FIXME("Shared resource %p is not a 2D texture.\n", outer);
++        hr = IUnknown_QueryInterface(outer, iid, out);
++        IUnknown_Release(outer);
++        return hr;
++    }
++    IUnknown_Release(outer);
++    if (src->device == device)
++    {
++        hr = ID3D11Texture2D_QueryInterface(src_iface, iid, out);
++        ID3D11Texture2D_Release(src_iface);
++        return hr;
++    }
++    desc = src->desc;
++    ID3D11Texture2D_Release(src_iface);
++
++    if (FAILED(hr = d3d_texture2d_create(device, &desc, NULL, NULL, &texture)))
++    {
++        WARN("Failed to create the texture, hr %#lx.\n", hr);
++        return hr;
++    }
++    if (FAILED(hr = wine_dxgi_join_shared(handle, (IUnknown *)&texture->ID3D11Texture2D_iface)))
++        WARN("Failed to join the shared resource, hr %#lx.\n", hr);
++    TRACE("Opened %p as %p on device %p.\n", handle, texture, device);
++    hr = ID3D11Texture2D_QueryInterface(&texture->ID3D11Texture2D_iface, iid, out);
++    ID3D11Texture2D_Release(&texture->ID3D11Texture2D_iface);
++    return hr;
++}
++
+ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResource(ID3D11Device2 *iface, HANDLE resource, REFIID iid,
+         void **out)
+ {
+-    FIXME("iface %p, resource %p, iid %s, out %p stub!\n", iface, resource, debugstr_guid(iid), out);
++    TRACE("iface %p, resource %p, iid %s, out %p.\n", iface, resource, debugstr_guid(iid), out);
+ 
+-    return E_NOTIMPL;
++    return d3d_device_open_shared_resource(impl_from_ID3D11Device2(iface), resource, iid, out);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFormatSupport(ID3D11Device2 *iface, DXGI_FORMAT format,
+@@ -5004,9 +5057,9 @@
+ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResource1(ID3D11Device2 *iface, HANDLE handle,
+         REFIID iid, void **resource)
+ {
+-    FIXME("iface %p, handle %p, iid %s, resource %p stub!\n", iface, handle, debugstr_guid(iid), resource);
++    TRACE("iface %p, handle %p, iid %s, resource %p.\n", iface, handle, debugstr_guid(iid), resource);
+ 
+-    return E_NOTIMPL;
++    return d3d_device_open_shared_resource(impl_from_ID3D11Device2(iface), handle, iid, resource);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResourceByName(ID3D11Device2 *iface, const WCHAR *name,
+@@ -7105,10 +7158,10 @@
+ static HRESULT STDMETHODCALLTYPE d3d10_device_OpenSharedResource(ID3D10Device1 *iface,
+         HANDLE resource_handle, REFIID guid, void **resource)
+ {
+-    FIXME("iface %p, resource_handle %p, guid %s, resource %p stub!\n",
++    TRACE("iface %p, resource_handle %p, guid %s, resource %p.\n",
+             iface, resource_handle, debugstr_guid(guid), resource);
+ 
+-    return E_NOTIMPL;
++    return d3d_device_open_shared_resource(impl_from_ID3D10Device(iface), resource_handle, guid, resource);
+ }
+ 
+ static void STDMETHODCALLTYPE d3d10_device_SetTextFilterSize(ID3D10Device1 *iface, UINT width, UINT height)

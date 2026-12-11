@@ -1,0 +1,99 @@
+kernel32: add SetFileShortNameA and SetFileShortNameW.
+
+Microsoft 365 calls SetFileShortNameW while Word starts; Wine left both
+functions out of kernel32, so the process ended at the call. They now
+pass the name to NtSetInformationFile (FileShortNameInformation). Wine
+makes the short names of its files from their long ones and keeps none
+of its own, so where ntdll does not take the class the call fails as on
+a Windows volume without short names
+(ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME).
+
+--- a/dlls/kernel32/file.c	2026-12-11 00:40:58.112364881 +0000
++++ b/dlls/kernel32/file.c	2026-12-11 00:41:12.261035338 +0000
+@@ -264,6 +264,73 @@
+ }
+ 
+ 
++/**************************************************************************
++ *           SetFileShortNameW   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameW( HANDLE file, LPCWSTR name )
++{
++    FILE_NAME_INFORMATION *info;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++    DWORD len;
++
++    TRACE( "%p, %s\n", file, debugstr_w(name) );
++
++    if (!name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    len = lstrlenW( name ) * sizeof(WCHAR);
++    if (!(info = HeapAlloc( GetProcessHeap(), 0, FIELD_OFFSET( FILE_NAME_INFORMATION, FileName ) + len )))
++    {
++        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++        return FALSE;
++    }
++    info->FileNameLength = len;
++    memcpy( info->FileName, name, len );
++    status = NtSetInformationFile( file, &io, info, FIELD_OFFSET( FILE_NAME_INFORMATION, FileName ) + len,
++                                   FileShortNameInformation );
++    HeapFree( GetProcessHeap(), 0, info );
++
++    /* Wine makes the short names of its files from their long ones and
++     * keeps none of its own, so a volume here has none to set. */
++    if (status == STATUS_NOT_IMPLEMENTED || status == STATUS_INVALID_INFO_CLASS)
++    {
++        SetLastError( ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME );
++        return FALSE;
++    }
++    return set_ntstatus( status );
++}
++
++
++/**************************************************************************
++ *           SetFileShortNameA   (KERNEL32.@)
++ */
++BOOL WINAPI SetFileShortNameA( HANDLE file, LPCSTR name )
++{
++    WCHAR *nameW;
++    BOOL ret;
++    int len;
++
++    if (!name)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    len = MultiByteToWideChar( CP_ACP, 0, name, -1, NULL, 0 );
++    if (!(nameW = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) )))
++    {
++        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++        return FALSE;
++    }
++    MultiByteToWideChar( CP_ACP, 0, name, -1, nameW, len );
++    ret = SetFileShortNameW( file, nameW );
++    HeapFree( GetProcessHeap(), 0, nameW );
++    return ret;
++}
++
++
+ /*************************************************************************
+  *           SetHandleCount   (KERNEL32.@)
+  */
+--- a/dlls/kernel32/kernel32.spec	2026-12-11 00:40:58.116286555 +0000
++++ b/dlls/kernel32/kernel32.spec	2026-12-11 00:40:58.132471933 +0000
+@@ -1436,8 +1436,8 @@
+ # @ stub SetFileIoOverlappedRange
+ @ stdcall -import SetFilePointer(long long ptr long)
+ @ stdcall -import SetFilePointerEx(long int64 ptr long)
+-# @ stub SetFileShortNameA
+-# @ stub SetFileShortNameW
++@ stdcall SetFileShortNameA(long str)
++@ stdcall SetFileShortNameW(long wstr)
+ @ stdcall -import SetFileTime(long ptr ptr ptr)
+ @ stdcall -import SetFileValidData(ptr int64)
+ @ stdcall SetFirmwareEnvironmentVariableA(str str ptr long)

@@ -22,6 +22,7 @@ extern crate std;
 
 pub mod android;
 pub mod dex;
+pub mod res;
 mod interp;
 mod java;
 mod text;
@@ -232,6 +233,8 @@ pub struct Vm {
     seed: u64,
     /// The Android side: the screen, toasts and timers.
     pub ui: android::Ui,
+    /// The app's resources (strings, colours, layouts), from its `.apk`.
+    pub res: res::Resources,
 }
 
 const MAX_DEPTH: usize = 400;
@@ -314,7 +317,7 @@ impl Vm {
             }
         }
         let literals = dexes.iter().map(|d| alloc::vec![None; d.strings.len()]).collect();
-        Vm { dexes, index, classes: BTreeMap::new(), literals, host, depth: 0, out: None, err: None, inp: None, seed: 0, ui: android::Ui::default() }
+        Vm { dexes, index, classes: BTreeMap::new(), literals, host, depth: 0, out: None, err: None, inp: None, seed: 0, ui: android::Ui::default(), res: res::Resources::default() }
     }
 
     /// The program's classes (descriptors).

@@ -68,11 +68,11 @@ busybox ls -la             un programma installato (vedi "Installare programmi")
 | rete | socket TCP e UDP, `poll`, `select`, `epoll` (anche edge-triggered: un descrittore pronto torna solo quando gli succede qualcosa di nuovo, come su Linux, non a ogni attesa) |
 | socket locali | `AF_UNIX` di tipo stream, datagram e seqpacket: `socketpair`, `bind`, `listen`, `connect`, `accept`, nomi su un percorso o astratti, descrittori passati con `SCM_RIGHTS`, `SO_PEERCRED`, le credenziali di chi ha scritto con `SO_PASSCRED` (`SCM_CREDENTIALS`, come il server di Wine impara il pid dei suoi processi), `shutdown` (anche `SHUT_RD`, che sveglia chi aspetta in lettura sullo stesso socket); il nome su un percorso non è un file del volume, ma `stat`, `access` e `unlink` lo vedono |
 | collegamenti simbolici | `symlink`, `readlink`, `lstat`; i collegamenti fisici (`link`, `linkat`) sono copie del file, perché JustFS non li ha |
-| finestre | Wayland: `WAYLAND_DISPLAY=wayland-0` in `XDG_RUNTIME_DIR=/home/tmp`, servito dal kernel (vedi sotto) |
+| finestre | Wayland: `WAYLAND_DISPLAY=wayland-0` in `XDG_RUNTIME_DIR=/home/tmp`, servito da `justwl` (vedi sotto) |
 | utenti | tutto gira come `root` |
 | nome del computer | `uname -n`, `gethostname`, `/etc/hostname`, `/proc/sys/kernel/hostname` e `/etc/hosts` danno il nome del dispositivo scelto al primo avvio o in Impostazioni (in minuscolo, "justos-pc" finché non ne scegli uno); un processo in un nuovo spazio UTS parte con lo stesso nome e `sethostname` lo cambia solo per quello spazio |
 | processi nuovi | `fork` (il figlio vede la memoria del padre com'era; le pagine restano in comune finché uno dei due non ci scrive, e solo allora quella pagina si copia: un processo grande si sdoppia anche quando la memoria non basterebbe per due), `vfork` e `posix_spawn` (il figlio usa la memoria del padre finché non chiama `execve`), `execve` (anche degli script che iniziano con `#!`, di `/proc/self/exe` e da un programma con più thread: gli altri thread finiscono, come su Linux), `wait4`, `waitid`, `getppid`; i descrittori aperti passano al figlio, quelli con `O_CLOEXEC` si chiudono con `execve` |
-| segnali | gestori con `sigaction` (`SA_SIGINFO`, `SA_RESTART`, `SA_ONSTACK`, `SA_RESETHAND`, `SA_NODEFER`) e `sigaltstack`, maschere per thread, `kill`, `tgkill`, `sigpending`, `sigtimedwait`, `sigsuspend`, `pause`, `SIGCHLD` quando un figlio finisce; `signalfd`, che legge i segnali bloccati (anche `SIGCHLD` con lo stato del figlio) come fanno l'init di Android e systemd; un'attesa interrotta da un gestore risponde `EINTR` o riparte da sola con `SA_RESTART`; un accesso non valido diventa `SIGSEGV` (e `SIGBUS`, `SIGILL`, `SIGFPE`) per chi ha un gestore; Ctrl+C manda `SIGINT` ai programmi che lo gestiscono; scrivere su una pipe o un socket che nessuno legge manda `SIGPIPE`; `SIGSTOP` (e `SIGTSTP`, `SIGTTIN`, `SIGTTOU` se non gestiti) ferma tutti i thread del processo fino a `SIGCONT` o `SIGKILL`, e il genitore lo vede con `SIGCHLD` (`CLD_STOPPED`, `CLD_CONTINUED`), `wait4` con `WUNTRACED`/`WCONTINUED` e `waitid` con `WSTOPPED`; nel Terminale Ctrl+Z sospende il programma Linux in primo piano (`SIGTSTP`), `jobs` elenca quelli sospesi, `fg` lo riprende e `bg` lo fa ripartire senza aspettarlo; i gruppi di processi del terminale (`tcsetpgrp`, `SIGTTIN` a chi legge da dietro) non ci sono ancora |
+| segnali | gestori con `sigaction` (`SA_SIGINFO`, `SA_RESTART`, `SA_ONSTACK`, `SA_RESETHAND`, `SA_NODEFER`) e `sigaltstack`, maschere per thread, `kill`, `tgkill`, `sigpending`, `sigtimedwait`, `sigsuspend`, `pause`, `SIGCHLD` quando un figlio finisce; `signalfd`, che legge i segnali bloccati (anche `SIGCHLD` con lo stato del figlio) come fanno l'init di Android e systemd; un'attesa interrotta da un gestore risponde `EINTR` o riparte da sola con `SA_RESTART`; un accesso non valido diventa `SIGSEGV` (e `SIGBUS`, `SIGILL`, `SIGFPE`) per chi ha un gestore; Ctrl+C manda `SIGINT` ai programmi che lo gestiscono; scrivere su una pipe o un socket che nessuno legge manda `SIGPIPE`; `SIGSTOP` (e `SIGTSTP`, `SIGTTIN`, `SIGTTOU` se non gestiti) ferma tutti i thread del processo fino a `SIGCONT` o `SIGKILL`, e il genitore lo vede con `SIGCHLD` (`CLD_STOPPED`, `CLD_CONTINUED`), `wait4` con `WUNTRACED`/`WCONTINUED` e `waitid` con `WSTOPPED`; nel Terminale Ctrl+Z sospende il programma Linux in primo piano (`SIGTSTP`), `jobs` elenca quelli sospesi, `fg` lo riprende e `bg` lo fa ripartire senza aspettarlo; i gruppi di processi del terminale ci sono: `setpgid`, `getpgid`, `setsid`, `getsid`, `tcsetpgrp`/`tcgetpgrp` (quello che serve a una shell con il controllo dei lavori per spostare il terminale tra i suoi lavori), `kill(-pgid)` e `kill(0)` arrivano a tutto il gruppo, Ctrl+C e Ctrl+Z al gruppo in primo piano, e chi legge il terminale da un gruppo dietro riceve `SIGTTIN` (o `EIO` se lo ignora) |
 
 Le chiamate implementate bastano ai programmi da riga di comando: lettura e
 scrittura di file, elenco di cartelle (`getdents64`), `stat`, `ioctl` per sapere
@@ -123,10 +123,23 @@ GTK arrivino in italiano.
 ### Programmi con finestre (Wayland)
 
 I programmi Linux con un'interfaccia grafica (GTK, Qt, SDL, i browser)
-parlano con un **compositor Wayland**. Su justOS il compositor è nel kernel
-(`system/kernel/src/linux/wayland/`): ascolta su `/home/tmp/wayland-0`, lo
-stesso posto da ogni volume, e serve ogni programma con un thread suo. Il
-programma usa la sua `libwayland-client` di Debian, senza modifiche.
+parlano con un **compositor Wayland**. Su justOS il compositor è un
+programma Linux, `justwl` (`system/linux/justwl/`, statico con la musl,
+installato in `/usr/libexec/justos/justwl`), non una parte del kernel: un
+suo errore chiude lui e non il sistema. Il kernel lo avvia quando parte la
+scrivania e lo riavvia se si chiude (con una pausa che cresce se continua a
+chiudersi subito). Ascolta su `/home/tmp/wayland-0`, lo stesso posto da ogni
+volume, e serve ogni programma con un thread suo. Il programma usa la sua
+`libwayland-client` di Debian, senza modifiche.
+
+Tra `justwl` e la scrivania c'è un ponte del kernel
+(`system/kernel/src/linux/wayland/`): il dispositivo `/dev/justos/wayland`,
+che solo `justwl` può aprire. Con le sue ioctl apre, disegna e cambia le
+finestre (consegna le righe cambiate di ogni fotogramma); leggendolo riceve
+quello che succede alle finestre (puntatore, tasti, dimensione, focus,
+chiusura). Il formato è in `system/libs/justdk/src/wlbridge.rs`. Se `justwl`
+si chiude, le sue finestre spariscono e i programmi perdono la connessione;
+quelli che ripartono trovano il compositor nuovo.
 
 Ogni finestra del programma diventa una **finestra di justOS**, con la
 cornice, i pulsanti, il vetro e le scorciatoie di tutte le altre (Just+Q la
@@ -706,6 +719,7 @@ Un doppio clic su un `.apk` apre l'app nella sua finestra; un `.dex` o un
 | `java.util` | liste, insiemi, mappe (anche ordinate), code, `Stack`, `Arrays`, `Collections`, `Random` (gli stessi numeri della JVM), `Scanner`, `Objects` |
 | testo | `String.format`, espressioni regolari (`matches`, `split`, `replaceAll`), `BufferedReader` sulla tastiera |
 | Android | `Activity` (anche `AppCompatActivity`) con il ciclo di vita, `TextView`, `Button`, `EditText`, `CheckBox`, `ProgressBar`, `ImageView`, `LinearLayout` e altri gruppi, `Toast`, `Handler`, `Log`, `Color` |
+| layout e risorse | `setContentView(R.layout.…)`: i layout in XML binario dell'`.apk` diventano viste (anche `<include>`, `<merge>` e le viste dell'app stessa), con `id`, `text`, `hint`, `textSize`, `textColor`, `textStyle`, `background`, `padding`, `gravity`, `orientation`, `visibility`, `enabled`, `checked`, `max`, `progress`, `tag` e `onClick`; `findViewById`; `LayoutInflater` e `View.inflate`; dalla tabella `resources.arsc` stringhe (anche con `getString(id, args…)` e i plurali), colori, dimensioni, numeri, valori sì/no e array, scegliendo la configurazione predefinita, poi l'italiano o l'inglese; `getIdentifier` e `getResourceEntryName` |
 
 Le finestre delle app hanno l'aspetto di justOS, just UI: la barra con il
 titolo, i pulsanti a pillola (bianchi quelli attivi), i campi di testo e le
@@ -715,10 +729,14 @@ ferma con un'eccezione, compare la scheda "*app* si è arrestata".
 
 Il test `basics_print_what_java_prints` controlla che un programma di prova
 scriva esattamente quello che scrive una JVM vera.
+`an_activity_from_an_xml_layout` apre `tests/Layout.apk`, un'app impacchettata
+da `aapt` con il suo layout e le sue risorse, e controlla le viste che ne
+escono; `make test-compat` la apre anche dentro justOS.
 
 Com'è fatto: `system/libs/justdex/src/dex.rs` (il formato DEX),
 `interp.rs` (le istruzioni), `java.rs` (la libreria Java), `text.rs` (numeri,
-`format` ed espressioni regolari), `android.rs` (le viste e le attività) e
+`format` ed espressioni regolari), `android.rs` (le viste e le attività),
+`res.rs` (XML binario e `resources.arsc`) e
 `system/apps/dalvik/src/screen.rs` (il disegno delle finestre).
 
 ### Verso Android vero: binder
@@ -747,7 +765,8 @@ un'immagine di sistema Android sopra lo strato Linux, come fa Waydroid.
 
 ### App Android vere: Android Translation Layer
 
-Per le app che `dalvik` non regge (layout XML, risorse, codice nativo)
+Per le app che `dalvik` non regge (temi e stili, immagini, liste come
+`RecyclerView`, librerie AndroidX vere, codice nativo)
 c'è l'**Android Translation Layer** (ATL): il runtime di Android (ART)
 con il framework riscritto sopra GTK 4, così ogni app è una finestra
 Wayland come le altre. È il pacchetto di Alpine Linux con tutto quello che
@@ -992,15 +1011,13 @@ Wine e Firefox vedono solo i file del volume di sistema (`sys:`).
   e per le cartelle `.app`: un doppio clic lo dice con un messaggio.
 - **Gran parte delle app Android del Play Store**: con ATL girano le app
   che usano le parti del framework che ATL ha già (vedi sopra); con
-  `dalvik`, quelle che costruiscono l'interfaccia nel codice. A `dalvik`
-  mancano i layout XML e le risorse
-  (`R.layout`, `R.string`: `setContentView(R.layout.x)` si ferma con un
-  messaggio chiaro), le viste personalizzate con `Canvas`, i `Fragment`, la
+  `dalvik`, quelle che costruiscono l'interfaccia nel codice o con i layout
+  XML e le risorse dell'APK. A `dalvik` mancano temi e stili, le immagini,
+  le viste personalizzate con `Canvas`, i `Fragment`, la
   rete, i servizi di Google Play, il codice nativo (`.so`) e le lambda
   compilate con `invokedynamic` (quelle trasformate da `d8` vanno bene). I
   thread girano uno dopo l'altro.
-- **Linux**: Ctrl+Z, `fg` e `bg` funzionano, ma i gruppi di processi del
-  terminale (`tcsetpgrp`) non ci sono ancora. OpenGL e Vulkan ci sono, ma
+- **Linux**: OpenGL e Vulkan ci sono, ma
   con il processore (Mesa, *llvmpipe* e *lavapipe*: niente scheda video,
   niente `linux-dmabuf`), e non c'è un server X11: servono programmi che
   parlano Wayland.

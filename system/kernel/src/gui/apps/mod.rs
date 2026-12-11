@@ -21,6 +21,7 @@ mod recorder;
 pub mod paint;
 pub mod defaults;
 mod emojis;
+pub use emojis::paste_text;
 mod photos;
 mod picker;
 pub(super) mod prefs;
@@ -618,6 +619,88 @@ fn wine_env() -> Vec<String> {
     env
 }
 
+/// The theme last given to Wine's programs since the system started: 0
+/// none yet, 1 dark, 2 light.
+static WINE_THEME: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// Windows's colours (Control Panel\Colors) in justOS's dark and light
+/// themes: programs draw with them, and Word its page with Window's. The
+/// dark ones are those tools/linux/winelook.py puts in every prefix; the
+/// title bars' stay the same in both, as they mark Wine's own frame for the
+/// compositor (see winelook.py).
+const WINE_COLORS: [(&str, &str, &str); 27] = [
+    ("Background", "27 26 31", "242 241 245"),
+    ("AppWorkSpace", "27 26 31", "242 241 245"),
+    ("Window", "36 35 41", "255 255 255"),
+    ("WindowText", "255 255 255", "0 0 0"),
+    ("WindowFrame", "14 13 16", "160 160 160"),
+    ("ButtonFace", "44 43 49", "240 240 242"),
+    ("ButtonAlternateFace", "44 43 49", "240 240 242"),
+    ("ButtonText", "255 255 255", "0 0 0"),
+    ("ButtonHilight", "78 76 84", "255 255 255"),
+    ("ButtonLight", "60 58 66", "227 227 230"),
+    ("ButtonShadow", "22 21 25", "160 160 166"),
+    ("ButtonDkShadow", "14 13 16", "105 105 110"),
+    ("ActiveBorder", "44 43 49", "220 220 224"),
+    ("InactiveBorder", "44 43 49", "220 220 224"),
+    ("Menu", "44 43 49", "250 250 252"),
+    ("MenuBar", "36 35 41", "240 240 242"),
+    ("MenuText", "255 255 255", "0 0 0"),
+    ("Scrollbar", "36 35 41", "226 226 230"),
+    ("GrayText", "148 145 154", "120 118 126"),
+    ("InfoWindow", "27 26 31", "255 255 255"),
+    ("InfoText", "255 255 255", "0 0 0"),
+    ("Hilight", "66 68 78", "204 206 214"),
+    ("HilightText", "255 255 255", "0 0 0"),
+    ("MenuHilight", "66 68 78", "204 206 214"),
+    ("HotTrackingColor", "255 255 255", "0 0 0"),
+    ("TitleText", "255 255 255", "255 255 255"),
+    ("InactiveTitleText", "201 198 206", "201 198 206"),
+];
+
+/// Where the theme's registry values go for `regedit` to read them (Wine's
+/// Z: drive is the system volume's "/").
+const WINE_THEME_REG: &str = "sys:/home/.justos-theme.reg";
+
+/// Gives Windows programs justOS's theme, light or dark, in the prefix's
+/// registry: Windows' theme for apps (programs that follow the system's
+/// theme read it), Office's own (black in the dark, colourful in the
+/// light) and Windows's colours ([`WINE_COLORS`]). Before a Windows
+/// program starts, when it changed (once after the system starts: the
+/// registry keeps it), and when the theme turns (`turned`) once a Windows program has run.
+pub fn wine_theme(turned: bool) {
+    use core::sync::atomic::Ordering;
+    let light = justkit::color::light();
+    let want = if light { 2 } else { 1 };
+    let had = WINE_THEME.load(Ordering::Relaxed);
+    if had == want || (turned && had == 0) || !has_wine() {
+        return;
+    }
+    let apps = if light { 1 } else { 0 };
+    let office = if light { 0 } else { 4 };
+    let mut reg = alloc::format!(
+        "REGEDIT4\r\n\r\n[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize]\r\n\
+         \"AppsUseLightTheme\"=dword:{apps:08x}\r\n\"SystemUsesLightTheme\"=dword:{apps:08x}\r\n\r\n\
+         [HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common]\r\n\"UI Theme\"=dword:{office:08x}\r\n\r\n\
+         [HKEY_CURRENT_USER\\Control Panel\\Colors]\r\n"
+    );
+    for (name, dark, bright) in WINE_COLORS {
+        let value = if light { bright } else { dark };
+        reg.push_str(&alloc::format!("\"{name}\"=\"{value}\"\r\n"));
+    }
+    let Ok(file) = fs::abs(WINE_THEME_REG) else { return };
+    if fs::write_file(&file, reg.as_bytes()).is_err() {
+        return;
+    }
+    let dos = alloc::format!("Z:{}", file.inner.replace('/', "\\"));
+    let env = wine_env();
+    let Ok(wine) = fs::abs(WINE) else { return };
+    let home = fs::abs("sys:/home").unwrap_or_else(|_| fs::Path::root("sys"));
+    if crate::user::spawn_env(&wine, &alloc::format!("regedit /S {}", quote(&dos)), home, env).is_ok() {
+        WINE_THEME.store(want, Ordering::Relaxed);
+    }
+}
+
 /// A Windows file (`ext`: exe, msi, bat, cmd, lnk) run by Wine: the
 /// program as Wine's loader takes it (its Linux path), installers through
 /// `msiexec /i` and scripts through `cmd /c` (with its Windows path: Wine's
@@ -654,6 +737,7 @@ fn wine(path: &str, ext: &str) -> Option<Opener> {
         return Some(install_msi(path, &dos, p.parent().to_string(), file));
     }
     let note = if terminal { None } else { Some("Si avvia con Wine…") };
+    wine_theme(false);
     // Programs an installer makes show up in the launcher; look out for them.
     winapps::watch();
     let mut start = Start {

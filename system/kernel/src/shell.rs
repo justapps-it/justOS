@@ -117,6 +117,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("connect", "[on | off | code | send <file> | ring | forget <telefono>]", "JustOS Connect: i telefoni connessi e abbinati, il codice per abbinarne uno, file e squilli verso il telefono"),
     ("hostname", "[nome | check]", "il nome del computer: lo mostra, lo cambia o controlla il pacchetto DHCP che lo manda"),
     ("setup", "[skip]", "la configurazione del primo avvio: a che punto è, o la segna come fatta senza chiedere (per i test automatici)"),
+    ("profiles", "[add <profilo> | retry]", "i profili (Base, Studio, Dev Kit): quali ci sono e quali sono scelti, a che punto è l'installazione dei loro programmi; ne aggiunge uno o riprova i programmi non riusciti"),
     ("display", "[LxA | scale auto|1|2 | primary N | mirror on|off | order N,N...]", "elenca le risoluzioni dello schermo, passa a una di loro, cambia la dimensione dell'interfaccia o la disposizione dei monitor"),
     ("fps", "[auto|60|120|144|240]", "quanti fotogrammi l'interfaccia ha disegnato nell'ultimo secondo; o ne imposta il massimo al secondo"),
 ];
@@ -1426,6 +1427,31 @@ impl Shell {
                     println!("first-start setup: done");
                 }
                 _ => println!("{ERR}usage: setup [skip]{RESET}"),
+            },
+            "profiles" => match (rest.first().copied(), rest.get(1).copied()) {
+                (None, _) => {
+                    let chosen = crate::gui::settings::get().profiles;
+                    for p in crate::profiles::load() {
+                        let mark = if p.required || chosen.contains(&p.id) { "*" } else { " " };
+                        println!("{mark} {:<10} {} — {}", p.id, p.name, p.summary);
+                    }
+                    match crate::profiles::progress() {
+                        Some(pr) => println!("installazione: {}", pr.label()),
+                        None => println!("installazione: niente in coda"),
+                    }
+                    for (pkg, why) in crate::profiles::failures() {
+                        println!("{ERR}non installato: {} ({why}){RESET}", pkg.to_text());
+                    }
+                }
+                (Some("add"), Some(id)) => match crate::profiles::add(id) {
+                    Ok(n) => println!("profilo «{id}» scelto: {n} programmi in coda"),
+                    Err(e) => println!("{ERR}{e}{RESET}"),
+                },
+                (Some("retry"), None) => {
+                    crate::profiles::retry_failed();
+                    println!("riprovo i programmi non installati");
+                }
+                _ => println!("{ERR}usage: profiles [add <profilo> | retry]{RESET}"),
             },
             "display" => self.display(rest.first().copied(), rest.get(1).copied()),
             "fps" => self.fps(rest.first().copied()),

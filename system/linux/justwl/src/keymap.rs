@@ -9,10 +9,72 @@
 //! The text is complete in itself (no `include`), so a client needs no XKB
 //! data files.
 
-use crate::dev::input::Key;
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::fmt::Write;
+use std::fmt::Write;
+
+/// A key as the desktop sends it (see [`decode`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Backspace,
+    Delete,
+    Tab,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    F(u8),
+}
+
+/// A key event: the key and the modifiers that went with it.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+/// Modifiers as (ctrl, alt, shift), from `MOD_*` bits.
+pub fn mods_of(bits: u64) -> (bool, bool, bool) {
+    use justdk::syscall as s;
+    (bits & s::MOD_CTRL != 0, bits & s::MOD_ALT != 0, bits & s::MOD_SHIFT != 0)
+}
+
+/// A key code of the desktop's (a character or a `KEY_*`, with `MOD_*`
+/// bits) as a key event; None for keys clients never get.
+pub fn decode(v: u64) -> Option<KeyEvent> {
+    use justdk::syscall as s;
+    let code = (v & 0xffff_ffff) as u32;
+    let key = match code {
+        s::KEY_ENTER => Key::Enter,
+        s::KEY_BACKSPACE => Key::Backspace,
+        s::KEY_DELETE => Key::Delete,
+        s::KEY_TAB => Key::Tab,
+        s::KEY_ESCAPE => Key::Escape,
+        s::KEY_UP => Key::Up,
+        s::KEY_DOWN => Key::Down,
+        s::KEY_LEFT => Key::Left,
+        s::KEY_RIGHT => Key::Right,
+        s::KEY_HOME => Key::Home,
+        s::KEY_END => Key::End,
+        s::KEY_PAGE_UP => Key::PageUp,
+        s::KEY_PAGE_DOWN => Key::PageDown,
+        s::KEY_INSERT => Key::Insert,
+        c if c > s::KEY_F && c <= s::KEY_F + 24 => Key::F((c - s::KEY_F) as u8),
+        0 => return None,
+        c if c < s::KEY_SPECIAL => Key::Char(char::from_u32(c)?),
+        _ => return None,
+    };
+    let (ctrl, alt, shift) = mods_of(v);
+    Some(KeyEvent { key, ctrl, alt, shift })
+}
 
 /// The modifier bits of `wl_keyboard.modifiers`: XKB's real modifiers.
 pub const SHIFT: u32 = 1;
@@ -83,7 +145,7 @@ impl Keymap {
             Key::Down => plain(116),
             Key::Left => plain(113),
             Key::Right => plain(114),
-            Key::F(n @ 1..=12) => plain(special(&alloc::format!("F{n}"))?),
+            Key::F(n @ 1..=12) => plain(special(&format!("F{n}"))?),
             _ => None,
         }
     }
@@ -137,7 +199,7 @@ impl Keymap {
             "xkb_symbols \"justos\" {\n",
             "    name[Group1] = \"justOS\";\n",
         ));
-        let sym = |c: char| alloc::format!("U{:04X}", c as u32);
+        let sym = |c: char| format!("U{:04X}", c as u32);
         for &(code, lo, hi) in US {
             if lo == hi {
                 let _ = writeln!(t, "    key <K{code}> {{ type = \"ONE_LEVEL\", [ {} ] }};", if lo == ' ' { String::from("space") } else { sym(lo) });
@@ -164,5 +226,33 @@ impl Keymap {
         let mut v = t.into_bytes();
         v.push(0);
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use justdk::syscall as s;
+
+    #[test]
+    fn decodes_keys() {
+        let e = decode('a' as u64 | s::MOD_CTRL).unwrap();
+        assert_eq!(e.key, Key::Char('a'));
+        assert!(e.ctrl && !e.alt && !e.shift);
+        assert_eq!(decode((s::KEY_F + 5) as u64).unwrap().key, Key::F(5));
+        assert_eq!(decode(s::KEY_ENTER as u64 | s::MOD_SHIFT).unwrap().key, Key::Enter);
+        assert!(decode(0).is_none());
+    }
+
+    #[test]
+    fn keymap_grows_for_new_characters() {
+        let mut m = Keymap::default();
+        let (p, grew) = m.press(Key::Char('€')).unwrap();
+        assert!(grew && p.code >= 120);
+        let (_, grew) = m.press(Key::Char('€')).unwrap();
+        assert!(!grew);
+        let (p, _) = m.press(Key::Char('A')).unwrap();
+        assert!(p.shift && p.code == 38);
+        assert!(m.text().ends_with(&[0]));
     }
 }

@@ -1,0 +1,55 @@
+dxgi: a sequential swap chain keeps what it presented.
+
+With DXGI_SWAP_EFFECT_SEQUENTIAL and FLIP_SEQUENTIAL the back buffer holds,
+after Present, the frame just presented, and programs draw on top of it:
+Microsoft 365 presents only the rectangles it redrew (Present1 with dirty
+rectangles). wined3d rotates its back buffers instead, so the next back
+buffer held an older frame and Word's page went black outside the line
+being typed. After a present the frame presented is copied back into the
+new back buffer.
+
+--- a/dlls/dxgi/swapchain.c	2026-12-11 02:36:12.807935234 +0000
++++ b/dlls/dxgi/swapchain.c	2026-12-11 02:36:22.530193347 +0000
+@@ -301,6 +301,31 @@
+ 
+ /* IDXGISwapChain1 methods */
+ 
++/* With a sequential swap effect the back buffer holds, after a present, what
++ * was presented, and programs (Office, which presents only the rectangles it
++ * drew) draw on top of it. wined3d rotates its back buffers instead, so the
++ * new back buffer holds an older frame: copy the presented one back into it. */
++static void d3d11_swapchain_keep_contents(struct d3d11_swapchain *swapchain)
++{
++    struct wined3d_swapchain_desc desc;
++    struct wined3d_texture *first, *last;
++    struct wined3d_device *device;
++
++    wined3d_mutex_lock();
++    wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &desc);
++    if (desc.backbuffer_count > 1 && (desc.swap_effect == WINED3D_SWAP_EFFECT_SEQUENTIAL
++            || desc.swap_effect == WINED3D_SWAP_EFFECT_FLIP_SEQUENTIAL))
++    {
++        device = wined3d_swapchain_get_device(swapchain->wined3d_swapchain);
++        first = wined3d_swapchain_get_back_buffer(swapchain->wined3d_swapchain, 0);
++        last = wined3d_swapchain_get_back_buffer(swapchain->wined3d_swapchain, desc.backbuffer_count - 1);
++        if (first && last)
++            wined3d_device_context_copy_resource(wined3d_device_get_immediate_context(device),
++                    wined3d_texture_get_resource(first), wined3d_texture_get_resource(last));
++    }
++    wined3d_mutex_unlock();
++}
++
+ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
+         unsigned int sync_interval, unsigned int flags)
+ {
+@@ -324,7 +349,10 @@
+     }
+ 
+     if (SUCCEEDED(hr = wined3d_swapchain_present(swapchain->wined3d_swapchain, NULL, NULL, NULL, sync_interval, 0)))
++    {
+         InterlockedIncrement(&swapchain->present_count);
++        d3d11_swapchain_keep_contents(swapchain);
++    }
+     return hr;
+ }
+ 

@@ -324,10 +324,28 @@ pub fn plan(wanted: Vec<Pkg>, step: &mut dyn FnMut(Step<'_>)) -> Result<(Plan, V
 }
 
 /// The plan to install `wanted` with an index already loaded.
-pub fn plan_in(wanted: Vec<Pkg>, idx: &Index, sources: Vec<Source>) -> Result<(Plan, Vec<Source>), String> {
+pub fn plan_in(mut wanted: Vec<Pkg>, idx: &Index, sources: Vec<Source>) -> Result<(Plan, Vec<Source>), String> {
     let installed = installed();
-    resolve::plan(&installed, idx, wanted).map(|p| (p, sources)).map_err(|e| explain(&e, &installed))
+    let mut plan = resolve::plan(&installed, idx, wanted.clone()).map_err(|e| explain(&e, &installed))?;
+    // What a program needs here and Debian does not ask for: with the plan's
+    // packages, plan again once.
+    let has = |n: &str| plan.packages.iter().chain(&installed).any(|p| p.name == n);
+    let more: Vec<Pkg> = COMPANIONS
+        .iter()
+        .filter(|(with, add)| has(with) && !has(add))
+        .filter_map(|(_, add)| resolve::by_name(idx, add).ok())
+        .collect();
+    if !more.is_empty() {
+        wanted.extend(more);
+        plan = resolve::plan(&installed, idx, wanted).map_err(|e| explain(&e, &installed))?;
+    }
+    Ok((plan, sources))
 }
+
+/// (a package, what comes with it): Qt draws on justOS through Wayland
+/// (QT_QPA_PLATFORM, see linux), whose plugin Debian only recommends: without
+/// it a Qt program (VLC) has no window.
+const COMPANIONS: &[(&str, &str)] = &[("libqt5gui5", "qtwayland5"), ("libqt5gui5t64", "qtwayland5"), ("libqt6gui6", "qt6-wayland")];
 
 /// The archive's package for a name (`deb get <name>`).
 pub fn find(idx: &Index, name: &str) -> Result<Pkg, String> {

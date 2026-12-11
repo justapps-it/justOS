@@ -90,6 +90,8 @@ METRIC = {
     "Calibri": "Carlito",
     "Cambria": "Caladea",
 }
+OFFICE_PROGRAMS = ["WINWORD.EXE", "EXCEL.EXE", "POWERPNT.EXE", "OUTLOOK.EXE", "ONENOTE.EXE",
+                   "MSACCESS.EXE", "MSPUB.EXE"]
 FONT_DIRS = ["usr/share/fonts/truetype/liberation", "usr/share/fonts/truetype/crosextra"]
 
 
@@ -117,6 +119,13 @@ def section(metric: bool = False) -> list[str]:
     # Debugger value Wine starts winedbg all the same. An override of ""
     # disables the program, so the debugger cannot start.
     lines += ['HKCU,"Software\\Wine\\DllOverrides","winedbg.exe",,""']
+    # Microsoft 365 brings its own RICHED20.DLL (RichEdit 8, in Microsoft
+    # Shared\Office16) and loads it by its path; Wine loads its own riched20
+    # in its place all the same (it prefers a builtin unless the builtin is
+    # marked otherwise), and Excel ended on a null pointer in it on opening
+    # a workbook. Office's programs take the one they bring.
+    lines += [f'HKCU,"Software\\Wine\\AppDefaults\\{exe}\\DllOverrides","riched20",,"native,builtin"'
+              for exe in OFFICE_PROGRAMS]
     # Wine's light visual style would paint over these colours.
     lines += ['HKCU,"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager","ThemeActive",,"0"']
     # A Windows service has 3 minutes (Wine's default is 10 seconds) to

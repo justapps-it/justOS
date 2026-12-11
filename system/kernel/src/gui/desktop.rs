@@ -1558,7 +1558,7 @@ impl Desktop {
         let cwd = fs::abs(&s.cwd).unwrap_or_else(|_| Path::root("sys"));
         match fs::abs(&s.program)
             .map_err(|_| justdk::syscall::Error::NotFound)
-            .and_then(|p| crate::user::spawn_env(&p, &s.args, cwd, s.env.clone()))
+            .and_then(|p| crate::user::spawn_desktop(&p, &s.args, cwd, s.env.clone()))
         {
             Ok(pid) => {
                 if s.program == apps::WINE {
@@ -1901,7 +1901,12 @@ impl Desktop {
     /// there.
     fn reload_pinned(&mut self, l: &mut Looper) {
         self.settings_seen = settings::changes();
-        let chosen = settings::get().dock;
+        let now = settings::get();
+        if now.bar_autohide != self.sh.autohide {
+            self.sh.autohide = now.bar_autohide;
+            self.sync_hidden(l);
+        }
+        let chosen = now.dock;
         if chosen != self.pins_from {
             self.damage_bar(l);
             self.pinned = load_pinned(chosen.as_deref());
@@ -2394,6 +2399,21 @@ impl Desktop {
                 }
                 Some(Drag::Body(id)) => {
                     let mut out = None;
+                    // The program asked for a move (a press on a title row
+                    // of its own): the desktop moves the window from here.
+                    let moved = self.window_mut(id).and_then(|win| {
+                        if !win.app.take_move() || win.zoomed() {
+                            return None;
+                        }
+                        let body = win.body();
+                        let action = win.app.release(body);
+                        Some((action, x - win.rect.x, y - win.rect.y))
+                    });
+                    if let Some((action, dx, dy)) = moved {
+                        self.drag = Some(Drag::Move(id, dx, dy));
+                        self.act(l, Some(id), action);
+                        return;
+                    }
                     if let Some(win) = self.window_mut(id) {
                         let body = win.body();
                         if win.app.drag(x - body.x, y - body.y, body) {
@@ -3186,6 +3206,10 @@ impl Desktop {
                     if ticked && !w.minimized {
                         let body = w.body();
                         l.damage(w.app.changed(body).map_or(body, |r| r.intersect(&body)));
+                    }
+                    let before = w.bounds();
+                    if w.fit_title() {
+                        l.damage(before.union(&w.bounds()));
                     }
                     // A new title (Firefox names its window after the page).
                     if !w.minimized && w.shown(self.space) && w.app.title() != w.drawn_title {

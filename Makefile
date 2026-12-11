@@ -115,6 +115,9 @@ LINUX_PKGS += xz-utils
 LINUX_PKGS += perl-base debianutils init-system-helpers debconf sensible-utils ucf base-passwd login.defs passwd adduser findutils mawk gzip hostname bash util-linux
 LINUX_PKGS += libpam0g libpam-modules-bin libpam-modules libpam-runtime x11-common procps tzdata media-types netbase
 LINUX_PKGS += dbus-bin dbus-daemon dbus-session-bus-common dbus-system-bus-common dbus-x11
+# More packages in the tree, for trying a program of the store without
+# installing it (make image EXTRA_PKGS="vlc audacity" LINUX=... ROOT=...).
+LINUX_PKGS += $(EXTRA_PKGS)
 LINUX_DIST ?= trixie
 # Linux programs speak Italian, like the rest of justOS: debroot.py
 # compiles these glibc locales into the tree and keeps the translations
@@ -207,7 +210,7 @@ ifeq ($(PROFILE),release)
 CARGO_PROFILE := --release
 endif
 
-.PHONY: photos all uefi system tools live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-windisks test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-secureboot test-wifi test-win3d
+.PHONY: photos all uefi system tools justwl live-root root linux-root image wine-image test-image iso run-iso test-iso run run-q35 run-nvme run-uefi test test-uefi test-drivers test-windisks test-compat test-audio test-display test-acpi test-bt test-net test-linux test-wayland test-winprep test-wine-audio test-gtk test-update shots assets check updates clean $(PACKAGES) shots-install test-install test-secureboot test-wifi test-win3d
 
 all: image
 
@@ -237,6 +240,12 @@ system:
 tools:
 	cd tools && $(CARGO) build --release
 
+# The Wayland compositor: a Linux program (static, musl), so that a bug in
+# it ends it and not the system (the kernel starts it again).
+JUSTWL := system/target/x86_64-unknown-linux-musl/release/justwl
+justwl:
+	cd system/linux/justwl && $(CARGO) build --release --target x86_64-unknown-linux-musl --target-dir ../../target
+
 $(PACKAGES): $(BUILD)/drivers/%.jdp: system tools
 	@mkdir -p $(BUILD)/drivers
 	$(JUSTTOOL) pack system/drivers/$*/driver.manifest $(TARGET)/$* $@
@@ -255,7 +264,7 @@ linux-root:
 # are the whole system volume of the live CD ($(LIVE_ROOT)), without the
 # Linux libraries: it is read into memory at boot, and Debian's tree (GTK,
 # Firefox, Wine) is many times the rest.
-live-root: system tools
+live-root: system tools justwl
 	rm -rf $(LIVE_ROOT)
 	mkdir -p $(LIVE_ROOT)/apps
 	cp -r rootfs/. $(LIVE_ROOT)/
@@ -266,6 +275,8 @@ live-root: system tools
 	mkdir -p $(LIVE_ROOT)/usr/share/fonts/truetype/justos
 	cp tools/assets/fonts/Allo.ttf tools/assets/fonts/Allo-OFL.txt $(LIVE_ROOT)/usr/share/fonts/truetype/justos/
 	gzip -dc system/kernel/assets/fonts@2x.bin.gz > $(LIVE_ROOT)/system/fonts@2x.bin
+	mkdir -p $(LIVE_ROOT)/usr/libexec/justos
+	cp $(JUSTWL) $(LIVE_ROOT)/usr/libexec/justos/justwl
 
 # The disk image's system volume: justOS's files and the Linux libraries.
 GTK_LIB := $(ROOT)/usr/lib/x86_64-linux-gnu
@@ -436,7 +447,7 @@ photos:
 	tools/assets/gen_thumbs.py rootfs/system/gui/wallpapers
 
 check:
-	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p justdk -p justfs -p justfat -p justntfs -p justi2c -p justgfx -p justimage -p justmath -p justtls -p justzip -p justjson -p justdex -p justaml -p justdeb -p justsbc -p justwifi -p justshell
+	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p justdk -p justfs -p justfat -p justntfs -p justi2c -p justgfx -p justimage -p justmath -p justtls -p justzip -p justjson -p justdex -p justaml -p justdeb -p justsbc -p justwifi -p justshell -p justsetup
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p rtw8852be --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p iwlwifi --lib
 	cd tools && $(CARGO) test --release

@@ -1,0 +1,12 @@
+[package]
+name = "justsetup"
+description = "The first start's logic for justOS: the profiles' manifests, the plan and the queue of what they install in the background, and the setup's state machine (no_std, tested on the host)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

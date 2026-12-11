@@ -1,0 +1,427 @@
+sppc: take licenses without a licensing service.
+
+Microsoft 365's installer runs integrator.exe, which installs Office's
+licenses with SLInstallLicense; that was a stub, so integrator aborted
+and the installation stopped at 92% (error 17002, "Licenses
+Installation", 0x80000100). Licenses and product keys are now accepted
+and given an id made from their contents, and lookups find nothing, as
+on a machine where Office is licensed through an account.
+
+Word, Excel and PowerPoint then load their application policies at start
+(SLLoadApplicationPolicies, a stub, ended Word there); the context opens
+and each policy is not found, for the same reason.
+
+Authentication data, genuine information, product key ids, re-arming and
+plugins (SLSetAuthenticationData, the next stub Word reached, and the
+rest) follow the same rule: what is given is taken, what is asked for is
+not found.
+
+--- a/dlls/sppc/sppc.spec	2026-12-11 00:45:15.115253183 +0000
++++ b/dlls/sppc/sppc.spec	2026-12-11 00:49:14.522239038 +0000
+@@ -18,50 +18,50 @@
+ @ stub SLpTriggerServiceWorker
+ @ stub SLpVLActivateProduct
+ @ stdcall SLClose(ptr)
+-@ stub SLConsumeRight
++@ stdcall SLConsumeRight(ptr ptr ptr wstr ptr)
+ @ stub SLDepositMigrationBlob
+ @ stub SLDepositOfflineConfirmationId
+ @ stub SLDepositOfflineConfirmationIdEx
+ @ stub SLDepositStoreToken
+-@ stub SLFireEvent
++@ stdcall SLFireEvent(ptr wstr ptr)
+ @ stub SLGatherMigrationBlob
+ @ stub SLGatherMigrationBlobEx
+ @ stub SLGenerateOfflineInstallationId
+ @ stub SLGenerateOfflineInstallationIdEx
+-@ stub SLGetActiveLicenseInfo
+-@ stub SLGetApplicationInformation
+-@ stub SLGetApplicationPolicy
+-@ stub SLGetAuthenticationResult
++@ stdcall SLGetActiveLicenseInfo(ptr ptr ptr ptr)
++@ stdcall SLGetApplicationInformation(ptr ptr wstr ptr ptr ptr)
++@ stdcall SLGetApplicationPolicy(ptr wstr ptr ptr ptr)
++@ stdcall SLGetAuthenticationResult(ptr ptr ptr)
+ @ stub SLGetEncryptedPIDEx
+-@ stub SLGetGenuineInformation
+-@ stub SLGetInstalledProductKeyIds
+-@ stub SLGetLicense
+-@ stub SLGetLicenseFileId
+-@ stub SLGetLicenseInformation
++@ stdcall SLGetGenuineInformation(ptr wstr ptr ptr ptr)
++@ stdcall SLGetInstalledProductKeyIds(ptr ptr ptr ptr)
++@ stdcall SLGetLicense(ptr ptr ptr ptr)
++@ stdcall SLGetLicenseFileId(ptr long ptr ptr)
++@ stdcall SLGetLicenseInformation(ptr ptr wstr ptr ptr ptr)
+ @ stdcall SLGetLicensingStatusInformation(ptr ptr ptr wstr ptr ptr)
+-@ stub SLGetPKeyId
+-@ stub SLGetPKeyInformation
+-@ stub SLGetPolicyInformation
+-@ stub SLGetPolicyInformationDWORD
+-@ stub SLGetProductSkuInformation
+-@ stub SLGetSLIDList
+-@ stub SLGetServiceInformation
+-@ stub SLInstallLicense
+-@ stub SLInstallProofOfPurchase
++@ stdcall SLGetPKeyId(ptr wstr wstr long ptr ptr)
++@ stdcall SLGetPKeyInformation(ptr ptr wstr ptr ptr ptr)
++@ stdcall SLGetPolicyInformation(ptr wstr ptr ptr ptr)
++@ stdcall SLGetPolicyInformationDWORD(ptr wstr ptr)
++@ stdcall SLGetProductSkuInformation(ptr ptr wstr ptr ptr ptr)
++@ stdcall SLGetSLIDList(ptr long ptr long ptr ptr)
++@ stdcall SLGetServiceInformation(ptr wstr ptr ptr ptr)
++@ stdcall SLInstallLicense(ptr long ptr ptr)
++@ stdcall SLInstallProofOfPurchase(ptr wstr wstr long ptr ptr)
+ @ stub SLInstallProofOfPurchaseEx
+ @ stub SLIsGenuineLocalEx
+-@ stub SLLoadApplicationPolicies
++@ stdcall SLLoadApplicationPolicies(ptr ptr long ptr)
+ @ stdcall SLOpen(ptr)
+ @ stdcall SLPersistApplicationPolicies(ptr ptr long)
+ @ stub SLPersistRTSPayloadOverride
+-@ stub SLReArm
+-@ stub SLRegisterEvent
+-@ stub SLRegisterPlugin
+-@ stub SLSetAuthenticationData
+-@ stub SLSetCurrentProductKey
+-@ stub SLSetGenuineInformation
+-@ stub SLUninstallLicense
+-@ stub SLUninstallProofOfPurchase
+-@ stub SLUnloadApplicationPolicies
+-@ stub SLUnregisterEvent
+-@ stub SLUnregisterPlugin
++@ stdcall SLReArm(ptr ptr ptr long)
++@ stdcall SLRegisterEvent(ptr wstr ptr ptr)
++@ stdcall SLRegisterPlugin(ptr wstr ptr)
++@ stdcall SLSetAuthenticationData(ptr long ptr)
++@ stdcall SLSetCurrentProductKey(ptr ptr ptr)
++@ stdcall SLSetGenuineInformation(ptr wstr long long ptr)
++@ stdcall SLUninstallLicense(ptr ptr)
++@ stdcall SLUninstallProofOfPurchase(ptr ptr)
++@ stdcall SLUnloadApplicationPolicies(ptr long)
++@ stdcall SLUnregisterEvent(ptr wstr ptr ptr)
++@ stdcall SLUnregisterPlugin(ptr wstr ptr)
+--- a/dlls/sppc/sppc.c	2026-12-11 00:45:15.115153394 +0000
++++ b/dlls/sppc/sppc.c	2026-12-11 00:49:14.523181878 +0000
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include <stdarg.h>
++#include <string.h>
+ 
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+@@ -67,3 +68,313 @@
+ 
+     return S_OK;
+ }
++
++/* Office's integrator installs its licenses here, and its programs look
++ * them up. No Software Protection Platform runs, so a license is taken
++ * and forgotten: lookups find nothing, which is what Office sees on a
++ * machine where it is licensed through an account instead. */
++
++static void license_file_id(UINT size, const BYTE *blob, SLID *id)
++{
++    ULONGLONG h1 = 0xcbf29ce484222325ull, h2 = 0x84222325cbf29ce4ull;
++    UINT i;
++
++    for (i = 0; i < size; i++)
++    {
++        h1 = (h1 ^ blob[i]) * 0x100000001b3ull;
++        h2 = (h2 ^ blob[size - 1 - i]) * 0x100000001b3ull;
++    }
++    memcpy(id, &h1, sizeof(h1));
++    memcpy((BYTE *)id + sizeof(h1), &h2, sizeof(h2));
++}
++
++HRESULT WINAPI SLGetLicenseFileId(HSLC handle, UINT size, const BYTE *blob, SLID *id)
++{
++    TRACE("(%p %u %p %p)\n", handle, size, blob, id);
++
++    if (!handle || !size || !blob || !id)
++        return E_INVALIDARG;
++    license_file_id(size, blob, id);
++    return S_OK;
++}
++
++HRESULT WINAPI SLInstallLicense(HSLC handle, UINT size, const BYTE *blob, SLID *id)
++{
++    FIXME("(%p %u %p %p) semi-stub\n", handle, size, blob, id);
++
++    return SLGetLicenseFileId(handle, size, blob, id);
++}
++
++HRESULT WINAPI SLUninstallLicense(HSLC handle, const SLID *id)
++{
++    FIXME("(%p %s) semi-stub\n", handle, wine_dbgstr_guid(id));
++
++    return handle && id ? S_OK : E_INVALIDARG;
++}
++
++HRESULT WINAPI SLInstallProofOfPurchase(HSLC handle, const WCHAR *algorithm, const WCHAR *key,
++                                        UINT size, BYTE *data, SLID *id)
++{
++    FIXME("(%p %s %p %u %p %p) semi-stub\n", handle, debugstr_w(algorithm), key, size, data, id);
++
++    if (!handle || !key || !id)
++        return E_INVALIDARG;
++    license_file_id(lstrlenW(key) * sizeof(WCHAR), (const BYTE *)key, id);
++    return S_OK;
++}
++
++HRESULT WINAPI SLUninstallProofOfPurchase(HSLC handle, const SLID *id)
++{
++    FIXME("(%p %s) semi-stub\n", handle, wine_dbgstr_guid(id));
++
++    return handle && id ? S_OK : E_INVALIDARG;
++}
++
++HRESULT WINAPI SLSetCurrentProductKey(HSLC handle, const SLID *sku, const SLID *key)
++{
++    FIXME("(%p %s %s) semi-stub\n", handle, wine_dbgstr_guid(sku), wine_dbgstr_guid(key));
++
++    return handle && sku && key ? S_OK : E_INVALIDARG;
++}
++
++HRESULT WINAPI SLGetSLIDList(HSLC handle, UINT query_type, const SLID *query, UINT return_type,
++                             UINT *count, SLID **ids)
++{
++    FIXME("(%p %u %s %u %p %p) stub\n", handle, query_type, wine_dbgstr_guid(query), return_type, count, ids);
++
++    if (!handle || !count || !ids)
++        return E_INVALIDARG;
++    *count = 0;
++    *ids = NULL;
++    return SL_E_VALUE_NOT_FOUND;
++}
++
++HRESULT WINAPI SLGetInstalledProductKeyIds(HSLC handle, const SLID *sku, UINT *count, SLID **ids)
++{
++    FIXME("(%p %s %p %p) stub\n", handle, wine_dbgstr_guid(sku), count, ids);
++
++    if (!handle || !count || !ids)
++        return E_INVALIDARG;
++    *count = 0;
++    *ids = NULL;
++    return SL_E_VALUE_NOT_FOUND;
++}
++
++static HRESULT value_not_found(UINT *size, BYTE **value)
++{
++    if (!size || !value)
++        return E_INVALIDARG;
++    *size = 0;
++    *value = NULL;
++    return SL_E_VALUE_NOT_FOUND;
++}
++
++/* The policies a program's licenses give it. Without a licensing service
++ * a program has none: the context opens, and each policy is not found,
++ * as for a program licensed through an account. */
++static const char policy_context_tag[] = "sppc policy context";
++
++HRESULT WINAPI SLLoadApplicationPolicies(const SLID *app, const SLID *product, DWORD flags, HANDLE *context)
++{
++    TRACE("(%s,%s,%lx,%p)\n", wine_dbgstr_guid(app), wine_dbgstr_guid(product), flags, context);
++
++    if (!app || !context)
++        return E_INVALIDARG;
++
++    *context = (HANDLE)policy_context_tag;
++    return S_OK;
++}
++
++HRESULT WINAPI SLGetApplicationPolicy(HANDLE context, const WCHAR *name, SLDATATYPE *type, UINT *size, BYTE **value)
++{
++    TRACE("(%p,%s,%p,%p,%p)\n", context, debugstr_w(name), type, size, value);
++
++    if (context != (HANDLE)policy_context_tag || !name)
++        return E_INVALIDARG;
++    if (type)
++        *type = SL_DATA_NONE;
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLUnloadApplicationPolicies(HANDLE context, DWORD flags)
++{
++    TRACE("(%p,%lx)\n", context, flags);
++
++    if (context != (HANDLE)policy_context_tag)
++        return E_INVALIDARG;
++    return S_OK;
++}
++
++/* Authentication, genuine state and plugins belong to the licensing
++ * service, which is not there: data given is taken, data asked for is
++ * not found. */
++HRESULT WINAPI SLSetAuthenticationData(HSLC handle, UINT size, const BYTE *data)
++{
++    TRACE("(%p %u %p)\n", handle, size, data);
++    if (!handle || (size && !data))
++        return E_INVALIDARG;
++    return S_OK;
++}
++
++HRESULT WINAPI SLGetAuthenticationResult(HSLC handle, UINT *size, BYTE **value)
++{
++    TRACE("(%p %p %p)\n", handle, size, value);
++    if (!handle)
++        return E_INVALIDARG;
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetActiveLicenseInfo(HSLC handle, const SLID *reserved, UINT *size, BYTE **value)
++{
++    TRACE("(%p %s %p %p)\n", handle, wine_dbgstr_guid(reserved), size, value);
++    if (!handle)
++        return E_INVALIDARG;
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetGenuineInformation(const SLID *query, const WCHAR *name, SLDATATYPE *type,
++                                       UINT *size, BYTE **value)
++{
++    TRACE("(%s %s %p %p %p)\n", wine_dbgstr_guid(query), debugstr_w(name), type, size, value);
++    if (!query || !name)
++        return E_INVALIDARG;
++    if (type)
++        *type = SL_DATA_NONE;
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLSetGenuineInformation(const SLID *query, const WCHAR *name, SLDATATYPE type,
++                                       UINT size, const BYTE *value)
++{
++    TRACE("(%s %s %u %u %p)\n", wine_dbgstr_guid(query), debugstr_w(name), type, size, value);
++    if (!query || !name || (size && !value))
++        return E_INVALIDARG;
++    return S_OK;
++}
++
++HRESULT WINAPI SLGetPKeyId(HSLC handle, const WCHAR *algorithm, const WCHAR *key, UINT size,
++                           const BYTE *data, SLID *id)
++{
++    TRACE("(%p %s %s %u %p %p)\n", handle, debugstr_w(algorithm), debugstr_w(key), size, data, id);
++    if (!handle || !key || !id)
++        return E_INVALIDARG;
++    /* The same id SLInstallProofOfPurchase gives the key. */
++    license_file_id(lstrlenW(key) * sizeof(WCHAR), (const BYTE *)key, id);
++    return S_OK;
++}
++
++HRESULT WINAPI SLReArm(HSLC handle, const SLID *app, const SLID *sku, UINT flags)
++{
++    TRACE("(%p %s %s %#x)\n", handle, wine_dbgstr_guid(app), wine_dbgstr_guid(sku), flags);
++    if (!handle)
++        return E_INVALIDARG;
++    return S_OK;
++}
++
++HRESULT WINAPI SLRegisterPlugin(HSLC handle, const WCHAR *name, const SLID *app)
++{
++    TRACE("(%p %s %s)\n", handle, debugstr_w(name), wine_dbgstr_guid(app));
++    if (!handle || !name)
++        return E_INVALIDARG;
++    return S_OK;
++}
++
++HRESULT WINAPI SLUnregisterPlugin(HSLC handle, const WCHAR *name, const SLID *app)
++{
++    TRACE("(%p %s %s)\n", handle, debugstr_w(name), wine_dbgstr_guid(app));
++    if (!handle || !name)
++        return E_INVALIDARG;
++    return S_OK;
++}
++
++HRESULT WINAPI SLGetLicense(HSLC handle, const SLID *id, UINT *size, BYTE **blob)
++{
++    FIXME("(%p %s %p %p) stub\n", handle, wine_dbgstr_guid(id), size, blob);
++
++    return value_not_found(size, blob);
++}
++
++HRESULT WINAPI SLGetLicenseInformation(HSLC handle, const SLID *id, const WCHAR *name,
++                                       SLDATATYPE *type, UINT *size, BYTE **value)
++{
++    FIXME("(%p %s %s %p %p %p) stub\n", handle, wine_dbgstr_guid(id), debugstr_w(name), type, size, value);
++
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetPKeyInformation(HSLC handle, const SLID *id, const WCHAR *name,
++                                    SLDATATYPE *type, UINT *size, BYTE **value)
++{
++    FIXME("(%p %s %s %p %p %p) stub\n", handle, wine_dbgstr_guid(id), debugstr_w(name), type, size, value);
++
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetProductSkuInformation(HSLC handle, const SLID *sku, const WCHAR *name,
++                                          SLDATATYPE *type, UINT *size, BYTE **value)
++{
++    FIXME("(%p %s %s %p %p %p) stub\n", handle, wine_dbgstr_guid(sku), debugstr_w(name), type, size, value);
++
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetApplicationInformation(HSLC handle, const SLID *app, const WCHAR *name,
++                                           SLDATATYPE *type, UINT *size, BYTE **value)
++{
++    FIXME("(%p %s %s %p %p %p) stub\n", handle, wine_dbgstr_guid(app), debugstr_w(name), type, size, value);
++
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetServiceInformation(HSLC handle, const WCHAR *name, SLDATATYPE *type,
++                                       UINT *size, BYTE **value)
++{
++    FIXME("(%p %s %p %p %p) stub\n", handle, debugstr_w(name), type, size, value);
++
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetPolicyInformation(HSLC handle, const WCHAR *name, SLDATATYPE *type,
++                                      UINT *size, BYTE **value)
++{
++    FIXME("(%p %s %p %p %p) stub\n", handle, debugstr_w(name), type, size, value);
++
++    return value_not_found(size, value);
++}
++
++HRESULT WINAPI SLGetPolicyInformationDWORD(HSLC handle, const WCHAR *name, DWORD *value)
++{
++    FIXME("(%p %s %p) stub\n", handle, debugstr_w(name), value);
++
++    return value ? SL_E_VALUE_NOT_FOUND : E_INVALIDARG;
++}
++
++HRESULT WINAPI SLConsumeRight(HSLC handle, const SLID *app, const SLID *sku, const WCHAR *right,
++                              void *reserved)
++{
++    FIXME("(%p %s %s %s %p) stub\n", handle, wine_dbgstr_guid(app), wine_dbgstr_guid(sku),
++          debugstr_w(right), reserved);
++
++    return SL_E_RIGHT_NOT_GRANTED;
++}
++
++HRESULT WINAPI SLFireEvent(HSLC handle, const WCHAR *event, const SLID *app)
++{
++    FIXME("(%p %s %s) stub\n", handle, debugstr_w(event), wine_dbgstr_guid(app));
++
++    return S_OK;
++}
++
++HRESULT WINAPI SLRegisterEvent(HSLC handle, const WCHAR *event, const SLID *app, HANDLE notify)
++{
++    FIXME("(%p %s %s %p) stub\n", handle, debugstr_w(event), wine_dbgstr_guid(app), notify);
++
++    return S_OK;
++}
++
++HRESULT WINAPI SLUnregisterEvent(HSLC handle, const WCHAR *event, const SLID *app, HANDLE notify)
++{
++    FIXME("(%p %s %s %p) stub\n", handle, debugstr_w(event), wine_dbgstr_guid(app), notify);
++
++    return S_OK;
++}

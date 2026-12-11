@@ -1,0 +1,117 @@
+msxml3: The xml of an element declares the namespaces it takes from above.
+
+Windows writes <appv:Extensions xmlns:appv="..."> for the xml of an element
+whose prefix an ancestor declares; Wine wrote <appv:Extensions> alone, and
+loadXML of that gave nodes of no namespace. Office's Click-to-Run copies its
+AppX manifest's appv:Extensions so, puts the copy in place of the original
+and then looks for //appv:Extensions: on Wine it found nothing, kept the
+original, and its removeChild of it failed (E_INVALIDARG), so the
+installation stopped at 63% with error 17002 ("Failed to refresh the merged
+AppX manifest"). Before the dump, the namespaces that the element, its
+attributes and its children use and that the subtree does not declare are
+declared on the element; afterwards they go again.
+
+--- a/dlls/msxml3/node.c	2026-12-10 21:50:41.687945115 +0000
++++ b/dlls/msxml3/node.c	2026-12-10 21:51:11.332014286 +0000
+@@ -933,10 +933,91 @@
+  * reproduce behaviour exactly.
+  *
+  */
++/* Adds to *added a declaration of ns, which node of top's subtree uses,
++ * when the subtree does not declare it and *added has not its prefix yet. */
++static void need_ns(xmlNodePtr top, xmlNodePtr node, xmlNsPtr ns, xmlNsPtr *added, int *count)
++{
++    xmlNsPtr def, new_ns;
++
++    if (!ns || !ns->href) return;
++    if (ns->prefix && xmlStrEqual(ns->prefix, (const xmlChar *)"xml")) return;
++    for (;; node = node->parent)
++    {
++        for (def = node->nsDef; def; def = def->next)
++            if (def == ns) return;
++        if (node == top) break;
++    }
++    for (def = top->nsDef; def; def = def->next)
++        if (xmlStrEqual(def->prefix, ns->prefix)) return;
++    for (def = *added; def; def = def->next)
++        if (xmlStrEqual(def->prefix, ns->prefix)) return;
++
++    if (!(new_ns = xmlNewNs(NULL, ns->href, ns->prefix))) return;
++    new_ns->next = *added;
++    *added = new_ns;
++    (*count)++;
++}
++
++/* Like Windows, the xml of an element under another one declares the
++ * namespaces that it, its attributes and its children take from above it:
++ * <appv:Extensions xmlns:appv="..."> and not <appv:Extensions> alone, which
++ * parses into a node of no namespace (Office's Click-to-Run loads it into a
++ * document of its own, and its namespace queries find nothing there then).
++ * The declarations go at the head of top's nsDef for the dump; returns how
++ * many, for remove_ns_decls(). */
++static int add_ns_decls(xmlNodePtr top)
++{
++    xmlNsPtr added = NULL, last;
++    xmlNodePtr node = top;
++    int count = 0;
++
++    if (top->type != XML_ELEMENT_NODE || !top->parent || top->parent->type != XML_ELEMENT_NODE)
++        return 0;
++
++    while (node)
++    {
++        if (node->type == XML_ELEMENT_NODE)
++        {
++            xmlAttrPtr attr;
++
++            need_ns(top, node, node->ns, &added, &count);
++            for (attr = node->properties; attr; attr = attr->next)
++                need_ns(top, node, attr->ns, &added, &count);
++            if (node->children)
++            {
++                node = node->children;
++                continue;
++            }
++        }
++        while (node != top && !node->next) node = node->parent;
++        if (node == top) break;
++        node = node->next;
++    }
++
++    if (!count) return 0;
++    for (last = added; last->next; last = last->next) ;
++    last->next = top->nsDef;
++    top->nsDef = added;
++    return count;
++}
++
++static void remove_ns_decls(xmlNodePtr top, int count)
++{
++    while (count--)
++    {
++        xmlNsPtr ns = top->nsDef;
++
++        top->nsDef = ns->next;
++        ns->next = NULL;
++        xmlFreeNs(ns);
++    }
++}
++
+ HRESULT node_get_xml(xmlnode *This, BOOL ensure_eol, BSTR *ret)
+ {
+     xmlBufferPtr xml_buf;
+     xmlNodePtr xmldecl;
++    int ns_decls;
+     int size;
+ 
+     if(!ret)
+@@ -950,7 +1031,9 @@
+ 
+     xmldecl = xmldoc_unlink_xmldecl( This->node->doc );
+ 
++    ns_decls = add_ns_decls(This->node);
+     size = xmlNodeDump(xml_buf, This->node->doc, This->node, 0, 1);
++    remove_ns_decls(This->node, ns_decls);
+     if(size > 0) {
+         const xmlChar *buf_content;
+         BSTR content;

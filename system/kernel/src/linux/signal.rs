@@ -339,6 +339,23 @@ pub fn terminal_stop(pid: u32) -> bool {
     with_state_of(pid, |_| ()).is_some() && send(pid, None, SIGTSTP, info(SIGTSTP, SI_KERNEL, 0))
 }
 
+/// A background process group read the terminal: SIGTTIN for the whole
+/// group (it stops, unless it handles the signal), or EIO if the reader
+/// ignores or blocks it, or its group is orphaned.
+pub fn tty_input() -> i64 {
+    let me = task::current_tid();
+    let pid = task::current_pid();
+    let refused = with_state(|st| action(st, SIGTTIN) == Action::Ignore || mask_of(st, me) & bit(SIGTTIN) != 0);
+    if refused {
+        return -super::err::EIO;
+    }
+    let Some((pgid, _)) = user::group_of(pid) else { return -super::err::EIO };
+    for id in user::group_members(pgid) {
+        send(id, None, SIGTTIN, info(SIGTTIN, SI_KERNEL, 0));
+    }
+    -ERESTART
+}
+
 /// `fg` and `bg`: a stopped program goes on (SIGCONT).
 pub fn resume(pid: u32) {
     send(pid, None, SIGCONT, info(SIGCONT, SI_KERNEL, 0));
@@ -1002,18 +1019,29 @@ pub fn sys_sigaltstack(ss: u64, old: u64) -> i64 {
 }
 
 pub fn sys_kill(pid: i64, sig: u64) -> i64 {
+    // pid_t is an int: the upper half of the register is not part of it.
+    let pid = pid as i32 as i64;
     if sig > 64 {
         return -err::EINVAL;
     }
     let me = task::current_pid();
-    let named = match pid {
-        0 => Some(me),
+    let group = match pid {
         // Every process: not something a program here gets to do.
         -1 => return 0,
-        // A process group: the one led by that process.
+        0 => user::group_of(me).map(|(g, _)| g),
         p if p < 0 => super::ns::global(p.unsigned_abs() as u32),
-        p => super::ns::global(p as u32),
+        _ => None,
     };
+    if let Some(g) = group {
+        // A process group: every process in it.
+        let members = user::group_members(g);
+        let mut sent = false;
+        for id in members {
+            sent |= send(id, None, sig as u32, info(sig as u32, SI_USER, super::ns::local_in(id, me)));
+        }
+        return if sent { 0 } else { -err::ESRCH };
+    }
+    let named = if pid <= 0 { None } else { super::ns::global(pid as u32) };
     let Some(target) = named else { return -err::ESRCH };
     if send(target, None, sig as u32, info(sig as u32, SI_USER, super::ns::local_in(target, me))) {
         0

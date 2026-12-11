@@ -6,8 +6,11 @@
 //! journal ($LogFile). Its journal is then emptied (all 0xFF), which tells
 //! Windows to start it afresh, and the volume is marked dirty from the
 //! first change until it is synced, so that a crash in between has Windows
-//! check it. Files Windows compresses or encrypts, sparse files and files
-//! whose attributes spill into other records stay read only.
+//! check it. Compressed files stay compressed (LZNT1, unit by unit),
+//! sparse files sparse; a file whose attributes go on in other records
+//! (an attribute list) is changed in the record that holds each one, and
+//! data that no longer fits its record moves to one of its own. Encrypted
+//! files stay read only, and so do folders with an attribute list.
 
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -27,6 +30,9 @@ const FIRST_FREE: u64 = 24;
 /// Attribute flags of data justOS does not write: compressed, encrypted,
 /// sparse.
 const FLAGS_KEPT: u16 = 0x00FF | 0x4000 | 0x8000;
+const FL_COMPRESSED: u16 = 0x00FF;
+const FL_ENCRYPTED: u16 = 0x4000;
+const FL_SPARSE: u16 = 0x8000;
 
 /// What writing needs.
 pub(crate) struct Rw {
@@ -259,6 +265,94 @@ impl<D: BlockDevice> NtfsFs<D> {
             return Err(Error::ReadOnly);
         }
         Ok(rec)
+    }
+
+    /// The base record of file `n`, to change: its attributes may go on
+    /// in records its attribute list names.
+    fn base_record(&mut self, n: u64) -> Result<Vec<u8>> {
+        let rec = self.record(n)?;
+        if le64(&rec, 0x20) & REF_MASK != 0 {
+            return Err(Error::ReadOnly);
+        }
+        Ok(rec)
+    }
+
+    /// Record `r` extending file `n` (or `n` itself), to change.
+    fn record_of(&mut self, n: u64, r: u64) -> Result<Vec<u8>> {
+        if r == n {
+            return self.base_record(n);
+        }
+        let rec = self.record(r)?;
+        if le64(&rec, 0x20) & REF_MASK != n || le16(&rec, 0x16) & 1 == 0 {
+            return Err(Error::Corrupt);
+        }
+        Ok(rec)
+    }
+
+    /// The attribute list of file `n`, when it has one.
+    fn attr_list(&mut self, n: u64) -> Result<Option<Vec<ListEntry>>> {
+        let rec = self.base_record(n)?;
+        let Some((at, len)) = find_attr(&rec, AT_LIST, &[]) else { return Ok(None) };
+        let a = parse_attr(&rec[at..at + len])?;
+        let raw = match a.resident {
+            Some(v) => v,
+            None => {
+                let d = Data { runs: a.runs, size: a.size, init: a.init, ..Data::default() };
+                self.read_all_data(&d)?
+            }
+        };
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + 0x1A <= raw.len() {
+            let len = le16(&raw, i + 4) as usize;
+            if len < 0x1A || i + len > raw.len() {
+                break;
+            }
+            let (nl, no) = (raw[i + 6] as usize, raw[i + 7] as usize);
+            let name = raw.get(i + no..i + no + 2 * nl).ok_or(Error::Corrupt)?;
+            out.push(ListEntry {
+                ty: le32(&raw, i),
+                name: name.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
+                vcn: le64(&raw, i + 8),
+                rf: le64(&raw, i + 0x10),
+                id: le16(&raw, i + 0x18),
+            });
+            i += len;
+        }
+        Ok(Some(out))
+    }
+
+    /// Writes the attribute list of file `n` anew.
+    fn put_list(&mut self, n: u64, list: &[ListEntry]) -> Result<()> {
+        let mut raw = Vec::new();
+        for e in list {
+            let len = align8(0x1A + 2 * e.name.len());
+            let mut b = vec![0u8; len];
+            put32(&mut b, 0, e.ty);
+            put16(&mut b, 4, len as u16);
+            b[6] = e.name.len() as u8;
+            b[7] = 0x1A;
+            put64(&mut b, 8, e.vcn);
+            put64(&mut b, 0x10, e.rf);
+            put16(&mut b, 0x18, e.id);
+            for (k, u) in e.name.iter().enumerate() {
+                put16(&mut b, 0x1A + 2 * k, *u);
+            }
+            raw.extend_from_slice(&b);
+        }
+        self.set_value(n, AT_LIST, &[], &raw)
+    }
+
+    /// The records file `n` takes: its own, then those its list names.
+    fn records_of(&mut self, n: u64) -> Result<Vec<u64>> {
+        let mut v = vec![n];
+        for e in self.attr_list(n)?.unwrap_or_default() {
+            let r = e.rf & REF_MASK;
+            if !v.contains(&r) {
+                v.push(r);
+            }
+        }
+        Ok(v)
     }
 
     /// `n` free clusters, near `near` if it can: their runs (cluster,
@@ -508,7 +602,7 @@ impl<D: BlockDevice> NtfsFs<D> {
     /// resident while it fits, else in clusters.
     fn set_value(&mut self, n: u64, ty: u32, name: &[u16], v: &[u8]) -> Result<()> {
         let cs = self.geo.cluster;
-        let mut rec = self.own_record(n)?;
+        let mut rec = self.base_record(n)?;
         let found = find_attr(&rec, ty, name);
         let old = match found {
             Some((at, len)) => Some(parse_attr(&rec[at..at + len])?),
@@ -556,7 +650,18 @@ impl<D: BlockDevice> NtfsFs<D> {
         self.begin()?;
         let cs = self.geo.cluster;
         let now = self.now();
-        let mut rec = self.own_record(n)?;
+        // The record that holds the data: with an attribute list, maybe
+        // not the file's own.
+        let mut holder = n;
+        if let Some(list) = self.attr_list(n)? {
+            let pieces: Vec<&ListEntry> = list.iter().filter(|e| e.ty == AT_DATA && e.name.is_empty()).collect();
+            match pieces.len() {
+                0 => return Err(Error::TooFragmented),
+                1 => holder = pieces[0].rf & REF_MASK,
+                _ => return self.change_in_place(n, &list, off, buf, truncate),
+            }
+        }
+        let mut rec = self.record_of(n, holder)?;
         let (at, len) = match find_attr(&rec, AT_DATA, &[]) {
             Some(f) => f,
             None => {
@@ -566,7 +671,9 @@ impl<D: BlockDevice> NtfsFs<D> {
             }
         };
         let a = parse_attr(&rec[at..at + len])?;
-        if a.flags & FLAGS_KEPT != 0 {
+        // Encrypted data stays as it is; so does compression in a form not
+        // known.
+        if a.flags & FL_ENCRYPTED != 0 || (a.resident.is_none() && a.flags & FL_COMPRESSED != 0 && a.unit == 0) {
             return Err(Error::ReadOnly);
         }
         let end = off.checked_add(buf.len() as u64).ok_or(Error::NoSpace)?;
@@ -580,7 +687,18 @@ impl<D: BlockDevice> NtfsFs<D> {
                 v[off as usize..end as usize].copy_from_slice(buf);
             }
             let mut na = resident(AT_DATA, &[], &v, false);
-            if replace_attr(&mut rec, at, &mut na).is_err() {
+            let fits = replace_attr(&mut rec, at, &mut na).is_ok();
+            if !fits && a.flags & (FL_COMPRESSED | FL_SPARSE) != 0 {
+                // Too big for the record, and compressed or sparse: an empty
+                // attribute of that kind, then all the bytes into it.
+                let compressed = a.flags & FL_COMPRESSED != 0 && cs <= 4096;
+                let flags = if compressed { a.flags & (FL_COMPRESSED | FL_SPARSE) } else { FL_SPARSE };
+                let mut na = nonresident_with(AT_DATA, &[], &[], 0, cs, 0, 0, flags, if compressed { 4 } else { 0 });
+                replace_attr(&mut rec, at, &mut na)?;
+                self.put_record(holder, &rec)?;
+                self.change(n, 0, &v, Some(size))?;
+                return Ok(buf.len());
+            } else if !fits {
                 // Too big for the record: into clusters.
                 let clusters = size.div_ceil(cs);
                 let mut runs = Vec::new();
@@ -589,11 +707,23 @@ impl<D: BlockDevice> NtfsFs<D> {
                 v.resize((clusters * cs) as usize, 0);
                 self.write_data(&d, 0, &v)?;
                 let mut na = nonresident(AT_DATA, &[], &runs, clusters, cs, size, size);
-                if let Err(e) = replace_attr(&mut rec, at, &mut na) {
+                if let Err(e) = self.fit_data(n, holder, &mut rec, at, &mut na) {
                     self.resize_runs(&mut runs, 0)?;
                     return Err(e);
                 }
             }
+        } else if a.flags & (FL_COMPRESSED | FL_SPARSE) != 0 {
+            let cu = le16(&rec, at + 0x22);
+            let (mut na, taken, gone) = if a.flags & FL_COMPRESSED != 0 {
+                self.change_compressed(&a, cu, off, buf, size, truncate.is_some())?
+            } else {
+                self.change_sparse(&a, cu, off, buf, size, truncate.is_some())?
+            };
+            if let Err(e) = self.fit_data(n, holder, &mut rec, at, &mut na) {
+                self.free_clusters(&taken)?;
+                return Err(e);
+            }
+            self.free_clusters(&gone)?;
         } else {
             let mut runs = a.runs.clone();
             let have = runs.last().map_or(0, |r| r.vcn + r.len);
@@ -612,14 +742,296 @@ impl<D: BlockDevice> NtfsFs<D> {
                 init = init.max(end);
             }
             let mut na = nonresident(AT_DATA, &[], &runs, clusters, cs, size, init);
-            if let Err(e) = replace_attr(&mut rec, at, &mut na) {
+            if let Err(e) = self.fit_data(n, holder, &mut rec, at, &mut na) {
                 self.resize_runs(&mut runs, have)?;
-                return Err(if e == Error::NoSpace { Error::TooFragmented } else { e });
+                return Err(e);
             }
         }
         touch(&mut rec, now);
-        self.put_record(n, &rec)?;
+        self.put_record(holder, &rec)?;
+        if holder != n {
+            let mut base = self.base_record(n)?;
+            touch(&mut base, now);
+            self.put_record(n, &base)?;
+        }
         if size != a.size || truncate.is_some() {
+            self.rw()?.sizes.insert(n);
+        }
+        Ok(buf.len())
+    }
+
+    /// Compressed data changed: each compression unit touched read as the
+    /// file reads it, changed, and stored again, compressed when that
+    /// saves clusters, as a hole when all zeros. The new attribute, the
+    /// clusters taken and those to free once it is in its record.
+    #[allow(clippy::type_complexity)]
+    fn change_compressed(&mut self, a: &Attr, cu: u16, off: u64, buf: &[u8], size: u64, truncating: bool) -> Result<(Vec<u8>, Vec<Run>, Vec<Run>)> {
+        let cs = self.geo.cluster;
+        let u = a.unit;
+        let ub = u * cs;
+        let old = Data { runs: a.runs.clone(), size: a.size, init: a.init.min(a.size), unit: u, ..Data::default() };
+        let mut runs = a.runs.clone();
+        let have = span(&runs);
+        let need = size.div_ceil(ub) * u;
+        let end = off + buf.len() as u64;
+        let mut units = BTreeSet::new();
+        if !buf.is_empty() {
+            units.extend(off / ub..=(end - 1) / ub);
+        }
+        // Stored bytes the file did not read (past what was written of
+        // it) and now would: written again, as zeros.
+        let stale_to = size.min(have * cs);
+        if old.init < stale_to {
+            for x in old.init / ub..stale_to.div_ceil(ub) {
+                if !stored_in(&runs, x * u, u).is_empty() {
+                    units.insert(x);
+                }
+            }
+        }
+        // The unit the new end cuts: zeros after it.
+        if truncating && size < a.size && size % ub != 0 && !stored_in(&runs, size / ub * u, u).is_empty() {
+            units.insert(size / ub);
+        }
+        units.retain(|&x| x * ub < size);
+        let mut gone = Vec::new();
+        if need > have {
+            splice(&mut runs, have, need - have, None);
+        } else if need < have {
+            gone.extend(stored_in(&runs, need, have - need));
+            cut_runs(&mut runs, need);
+        }
+        let mut taken: Vec<Run> = Vec::new();
+        let mut near = runs.iter().rev().find_map(|r| r.lcn.map(|l| l + r.len));
+        let mut step = |fs: &mut Self, x: u64, runs: &mut Vec<Run>, taken: &mut Vec<Run>, gone: &mut Vec<Run>| -> Result<()> {
+            let mut v = vec![0u8; ub as usize];
+            fs.read_data(u64::MAX, &old, x * ub, &mut v)?;
+            let (from, to) = (off.max(x * ub), end.min((x + 1) * ub));
+            if from < to {
+                v[(from - x * ub) as usize..(to - x * ub) as usize].copy_from_slice(&buf[(from - off) as usize..(to - off) as usize]);
+            }
+            if size < (x + 1) * ub {
+                v[(size - x * ub) as usize..].fill(0);
+            }
+            gone.extend(stored_in(runs, x * u, u));
+            splice(runs, x * u, u, None);
+            if v.iter().all(|&b| b == 0) {
+                return Ok(());
+            }
+            let packed = lznt1_pack(&v);
+            let mut bytes = if (packed.len() as u64).div_ceil(cs) < u { packed } else { v };
+            let c = (bytes.len() as u64).div_ceil(cs);
+            bytes.resize((c * cs) as usize, 0);
+            let got = fs.alloc_clusters(c, near)?;
+            let (mut vcn, mut done) = (x * u, 0usize);
+            for (l, k) in got {
+                taken.push(Run { vcn, len: k, lcn: Some(l) });
+                write_bytes(&mut fs.dev, l * cs, &bytes[done..done + (k * cs) as usize])?;
+                splice(runs, vcn, k, Some(l));
+                near = Some(l + k);
+                vcn += k;
+                done += (k * cs) as usize;
+            }
+            Ok(())
+        };
+        for x in units {
+            if let Err(e) = step(self, x, &mut runs, &mut taken, &mut gone) {
+                self.free_clusters(&taken)?;
+                return Err(e);
+            }
+        }
+        let na = nonresident_with(AT_DATA, &[], &runs, need, cs, size, size, a.flags, cu);
+        Ok((na, taken, gone))
+    }
+
+    /// Sparse data changed: holes the write falls on get clusters, the rest
+    /// is as for any file.
+    #[allow(clippy::type_complexity)]
+    fn change_sparse(&mut self, a: &Attr, cu: u16, off: u64, buf: &[u8], size: u64, truncating: bool) -> Result<(Vec<u8>, Vec<Run>, Vec<Run>)> {
+        let cs = self.geo.cluster;
+        let mut runs = a.runs.clone();
+        let have = span(&runs);
+        let need = size.div_ceil(cs);
+        let mut gone = Vec::new();
+        let mut taken = Vec::new();
+        if need > have {
+            splice(&mut runs, have, need - have, None);
+        } else if need < have && truncating {
+            gone.extend(stored_in(&runs, need, have - need));
+            cut_runs(&mut runs, need);
+        }
+        let mut init = a.init.min(size);
+        if !buf.is_empty() {
+            let end = off + buf.len() as u64;
+            let (first, last) = (off / cs, (end - 1) / cs);
+            // What was past the written part reads as zeros: so it is.
+            if off > init {
+                self.zero_stored(&runs, init, off)?;
+            }
+            let mut holes: Vec<(u64, u64)> = Vec::new();
+            let mut vcn = first;
+            while vcn <= last {
+                match find_run(&runs, vcn) {
+                    Some(r) if r.lcn.is_some() => vcn = r.vcn + r.len,
+                    Some(r) => {
+                        let k = (r.vcn + r.len).min(last + 1) - vcn;
+                        holes.push((vcn, k));
+                        vcn += k;
+                    }
+                    None => return Err(Error::Corrupt),
+                }
+            }
+            let total: u64 = holes.iter().map(|h| h.1).sum();
+            let near = runs.iter().rev().find_map(|r| r.lcn.map(|l| l + r.len));
+            let got = self.alloc_clusters(total, near)?;
+            let mut got = got.into_iter();
+            let mut piece = got.next();
+            for (mut v, mut k) in holes {
+                while k > 0 {
+                    let Some((l, n)) = piece else { return Err(Error::Corrupt) };
+                    let m = n.min(k);
+                    splice(&mut runs, v, m, Some(l));
+                    taken.push(Run { vcn: v, len: m, lcn: Some(l) });
+                    // A new cluster the write covers only in part: zeros first.
+                    for c in [first, last] {
+                        if c >= v && c < v + m {
+                            write_bytes(&mut self.dev, (l + c - v) * cs, &vec![0u8; cs as usize])?;
+                        }
+                    }
+                    piece = if m == n { got.next() } else { Some((l + m, n - m)) };
+                    v += m;
+                    k -= m;
+                }
+            }
+            let d = Data { runs: runs.clone(), size, init: size, ..Data::default() };
+            if let Err(e) = self.write_data(&d, off, buf) {
+                self.free_clusters(&taken)?;
+                return Err(e);
+            }
+            init = init.max(end);
+        }
+        let na = nonresident_with(AT_DATA, &[], &runs, span(&runs), cs, size, init, a.flags, cu);
+        Ok((na, taken, gone))
+    }
+
+    /// Zeros over the stored clusters of `runs` from byte `from` to `to`
+    /// (holes are zeros already).
+    fn zero_stored(&mut self, runs: &[Run], from: u64, to: u64) -> Result<()> {
+        let cs = self.geo.cluster;
+        let mut at = from;
+        while at < to {
+            let r = *find_run(runs, at / cs).ok_or(Error::Corrupt)?;
+            let stop = ((r.vcn + r.len) * cs).min(to);
+            if r.lcn.is_some() {
+                let d = Data { runs: vec![r], size: stop, init: stop, ..Data::default() };
+                self.zero_data(&d, at, stop)?;
+            }
+            at = stop;
+        }
+        Ok(())
+    }
+
+    /// Puts the new $DATA `na` in the place of the one at `at` of `rec`
+    /// (record `holder` of file `n`). When the file's own record has no
+    /// room, the data moves to a record of its own, which the file's
+    /// attribute list (made if need be) names; `rec` is then read again.
+    fn fit_data(&mut self, n: u64, holder: u64, rec: &mut Vec<u8>, at: usize, na: &mut [u8]) -> Result<()> {
+        match replace_attr(rec, at, na) {
+            Err(Error::NoSpace) if holder == n => {}
+            Err(Error::NoSpace) => return Err(Error::TooFragmented),
+            r => return r,
+        }
+        let rs = self.geo.record;
+        let mut list = match self.attr_list(n)? {
+            Some(l) => l,
+            None => {
+                // A list of what the record holds.
+                let mut l = Vec::new();
+                let mut p = le16(rec, 0x14) as usize;
+                while p + 8 <= rec.len() && le32(rec, p) != AT_END {
+                    let len = le32(rec, p + 4) as usize;
+                    if len == 0 {
+                        return Err(Error::Corrupt);
+                    }
+                    l.push(ListEntry {
+                        ty: le32(rec, p),
+                        name: attr_name(&rec[p..]),
+                        vcn: if rec[p + 8] != 0 { le64(rec, p + 0x10) } else { 0 },
+                        rf: n | (le16(rec, 0x10) as u64) << 48,
+                        id: le16(rec, p + 0x0E),
+                    });
+                    p += len;
+                }
+                l
+            }
+        };
+        // Room for the list once the data is out?
+        let had_list = find_attr(rec, AT_LIST, &[]).is_some();
+        let list_len = 0x18 + list.iter().map(|e| align8(0x1A + 2 * e.name.len())).sum::<usize>();
+        let free = rs - le32(rec, 0x18) as usize + le32(rec, at + 4) as usize;
+        if !had_list && free < list_len.min(0x50) + 8 {
+            return Err(Error::TooFragmented);
+        }
+        let (r, seq) = self.new_record()?;
+        let mut ext = blank_record(rs, r, seq);
+        put64(&mut ext, 0x20, n | (le16(rec, 0x10) as u64) << 48);
+        put16(&mut ext, 0x16, 1);
+        if insert_attr(&mut ext, na).is_err() {
+            self.set_mft_bit(r, false)?;
+            return Err(Error::TooFragmented);
+        }
+        self.put_record(r, &ext)?;
+        remove_attr(rec, at);
+        let now = self.now();
+        touch(rec, now);
+        self.put_record(n, rec)?;
+        let e = ListEntry { ty: AT_DATA, name: Vec::new(), vcn: 0, rf: r | (seq as u64) << 48, id: le16(na, 0x0E) };
+        match list.iter().position(|x| x.ty == AT_DATA && x.name.is_empty()) {
+            Some(i) => list[i] = e,
+            None => {
+                let i = list.iter().position(|x| x.ty > AT_DATA).unwrap_or(list.len());
+                list.insert(i, e);
+            }
+        }
+        self.put_list(n, &list)?;
+        *rec = self.base_record(n)?;
+        Ok(())
+    }
+
+    /// A file whose data is in pieces over several records: changed only
+    /// within the clusters it has (no runs change), its sizes in the
+    /// first piece.
+    fn change_in_place(&mut self, n: u64, list: &[ListEntry], off: u64, buf: &[u8], truncate: Option<u64>) -> Result<usize> {
+        let cs = self.geo.cluster;
+        let d = self.data(n, AT_DATA, &[])?;
+        let first = list.iter().find(|e| e.ty == AT_DATA && e.name.is_empty() && e.vcn == 0).ok_or(Error::Corrupt)?;
+        let holder = first.rf & REF_MASK;
+        let mut rec = self.record_of(n, holder)?;
+        let (at, len) = find_attr(&rec, AT_DATA, &[]).ok_or(Error::Corrupt)?;
+        let a = parse_attr(&rec[at..at + len])?;
+        if a.flags != 0 || d.unit != 0 || d.runs.iter().any(|r| r.lcn.is_none()) {
+            return Err(Error::ReadOnly);
+        }
+        let end = off.checked_add(buf.len() as u64).ok_or(Error::NoSpace)?;
+        let size = truncate.unwrap_or(d.size.max(end));
+        if size.div_ceil(cs) > span(&d.runs) {
+            return Err(Error::TooFragmented);
+        }
+        let mut init = d.init.min(size);
+        if !buf.is_empty() {
+            if off > init {
+                self.zero_data(&d, init, off)?;
+            }
+            self.write_data(&d, off, buf)?;
+            init = init.max(end);
+        }
+        put64(&mut rec, at + 0x30, size);
+        put64(&mut rec, at + 0x38, init);
+        self.put_record(holder, &rec)?;
+        let now = self.now();
+        let mut base = self.base_record(n)?;
+        touch(&mut base, now);
+        self.put_record(n, &base)?;
+        if size != d.size || truncate.is_some() {
             self.rw()?.sizes.insert(n);
         }
         Ok(buf.len())
@@ -631,32 +1043,36 @@ impl<D: BlockDevice> NtfsFs<D> {
         let files = core::mem::take(&mut self.rw()?.sizes);
         let mut by_dir: BTreeMap<u64, Vec<(u64, u64, u64)>> = BTreeMap::new();
         for n in files {
-            let Ok(mut rec) = self.own_record(n) else { continue };
-            let (alloc, size) = match find_attr(&rec, AT_DATA, &[]) {
-                Some((at, len)) => {
-                    let a = parse_attr(&rec[at..at + len])?;
-                    match &a.resident {
-                        Some(v) => (align8(v.len()) as u64, a.size),
-                        None => (a.runs.last().map_or(0, |r| r.vcn + r.len) * self.geo.cluster, a.size),
-                    }
-                }
-                None => (0, 0),
+            let Ok(records) = self.records_of(n) else { continue };
+            let (alloc, size) = match self.data(n, AT_DATA, &[]) {
+                Ok(d) => match &d.resident {
+                    Some(v) => (align8(v.len()) as u64, d.size),
+                    None => (span(&d.runs) * self.geo.cluster, d.size),
+                },
+                Err(_) => (0, 0),
             };
-            let mut at = le16(&rec, 0x14) as usize;
-            while le32(&rec, at) != AT_END && at < rec.len() {
-                let len = le32(&rec, at + 4) as usize;
-                if len == 0 {
-                    break;
+            for r in records {
+                let Ok(mut rec) = self.record_of(n, r) else { continue };
+                let mut changed = false;
+                let mut at = le16(&rec, 0x14) as usize;
+                while at + 8 <= rec.len() && le32(&rec, at) != AT_END {
+                    let len = le32(&rec, at + 4) as usize;
+                    if len == 0 {
+                        break;
+                    }
+                    if le32(&rec, at) == AT_FILE_NAME {
+                        let v = at + le16(&rec, at + 0x14) as usize;
+                        put64(&mut rec, v + 0x28, alloc);
+                        put64(&mut rec, v + 0x30, size);
+                        by_dir.entry(le64(&rec, v) & REF_MASK).or_default().push((n, alloc, size));
+                        changed = true;
+                    }
+                    at += len;
                 }
-                if le32(&rec, at) == AT_FILE_NAME {
-                    let v = at + le16(&rec, at + 0x14) as usize;
-                    put64(&mut rec, v + 0x28, alloc);
-                    put64(&mut rec, v + 0x30, size);
-                    by_dir.entry(le64(&rec, v) & REF_MASK).or_default().push((n, alloc, size));
+                if changed {
+                    self.put_record(r, &rec)?;
                 }
-                at += len;
             }
-            self.put_record(n, &rec)?;
         }
         for (dir, files) in by_dir {
             let mut keys = self.index_keys(dir)?;
@@ -985,40 +1401,96 @@ impl<D: BlockDevice> NtfsFs<D> {
         Ok(())
     }
 
-    /// The $FILE_NAMEs of `rec` that `name` in `dir` stands for: that one,
-    /// and the DOS name beside a Windows one. Their offsets and values.
-    fn names_of(rec: &[u8], dir: u64, name: &str) -> Vec<(usize, Vec<u8>)> {
+    /// All the $FILE_NAMEs of file `n`, in whichever record: the record,
+    /// the offset there, the value.
+    fn all_names(&mut self, n: u64) -> Result<Vec<(u64, usize, Vec<u8>)>> {
         let mut all = Vec::new();
-        let mut at = le16(rec, 0x14) as usize;
-        while at + 8 <= rec.len() && le32(rec, at) != AT_END {
-            let len = le32(rec, at + 4) as usize;
-            if len == 0 {
-                break;
-            }
-            if le32(rec, at) == AT_FILE_NAME && rec[at + 8] == 0 {
-                let v = at + le16(rec, at + 0x14) as usize;
-                let vl = le32(rec, at + 0x10) as usize;
-                if let Some(val) = rec.get(v..v + vl) {
-                    all.push((at, val.to_vec()));
+        for r in self.records_of(n)? {
+            let rec = self.record_of(n, r)?;
+            let mut at = le16(&rec, 0x14) as usize;
+            while at + 8 <= rec.len() && le32(&rec, at) != AT_END {
+                let len = le32(&rec, at + 4) as usize;
+                if len == 0 {
+                    break;
                 }
+                if le32(&rec, at) == AT_FILE_NAME && rec[at + 8] == 0 {
+                    let v = at + le16(&rec, at + 0x14) as usize;
+                    let vl = le32(&rec, at + 0x10) as usize;
+                    if let Some(val) = rec.get(v..v + vl) {
+                        all.push((r, at, val.to_vec()));
+                    }
+                }
+                at += len;
             }
-            at += len;
         }
-        let in_dir = |v: &[u8]| le64(v, 0) & REF_MASK == dir && v.len() >= 0x42;
+        Ok(all)
+    }
+
+    /// The names of `all` that `name` in `dir` stands for: that one, and
+    /// the DOS name beside a Windows one.
+    fn names_of(all: &[(u64, usize, Vec<u8>)], dir: u64, name: &str) -> Vec<(u64, usize, Vec<u8>)> {
+        let in_dir = |v: &[u8]| v.len() >= 0x42 && le64(v, 0) & REF_MASK == dir;
         let name_of = |v: &[u8]| {
             let k = v[0x40] as usize;
             utf16(v.get(0x42..0x42 + 2 * k).unwrap_or(&[]))
         };
-        let Some(main) = all.iter().find(|(_, v)| in_dir(v) && v[0x41] != NS_DOS && name_of(v) == name).cloned() else {
+        let Some(main) = all.iter().find(|(_, _, v)| in_dir(v) && v[0x41] != NS_DOS && name_of(v) == name).cloned() else {
             return Vec::new();
         };
         let mut out = vec![main.clone()];
-        if main.1[0x41] == NS_WIN32 {
-            if let Some(dos) = all.iter().find(|(_, v)| in_dir(v) && v[0x41] == NS_DOS) {
+        if main.2[0x41] == NS_WIN32 {
+            if let Some(dos) = all.iter().find(|(_, _, v)| in_dir(v) && v[0x41] == NS_DOS) {
                 out.push(dos.clone());
             }
         }
         out
+    }
+
+    /// Takes the names `gone` out of the records of file `n` (in `recs`,
+    /// read and not yet written), and out of its attribute list: those
+    /// list entries it returns.
+    fn take_names(recs: &mut BTreeMap<u64, Vec<u8>>, gone: &[(u64, usize, Vec<u8>)]) -> Vec<(u64, u16)> {
+        let mut ids = Vec::new();
+        let mut by_rec: Vec<(u64, usize)> = gone.iter().map(|g| (g.0, g.1)).collect();
+        by_rec.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        for (r, at) in by_rec {
+            let rec = recs.get_mut(&r).unwrap();
+            ids.push((r, le16(rec, at + 0x0E)));
+            remove_attr(rec, at);
+        }
+        ids
+    }
+
+    /// Writes the records of file `n` in `recs`, its base record touched,
+    /// and its list without the entries `ids` (records left empty are
+    /// freed) and with `add`.
+    fn put_records(&mut self, n: u64, mut recs: BTreeMap<u64, Vec<u8>>, ids: &[(u64, u16)], add: Option<ListEntry>) -> Result<()> {
+        let list = self.attr_list(n)?;
+        let now = self.now();
+        if let Some(base) = recs.get_mut(&n) {
+            touch(base, now);
+        }
+        let mut emptied = Vec::new();
+        for (r, rec) in &recs {
+            if *r != n && le32(rec, le16(rec, 0x14) as usize) == AT_END {
+                emptied.push(*r);
+            } else {
+                self.put_record(*r, rec)?;
+            }
+        }
+        if let Some(mut list) = list {
+            list.retain(|e| !(e.ty == AT_FILE_NAME && ids.contains(&(e.rf & REF_MASK, e.id))));
+            list.retain(|e| !emptied.contains(&(e.rf & REF_MASK)));
+            if let Some(e) = add {
+                let at = list.iter().position(|x| x.ty > e.ty).unwrap_or(list.len());
+                list.insert(at, e);
+            }
+            self.put_list(n, &list)?;
+        }
+        for r in emptied {
+            self.drop_record(r)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn remove_node(&mut self, dir: u64, name: &str) -> Result<()> {
@@ -1029,30 +1501,37 @@ impl<D: BlockDevice> NtfsFs<D> {
         if self.info(n)?.dir && !self.list(n)?.is_empty() {
             return Err(Error::NotEmpty);
         }
-        let mut rec = self.own_record(n)?;
-        let gone = Self::names_of(&rec, dir, &real);
+        let all = self.all_names(n)?;
+        let gone = Self::names_of(&all, dir, &real);
         if gone.is_empty() {
             return Err(Error::Corrupt);
         }
+        let records = self.records_of(n)?;
         let mut keys = self.index_keys(dir)?;
         self.begin()?;
-        let all_names = attrs_of(&rec)?.iter().filter(|a| a.ty == AT_FILE_NAME).count();
-        keys.retain(|k| !(k.rf & REF_MASK == n && gone.iter().any(|(_, v)| v.get(0x40..) == k.key.get(0x40..))));
+        keys.retain(|k| !(k.rf & REF_MASK == n && gone.iter().any(|(_, _, v)| v.get(0x40..) == k.key.get(0x40..))));
         // The name goes from the folder first: a crash then leaves a file
         // with no name, which chkdsk finds, not a name with no file.
         self.set_index(dir, keys, true)?;
-        if all_names == gone.len() {
-            self.drop_record(n)?;
-        } else {
-            let mut ats: Vec<usize> = gone.iter().map(|g| g.0).collect();
-            ats.sort_unstable_by(|a, b| b.cmp(a));
-            for at in ats {
-                remove_attr(&mut rec, at);
+        if all.len() == gone.len() {
+            // The last name: the file goes, all its records.
+            for &r in records.iter().rev() {
+                self.drop_record(r)?;
             }
-            let links = le16(&rec, 0x12).saturating_sub(gone.len() as u16).max(1);
-            put16(&mut rec, 0x12, links);
-            touch(&mut rec, self.now());
-            self.put_record(n, &rec)?;
+        } else {
+            let mut recs = BTreeMap::new();
+            recs.insert(n, self.base_record(n)?);
+            for g in &gone {
+                if !recs.contains_key(&g.0) {
+                    let rec = self.record_of(n, g.0)?;
+                    recs.insert(g.0, rec);
+                }
+            }
+            let ids = Self::take_names(&mut recs, &gone);
+            let base = recs.get_mut(&n).unwrap();
+            let links = le16(base, 0x12).saturating_sub(gone.len() as u16).max(1);
+            put16(base, 0x12, links);
+            self.put_records(n, recs, &ids, None)?;
         }
         self.forget();
         Ok(())
@@ -1090,36 +1569,60 @@ impl<D: BlockDevice> NtfsFs<D> {
                 }
             }
         }
-        let mut rec = self.own_record(n)?;
-        let gone = Self::names_of(&rec, dir, &real);
+        let all = self.all_names(n)?;
+        let gone = Self::names_of(&all, dir, &real);
         if gone.is_empty() {
             return Err(Error::Corrupt);
         }
+        let listed = self.attr_list(n)?.is_some();
         let old_keys = self.index_keys(dir)?;
         let new_keys = if dir == new_dir { None } else { Some(self.index_keys(new_dir)?) };
         self.begin()?;
         let now = self.now();
         let parent = self.ref_of(new_dir)?;
-        let template = &gone[0].1;
+        let template = &gone[0].2;
         let ns = if dos_name(&name16) { NS_BOTH } else { NS_POSIX };
         let mut fnv = fn_value(parent, now, le32(template, 0x38), &name16, ns);
         fnv[8..0x10].copy_from_slice(&template[8..0x10]); // created
         fnv[0x10..0x18].copy_from_slice(&template[0x10..0x18]); // changed
         fnv[0x28..0x38].copy_from_slice(&template[0x28..0x38]); // sizes
-        let mut ats: Vec<usize> = gone.iter().map(|g| g.0).collect();
-        ats.sort_unstable_by(|a, b| b.cmp(a));
-        for at in ats {
-            remove_attr(&mut rec, at);
+        let mut recs = BTreeMap::new();
+        recs.insert(n, self.base_record(n)?);
+        for g in &gone {
+            if !recs.contains_key(&g.0) {
+                let rec = self.record_of(n, g.0)?;
+                recs.insert(g.0, rec);
+            }
         }
+        let ids = Self::take_names(&mut recs, &gone);
+        // The new name in the file's own record, or where the old one was.
         let mut a = resident(AT_FILE_NAME, &[], &fnv, true);
-        insert_attr(&mut rec, &mut a)?;
-        let links = le16(&rec, 0x12).saturating_sub(gone.len() as u16) + 1;
-        put16(&mut rec, 0x12, links);
-        touch(&mut rec, now);
-        self.put_record(n, &rec)?;
+        let mut order: Vec<u64> = vec![n];
+        order.extend(gone.iter().map(|g| g.0).filter(|&r| r != n));
+        let mut put_in = None;
+        for r in order {
+            if !listed && r != n {
+                break;
+            }
+            if insert_attr(recs.get_mut(&r).unwrap(), &mut a).is_ok() {
+                put_in = Some(r);
+                break;
+            }
+        }
+        let Some(put_in) = put_in else { return Err(Error::TooFragmented) };
+        let base = recs.get_mut(&n).unwrap();
+        let links = le16(base, 0x12).saturating_sub(gone.len() as u16) + 1;
+        put16(base, 0x12, links);
+        let add = if listed {
+            let rf = put_in | (le16(&recs[&put_in], 0x10) as u64) << 48;
+            Some(ListEntry { ty: AT_FILE_NAME, name: Vec::new(), vcn: 0, rf, id: le16(&a, 0x0E) })
+        } else {
+            None
+        };
+        self.put_records(n, recs, &ids, add)?;
         let rf = self.ref_of(n)?;
         let mut old_keys = old_keys;
-        old_keys.retain(|k| !(k.rf & REF_MASK == n && gone.iter().any(|(_, v)| v.get(0x40..) == k.key.get(0x40..))));
+        old_keys.retain(|k| !(k.rf & REF_MASK == n && gone.iter().any(|(_, _, v)| v.get(0x40..) == k.key.get(0x40..))));
         let key = Key { rf, key: fnv };
         match new_keys {
             None => {
@@ -1143,6 +1646,18 @@ impl<D: BlockDevice> NtfsFs<D> {
 
 // ----------------------------------------------------------------------------
 // Building records
+
+/// One entry of an attribute list: which record holds (a piece of) an
+/// attribute.
+#[derive(Clone, Debug)]
+struct ListEntry {
+    ty: u32,
+    name: Vec<u16>,
+    vcn: u64,
+    /// The record's reference (number and sequence).
+    rf: u64,
+    id: u16,
+}
 
 fn align8(n: usize) -> usize {
     (n + 7) & !7
@@ -1297,7 +1812,17 @@ fn resident(ty: u32, name: &[u16], value: &[u8], indexed: bool) -> Vec<u8> {
 }
 
 fn nonresident(ty: u32, name: &[u16], runs: &[Run], clusters: u64, cs: u64, size: u64, init: u64) -> Vec<u8> {
-    let mp_at = align8(0x40 + 2 * name.len());
+    nonresident_with(ty, name, runs, clusters, cs, size, init, 0, 0)
+}
+
+/// A non-resident attribute with `flags` (compressed, sparse): those carry
+/// the clusters really stored at 0x40, and `cu` the compression unit
+/// (as a power of two clusters).
+#[allow(clippy::too_many_arguments)]
+fn nonresident_with(ty: u32, name: &[u16], runs: &[Run], clusters: u64, cs: u64, size: u64, init: u64, flags: u16, cu: u16) -> Vec<u8> {
+    let packed = flags & (FL_COMPRESSED | FL_SPARSE) != 0;
+    let head = if packed { 0x48 } else { 0x40 };
+    let mp_at = align8(head + 2 * name.len());
     let mp = encode_runs(runs);
     let len = align8(mp_at + mp.len());
     let mut a = vec![0u8; len];
@@ -1305,19 +1830,208 @@ fn nonresident(ty: u32, name: &[u16], runs: &[Run], clusters: u64, cs: u64, size
     put32(&mut a, 4, len as u32);
     a[8] = 1;
     a[9] = name.len() as u8;
-    put16(&mut a, 0x0A, 0x40);
+    put16(&mut a, 0x0A, head as u16);
+    put16(&mut a, 0x0C, flags);
     for (i, u) in name.iter().enumerate() {
-        put16(&mut a, 0x40 + 2 * i, *u);
+        put16(&mut a, head + 2 * i, *u);
     }
     put64(&mut a, 0x10, 0);
     // The last cluster (none: -1).
     put64(&mut a, 0x18, clusters.wrapping_sub(1));
     put16(&mut a, 0x20, mp_at as u16);
+    put16(&mut a, 0x22, cu);
     put64(&mut a, 0x28, clusters * cs);
     put64(&mut a, 0x30, size);
     put64(&mut a, 0x38, init.min(size));
+    if packed {
+        let stored: u64 = runs.iter().filter(|r| r.lcn.is_some()).map(|r| r.len).sum();
+        put64(&mut a, 0x40, stored * cs);
+    }
     a[mp_at..mp_at + mp.len()].copy_from_slice(&mp);
     a
+}
+
+/// Puts clusters `vcn..vcn + len` of `runs` at `lcn` (none: a hole),
+/// whatever they were; pieces that follow on are joined.
+fn splice(runs: &mut Vec<Run>, vcn: u64, len: u64, lcn: Option<u64>) {
+    let end = vcn + len;
+    let mut out: Vec<Run> = Vec::with_capacity(runs.len() + 2);
+    let mut placed = false;
+    for r in runs.iter() {
+        let (s, e) = (r.vcn, r.vcn + r.len);
+        if e <= vcn || s >= end {
+            if s >= end && !placed {
+                out.push(Run { vcn, len, lcn });
+                placed = true;
+            }
+            out.push(*r);
+            continue;
+        }
+        if s < vcn {
+            out.push(Run { vcn: s, len: vcn - s, lcn: r.lcn });
+        }
+        if !placed {
+            out.push(Run { vcn, len, lcn });
+            placed = true;
+        }
+        if e > end {
+            out.push(Run { vcn: end, len: e - end, lcn: r.lcn.map(|l| l + (end - s)) });
+        }
+    }
+    if !placed {
+        out.push(Run { vcn, len, lcn });
+    }
+    runs.clear();
+    for r in out {
+        if r.len == 0 {
+            continue;
+        }
+        if let Some(p) = runs.last_mut() {
+            let joins = p.vcn + p.len == r.vcn
+                && match (p.lcn, r.lcn) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => a + p.len == b,
+                    _ => false,
+                };
+            if joins {
+                p.len += r.len;
+                continue;
+            }
+        }
+        runs.push(r);
+    }
+}
+
+/// One compression unit packed with LZNT1, chunk by chunk of 4096 bytes
+/// (a chunk that does not shrink is kept as it is).
+fn lznt1_pack(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len() / 2);
+    for chunk in src.chunks(4096) {
+        let packed = pack_chunk(chunk);
+        match packed {
+            Some(p) => {
+                put_le16(&mut out, 0xB000 | (p.len() - 1) as u16);
+                out.extend_from_slice(&p);
+            }
+            None => {
+                put_le16(&mut out, 0x3000 | (chunk.len() - 1) as u16);
+                out.extend_from_slice(chunk);
+            }
+        }
+    }
+    out
+}
+
+fn put_le16(v: &mut Vec<u8>, x: u16) {
+    v.extend_from_slice(&x.to_le_bytes());
+}
+
+/// A chunk compressed, if that makes it shorter.
+fn pack_chunk(c: &[u8]) -> Option<Vec<u8>> {
+    const HASH: usize = 1 << 12;
+    const DEPTH: usize = 32;
+    let n = c.len();
+    let mut head = vec![usize::MAX; HASH];
+    let mut prev = vec![usize::MAX; n];
+    let hash = |i: usize| ((c[i] as usize) << 8 ^ (c[i + 1] as usize) << 4 ^ c[i + 2] as usize) & (HASH - 1);
+    let mut out = Vec::with_capacity(n);
+    let mut i = 0;
+    let insert = |i: usize, head: &mut Vec<usize>, prev: &mut Vec<usize>| {
+        if i + 3 <= n {
+            let h = hash(i);
+            prev[i] = head[h];
+            head[h] = i;
+        }
+    };
+    while i < n {
+        let tags_at = out.len();
+        out.push(0u8);
+        for bit in 0..8 {
+            if i >= n {
+                break;
+            }
+            // Bits for the distance grow with the position.
+            let mut lg = 0;
+            let mut p = i.max(1) - 1;
+            while p >= 0x10 {
+                p >>= 1;
+                lg += 1;
+            }
+            let max_len = (0x0FFF >> lg) + 3;
+            let max_back = 1usize << (4 + lg);
+            let (mut best, mut best_at) = (0, 0);
+            if i > 0 && i + 3 <= n {
+                let mut cand = head[hash(i)];
+                let mut depth = 0;
+                while cand != usize::MAX && depth < DEPTH && i - cand <= max_back {
+                    let mut l = 0;
+                    let lim = max_len.min(n - i);
+                    while l < lim && c[cand + l] == c[i + l] {
+                        l += 1;
+                    }
+                    if l > best {
+                        best = l;
+                        best_at = cand;
+                        if l == lim {
+                            break;
+                        }
+                    }
+                    cand = prev[cand];
+                    depth += 1;
+                }
+            }
+            if best >= 3 {
+                let t = ((i - best_at - 1) << (12 - lg)) | (best - 3);
+                out.extend_from_slice(&(t as u16).to_le_bytes());
+                out[tags_at] |= 1 << bit;
+                for k in i..i + best {
+                    insert(k, &mut head, &mut prev);
+                }
+                i += best;
+            } else {
+                out.push(c[i]);
+                insert(i, &mut head, &mut prev);
+                i += 1;
+            }
+            if out.len() >= n {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Clusters `runs` reach to.
+fn span(runs: &[Run]) -> u64 {
+    runs.last().map_or(0, |r| r.vcn + r.len)
+}
+
+/// The stored pieces of `runs` within clusters `vcn..vcn + len`.
+fn stored_in(runs: &[Run], vcn: u64, len: u64) -> Vec<Run> {
+    let end = vcn + len;
+    runs.iter()
+        .filter(|r| r.lcn.is_some() && r.vcn < end && r.vcn + r.len > vcn)
+        .map(|r| {
+            let s = r.vcn.max(vcn);
+            let e = (r.vcn + r.len).min(end);
+            Run { vcn: s, len: e - s, lcn: r.lcn.map(|l| l + (s - r.vcn)) }
+        })
+        .collect()
+}
+
+/// `runs` ending at cluster `clusters` (what was past it is dropped, not
+/// freed).
+fn cut_runs(runs: &mut Vec<Run>, clusters: u64) {
+    while let Some(r) = runs.last_mut() {
+        if r.vcn >= clusters {
+            runs.pop();
+            continue;
+        }
+        if r.vcn + r.len > clusters {
+            r.len = clusters - r.vcn;
+        }
+        break;
+    }
 }
 
 fn encode_runs(runs: &[Run]) -> Vec<u8> {

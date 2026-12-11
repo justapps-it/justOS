@@ -1,6 +1,7 @@
 //! Reading archives: DEFLATE (RFC 1951) with its gzip (RFC 1952) and zlib
 //! (RFC 1950) wrappers, tar (ustar and GNU long names) and zip; xz (LZMA2)
-//! and pbzx in [xz].
+//! and pbzx in [xz]. Writing: DEFLATE and zip in [write]. The text of a
+//! PDF (whose pages are mostly DEFLATE streams) in [pdf].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -9,7 +10,11 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+mod pdf;
+mod write;
 mod xz;
+pub use pdf::pdf_text;
+pub use write::{deflate_raw, zip, NewEntry};
 pub use xz::{unpbzx, unxz};
 
 use alloc::string::String;

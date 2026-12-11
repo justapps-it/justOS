@@ -43,6 +43,20 @@ const RED: u32 = 0xFFF8_7171;
 /// Red as just UI's danger: a soft fill and its text.
 const RED_SOFT: u32 = 0x29FF_453A;
 const RED_TEXT: u32 = 0xFFFF_6B61;
+/// A paused program (App Freeze): ice blue.
+const FREEZE_BLUE: u32 = 0xFF64_D2FF;
+/// The programs the "Attività" page shows, and its buttons' width.
+const APPS_ROWS: usize = 4;
+const APPS_BTN_W: i32 = 112;
+/// The clipboard's view: its size, the rows it shows, their height.
+const CLIP_W: i32 = 520;
+const CLIP_H: i32 = 404;
+const CLIP_ROWS: usize = 5;
+const CLIP_ROW_H: i32 = 46;
+const CLIP_FIELD: Rect = Rect::new(12, 64, CLIP_W - 24, 40);
+/// The Drop Zone's view: its size and its three tiles.
+const DROP_W: i32 = 560;
+const DROP_H: i32 = 116;
 const WHITE: u32 = 0xFFFF_FFFF;
 /// justOS's orange (the Just button, the notification's countdown).
 const ORANGE: u32 = 0xFFFF_5A14;
@@ -247,6 +261,17 @@ pub(super) enum Part {
     Restart,
     PowerOff,
     Battery,
+    /// The battery's arrow: the "Attività" page (the programs, App Freeze).
+    AppsMore,
+    /// A program's Pausa / Riprendi on the "Attività" page.
+    Freeze(usize),
+    /// The clipboard's view: a text that matches (pasted), its X, the
+    /// button that empties the history.
+    Clip(usize),
+    ClipDel(usize),
+    ClipClear,
+    /// One of the Drop Zone's tiles.
+    DropAct(usize),
     Account,
     Gear,
     Back,
@@ -429,6 +454,8 @@ pub(super) struct Shell {
     index: apps::search::Index,
     wheel_at: u64,
     pub fs: Fullscreen,
+    /// The bar steps aside under a window (`bar=autohide` in the settings).
+    pub autohide: bool,
     hover: Option<Part>,
     song: Option<Song>,
     /// The last song, while its capsule goes back into the dock.
@@ -439,7 +466,19 @@ pub(super) struct Shell {
     seek: Option<u32>,
     nets: Vec<crate::net::wifi::Network>,
     devs: Vec<crate::bt::DeviceView>,
+    /// The programs on the "Attività" page, the busiest first.
+    apps: Vec<crate::freeze::AppUse>,
     lists_at: u64,
+    /// The clipboard's view: what is typed in its field, the texts that
+    /// match (their place in the history, the text), the one chosen with
+    /// the arrows, the first shown.
+    clip_query: String,
+    clips: Vec<(usize, String)>,
+    clip_sel: usize,
+    clip_top: usize,
+    /// The Drop Zone: the files carried over the bar and what it offers.
+    drop_paths: Vec<String>,
+    drop_offers: Vec<crate::dropzone::Offer>,
     /// The network or device being joined, and since when.
     joining: Option<(String, u64)>,
     /// Powering off or restarting, since when.
@@ -526,6 +565,7 @@ impl Shell {
             index: Default::default(),
             wheel_at: 0,
             fs: Fullscreen::default(),
+            autohide: settings::get().bar_autohide,
             hover: None,
             song: None,
             song_was: None,
@@ -533,7 +573,14 @@ impl Shell {
             seek: None,
             nets: Vec::new(),
             devs: Vec::new(),
+            apps: Vec::new(),
             lists_at: 0,
+            clip_query: String::new(),
+            clips: Vec::new(),
+            clip_sel: 0,
+            clip_top: 0,
+            drop_paths: Vec::new(),
+            drop_offers: Vec::new(),
             joining: None,
             prep_hidden: false,
             prep_failed: false,
@@ -748,6 +795,7 @@ impl Desktop {
                     let ww = if i == 2 { c3.0 + c3.1 - x } else { w };
                     v.push((*p, Rect::new(x, r1.0, ww, r1.1)));
                 }
+                v.push((Part::AppsMore, Rect::new(c3.0 + c3.1 - 44, r2.0, 44, r2.1)));
                 v.push((Part::Battery, Rect::new(c3.0, r2.0, c3.1, r2.1)));
             }
             BarState::Notes => {
@@ -771,6 +819,33 @@ impl Desktop {
                     v.push((Part::Row(i), Rect::new(12, 84 + i as i32 * 56, 416, 54)));
                 }
                 v.push((Part::More, Rect::new(12, 384 - 12 - 48, 416, 48)));
+            }
+            BarState::CcApps => {
+                v.push((Part::Back, Rect::new(12, 16, 36, 36)));
+                for i in 0..self.sh.apps.len().min(APPS_ROWS) {
+                    let row = Self::apps_row(i);
+                    v.push((Part::Freeze(i), Rect::new(row.right() - 12 - APPS_BTN_W, row.y + (row.h - 32) / 2, APPS_BTN_W, 32)));
+                }
+                v.push((Part::More, Rect::new(12, 384 - 12 - 48, 416, 48)));
+            }
+            BarState::Clips => {
+                if !ui::clip_history().is_empty() {
+                    v.push((Part::ClipClear, Self::clip_clear_rect()));
+                }
+                for j in 0..CLIP_ROWS {
+                    let i = self.sh.clip_top + j;
+                    if i >= self.sh.clips.len() {
+                        break;
+                    }
+                    let r = Self::clip_row(j);
+                    v.push((Part::ClipDel(i), Rect::new(r.right() - 8 - 30, r.y + (r.h - 30) / 2, 30, 30)));
+                    v.push((Part::Clip(i), r));
+                }
+            }
+            BarState::Drop => {
+                for i in 0..crate::dropzone::ACTIONS.len() {
+                    v.push((Part::DropAct(i), Self::drop_tile(i)));
+                }
             }
             BarState::Hud => v.push((Part::Hud, Rect::new(52, 10, 288, 48))),
             BarState::Notify => {
@@ -947,7 +1022,7 @@ impl Desktop {
     /// The bar goes down over a full-screen window (and comes back for a
     /// peek, or when it has something to show).
     pub(super) fn sync_hidden(&mut self, l: &mut Looper) {
-        let id = if self.full_screen() { self.focused() } else { None };
+        let id = if self.full_screen() || self.covers_bar() { self.focused() } else { None };
         if id != self.sh.fs.window {
             match id {
                 Some(id) => {
@@ -956,11 +1031,33 @@ impl Desktop {
                 None => self.sh.fs.exit(),
             }
         }
-        let idle = self.sh.bar.state == BarState::Idle;
-        let hidden = !self.sh.locked && self.sh.fs.bar_hidden(idle);
+        let hidden = !self.sh.locked && self.sh.fs.bar_hidden(self.bar_quiet());
         if self.sh.bar.set_hidden(hidden, ms()) {
             self.damage_bar(l);
         }
+    }
+
+    /// The bar has nothing to say now: at rest, or only showing work that
+    /// goes on by itself (a download, a file to the phone, Wine's C:
+    /// drive). Over a full-screen window it then stays down, as the Dock
+    /// does on macOS; the pointer at the edge or the Just key shows it.
+    fn bar_quiet(&self) -> bool {
+        matches!(self.sh.bar.state, BarState::Idle | BarState::Download | BarState::Transfer | BarState::Prep)
+    }
+
+    /// With the bar set to step aside: the window in front reaches down
+    /// into the bar's place on the primary monitor. Then the bar goes down
+    /// as over a full-screen window, and the pointer at the bottom edge
+    /// brings it back.
+    fn covers_bar(&self) -> bool {
+        if !self.sh.autohide || self.sh.bar.state == BarState::Launch {
+            return false;
+        }
+        let m = self.main_mon();
+        // Where the bar sits when it is shown, whatever it does now.
+        let band = (96.0 * self.bar_scale()) as i32;
+        let place = Rect::new(m.x, m.bottom() - band, m.w, band);
+        self.focused().and_then(|id| self.window(id)).is_some_and(|w| self.monitor_of(w.rect) == m && w.rect.overlaps(&place))
     }
 
     /// The dock at its width at once (at the start).
@@ -1059,15 +1156,268 @@ impl Desktop {
 
     /// The dock icon under carried files (lit up), if any.
     pub(super) fn carry_hover(&mut self, l: &mut Looper, x: i32, y: i32) -> Option<usize> {
-        let p = if self.sh.bar.state == BarState::Idle { self.part_at(x, y) } else { None };
+        let s = self.sh.bar.state;
+        let p = if matches!(s, BarState::Idle | BarState::Drop) { self.part_at(x, y) } else { None };
         if p != self.sh.hover {
             self.sh.hover = p;
             self.damage_bar(l);
+        }
+        // The Drop Zone: files over the bar, not on an app's icon, open
+        // it; they leave it (with some room round it) and it closes.
+        if s == BarState::Idle && !self.sh.locked && self.bar_rest().contains(x, y) && !matches!(p, Some(Part::App(_))) {
+            self.open_drop(l);
+            return None;
+        }
+        if s == BarState::Drop {
+            if !self.bar_rest().grow(24).contains(x, y) {
+                self.go(l, BarState::Idle);
+            }
+            return None;
         }
         match p {
             Some(Part::App(i)) => Some(i),
             _ => None,
         }
+    }
+
+    // ------------------------------------------------------------------
+    // The Drop Zone
+
+    fn open_drop(&mut self, l: &mut Looper) {
+        self.close_popup(l);
+        self.sh.drop_paths.clear();
+        // What the files allow is known once the carry is seen (each frame
+        // and tick, below); until then every tile is offered.
+        self.sh.drop_offers = crate::dropzone::offers(&[]);
+        for o in self.sh.drop_offers.iter_mut() {
+            o.refused = None;
+        }
+        self.go(l, BarState::Drop);
+    }
+
+    /// The tile of action `i`.
+    fn drop_tile(i: usize) -> Rect {
+        let n = crate::dropzone::ACTIONS.len() as i32;
+        let w = (DROP_W - 2 * 12 - (n - 1) * 8) / n;
+        Rect::new(12 + i as i32 * (w + 8), 12, w, DROP_H - 24)
+    }
+
+    /// Each frame and tick with the Drop Zone open: the files carried are
+    /// read (to know what can be done with them); once they are let go,
+    /// the tile under them acts.
+    fn drop_watch(&mut self, l: &mut Looper) {
+        if self.sh.bar.state != BarState::Drop {
+            return;
+        }
+        if let Some(c) = &self.carry {
+            if c.paths != self.sh.drop_paths {
+                self.sh.drop_paths = c.paths.clone();
+                self.sh.drop_offers = crate::dropzone::offers(&self.sh.drop_paths);
+                self.damage_bar(l);
+            }
+            return;
+        }
+        // Let go: on a tile that can act, it does; anywhere else nothing.
+        let (x, y) = self.mouse;
+        let paths = core::mem::take(&mut self.sh.drop_paths);
+        if let Some(Part::DropAct(i)) = self.part_at(x, y) {
+            if let Some(o) = self.sh.drop_offers.get(i).filter(|o| o.refused.is_none()) {
+                if !paths.is_empty() {
+                    crate::dropzone::run(o.action, paths);
+                }
+            }
+        }
+        self.go(l, BarState::Idle);
+    }
+
+    fn draw_drop(&self, c: &mut Canvas, o: (i32, i32)) {
+        let hover = self.sh.hover;
+        let (lh, _) = text::metrics(Font::Strong15);
+        let (sh_, _) = text::metrics(Font::Small);
+        let n = self.sh.drop_offers.len();
+        for (i, off) in self.sh.drop_offers.iter().enumerate() {
+            let r = at(o, Self::drop_tile(i));
+            let ok = off.refused.is_none();
+            let hot = ok && hover == Some(Part::DropAct(i));
+            let (out, inn) = (20, 8);
+            let corners = match i {
+                0 => [out, inn, inn, out],
+                i if i + 1 == n => [inn, out, out, inn],
+                _ => [inn; 4],
+            };
+            c.fill_squircle(r, corners, if hot { WHITE } else if ok { FILL_H } else { FILL });
+            let ink = if hot { INK } else if ok { WHITE } else { T3 };
+            let cy = r.y + r.h / 2 - (lh + 2 + sh_) / 2 - 2;
+            icons::centered(c, off.icon, 22, r.x + r.w / 2, cy - 4, ink);
+            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, cy + 14, off.label, ink);
+            let sub = match off.refused {
+                Some(why) => why,
+                None if hot => "Rilascia qui",
+                None => match off.action {
+                    crate::dropzone::Action::Phone => "Con JustOS Link",
+                    crate::dropzone::Action::Compress => "Zip accanto al file",
+                    crate::dropzone::Action::Text => "Negli appunti",
+                },
+            };
+            text::draw_centered(c, Font::Small, r.x + r.w / 2, cy + 16 + lh, sub, if hot { INK } else { T3 });
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // The clipboard's history (Just+V)
+
+    /// Opens the clipboard's view, or closes it.
+    pub(super) fn toggle_clips(&mut self, l: &mut Looper) {
+        if self.sh.bar.state == BarState::Clips {
+            return self.go(l, BarState::Idle);
+        }
+        if self.sh.locked || self.sh.ending.is_some() {
+            return;
+        }
+        self.close_popup(l);
+        self.sh.clip_query.clear();
+        self.filter_clips();
+        self.go(l, BarState::Clips);
+    }
+
+    /// The texts that match what is typed (all of them with nothing typed):
+    /// each word typed must be in the text, in any case.
+    fn filter_clips(&mut self) {
+        let words: Vec<String> = self.sh.clip_query.split_whitespace().map(|w| w.to_lowercase()).collect();
+        self.sh.clips = ui::clip_history()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, t)| {
+                if words.is_empty() {
+                    return true;
+                }
+                let low = t.to_lowercase();
+                words.iter().all(|w| low.contains(w.as_str()))
+            })
+            .collect();
+        self.sh.clip_sel = self.sh.clip_sel.min(self.sh.clips.len().saturating_sub(1));
+        let max = self.sh.clips.len().saturating_sub(CLIP_ROWS);
+        self.sh.clip_top = self.sh.clip_top.min(max);
+    }
+
+    /// Text `i` of the matches goes on the clipboard and into the window
+    /// in front; the bar goes back to the dock.
+    fn clip_paste(&mut self, l: &mut Looper, i: usize) {
+        let Some((_, t)) = self.sh.clips.get(i).cloned() else { return };
+        self.go(l, BarState::Idle);
+        apps::paste_text(&t);
+    }
+
+    fn clips_key(&mut self, l: &mut Looper, k: KeyEvent) {
+        let n = self.sh.clips.len();
+        match k.key {
+            Key::Escape => return self.go(l, BarState::Idle),
+            Key::Enter => return self.clip_paste(l, self.sh.clip_sel),
+            Key::Up => self.sh.clip_sel = self.sh.clip_sel.saturating_sub(1),
+            Key::Down => self.sh.clip_sel = (self.sh.clip_sel + 1).min(n.saturating_sub(1)),
+            Key::Delete if n > 0 => {
+                if let Some(&(h, _)) = self.sh.clips.get(self.sh.clip_sel) {
+                    ui::forget_clip(Some(h));
+                }
+                self.filter_clips();
+            }
+            _ => {
+                if ui::edit_text(&mut self.sh.clip_query, &k, 60) {
+                    self.sh.clip_sel = 0;
+                    self.sh.clip_top = 0;
+                    self.filter_clips();
+                }
+            }
+        }
+        // The chosen text stays in sight.
+        if self.sh.clip_sel < self.sh.clip_top {
+            self.sh.clip_top = self.sh.clip_sel;
+        } else if self.sh.clip_sel >= self.sh.clip_top + CLIP_ROWS {
+            self.sh.clip_top = self.sh.clip_sel + 1 - CLIP_ROWS;
+        }
+        self.damage_bar(l);
+    }
+
+    fn clip_row(j: usize) -> Rect {
+        Rect::new(12, CLIP_FIELD.bottom() + 12 + j as i32 * (CLIP_ROW_H + 4), CLIP_W - 24, CLIP_ROW_H)
+    }
+
+    fn clip_clear_rect() -> Rect {
+        Rect::new(CLIP_W - 12 - 132, 18, 132, 32)
+    }
+
+    fn draw_clips(&self, c: &mut Canvas, o: (i32, i32)) {
+        let hover = self.sh.hover;
+        let hot = |p: Part| hover == Some(p);
+        let icon = at(o, Rect::new(12, 16, 36, 36));
+        c.fill_circle(icon.x + 18, icon.y + 18, 18, FILL_H);
+        icons::centered(c, "clipboard", 18, icon.x + 18, icon.y + 18, WHITE);
+        let (hh, _) = text::metrics(Font::Strong18);
+        text::draw(c, Font::Strong18, icon.right() + 12, icon.y + (36 - hh) / 2, "Appunti", WHITE);
+        let all = ui::clip_history().len();
+        if all > 0 {
+            let b = at(o, Self::clip_clear_rect());
+            c.fill_squircle(b, even(16), if hot(Part::ClipClear) { 0x3DFF_453A } else { RED_SOFT });
+            let (bh, _) = text::metrics(Font::Label13);
+            text::draw_centered(c, Font::Label13, b.x + b.w / 2, b.y + (b.h - bh) / 2, "Cancella tutto", RED_TEXT);
+        }
+        // The field: a search over the history as it is typed.
+        let f = at(o, CLIP_FIELD);
+        c.fill_squircle(f, even(14), FILL);
+        icons::centered(c, "search", 16, f.x + 14 + 8, f.y + f.h / 2, T2);
+        let (bh, _) = text::metrics(Font::Body);
+        let tx = f.x + 14 + 16 + 10;
+        let ty = f.y + (f.h - bh) / 2;
+        if self.sh.clip_query.is_empty() {
+            text::draw(c, Font::Body, tx, ty, "Cerca negli appunti", T3);
+            c.fill(Rect::new(tx - 1, f.y + 11, 2, f.h - 22), BRAND);
+        } else {
+            let q = text::fit(Font::Body, &self.sh.clip_query, f.right() - 14 - tx);
+            text::draw(c, Font::Body, tx, ty, &q, WHITE);
+            c.fill(Rect::new(tx + text::width(Font::Body, &q) + 1, f.y + 11, 2, f.h - 22), BRAND);
+        }
+        if self.sh.clips.is_empty() {
+            let cy = f.bottom() + (CLIP_H - CLIP_FIELD.bottom() - 40) / 2;
+            icons::centered(c, "clipboard", 28, o.0 + CLIP_W / 2, cy - 22, T3);
+            let (msg, sub) = if all == 0 {
+                ("Niente negli appunti", "Quello che copi resta qui, anche dal telefono con Link.")
+            } else {
+                ("Nessun risultato", "Prova con altre parole.")
+            };
+            text::draw_centered(c, Font::Body, o.0 + CLIP_W / 2, cy + 6, msg, T2);
+            text::draw_centered(c, Font::Small, o.0 + CLIP_W / 2, cy + 30, sub, T3);
+        }
+        let (nh, _) = text::metrics(Font::Body);
+        for j in 0..CLIP_ROWS {
+            let i = self.sh.clip_top + j;
+            let Some((_, t)) = self.sh.clips.get(i) else { break };
+            let r = at(o, Self::clip_row(j));
+            let chosen = i == self.sh.clip_sel;
+            let top = if j == 0 { 14 } else { 6 };
+            let bottom = if j + 1 == CLIP_ROWS || i + 1 == self.sh.clips.len() { 14 } else { 6 };
+            c.fill_squircle(r, [top, top, bottom, bottom], if chosen || hot(Part::Clip(i)) { FILL_H } else { FILL });
+            // One line: the text's lines joined, its spaces folded.
+            let line: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            let lines = t.lines().count();
+            let del = Rect::new(r.right() - 8 - 30, r.y + (r.h - 30) / 2, 30, 30);
+            let w = del.x - 8 - (r.x + 14);
+            let tail = if lines > 1 { format!("{lines} righe") } else { String::new() };
+            let tw = if tail.is_empty() { 0 } else { text::width(Font::Small, &tail) + 10 };
+            text::draw(c, Font::Body, r.x + 14, r.y + (r.h - nh) / 2, &text::fit(Font::Body, &line, w - tw), WHITE);
+            if !tail.is_empty() {
+                let (sh_, _) = text::metrics(Font::Small);
+                text::draw_right(c, Font::Small, del.x - 8, r.y + (r.h - sh_) / 2, &tail, T3);
+            }
+            if hot(Part::ClipDel(i)) {
+                c.fill_circle(del.x + 15, del.y + 15, 15, FILL_H);
+            }
+            icons::centered(c, "x", 14, del.x + 15, del.y + 15, if hot(Part::ClipDel(i)) { WHITE } else { T3 });
+        }
+        // How it works, and the sync with the phone.
+        let (sh_, _) = text::metrics(Font::Small);
+        let link = crate::connect::enabled() && !crate::connect::paired().is_empty();
+        let foot = if link { "Invio incolla · Canc toglie · in sync con Link" } else { "Invio incolla · Canc toglie" };
+        text::draw_centered(c, Font::Small, o.0 + CLIP_W / 2, o.1 + CLIP_H - 12 - sh_, foot, T3);
     }
 
     /// The dock's width follows its content.
@@ -1608,6 +1958,37 @@ impl Desktop {
         self.go(l, s);
     }
 
+    fn refresh_apps(&mut self) {
+        self.sh.apps = crate::freeze::apps();
+        self.sh.lists_at = ms();
+    }
+
+    /// The "Attività" page. The first look only marks where the programs'
+    /// processor time stands: the shares come from the next one.
+    fn open_apps(&mut self, l: &mut Looper) {
+        self.refresh_apps();
+        self.go(l, BarState::CcApps);
+    }
+
+    /// The row of program `i` on the "Attività" page.
+    fn apps_row(i: usize) -> Rect {
+        Rect::new(12, 84 + i as i32 * 56, 416, 54)
+    }
+
+    fn freeze_press(&mut self, l: &mut Looper, i: usize) {
+        let Some(a) = self.sh.apps.get(i).cloned() else { return };
+        if a.frozen {
+            crate::freeze::thaw(a.pid);
+        } else if let Err(e) = crate::freeze::freeze(a.pid) {
+            crate::println!("freeze: {}: {e}", a.name);
+        }
+        let frozen = crate::freeze::is_frozen(a.pid);
+        for x in self.sh.apps.iter_mut().filter(|x| x.pid == a.pid) {
+            x.frozen = frozen;
+        }
+        self.damage_bar(l);
+    }
+
     fn row_press(&mut self, l: &mut Looper, i: usize) {
         if self.sh.bar.state == BarState::CcWifi {
             let Some(n) = self.sh.nets.get(i).cloned() else { return };
@@ -1771,7 +2152,23 @@ impl Desktop {
             Part::Lock => self.lock_screen(l),
             Part::Restart => self.start_ending(l, Ending::Restart),
             Part::PowerOff => self.go(l, BarState::Power),
-            Part::Battery => {}
+            Part::Battery | Part::AppsMore => self.open_apps(l),
+            Part::Freeze(i) => self.freeze_press(l, i),
+            Part::Clip(i) => self.clip_paste(l, i),
+            Part::ClipDel(i) => {
+                if let Some(&(h, _)) = self.sh.clips.get(i) {
+                    ui::forget_clip(Some(h));
+                }
+                self.filter_clips();
+                self.damage_bar(l);
+            }
+            Part::ClipClear => {
+                ui::forget_clip(None);
+                self.filter_clips();
+                self.damage_bar(l);
+            }
+            // The tiles act when the files are let go on them.
+            Part::DropAct(_) => {}
             Part::Account => {
                 self.go(l, BarState::Idle);
                 self.open_id(l, "settings");
@@ -1819,6 +2216,10 @@ impl Desktop {
                 }
             }
             Part::Row(i) => self.row_press(l, i),
+            Part::More if self.sh.bar.state == BarState::CcApps => {
+                self.go(l, BarState::Idle);
+                self.open_id(l, "monitor");
+            }
             Part::More => {
                 let wifi = self.sh.bar.state == BarState::CcWifi;
                 self.go(l, BarState::Idle);
@@ -1924,6 +2325,10 @@ impl Desktop {
             self.bell_key(l, k);
             return true;
         }
+        if s == BarState::Clips {
+            self.clips_key(l, k);
+            return true;
+        }
         if k.key == Key::Escape {
             if s != BarState::Idle && s != BarState::Lock {
                 if s == BarState::Prep {
@@ -2008,6 +2413,13 @@ impl Desktop {
                 self.set_level(l, Level::Volume, v.clamp(0, 100) as u32);
                 self.show_hud(l, Level::Volume);
                 true
+            }
+            BarState::Clips => {
+                let max = self.sh.clips.len().saturating_sub(CLIP_ROWS);
+                let top = self.sh.clip_top as i32 + lines.signum();
+                self.sh.clip_top = (top.max(0) as usize).min(max);
+                self.damage_bar(l);
+                self.bar_rest().contains(x, y)
             }
             BarState::Notes => {
                 let top = self.sh.notes_top as i32 + lines.signum();
@@ -2412,6 +2824,7 @@ impl Desktop {
     // Time
 
     pub(super) fn shell_tick(&mut self, l: &mut Looper) {
+        self.drop_watch(l);
         let now = ms();
         if self.sh.merge_at != 0 && self.merge_drop().is_none() {
             self.sh.merge_at = 0;
@@ -2483,12 +2896,15 @@ impl Desktop {
             self.refresh_lists();
             self.damage_bar(l);
         }
+        if self.sh.bar.state == BarState::CcApps && now.saturating_sub(self.sh.lists_at) >= 1500 {
+            self.refresh_apps();
+            self.damage_bar(l);
+        }
         if self.sh.joining.as_ref().is_some_and(|j| now.saturating_sub(j.1) > 8000) {
             self.sh.joining = None;
             self.damage_bar(l);
         }
-        let idle = self.sh.bar.state == BarState::Idle;
-        if self.sh.fs.tick(now, idle) {
+        if self.sh.fs.tick(now, self.bar_quiet()) {
             self.sync_hidden(l);
         }
         self.prep_step(l);
@@ -2525,6 +2941,7 @@ impl Desktop {
     }
 
     pub(super) fn shell_frame(&mut self, l: &mut Looper) {
+        self.drop_watch(l);
         let now = ms();
         let busy = self.shell_moving();
         if self.sh.busy && !busy {
@@ -3210,6 +3627,9 @@ impl Desktop {
             BarState::Control => self.draw_control(c, o),
             BarState::Notes => self.draw_notes(c, o),
             BarState::CcWifi | BarState::CcBt => self.draw_sub(c, o, s == BarState::CcWifi),
+            BarState::CcApps => self.draw_apps(c, o),
+            BarState::Clips => self.draw_clips(c, o),
+            BarState::Drop => self.draw_drop(c, o),
             BarState::Hud => self.draw_hud(c, o),
             BarState::Notify => self.draw_note(c, o),
             BarState::Silent => {
@@ -3596,8 +4016,8 @@ impl Desktop {
         }
         // The battery (or the mains).
         let br = at(o, Rect::new(c3.0, r2.0, c3.1, r2.1));
-        Self::cc_box(c, br, [i_, i_, o_, i_], FILL);
-        let (x0, x1) = (br.x + 14, br.right() - 14);
+        Self::cc_box(c, br, [i_, i_, o_, i_], if hot(Part::Battery) || hot(Part::AppsMore) { FILL_H } else { FILL });
+        let (x0, x1) = (br.x + 14, br.right() - 44);
         match self.sh.battery {
             Some((pct, charging)) => {
                 let sub = if charging {
@@ -3633,6 +4053,87 @@ impl Desktop {
                 text::draw(c, Font::Small, x0, br.y + 66, "Nessuna batteria", T3);
             }
         }
+        // The arrow to the "Attività" page, with the snowflake when a
+        // program is paused.
+        let more = at(o, Rect::new(c3.0 + c3.1 - 44, r2.0, 44, r2.1));
+        let cy = more.y + more.h / 2 + 2;
+        icons::centered(c, "chev-r", 16, more.x + 44 - 14 - 8, cy, if hot(Part::AppsMore) { WHITE } else { T3 });
+        if crate::freeze::count() > 0 {
+            icons::centered(c, "snowflake", 14, more.x + 44 - 14 - 8, cy - 22, FREEZE_BLUE);
+        }
+    }
+
+    fn draw_apps(&self, c: &mut Canvas, o: (i32, i32)) {
+        let hover = self.sh.hover;
+        let hot = |p: Part| hover == Some(p);
+        let back = at(o, Rect::new(12, 16, 36, 36));
+        c.fill_circle(back.x + 18, back.y + 18, 18, if hot(Part::Back) { 0x29FF_FFFF } else { FILL_H });
+        icons::centered(c, "chev-l", 18, back.x + 18, back.y + 18, WHITE);
+        let (hh, _) = text::metrics(Font::Strong18);
+        text::draw(c, Font::Strong18, back.right() + 12, back.y + (36 - hh) / 2, "Attività", WHITE);
+        let paused = self.sh.apps.iter().filter(|a| a.frozen).count();
+        if paused > 0 {
+            let t = if paused == 1 { String::from("1 in pausa") } else { format!("{paused} in pausa") };
+            let (sh_, _) = text::metrics(Font::Small);
+            let x = o.0 + 440 - 16 - text::width(Font::Small, &t);
+            icons::centered(c, "snowflake", 14, x - 12, back.y + 18, FREEZE_BLUE);
+            text::draw(c, Font::Small, x, back.y + (36 - sh_) / 2, &t, T2);
+        }
+        text::draw(c, Font::Small, o.0 + 16, o.1 + 64, "Programmi aperti · metti in pausa quelli che non usi", T3);
+        let (nh, _) = text::metrics(Font::Strong);
+        let (sh_, _) = text::metrics(Font::Small);
+        if self.sh.apps.is_empty() {
+            let cy = o.1 + 84 + 116;
+            icons::centered(c, "snowflake", 28, o.0 + 220, cy - 22, T3);
+            text::draw_centered(c, Font::Body, o.0 + 220, cy + 6, "Nessun programma in esecuzione", T2);
+            text::draw_centered(c, Font::Small, o.0 + 220, cy + 30, "Le app di sistema non si mettono in pausa.", T3);
+        }
+        for (i, a) in self.sh.apps.iter().take(APPS_ROWS).enumerate() {
+            let r = at(o, Self::apps_row(i));
+            let top = if i == 0 { 14 } else { 6 };
+            c.fill_squircle(r, [top, top, 6, 6], FILL);
+            let (cx, cy) = (r.x + 12 + 15, r.y + 27);
+            c.fill_circle(cx, cy, 15, if a.frozen { FREEZE_BLUE } else { FILL_H });
+            match a.frozen {
+                true => icons::centered(c, "snowflake", 16, cx, cy, WHITE),
+                false => {
+                    let ch: String = a.name.chars().next().map_or(String::from("?"), |ch| ch.to_uppercase().collect());
+                    let (h, _) = text::metrics(Font::Strong);
+                    text::draw_centered(c, Font::Strong, cx, cy - h / 2, &ch, WHITE);
+                }
+            }
+            let btn = Rect::new(r.right() - 12 - APPS_BTN_W, r.y + (r.h - 32) / 2, APPS_BTN_W, 32);
+            let tx = r.x + 12 + 30 + 12;
+            let tw = btn.x - 10 - tx;
+            let ty = r.y + (54 - nh - 2 - sh_) / 2;
+            text::draw(c, Font::Strong, tx, ty, &text::fit(Font::Strong, &a.name, tw), WHITE);
+            let sub = if a.frozen {
+                format!("In pausa · {}", crate::freeze::memory_text(a.memory))
+            } else {
+                format!("{} · {}", crate::freeze::share_text(a.cpu), crate::freeze::memory_text(a.memory))
+            };
+            text::draw(c, Font::Small, tx, ty + nh + 2, &text::fit(Font::Small, &sub, tw), if a.frozen { FREEZE_BLUE } else { T2 });
+            let on = hot(Part::Freeze(i));
+            let bg = match (a.frozen, on) {
+                (true, false) => WHITE,
+                (true, true) => 0xFFE6_E6EA,
+                (false, false) => FILL_H,
+                (false, true) => 0x29FF_FFFF,
+            };
+            let ink = if a.frozen { INK } else { WHITE };
+            c.fill_squircle(btn, even(16), bg);
+            let label = if a.frozen { "Riprendi" } else { "Pausa" };
+            let (bh, _) = text::metrics(Font::Label13);
+            let lw = 14 + 6 + text::width(Font::Label13, label);
+            let lx = btn.x + (btn.w - lw) / 2;
+            icons::centered(c, if a.frozen { "play" } else { "pause" }, 14, lx + 7, btn.y + 16, ink);
+            text::draw(c, Font::Label13, lx + 20, btn.y + (32 - bh) / 2, label, ink);
+        }
+        let more = at(o, Rect::new(12, 384 - 12 - 48, 416, 48));
+        c.fill_squircle(more, [6, 6, 16, 16], if hot(Part::More) { FILL_H } else { FILL });
+        let (bh, _) = text::metrics(Font::Body);
+        text::draw(c, Font::Body, more.x + 16, more.y + (48 - bh) / 2, "Gestione attività…", WHITE);
+        icons::centered(c, "chev-r", 16, more.right() - 16 - 8, more.y + 24, T2);
     }
 
     /// The notification centre: the control centre's other page.

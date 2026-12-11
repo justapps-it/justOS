@@ -21,6 +21,8 @@ mod console;
 mod dev;
 mod driver;
 mod efi;
+mod dropzone;
+mod freeze;
 mod fs;
 mod gui;
 mod host;
@@ -29,6 +31,7 @@ mod ipc;
 mod linux;
 mod mem;
 mod net;
+mod profiles;
 mod rand;
 mod sandbox;
 mod secret;
@@ -182,6 +185,7 @@ extern "C" fn kmain(boot_phys: u64) -> ! {
     ipc::start_services();
     connect::start();
     appupdate::start();
+    profiles::resume();
     gui::boot_progress(82);
 
     gui::start();

@@ -1,0 +1,20 @@
+# justwl: the Wayland compositor, a Linux program (static, musl) outside the
+# kernel. Built on its own (`make justwl`): the system workspace builds for
+# bare metal.
+[package]
+name = "justwl"
+version = "0.17.0"
+edition = "2021"
+publish = false
+authors = ["Matthias Peterlini"]
+
+[dependencies]
+justdk = { path = "../../libs/justdk" }
+justgfx = { path = "../../libs/justgfx" }
+
+[profile.release]
+opt-level = 3
+debug = false
+panic = "unwind"
+
+[workspace]
