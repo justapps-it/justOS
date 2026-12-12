@@ -1516,6 +1516,12 @@ impl Client {
         if self.windows && title.is_empty() && own_title(&app_id) && (w < 48 || h < 48) {
             return;
         }
+        // Windows programs keep hidden helper windows of a pixel or two
+        // shown (Zoom: three of 1x1); Windows shows nothing for them, here
+        // they would be empty frames. One that grows is shown then.
+        if self.windows && title.is_empty() && (w <= 4 || h <= 4) {
+            return;
+        }
         let parent = match self.surfs.get(&parent).map(|s| &s.role) {
             Some(Role::Top(t)) => t.win.as_ref().map_or(0, |w| w.lock().handle),
             _ => 0,
