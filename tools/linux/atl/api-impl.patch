@@ -2905,10 +2905,21 @@ index 170d6a0..5878702 100644
  
  	public void end(DisplayListCanvas canvas) {
 diff --git a/src/api-impl/android/view/SurfaceView.java b/src/api-impl/android/view/SurfaceView.java
-index 2a7b7ec..6f38f28 100644
+index 2a7b7ec..ad45628 100644
 --- a/src/api-impl/android/view/SurfaceView.java
 +++ b/src/api-impl/android/view/SurfaceView.java
-@@ -196,7 +196,9 @@ public class SurfaceView extends View {
+@@ -29,6 +29,10 @@ public class SurfaceView extends View {
+ 		mSurface.widget = this.widget;
+ 	}
+ 
++	public SurfaceView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs, defStyleAttr);
++	}
++
+ 	private void surfaceChanged(int format, int width, int height) {
+ 		for (SurfaceHolder.Callback c : mCallbacks) {
+ 			c.surfaceChanged(mSurfaceHolder, format, width, height);
+@@ -196,7 +200,9 @@ public class SurfaceView extends View {
  			if (getWidth() == 0 || getHeight() == 0)
  				return null;
  
@@ -2919,6 +2930,25 @@ index 2a7b7ec..6f38f28 100644
  		}
  
  		/**
+diff --git a/src/api-impl/android/view/TextureView.java b/src/api-impl/android/view/TextureView.java
+index 2e9bb82..4e73b28 100644
+--- a/src/api-impl/android/view/TextureView.java
++++ b/src/api-impl/android/view/TextureView.java
+@@ -15,6 +15,14 @@ public class TextureView extends View {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public TextureView(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public TextureView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public interface SurfaceTextureListener {}
+ 
+ 	public void setSurfaceTextureListener(SurfaceTextureListener surfaceTextureListener) {
 diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
 index ab26061..0c990e4 100644
 --- a/src/api-impl/android/view/View.java
@@ -3079,6 +3109,269 @@ index ab26061..0c990e4 100644
  	}
  
  	public float getRotation() { return 0.f; }
+diff --git a/src/api-impl/android/view/ViewStub.java b/src/api-impl/android/view/ViewStub.java
+index 089e356..1e039ea 100644
+--- a/src/api-impl/android/view/ViewStub.java
++++ b/src/api-impl/android/view/ViewStub.java
+@@ -113,6 +113,10 @@ public final class ViewStub extends View {
+ 		initialize(context);
+ 	}
+ 
++	public ViewStub(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs, defStyleAttr);
++	}
++
+ 	private void initialize(Context context) {
+ 		initialized = true;
+ 		setVisibility(GONE);
+diff --git a/src/api-impl/android/widget/AbsSeekBar.java b/src/api-impl/android/widget/AbsSeekBar.java
+index 6adc9a5..db79059 100644
+--- a/src/api-impl/android/widget/AbsSeekBar.java
++++ b/src/api-impl/android/widget/AbsSeekBar.java
+@@ -15,6 +15,14 @@ public abstract class AbsSeekBar extends ProgressBar {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public AbsSeekBar(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public AbsSeekBar(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public Drawable getThumb() {
+ 		return new Drawable();
+ 	}
+diff --git a/src/api-impl/android/widget/AbsoluteLayout.java b/src/api-impl/android/widget/AbsoluteLayout.java
+index 169ec32..0481676 100644
+--- a/src/api-impl/android/widget/AbsoluteLayout.java
++++ b/src/api-impl/android/widget/AbsoluteLayout.java
+@@ -49,6 +49,10 @@ public class AbsoluteLayout extends ViewGroup {
+ 		super(context, attrs, defStyle);
+ 	}
+ 
++	public AbsoluteLayout(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs, defStyleAttr);
++	}
++
+ 	@Override
+ 	protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+ 		int count = getChildCount();
+diff --git a/src/api-impl/android/widget/CheckBox.java b/src/api-impl/android/widget/CheckBox.java
+index 5a2ae98..a4d21aa 100644
+--- a/src/api-impl/android/widget/CheckBox.java
++++ b/src/api-impl/android/widget/CheckBox.java
+@@ -13,6 +13,14 @@ public class CheckBox extends CompoundButton {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public CheckBox(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public CheckBox(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public void setLines(int lines) {}
+ 
+ 	@Override
+diff --git a/src/api-impl/android/widget/CheckedTextView.java b/src/api-impl/android/widget/CheckedTextView.java
+index 731766f..5ac6c91 100644
+--- a/src/api-impl/android/widget/CheckedTextView.java
++++ b/src/api-impl/android/widget/CheckedTextView.java
+@@ -14,6 +14,14 @@ public class CheckedTextView extends TextView {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public CheckedTextView(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public CheckedTextView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public void setChecked(boolean checked) {}
+ 
+ 	public void setCheckMarkDrawable(Drawable d) {}
+diff --git a/src/api-impl/android/widget/GridView.java b/src/api-impl/android/widget/GridView.java
+index 05e78c6..0d82425 100644
+--- a/src/api-impl/android/widget/GridView.java
++++ b/src/api-impl/android/widget/GridView.java
+@@ -98,6 +98,10 @@ public class GridView extends AbsListView {
+ 		a.recycle();
+ 	}
+ 
++	public GridView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs, defStyleAttr);
++	}
++
+ 	@Override
+ 	public ListAdapter getAdapter() {
+ 		return mAdapter;
+diff --git a/src/api-impl/android/widget/HorizontalScrollView.java b/src/api-impl/android/widget/HorizontalScrollView.java
+index aecddf8..d5f7bf3 100644
+--- a/src/api-impl/android/widget/HorizontalScrollView.java
++++ b/src/api-impl/android/widget/HorizontalScrollView.java
+@@ -13,6 +13,14 @@ public class HorizontalScrollView extends FrameLayout {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public HorizontalScrollView(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public HorizontalScrollView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public void setHorizontalScrollBarEnabled(boolean enabled) {}
+ 
+ 	public void smoothScrollTo(int x, int y) {}
+diff --git a/src/api-impl/android/widget/ImageButton.java b/src/api-impl/android/widget/ImageButton.java
+index 6156f4d..ddea494 100644
+--- a/src/api-impl/android/widget/ImageButton.java
++++ b/src/api-impl/android/widget/ImageButton.java
+@@ -17,6 +17,10 @@ public class ImageButton extends ImageView {
+ 		super(context, attributeSet, defStyleAttr);
+ 	}
+ 
++	public ImageButton(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs, defStyleAttr);
++	}
++
+ 	@Override
+ 	protected native long native_constructor(Context context, AttributeSet attrs);
+ 	@Override
+diff --git a/src/api-impl/android/widget/ProgressBar.java b/src/api-impl/android/widget/ProgressBar.java
+index a7199e6..669fdf2 100644
+--- a/src/api-impl/android/widget/ProgressBar.java
++++ b/src/api-impl/android/widget/ProgressBar.java
+@@ -40,6 +40,10 @@ public class ProgressBar extends View {
+ 		a.recycle();
+ 	}
+ 
++	public ProgressBar(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs, defStyleAttr);
++	}
++
+ 	public ProgressBar(Context context, AttributeSet attrs) {
+ 		this(context, attrs, 0);
+ 	}
+diff --git a/src/api-impl/android/widget/RadioButton.java b/src/api-impl/android/widget/RadioButton.java
+index e9ac687..66b7e82 100644
+--- a/src/api-impl/android/widget/RadioButton.java
++++ b/src/api-impl/android/widget/RadioButton.java
+@@ -13,6 +13,14 @@ public class RadioButton extends CompoundButton {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public RadioButton(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public RadioButton(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	@Override
+ 	protected native long native_constructor(Context context, AttributeSet attrs);
+ 
+diff --git a/src/api-impl/android/widget/RatingBar.java b/src/api-impl/android/widget/RatingBar.java
+index a14a703..e405fea 100644
+--- a/src/api-impl/android/widget/RatingBar.java
++++ b/src/api-impl/android/widget/RatingBar.java
+@@ -13,6 +13,14 @@ public class RatingBar extends AbsSeekBar {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public RatingBar(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public RatingBar(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public void setRating(float rating) {
+ 		setProgress((int)rating);
+ 	}
+diff --git a/src/api-impl/android/widget/ScrollView.java b/src/api-impl/android/widget/ScrollView.java
+index 990fe0b..e2c2ef1 100644
+--- a/src/api-impl/android/widget/ScrollView.java
++++ b/src/api-impl/android/widget/ScrollView.java
+@@ -10,6 +10,14 @@ public class ScrollView extends FrameLayout {
+ 		super(context, attrs);
+ 	}
+ 
++	public ScrollView(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public ScrollView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public ScrollView(Context context) {
+ 		super(context);
+ 	}
+diff --git a/src/api-impl/android/widget/SeekBar.java b/src/api-impl/android/widget/SeekBar.java
+index 117f7af..27b33ba 100644
+--- a/src/api-impl/android/widget/SeekBar.java
++++ b/src/api-impl/android/widget/SeekBar.java
+@@ -13,6 +13,14 @@ public class SeekBar extends AbsSeekBar {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public SeekBar(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public SeekBar(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	@Override
+ 	protected native long native_constructor(Context context, AttributeSet attrs);
+ 	@Override
+diff --git a/src/api-impl/android/widget/Space.java b/src/api-impl/android/widget/Space.java
+index 138409a..92cf4c9 100644
+--- a/src/api-impl/android/widget/Space.java
++++ b/src/api-impl/android/widget/Space.java
+@@ -13,4 +13,12 @@ public class Space extends View {
+ 	public Space(Context context, AttributeSet attributeSet) {
+ 		super(context, attributeSet);
+ 	}
++
++	public Space(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public Space(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
+ }
+diff --git a/src/api-impl/android/widget/Switch.java b/src/api-impl/android/widget/Switch.java
+index 11492b8..0302f15 100644
+--- a/src/api-impl/android/widget/Switch.java
++++ b/src/api-impl/android/widget/Switch.java
+@@ -13,6 +13,14 @@ public class Switch extends CompoundButton {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public Switch(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public Switch(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public void setTextOn(CharSequence text) {}
+ 	public void setTextOff(CharSequence text) {}
+ }
 diff --git a/src/api-impl/android/widget/TextClock.java b/src/api-impl/android/widget/TextClock.java
 index 41eda08..53bdf9f 100644
 --- a/src/api-impl/android/widget/TextClock.java
@@ -3207,3 +3500,22 @@ index 41eda08..53bdf9f 100644
 +		refreshTime();
  	}
  }
+diff --git a/src/api-impl/android/widget/Toolbar.java b/src/api-impl/android/widget/Toolbar.java
+index 133e74e..0467bc4 100644
+--- a/src/api-impl/android/widget/Toolbar.java
++++ b/src/api-impl/android/widget/Toolbar.java
+@@ -14,6 +14,14 @@ public class Toolbar extends View {
+ 		super(context, attributeSet);
+ 	}
+ 
++	public Toolbar(Context context, AttributeSet attrs, int defStyleAttr) {
++		this(context, attrs);
++	}
++
++	public Toolbar(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
++		this(context, attrs);
++	}
++
+ 	public void setNavigationIcon(int resId) {}
+ 
+ 	public void setNavigationOnClickListener(OnClickListener listener) {}
