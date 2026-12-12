@@ -836,12 +836,28 @@ sorgenti di ATL prima di compilarli) e in `atl.sh`:
   di Fossify Clock era vuota. `atl-run` scrive in `/etc/timezone` del
   contenitore il fuso del sistema, e `atl.sh` aggiunge il file `tzdata`
   di Android (`tools/linux/atl/ZoneData.java`, dalle regole dei fusi del
-  JDK) che ART non trovava: senza, le app restavano in UTC e fa disegnare GTK con cairo (`GSK_RENDERER`): con GL
-  le cifre grandi dell'orologio erano rettangoli bianchi.
+  JDK) che ART non trovava: senza, le app restavano in UTC. `atl-run` fa
+  anche disegnare GTK con cairo (`GSK_RENDERER`): con GL le cifre grandi
+  dell'orologio erano rettangoli bianchi.
 - **Sessioni TLS.** `wolfssljni-hostdex.jar` è ricompilato con
   `tools/linux/atl/wolfssljni.patch`: cambiare il timeout di una sessione
   già liberata lanciava `IllegalStateException` e F-Droid si chiudeva
   dopo aver scaricato l'indice.
+- **Foto, musica e video (MediaStore).** `content://media/...` è un
+  indice delle cartelle dell'utente (Immagini, Video, Musica, Scaricati,
+  Documenti, Scrivania, da `~/.config/user-dirs.dirs`) e dei file nella
+  home: filtri SQL semplici (`=`, `LIKE`, `IN`, `AND`/`OR`…), ordinamento,
+  `LIMIT`, `GROUP BY` e `count(*)`, anche con le query a `Bundle`. Le app
+  possono salvare (`insert`, poi `openOutputStream`), rinominare ed
+  eliminare, e le cartelle pubbliche (`Pictures`, `DCIM`, `Music`,
+  `Download`…) sono quelle dell'utente. Prima ogni richiesta apriva una
+  finestra per scegliere un file e Fossify Gallery non trovava foto.
+- **Asset.** Gli stream degli asset passavano a `lseek` le costanti di
+  Java (`mark()` tornava all'inizio del file): il lettore PEM di
+  BouncyCastle falliva e Organic Maps si chiudeva; c'è anche `SizeF`.
+- **Layout.** Un `ViewTreeObserver` solo finché la view non è in una
+  finestra: i listener `onGlobalLayout` aggiunti prima andavano persi e il
+  mese di Fossify Calendar restava vuoto.
 - `atl-run --exec programma` esegue un programma qualsiasi nel contenitore
   (per le diagnosi); `busybox --install` ci mette i comandi di base.
 
