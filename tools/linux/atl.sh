@@ -93,6 +93,22 @@ atl_api_impl() {
     javac -nowarn -bootclasspath "$boot" -source 1.8 -target 1.8 -encoding UTF-8 -Xlint:-options -parameters \
         -d "$OUT/api-impl" @"$OUT/api-impl.srcs"
     java -cp "$dx" com.android.dx.command.Main --dex --output="$TREE/usr/lib/java/dex/android_translation_layer/api-impl.jar" "$OUT/api-impl"
+
+    # libatl_extra.so: the native methods the patch adds (the packaged
+    # libtranslation_layer_main.so is built from the unpatched sources),
+    # next to that library, where TextView's System.loadLibrary finds it.
+    # Against Alpine's GTK headers; it calls only GTK, so no libc.
+    "$OUT/apk.static" --arch x86_64 --root "$dev" --usermode --keys-dir "$OUT/keys" \
+        -X "$MIRROR/edge/main" -X "$MIRROR/edge/community" -X "$MIRROR/edge/testing" \
+        --update-cache --no-scripts --no-progress add gtk4.0-dev
+    natives=$(dirname "$(find "$TREE/usr/lib/java" -name libtranslation_layer_main.so | head -n 1)")
+    jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
+    gtkflags=$(PKG_CONFIG_SYSROOT_DIR="$dev" PKG_CONFIG_LIBDIR="$dev/usr/lib/pkgconfig:$dev/usr/share/pkgconfig" \
+        pkg-config --cflags gtk4)
+    musl-gcc -shared -fPIC -O2 -fno-stack-protector -nostdlib $gtkflags -I"$jdk/include" -I"$jdk/include/linux" \
+        -o "$natives/libatl_extra.so" "$HERE/atl/atl-extra.c" \
+        -L"$TREE/usr/lib" -l:libgtk-4.so.1 -l:libgobject-2.0.so.0 -Wl,--allow-shlib-undefined
+    nm -D --defined-only "$natives/libatl_extra.so" | grep -q native_1setGravity
     # A kit to rebuild single classes elsewhere without Alpine: the boot
     # classpath, dx and api-impl's classes (javac against them, then dx).
     rm -rf "$OUT/devkit"; mkdir -p "$OUT/devkit"

@@ -1,70 +1,3 @@
-diff --git a/src/api-impl-jni/widgets/android_widget_TextView.c b/src/api-impl-jni/widgets/android_widget_TextView.c
-index e59b652..01a31d2 100644
---- a/src/api-impl-jni/widgets/android_widget_TextView.c
-+++ b/src/api-impl-jni/widgets/android_widget_TextView.c
-@@ -40,6 +40,62 @@ JNIEXPORT jlong JNICALL Java_android_widget_TextView_native_1constructor(JNIEnv
- 	return _INTPTR(box);
- }
- 
-+/* The label of a TextView's widget, or of a Button's (its box is the
-+ * button's child); NULL for other widgets (EditText's). */
-+static GtkLabel *find_label(GtkWidget *widget)
-+{
-+	if (GTK_IS_BUTTON(widget))
-+		widget = gtk_button_get_child(GTK_BUTTON(widget));
-+	if (!widget)
-+		return NULL;
-+	if (GTK_IS_LABEL(widget))
-+		return GTK_LABEL(widget);
-+	for (GtkWidget *child = gtk_widget_get_first_child(widget); child; child = gtk_widget_get_next_sibling(child))
-+		if (GTK_IS_LABEL(child))
-+			return GTK_LABEL(child);
-+	return NULL;
-+}
-+
-+/* Android's Gravity: the horizontal bits are 0x07 (START and END add
-+ * 0x800000), the vertical bits 0x70. */
-+JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setGravity(JNIEnv *env, jobject this, jlong widget_ptr, jint gravity)
-+{
-+	GtkLabel *label = find_label(GTK_WIDGET(_PTR(widget_ptr)));
-+	float xalign = 0.f, yalign = 0.f;
-+
-+	if (!label)
-+		return;
-+	GtkJustification justify = GTK_JUSTIFY_LEFT;
-+	gboolean rtl = gtk_widget_get_direction(GTK_WIDGET(label)) == GTK_TEXT_DIR_RTL;
-+
-+	switch (gravity & 0x07) {
-+		case 0x01: /* CENTER_HORIZONTAL */
-+			xalign = 0.5f;
-+			justify = GTK_JUSTIFY_CENTER;
-+			break;
-+		case 0x05: /* RIGHT or END */
-+			xalign = ((gravity & 0x800000) && rtl) ? 0.f : 1.f;
-+			justify = xalign ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT;
-+			break;
-+		case 0x03: /* LEFT or START */
-+			xalign = ((gravity & 0x800000) && rtl) ? 1.f : 0.f;
-+			justify = xalign ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT;
-+			break;
-+	}
-+	switch (gravity & 0x70) {
-+		case 0x10: /* CENTER_VERTICAL */
-+			yalign = 0.5f;
-+			break;
-+		case 0x50: /* BOTTOM */
-+			yalign = 1.f;
-+			break;
-+	}
-+	gtk_label_set_xalign(label, xalign);
-+	gtk_label_set_yalign(label, yalign);
-+	gtk_label_set_justify(label, justify);
-+	gtk_widget_set_hexpand(GTK_WIDGET(label), TRUE);
-+}
-+
- JNIEXPORT void JNICALL Java_android_widget_TextView_native_1setText(JNIEnv *env, jobject this, jobject charseq)
- {
- 	const char *text = charseq ? (*env)->GetStringUTFChars(env, charseq, NULL) : NULL;
 diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
 index cefdfe0..eac58dc 100644
 --- a/src/api-impl/android/app/Activity.java
@@ -4358,7 +4291,7 @@ index 41eda08..53bdf9f 100644
  	}
  }
 diff --git a/src/api-impl/android/widget/TextView.java b/src/api-impl/android/widget/TextView.java
-index a9a1369..88175a7 100644
+index a9a1369..d093d8f 100644
 --- a/src/api-impl/android/widget/TextView.java
 +++ b/src/api-impl/android/widget/TextView.java
 @@ -37,7 +37,7 @@ public class TextView extends View {
@@ -4380,11 +4313,23 @@ index a9a1369..88175a7 100644
  			if (a.hasValue(com.android.internal.R.styleable.TextView_hint)) {
  				setHint(a.getText(com.android.internal.R.styleable.TextView_hint));
  			}
-@@ -225,6 +228,20 @@ public class TextView extends View {
+@@ -225,6 +228,33 @@ public class TextView extends View {
  
  	public float getTextSize() { return 10; }
  
 +	private native void native_setGravity(long widget, int gravity);
++
++	/* native_setGravity lives in libatl_extra.so (the packaged ATL library
++	 * has no such method); without it the text keeps its alignment. */
++	private static boolean extra_loaded;
++	static {
++		try {
++			System.loadLibrary("atl_extra");
++			extra_loaded = true;
++		} catch (Throwable e) {
++			System.err.println("TextView: no libatl_extra.so, text gravity off: " + e);
++		}
++	}
 +
 +	/* Aligns the text in the view (View.setGravity is the gravity of a
 +	 * layout's children). */
@@ -4395,7 +4340,8 @@ index a9a1369..88175a7 100644
 +		if ((gravity & Gravity.VERTICAL_GRAVITY_MASK) == 0)
 +			gravity |= Gravity.TOP;
 +		this.gravity = gravity;
-+		native_setGravity(widget, gravity);
++		if (extra_loaded)
++			native_setGravity(widget, gravity);
 +	}
 +
  	public int getGravity() {
@@ -4420,3 +4366,33 @@ index 133e74e..0467bc4 100644
  	public void setNavigationIcon(int resId) {}
  
  	public void setNavigationOnClickListener(OnClickListener listener) {}
+diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
+index 40e6c16..006118e 100644
+--- a/src/api-impl/meson.build
++++ b/src/api-impl/meson.build
+@@ -625,6 +625,8 @@ srcs = [
+ 	'android/view/InsetsController.java',
+ 	'android/view/KeyCharacterMap.java',
+ 	'android/view/KeyEvent.java',
++	'android/view/KeyboardShortcutGroup.java',
++	'android/view/KeyboardShortcutInfo.java',
+ 	'android/view/LayoutInflater.java',
+ 	'android/view/Menu.java',
+ 	'android/view/MenuInflater.java',
+@@ -634,6 +636,7 @@ srcs = [
+ 	'android/view/PointerIcon.java',
+ 	'android/view/RenderNode.java',
+ 	'android/view/ScaleGestureDetector.java',
++	'android/view/SearchEvent.java',
+ 	'android/view/SoundEffectConstants.java',
+ 	'android/view/SubMenu.java',
+ 	'android/view/Surface.java',
+@@ -663,6 +666,8 @@ srcs = [
+ 	'android/view/WindowManagerGlobal.java',
+ 	'android/view/WindowManagerImpl.java',
+ 	'android/view/accessibility/AccessibilityManager.java',
++	'android/view/accessibility/AccessibilityEvent.java',
++	'android/view/accessibility/AccessibilityRecord.java',
+ 	'android/view/accessibility/AccessibilityNodeInfo.java',
+ 	'android/view/accessibility/AccessibilityNodeProvider.java',
+ 	'android/view/accessibility/CaptioningManager.java',
