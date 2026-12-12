@@ -831,7 +831,14 @@ sorgenti di ATL prima di compilarli) e in `atl.sh`:
   `gdk-pixbuf`, che qui non ha il loader PNG: prima ogni bitmap era vuota e
   KeePassDX si fermava su un drawable `<bitmap>`.
 - **TextClock** mostra l'ora e la tiene aggiornata: la pagina principale
-  di Fossify Clock era vuota.
+  di Fossify Clock era vuota. `atl-run` scrive in `/etc/timezone` del
+  contenitore il fuso del sistema (ART lo legge da lì; senza, le app
+  restavano in UTC) e fa disegnare GTK con cairo (`GSK_RENDERER`): con GL
+  le cifre grandi dell'orologio erano rettangoli bianchi.
+- **Sessioni TLS.** `wolfssljni-hostdex.jar` è ricompilato con
+  `tools/linux/atl/wolfssljni.patch`: cambiare il timeout di una sessione
+  già liberata lanciava `IllegalStateException` e F-Droid si chiudeva
+  dopo aver scaricato l'indice.
 - `atl-run --exec programma` esegue un programma qualsiasi nel contenitore
   (per le diagnosi); `busybox --install` ci mette i comandi di base.
 
