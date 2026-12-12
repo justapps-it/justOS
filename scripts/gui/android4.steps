@@ -1,0 +1,39 @@
+# Android apps after the TLS roots (BKS cacerts for wolfJSSE) and
+# BitmapFactory through GTK: F-Droid fetching its repositories over HTTPS,
+# KeePassDX (crashed on a <bitmap> drawable), Fossify Clock, Binary Eye
+# and NewPipe (network and images).
+#
+# download fdroid.apk https://f-droid.org/F-Droid.apk
+# download keepassdx.apk gh:Kunzisoft/KeePassDX:[^/]*libre[^/]*\.apk
+# download clock.apk gh:FossifyOrg/Clock:[^/]*\.apk
+# download binaryeye.apk gh:markusfisch/BinaryEye:[^/]*\.apk
+# download newpipe.apk gh:TeamNewPipe/NewPipe:NewPipe_v[0-9.]+\.apk
+serial install android
+until 900 /opt/android/atl-run
+wait 5
+serial sys:/home/fdroid.apk &
+wait 240
+shot fdroid
+key alt-f4
+wait 10
+serial sys:/home/keepassdx.apk &
+wait 120
+shot keepassdx
+key alt-f4
+wait 10
+serial sys:/home/clock.apk &
+wait 120
+shot clock
+key alt-f4
+wait 10
+serial sys:/home/binaryeye.apk &
+wait 120
+shot binaryeye
+key alt-f4
+wait 10
+serial sys:/home/newpipe.apk &
+wait 180
+shot newpipe
+key alt-f4
+wait 10
+shot end
