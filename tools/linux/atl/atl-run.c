@@ -98,12 +98,20 @@ int main(int argc, char **argv) {
         root = argv[i + 1];
         i += 2;
     }
+    /* --exec runs another program of the tree in the same container, to
+     * look into it (gdk-pixbuf-csource on a PNG, say). */
+    int exec = i + 1 < argc && strcmp(argv[i], "--exec") == 0;
+    if (exec)
+        i++;
     if (i >= argc) {
-        fprintf(stderr, "usage: atl-run [--root <tree>] <app.apk> [ATL options...]\n");
+        fprintf(stderr, "usage: atl-run [--root <tree>] <app.apk> [ATL options...]\n"
+                        "       atl-run [--root <tree>] --exec <program> [args...]\n");
         return 2;
     }
     char apk[PATH_MAX];
-    if (!realpath(argv[i], apk))
+    if (exec)
+        snprintf(apk, sizeof apk, "%s", argv[i]);
+    else if (!realpath(argv[i], apk))
         die(argv[i]);
     char cwd[PATH_MAX] = "/";
     if (!getcwd(cwd, sizeof cwd))
@@ -122,7 +130,7 @@ int main(int argc, char **argv) {
      * /run/android-translation-layer by its own name (ATL names the app's
      * data after it). ATL reads past the start of a path shorter than 17
      * characters (std::out_of_range, and it ends): /home/a.apk would. */
-    if (strncmp(apk, "/home/", 6) != 0 || strlen(apk) < 32) {
+    if (!exec && (strncmp(apk, "/home/", 6) != 0 || strlen(apk) < 32)) {
         const char *base = strrchr(apk, '/') + 1;
         char at[PATH_MAX];
         snprintf(at, sizeof at, "/run/android-translation-layer/%s", base);
@@ -176,6 +184,10 @@ int main(int argc, char **argv) {
     char libs[PATH_MAX];
     snprintf(libs, sizeof libs, "/usr/lib/art%s%s", lib && *lib ? ":" : "", lib && *lib ? lib : "");
     setenv("LD_LIBRARY_PATH", libs, 1);
+    if (exec) {
+        execv(apk, argv + i);
+        die(apk);
+    }
     execv("/usr/bin/android-translation-layer", args);
     die("/usr/bin/android-translation-layer");
 }

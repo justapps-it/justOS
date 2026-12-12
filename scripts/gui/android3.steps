@@ -1,0 +1,13 @@
+# Images under ATL, on their own: atl-run --exec runs gdk-pixbuf-csource on a
+# PNG of the tree in the same container ATL gets, with glycin's messages, once
+# without glycin's sandbox and once with it, then glycin's loader by itself.
+serial install android
+until 900 /opt/android/atl-run
+wait 5
+serial /opt/android/atl-run --exec /bin/sh -c "export G_MESSAGES_DEBUG=all RUST_LOG=debug RUST_BACKTRACE=1 GLYCIN_DISABLE_SANDBOX=1; gdk-pixbuf-csource /usr/share/icons/Adwaita/16x16/places/user-trash.png 2>&1 | head -40; echo csource-rc=$?"
+wait 60
+serial /opt/android/atl-run --exec /bin/sh -c "export G_MESSAGES_DEBUG=all; gdk-pixbuf-csource /usr/share/icons/Adwaita/16x16/places/user-trash.png 2>&1 | head -40; echo sandbox-rc=$?"
+wait 60
+serial /opt/android/atl-run --exec /bin/sh -c "ls -la /usr/libexec/glycin-loaders/2+/; /usr/libexec/glycin-loaders/2+/glycin-image-rs --help 2>&1 | head; echo loader-rc=$?; ls -la /dev/shm /tmp; head -20 /usr/share/glycin-loaders/2+/conf.d/glycin-image-rs.conf"
+wait 30
+shot end
