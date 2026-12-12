@@ -1633,7 +1633,10 @@ impl Desktop {
             self.transient(l, BarState::Silent, SILENT_MS);
             return;
         }
-        let app = apps::BUILT_IN.iter().find(|(_, _, i)| *i == icon).map_or("justOS", |(_, n, _)| n);
+        let app = apps::BUILT_IN
+            .iter()
+            .find(|(_, _, i)| *i == icon)
+            .map_or("justOS", |(_, (it, en), _)| settings::language().text(it, en));
         if self.sh.queue.len() >= 5 {
             self.sh.queue.pop_front();
         }

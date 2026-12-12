@@ -66,32 +66,32 @@ pub fn open_with(kind: &str, path: &str) -> Option<Box<dyn App>> {
 }
 
 /// The built-in apps: id, name, icon, window kind.
-pub const BUILT_IN: [(&str, &str, &str); 25] = [
-    ("files", "File", "files"),
-    ("textedit", "Editor di testo", "text-editor"),
-    ("notes", "Note", "notes"),
-    ("reminders", "Promemoria", "reminders"),
-    ("calendar", "Calendario", "calendar"),
-    ("clock", "Orologio", "clock"),
-    ("calculator", "Calcolatrice", "calculator"),
-    ("photos", "Foto", "photos"),
-    ("music", "Musica", "music"),
-    ("store", "Negozio", "store"),
-    ("settings", "Impostazioni", "settings"),
-    ("monitor", "Gestione attività", "activity"),
-    ("about", "Info sistema", "info"),
-    ("connect", "Link", "connect"),
-    ("terminal", "Terminale", "terminal"),
-    ("trash", "Cestino", "trash"),
-    ("viewer", "Anteprima", "image-viewer"),
-    ("osk", "Tastiera su schermo", "keyboard"),
-    ("magnifier", "Lente d'ingrandimento", "magnifier"),
-    ("paint", "Paint", "paint"),
-    ("snipping", "Strumento di cattura", "snipping"),
-    ("recorder", "Registratore di suoni", "recorder"),
-    ("disks", "Gestione disco", "disks"),
-    ("camera", "Fotocamera", "camera"),
-    ("welcome", "Da Windows a justOS", "info"),
+pub const BUILT_IN: [(&str, (&str, &str), &str); 25] = [
+    ("files", ("File", "Files"), "files"),
+    ("textedit", ("Editor di testo", "Text Editor"), "text-editor"),
+    ("notes", ("Note", "Notes"), "notes"),
+    ("reminders", ("Promemoria", "Reminders"), "reminders"),
+    ("calendar", ("Calendario", "Calendar"), "calendar"),
+    ("clock", ("Orologio", "Clock"), "clock"),
+    ("calculator", ("Calcolatrice", "Calculator"), "calculator"),
+    ("photos", ("Foto", "Photos"), "photos"),
+    ("music", ("Musica", "Music"), "music"),
+    ("store", ("Negozio", "Store"), "store"),
+    ("settings", ("Impostazioni", "Settings"), "settings"),
+    ("monitor", ("Gestione attività", "Task Manager"), "activity"),
+    ("about", ("Info sistema", "System Information"), "info"),
+    ("connect", ("Link", "Link"), "connect"),
+    ("terminal", ("Terminale", "Terminal"), "terminal"),
+    ("trash", ("Cestino", "Trash"), "trash"),
+    ("viewer", ("Anteprima", "Preview"), "image-viewer"),
+    ("osk", ("Tastiera su schermo", "On-screen Keyboard"), "keyboard"),
+    ("magnifier", ("Lente d'ingrandimento", "Magnifier"), "magnifier"),
+    ("paint", ("Paint", "Paint"), "paint"),
+    ("snipping", ("Strumento di cattura", "Snipping Tool"), "snipping"),
+    ("recorder", ("Registratore di suoni", "Sound Recorder"), "recorder"),
+    ("disks", ("Gestione disco", "Disk Management"), "disks"),
+    ("camera", ("Fotocamera", "Camera"), "camera"),
+    ("welcome", ("Da Windows a justOS", "From Windows to justOS"), "info"),
 ];
 
 /// The just apps, written in justScript and installed with the system:
@@ -164,7 +164,7 @@ pub fn kind_of(id: &str) -> &str {
 /// The name shown for a window: the app's, for the built-in ones.
 pub fn app_name(kind: &str, title: &str) -> String {
     match BUILT_IN.iter().find(|(id, _, _)| *id == kind) {
-        Some((_, name, _)) => String::from(*name),
+        Some((_, (it, en), _)) => String::from(super::settings::language().text(it, en)),
         None => String::from(title),
     }
 }
@@ -245,7 +245,7 @@ pub fn catalog() -> Vec<Entry> {
     let mut v: Vec<Entry> = BUILT_IN
         .iter()
         .filter(|(id, _, _)| *id != "viewer")
-        .map(|&(id, name, icon)| Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::App(id), group: built_in_group(id).to_string() })
+        .map(|&(id, (it, en), icon)| Entry { name: super::settings::language().text(it, en).to_string(), icon: icon.to_string(), launch: Launch::App(id), group: built_in_group(id).to_string() })
         .collect();
     for (dir, name, icon) in JUST_APPS {
         v.push(Entry { name: name.to_string(), icon: icon.to_string(), launch: Launch::Spawn(alloc::format!("{JUST_DIR}/{dir}")), group: String::from("Just Apps") });
@@ -328,7 +328,8 @@ pub fn linux_app(text: &str) -> Option<Entry> {
         LINUX_ICONS.iter().map(|d| alloc::format!("{d}/{icon}.png")).find(|f| fs::abs(f).is_ok_and(|p| fs::exists(&p))).map(|f| alloc::format!("@{f}"))
     });
     // "Firefox ESR" is Firefox to who uses it.
-    let name = name_it.or(name)?.trim_end_matches(" ESR");
+    let name = if super::settings::language() == super::settings::Language::English { name.or(name_it) } else { name_it.or(name) };
+    let name = name?.trim_end_matches(" ESR");
     Some(Entry { name: name.to_string(), icon: picture.unwrap_or_else(|| String::from("window")), launch: Launch::Spawn(path), group: linux_group(categories).to_string() })
 }
 
@@ -594,7 +595,11 @@ pub fn open_url(url: &str) -> Opener {
             Opener::Tell(String::from(site), String::from("Firefox è già aperto: apri l'indirizzo da lì, oppure chiudilo e riprova."), icon)
         }
         Some(s) => Opener::Start(s),
-        None => Opener::Tell(String::from(site), String::from("Serve Firefox per aprire le pagine web."), String::from("window")),
+        None => Opener::Tell(
+            String::from(site),
+            String::from("Cerca Firefox nel Negozio. L’immagine completa di justOS lo include già."),
+            String::from("window"),
+        ),
     }
 }
 

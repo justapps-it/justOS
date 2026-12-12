@@ -3,6 +3,20 @@
   "updated": "2026-11-28",
   "apps": [
     {
+      "id": "firefox-esr",
+      "name": "Firefox ESR",
+      "category": "Internet",
+      "developer": "Mozilla",
+      "license": "MPL-2.0",
+      "about": "Naviga sul web con Firefox.",
+      "details": "La versione di Firefox con supporto esteso, dall'archivio firmato di Debian 13. L'immagine completa di justOS la include già.",
+      "color": "#D34422",
+      "tags": ["browser", "web", "internet", "mozilla"],
+      "deb": "firefox-esr",
+      "desktop": "firefox-esr.desktop",
+      "platform": "linux"
+    },
+    {
       "id": "libreoffice",
       "name": "LibreOffice Writer",
       "category": "Ufficio",

@@ -2407,6 +2407,10 @@ impl Shell {
                     "  id        {:04x}:{:04x}  (subsystem {:04x}:{:04x}, revision {:02x})",
                     i.vendor, i.device, i.subsystem_vendor, i.subsystem, i.revision
                 );
+            } else if i.bus == justdk::BUS_USB {
+                println!("  id        {:04x}:{:04x} (USB vendor:product)", i.vendor, i.device);
+            }
+            if matches!(i.bus, justdk::BUS_PCI | justdk::BUS_USB) {
                 println!("  class     {:02x}:{:02x}:{:02x}", i.class, i.subclass, i.prog_if);
             }
             if i.irq != justdk::IRQ_NONE {

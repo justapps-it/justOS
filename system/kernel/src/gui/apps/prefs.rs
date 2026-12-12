@@ -343,6 +343,7 @@ enum Ctl {
     LockAfter,
     /// The theme of the windows: dark or light.
     Theme,
+    Language,
     /// The dynamic bar: always there, or aside under a window.
     Bar,
     /// The address from DHCP (on) or by hand.
@@ -883,6 +884,11 @@ impl Prefs {
             Section::General => vec![
                 card(vec![
                     row(L_NAME, "Come ti saluta justOS", Ctl::Name),
+                    row(
+                        settings::language().text("Lingua", "Language"),
+                        settings::language().text("Configurazione iniziale e nomi delle app", "First-run setup and app names"),
+                        Ctl::Language,
+                    ),
                     row(L_DEVICE, &format!("In rete: {}", crate::host::hostname()), Ctl::Device),
                 ]),
                 card(vec![
@@ -1206,6 +1212,7 @@ impl Prefs {
         let s = settings::get();
         match ctl {
             Ctl::Scale => (SIZES.iter().map(|(_, l)| *l).collect(), SIZES.iter().position(|(k, _)| *k == s.scale).unwrap_or(0)),
+            Ctl::Language => (settings::Language::OPTIONS.to_vec(), usize::from(s.language == settings::Language::English)),
             Ctl::Layout => (LAYOUTS.iter().map(|(_, l)| *l).collect(), LAYOUTS.iter().position(|(k, _)| *k == s.layout).unwrap_or(0)),
             Ctl::LockAfter => {
                 (LOCK_AFTER.iter().map(|(_, l)| *l).collect(), LOCK_AFTER.iter().position(|(m, _)| *m == s.lock_after).unwrap_or(2))
@@ -1260,7 +1267,7 @@ impl Prefs {
                 (inner, th + 10 + bh)
             }
             Ctl::Volume => (inner.min(300), 26),
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::Lens | Ctl::OpenKind(_) => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
+            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::Lens | Ctl::OpenKind(_) => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
             Ctl::Go(..) => (CHEVRON, CHEVRON),
             Ctl::WifiState => {
                 let connected = self.wifi.as_ref().is_some_and(|s| s.state != justwifi::sta::State::Idle);
@@ -1391,7 +1398,7 @@ impl Prefs {
             Ctl::Monitors if crate::gui::monitor_choice().2 => Vec::new(),
             Ctl::Monitors => monitor_tiles(r).iter().map(|t| t.1).collect(),
             Ctl::Volume => vec![volume_bar(r).grow(8)],
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::Lens | Ctl::OpenKind(_) => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
+            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::Lens | Ctl::OpenKind(_) => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
             Ctl::Wallpapers => {
                 let (sh, _) = text::metrics(Font::Small);
                 let (cols, tw, th) = thumb_grid(r.w);
@@ -1679,7 +1686,7 @@ impl Prefs {
                 ui::kit().icon(c, icon, 18, r.x, r.y + (r.h - 18) / 2, ui::text_dim());
                 ui::slider(c, volume_bar(r), v * 10);
             }
-            Ctl::Scale | Ctl::Layout | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::Lens | Ctl::OpenKind(_) => {
+            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::Lens | Ctl::OpenKind(_) => {
                 let (labels, sel) = Self::choices(&p.row.ctl);
                 ui::segmented(c, r, &labels, sel);
             }
@@ -1989,6 +1996,10 @@ impl Prefs {
             Ctl::Fluidity => {
                 let _ = crate::gui::set_fluidity(crate::gui::pace::CHOICES[k.min(crate::gui::pace::CHOICES.len() - 1)]);
             }
+            Ctl::Language => {
+                settings::update(|s| s.language = settings::Language::from_index(k));
+                return Action::Redraw;
+            }
             Ctl::Layout => {
                 settings::update(|s| s.layout = LAYOUTS[k].0);
                 self.note = (L_LAYOUT, "Tastiera cambiata");
@@ -2138,7 +2149,7 @@ impl App for Prefs {
     }
 
     fn title(&self) -> String {
-        String::from("Impostazioni")
+        String::from(settings::language().text("Impostazioni", "Settings"))
     }
 
     fn icon(&self) -> &str {

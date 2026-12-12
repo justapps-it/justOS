@@ -42,6 +42,8 @@ use justjson::Value;
 const STORE: &str = "sys:/store";
 const APPS: &str = "sys:/apps";
 const CATALOG_FILE: &str = "sys:/system/store-catalog.json";
+const BUNDLED_CATALOG: &str = include_str!("../../../rootfs/system/store-catalog.json");
+pub const FIREFOX_ID: &str = "firefox-esr";
 pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/justapps-it/justOS/main/rootfs/system/store-catalog.json";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -374,6 +376,19 @@ fn parse_catalog(v: &Value) -> Vec<CatalogApp> {
         .collect()
 }
 
+/// Keep Firefox discoverable when a cached or remote catalog predates
+/// its Store entry.
+fn with_browser(mut apps: Vec<CatalogApp>) -> Vec<CatalogApp> {
+    if !apps.iter().any(|a| a.id == FIREFOX_ID) {
+        if let Some(browser) = justjson::parse_bytes(BUNDLED_CATALOG.as_bytes())
+            .and_then(|v| parse_catalog(&v).into_iter().find(|a| a.id == FIREFOX_ID))
+        {
+            apps.push(browser);
+        }
+    }
+    apps
+}
+
 /// The catalog as last saved on this computer.
 pub fn catalog() -> Vec<CatalogApp> {
     if let Some(c) = CATALOG.lock().as_ref() {
@@ -385,6 +400,7 @@ pub fn catalog() -> Vec<CatalogApp> {
         .and_then(|b| justjson::parse_bytes(&b))
         .map(|v| parse_catalog(&v))
         .unwrap_or_default();
+    let c = with_browser(c);
     *CATALOG.lock() = Some(c.clone());
     c
 }
@@ -403,6 +419,7 @@ pub fn refresh_catalog() -> Result<usize, String> {
     if let Ok(p) = path(CATALOG_FILE) {
         let _ = fs::write_file(&p, &r.body);
     }
+    let apps = with_browser(apps);
     let n = apps.len();
     *CATALOG.lock() = Some(apps);
     Ok(n)
