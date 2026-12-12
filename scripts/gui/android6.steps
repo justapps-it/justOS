@@ -1,0 +1,34 @@
+# The fixes after android5: Organic Maps (asset streams' mark/reset, SizeF),
+# Gallery and the MediaStore (photos in the home folder), Calendar, Thunderbird.
+#
+# download maps.apk gh:organicmaps/organicmaps:[^/]*\.apk
+# download gallery.apk gh:FossifyOrg/Gallery:[^/]*\.apk
+# download calendar.apk gh:FossifyOrg/Calendar:[^/]*\.apk
+# download thunderbird.apk gh:thunderbird/thunderbird-android:[^/]*thunderbird[^/]*\.apk
+# download foto-avvio.jpg https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/avvio.jpg
+# download foto-calendario.jpg https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/calendario.jpg
+# download foto-android.png https://raw.githubusercontent.com/justapps-it/justOS/main/docs/screenshots/android.png
+serial install android
+until 900 /opt/android/atl-run
+wait 5
+serial sys:/home/maps.apk &
+wait 180
+shot maps
+key alt-f4
+wait 10
+serial sys:/home/gallery.apk &
+wait 150
+shot gallery
+key alt-f4
+wait 10
+serial sys:/home/calendar.apk &
+wait 120
+shot calendar
+key alt-f4
+wait 10
+serial sys:/home/thunderbird.apk &
+wait 120
+shot thunderbird
+key alt-f4
+wait 10
+shot end

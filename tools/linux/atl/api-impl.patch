@@ -1,3 +1,1157 @@
+diff --git a/src/api-impl/android/atl/ATLMediaContentProvider.java b/src/api-impl/android/atl/ATLMediaContentProvider.java
+index 704d700..f0de2b9 100644
+--- a/src/api-impl/android/atl/ATLMediaContentProvider.java
++++ b/src/api-impl/android/atl/ATLMediaContentProvider.java
+@@ -5,145 +5,993 @@ import android.content.ContentValues;
+ import android.database.Cursor;
+ import android.database.MatrixCursor;
+ import android.net.Uri;
+-import android.os.Handler;
+-import android.os.Looper;
+ import android.os.ParcelFileDescriptor;
++import android.util.Log;
++import java.io.BufferedReader;
+ import java.io.File;
+ import java.io.FileNotFoundException;
++import java.io.FileReader;
+ import java.io.IOException;
+-import java.nio.file.Files;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.Comparator;
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
+ 
++/**
++ * MediaStore (content://media/...): an index of the user's own folders (the XDG ones: pictures,
++ * videos, music, downloads, documents, desktop), so galleries and players see the user's files,
++ * and apps that save a photo or a song through MediaStore write it there.
++ */
+ public class ATLMediaContentProvider extends ContentProvider {
++	private static final String TAG = "ATLMediaContentProvider";
+ 
+-	boolean waitingForFileChooser = false;
++	static final int MEDIA_TYPE_NONE = 0;
++	static final int MEDIA_TYPE_IMAGE = 1;
++	static final int MEDIA_TYPE_AUDIO = 2;
++	static final int MEDIA_TYPE_VIDEO = 3;
++
++	private static final String[] DEFAULT_COLUMNS = {
++	    "_id", "_data", "_display_name", "title", "mime_type", "media_type", "_size", "date_added", "date_modified",
++	    "datetaken", "orientation", "width", "height", "duration", "bucket_id", "bucket_display_name", "relative_path",
++	    "volume_name", "is_pending", "is_trashed", "is_favorite", "artist", "album", "album_id", "artist_id", "is_music", "parent"};
++
++	private static final int MAX_DEPTH = 8;
++	private static final int MAX_FILES = 50000;
++
++	static final class Item {
++		long id;
++		File file;
++		String path;
++		String mime;
++		int mediaType;
++		long size;
++		long modified; // ms
++	}
++
++	private List<Item> cache;
++	private long cacheTime;
++	// Created through insert() and not written yet: the scan skips empty files of unknown type, but these must be found.
++	private final Map<Long, Item> pending = new HashMap<Long, Item>();
++
++	// The file picked with the old media folder dialog; kept for the native callback.
+ 	File selectedFile = null;
+-	long timestamp = 0;
+ 
+ 	// called from native
+ 	void setSelectedFile(String selectedFile) {
+ 		this.selectedFile = selectedFile == null ? null : new File(selectedFile);
+-		this.waitingForFileChooser = false;
+-		this.timestamp = System.currentTimeMillis();
+ 		synchronized (this) {
+ 			notifyAll();
+ 		}
+ 	}
+ 
+-	private void openFileChooser() {
+-		if (!waitingForFileChooser) {
+-			waitingForFileChooser = true;
+-			new Handler(Looper.getMainLooper()).post(new Runnable() {
+-				@Override
+-				public void run() {
+-					native_open_media_folder();
++	/* ---- the user's folders ---- */
++
++	static String home() {
++		String home = System.getenv("HOME");
++		return home == null || home.isEmpty() ? "/home" : home;
++	}
++
++	static Map<String, String> userDirs() {
++		Map<String, String> dirs = new HashMap<String, String>();
++		String home = home();
++		dirs.put("DESKTOP", home + "/Scrivania");
++		dirs.put("DOWNLOAD", home + "/Scaricati");
++		dirs.put("DOCUMENTS", home + "/Documenti");
++		dirs.put("MUSIC", home + "/Musica");
++		dirs.put("PICTURES", home + "/Immagini");
++		dirs.put("VIDEOS", home + "/Video");
++		File conf = new File(home, ".config/user-dirs.dirs");
++		if (conf.isFile()) {
++			try (BufferedReader r = new BufferedReader(new FileReader(conf))) {
++				String line;
++				Pattern p = Pattern.compile("^XDG_([A-Z]+)_DIR=\"(.*)\"\\s*$");
++				while ((line = r.readLine()) != null) {
++					Matcher m = p.matcher(line);
++					if (m.matches())
++						dirs.put(m.group(1), m.group(2).replace("$HOME", home));
+ 				}
+-			});
++			} catch (IOException e) {
++				Log.w(TAG, "user-dirs.dirs: " + e);
++			}
+ 		}
+-		synchronized (this) {
+-			try {
+-				while (waitingForFileChooser) {
+-					wait();
++		return dirs;
++	}
++
++	/* The folder an Android relative path ("Pictures/Screenshots/") goes to. */
++	public static File dirFor(String relativePath, int mediaType) {
++		Map<String, String> dirs = userDirs();
++		String rel = relativePath == null ? "" : relativePath.replaceAll("^/+", "");
++		String top = rel.contains("/") ? rel.substring(0, rel.indexOf('/')) : rel;
++		String rest = rel.length() > top.length() ? rel.substring(top.length() + 1) : "";
++		String key;
++		switch (top) {
++			case "DCIM":
++			case "Pictures":
++				key = "PICTURES";
++				break;
++			case "Movies":
++				key = "VIDEOS";
++				break;
++			case "Music":
++			case "Podcasts":
++			case "Ringtones":
++			case "Alarms":
++			case "Notifications":
++			case "Audiobooks":
++			case "Recordings":
++				key = "MUSIC";
++				break;
++			case "Download":
++				key = "DOWNLOAD";
++				break;
++			case "Documents":
++				key = "DOCUMENTS";
++				break;
++			default:
++				key = mediaType == MEDIA_TYPE_IMAGE ? "PICTURES" : mediaType == MEDIA_TYPE_VIDEO ? "VIDEOS" : mediaType == MEDIA_TYPE_AUDIO ? "MUSIC" : "DOWNLOAD";
++				rest = rel;
++		}
++		File dir = new File(dirs.get(key));
++		return rest.isEmpty() ? dir : new File(dir, rest);
++	}
++
++	static final Map<String, String> MIME = new HashMap<String, String>();
++	static {
++		String[] map = {
++		    "jpg", "image/jpeg", "jpeg", "image/jpeg", "png", "image/png", "gif", "image/gif", "webp", "image/webp",
++		    "bmp", "image/bmp", "heic", "image/heic", "heif", "image/heif", "avif", "image/avif", "svg", "image/svg+xml",
++		    "tif", "image/tiff", "tiff", "image/tiff", "dng", "image/x-adobe-dng",
++		    "mp4", "video/mp4", "m4v", "video/mp4", "mkv", "video/x-matroska", "webm", "video/webm", "3gp", "video/3gpp",
++		    "mov", "video/quicktime", "avi", "video/x-msvideo", "mpg", "video/mpeg", "mpeg", "video/mpeg", "ts", "video/mp2t",
++		    "mp3", "audio/mpeg", "ogg", "audio/ogg", "oga", "audio/ogg", "opus", "audio/ogg", "flac", "audio/flac",
++		    "wav", "audio/x-wav", "m4a", "audio/mp4", "aac", "audio/aac", "wma", "audio/x-ms-wma", "mid", "audio/midi",
++		    "amr", "audio/amr",
++		    "pdf", "application/pdf", "txt", "text/plain", "md", "text/markdown", "html", "text/html", "htm", "text/html",
++		    "epub", "application/epub+zip", "zip", "application/zip", "apk", "application/vnd.android.package-archive",
++		    "doc", "application/msword", "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
++		    "odt", "application/vnd.oasis.opendocument.text", "xls", "application/vnd.ms-excel",
++		    "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv", "text/csv",
++		    "json", "application/json", "xml", "text/xml"};
++		for (int i = 0; i < map.length; i += 2)
++			MIME.put(map[i], map[i + 1]);
++	}
++
++	static String mimeOf(String name) {
++		int dot = name.lastIndexOf('.');
++		String mime = dot < 0 ? null : MIME.get(name.substring(dot + 1).toLowerCase(Locale.ROOT));
++		return mime;
++	}
++
++	static int mediaTypeOf(String mime) {
++		if (mime == null)
++			return MEDIA_TYPE_NONE;
++		if (mime.startsWith("image/"))
++			return MEDIA_TYPE_IMAGE;
++		if (mime.startsWith("audio/"))
++			return MEDIA_TYPE_AUDIO;
++		if (mime.startsWith("video/"))
++			return MEDIA_TYPE_VIDEO;
++		return MEDIA_TYPE_NONE;
++	}
++
++	/* A stable id from the path (apps keep ids in their databases). */
++	static long idOf(String path) {
++		long h = 0xcbf29ce484222325L;
++		for (int i = 0; i < path.length(); i++) {
++			h ^= path.charAt(i);
++			h *= 0x100000001b3L;
++		}
++		h = (h & 0x7fffffffffffL); // 47 bits: still exact as a double
++		return h == 0 ? 1 : h;
++	}
++
++	static Item itemOf(File f) {
++		Item it = new Item();
++		it.file = f;
++		it.path = f.getAbsolutePath();
++		it.id = idOf(it.path);
++		it.mime = mimeOf(f.getName());
++		it.mediaType = mediaTypeOf(it.mime);
++		it.size = f.length();
++		it.modified = f.lastModified();
++		return it;
++	}
++
++	private synchronized List<Item> scan() {
++		long now = System.currentTimeMillis();
++		if (cache != null && now - cacheTime < 3000)
++			return cache;
++		List<Item> items = new ArrayList<Item>();
++		HashSet<String> seen = new HashSet<String>();
++		for (String dir : userDirs().values())
++			walk(new File(dir), 0, items, seen);
++		// and the files right in the home folder (not its other folders: .local, programs ...)
++		File[] top = new File(home()).listFiles();
++		if (top != null)
++			for (File f : top)
++				if (f.isFile() && !f.getName().startsWith(".") && mimeOf(f.getName()) != null && seen.add(f.getAbsolutePath()))
++					items.add(itemOf(f));
++		cache = items;
++		cacheTime = System.currentTimeMillis();
++		return items;
++	}
++
++	private void walk(File dir, int depth, List<Item> items, HashSet<String> seen) {
++		if (depth > MAX_DEPTH || items.size() >= MAX_FILES)
++			return;
++		String canon;
++		try {
++			canon = dir.getCanonicalPath();
++		} catch (IOException e) {
++			return;
++		}
++		if (!seen.add(canon))
++			return;
++		File[] list = dir.listFiles();
++		if (list == null)
++			return;
++		for (File f : list) {
++			if (f.getName().startsWith("."))
++				continue;
++			if (f.isDirectory())
++				walk(f, depth + 1, items, seen);
++			else if (f.isFile() && items.size() < MAX_FILES)
++				items.add(itemOf(f));
++		}
++	}
++
++	private void invalidate() {
++		cache = null;
++	}
++
++	/* ---- uris ---- */
++
++	/* "images", "video", "audio", "file", "downloads" ... from content://media/<volume>/<kind>/... */
++	static String kindOf(Uri uri) {
++		List<String> seg = uri.getPathSegments();
++		return seg.size() > 1 ? seg.get(1) : "file";
++	}
++
++	static long idFromUri(Uri uri) {
++		String last = uri.getLastPathSegment();
++		if (last == null)
++			return -1;
++		try {
++			return Long.parseLong(last);
++		} catch (NumberFormatException e) {
++			return -1;
++		}
++	}
++
++	static boolean kindMatches(String kind, Uri uri, Item it) {
++		List<String> seg = uri.getPathSegments();
++		String sub = seg.size() > 2 ? seg.get(2) : "media";
++		if (!sub.equals("media") && !kind.equals("file") && !kind.equals("downloads") && !sub.matches("\\d+"))
++			return false; // thumbnails, albums, artists, genres, playlists: not indexed
++		switch (kind) {
++			case "images":
++				return it.mediaType == MEDIA_TYPE_IMAGE;
++			case "video":
++				return it.mediaType == MEDIA_TYPE_VIDEO;
++			case "audio":
++				return it.mediaType == MEDIA_TYPE_AUDIO;
++			case "downloads":
++				return it.path.startsWith(userDirs().get("DOWNLOAD") + "/");
++			default:
++				return true;
++		}
++	}
++
++	static Uri uriOf(Item it) {
++		String kind = it.mediaType == MEDIA_TYPE_IMAGE ? "images/media" : it.mediaType == MEDIA_TYPE_VIDEO ? "video/media" : it.mediaType == MEDIA_TYPE_AUDIO ? "audio/media" : "file";
++		return Uri.parse("content://media/external/" + kind + "/" + it.id);
++	}
++
++	/* ---- columns ---- */
++
++	static Object value(Item it, String column) {
++		String name = it.file.getName();
++		File parent = it.file.getParentFile();
++		String parentPath = parent == null ? "/" : parent.getAbsolutePath();
++		switch (column) {
++			case "_id":
++			case "document_id":
++				return it.id;
++			case "_data":
++				return it.path;
++			case "_display_name":
++				return name;
++			case "title": {
++				int dot = name.lastIndexOf('.');
++				return dot > 0 ? name.substring(0, dot) : name;
++			}
++			case "mime_type":
++				return it.mime;
++			case "media_type":
++				return it.mediaType;
++			case "_size":
++				return it.size;
++			case "date_added":
++			case "date_modified":
++				return it.modified / 1000;
++			case "datetaken":
++				return it.modified;
++			case "orientation":
++			case "is_pending":
++			case "is_trashed":
++			case "is_favorite":
++			case "is_drm":
++			case "is_alarm":
++			case "is_notification":
++			case "is_ringtone":
++			case "is_podcast":
++			case "track":
++				return 0;
++			case "is_music":
++				return it.mediaType == MEDIA_TYPE_AUDIO ? 1 : 0;
++			case "bucket_id":
++			case "album_id":
++				return (long)parentPath.toLowerCase(Locale.ROOT).hashCode();
++			case "bucket_display_name":
++			case "album":
++				return parent == null ? "" : parent.getName();
++			case "parent":
++				return idOf(parentPath);
++			case "artist":
++			case "composer":
++				return it.mediaType == MEDIA_TYPE_AUDIO ? "<unknown>" : null;
++			case "artist_id":
++				return 0L;
++			case "relative_path": {
++				String home = home();
++				String rel = parentPath.startsWith(home + "/") ? parentPath.substring(home.length() + 1) : parentPath.replaceAll("^/+", "");
++				return rel.isEmpty() ? "" : rel + "/";
++			}
++			case "volume_name":
++				return "external_primary";
++			case "format":
++				return 0x3000;
++			default:
++				return null;
++		}
++	}
++
++	/* ---- a small SQL WHERE evaluator: =, !=, <, >, LIKE, GLOB, IN, IS [NOT] NULL, AND, OR, NOT ---- */
++
++	static final class Where {
++		final List<String> tok = new ArrayList<String>();
++		final String[] args;
++		int pos;
++		int argIndex;
++
++		Where(String sql, String[] args) {
++			this.args = args == null ? new String[0] : args;
++			Matcher m = Pattern.compile("\\s*('(?:[^']|'')*'|\"[^\"]*\"|`[^`]*`|\\?|<=|>=|<>|!=|==|[=<>(),]|[A-Za-z_][A-Za-z0-9_.]*|-?[0-9]+(?:\\.[0-9]+)?)").matcher(sql);
++			int at = 0;
++			while (at < sql.length()) {
++				if (!m.find(at) || m.start() != at) {
++					if (sql.substring(at).trim().isEmpty())
++						break;
++					throw new IllegalArgumentException("can't read: " + sql.substring(at));
++				}
++				tok.add(m.group(1));
++				at = m.end();
++			}
++		}
++
++		String peek() {
++			return pos < tok.size() ? tok.get(pos) : null;
++		}
++
++		boolean is(String s) {
++			String p = peek();
++			return p != null && p.equalsIgnoreCase(s);
++		}
++
++		String next() {
++			if (pos >= tok.size())
++				throw new IllegalArgumentException("unexpected end");
++			return tok.get(pos++);
++		}
++
++		void expect(String s) {
++			if (!next().equalsIgnoreCase(s))
++				throw new IllegalArgumentException("expected " + s);
++		}
++
++		/* The expression as a tree of small nodes, built once and checked for each file. */
++		interface Node {
++			boolean test(Item it);
++		}
++
++		Node parse() {
++			Node n = or();
++			if (peek() != null)
++				throw new IllegalArgumentException("unexpected " + peek());
++			return n;
++		}
++
++		Node or() {
++			final Node a = and();
++			if (is("OR")) {
++				next();
++				final Node b = or();
++				return new Node() {
++					public boolean test(Item it) {
++						return a.test(it) || b.test(it);
++					}
++				};
++			}
++			return a;
++		}
++
++		Node and() {
++			final Node a = not();
++			if (is("AND")) {
++				next();
++				final Node b = and();
++				return new Node() {
++					public boolean test(Item it) {
++						return a.test(it) && b.test(it);
++					}
++				};
++			}
++			return a;
++		}
++
++		Node not() {
++			if (is("NOT")) {
++				next();
++				final Node a = not();
++				return new Node() {
++					public boolean test(Item it) {
++						return !a.test(it);
++					}
++				};
++			}
++			return primary();
++		}
++
++		Object operand() {
++			String t = next();
++			if (t.equals("?"))
++				return argIndex < args.length ? args[argIndex++] : null;
++			if (t.startsWith("'"))
++				return t.substring(1, t.length() - 1).replace("''", "'");
++			if (t.matches("-?[0-9]+(\\.[0-9]+)?"))
++				return t.contains(".") ? (Object)Double.valueOf(t) : (Object)Long.valueOf(t);
++			if (t.equalsIgnoreCase("NULL"))
++				return null;
++			return new Column(unquote(t));
++		}
++
++		static String unquote(String t) {
++			if (t.startsWith("\"") || t.startsWith("`"))
++				t = t.substring(1, t.length() - 1);
++			int dot = t.lastIndexOf('.');
++			return dot >= 0 ? t.substring(dot + 1) : t;
++		}
++
++		static final class Column {
++			final String name;
++			Column(String name) {
++				this.name = name;
++			}
++		}
++
++		static Object eval(Object o, Item it) {
++			return o instanceof Column ? value(it, ((Column)o).name) : o;
++		}
++
++		Node primary() {
++			if (is("(")) {
++				next();
++				Node n = or();
++				expect(")");
++				return n;
++			}
++			final Object left = operand();
++			boolean negate = false;
++			if (is("IS")) {
++				next();
++				if (is("NOT")) {
++					next();
++					negate = true;
++				}
++				expect("NULL");
++				final boolean neg = negate;
++				return new Node() {
++					public boolean test(Item it) {
++						return (eval(left, it) == null) != neg;
++					}
++				};
++			}
++			if (is("NOT")) {
++				next();
++				negate = true;
++			}
++			final boolean neg = negate;
++			if (is("IN")) {
++				next();
++				expect("(");
++				final List<Object> list = new ArrayList<Object>();
++				if (!is(")")) {
++					list.add(operand());
++					while (is(",")) {
++						next();
++						list.add(operand());
++					}
++				}
++				expect(")");
++				return new Node() {
++					public boolean test(Item it) {
++						Object l = eval(left, it);
++						for (Object o : list)
++							if (compare(l, eval(o, it)) == 0)
++								return !neg;
++						return neg;
++					}
++				};
++			}
++			if (is("LIKE") || is("GLOB")) {
++				final boolean glob = next().equalsIgnoreCase("GLOB");
++				final Object right = operand();
++				char esc = 0;
++				if (is("ESCAPE")) {
++					next();
++					Object e = operand();
++					if (e instanceof String && !((String)e).isEmpty())
++						esc = ((String)e).charAt(0);
+ 				}
+-			} catch (InterruptedException e) {
+-				e.printStackTrace();
++				final char escape = esc;
++				return new Node() {
++					public boolean test(Item it) {
++						Object l = eval(left, it), r = eval(right, it);
++						if (l == null || r == null)
++							return false;
++						return like(String.valueOf(l), String.valueOf(r), glob, escape) != neg;
++					}
++				};
++			}
++			if (neg)
++				throw new IllegalArgumentException("NOT without IN or LIKE");
++			String op = peek();
++			if (op == null || op.equals(")") || op.equalsIgnoreCase("AND") || op.equalsIgnoreCase("OR")) {
++				// a value alone ("1", "is_music"): true when not 0 and not NULL
++				return new Node() {
++					public boolean test(Item it) {
++						Object v = eval(left, it);
++						Double d = number(v);
++						return v != null && (d == null || d != 0);
++					}
++				};
++			}
++			if (op == null || !op.matches("=|==|!=|<>|<|<=|>|>="))
++				throw new IllegalArgumentException("operator expected");
++			next();
++			final String o = op;
++			final Object right = operand();
++			return new Node() {
++				public boolean test(Item it) {
++					Object l = eval(left, it), r = eval(right, it);
++					if (l == null || r == null)
++						return false;
++					int c = compare(l, r);
++					switch (o) {
++						case "=":
++						case "==":
++							return c == 0;
++						case "!=":
++						case "<>":
++							return c != 0;
++						case "<":
++							return c < 0;
++						case "<=":
++							return c <= 0;
++						case ">":
++							return c > 0;
++						default:
++							return c >= 0;
++					}
++				}
++			};
++		}
++	}
++
++	static int compare(Object a, Object b) {
++		if (a == null || b == null)
++			return a == b ? 0 : a == null ? -1 : 1;
++		Double da = number(a), db = number(b);
++		if (da != null && db != null)
++			return Double.compare(da, db);
++		return String.valueOf(a).compareTo(String.valueOf(b));
++	}
++
++	static Double number(Object o) {
++		if (o instanceof Number)
++			return ((Number)o).doubleValue();
++		if (o instanceof String) {
++			try {
++				return Double.valueOf((String)o);
++			} catch (NumberFormatException e) {
++				return null;
++			}
++		}
++		return null;
++	}
++
++	static boolean like(String s, String pattern, boolean glob, char escape) {
++		StringBuilder re = new StringBuilder();
++		for (int i = 0; i < pattern.length(); i++) {
++			char c = pattern.charAt(i);
++			if (!glob && escape != 0 && c == escape && i + 1 < pattern.length()) {
++				re.append(Pattern.quote(String.valueOf(pattern.charAt(++i))));
++			} else if (c == (glob ? '*' : '%')) {
++				re.append(".*");
++			} else if (c == (glob ? '?' : '_')) {
++				re.append('.');
++			} else {
++				re.append(Pattern.quote(String.valueOf(c)));
+ 			}
+ 		}
++		int flags = Pattern.DOTALL | (glob ? 0 : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
++		return Pattern.compile(re.toString(), flags).matcher(s).matches();
+ 	}
+ 
++	/* ---- query ---- */
++
+ 	@Override
+ 	public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
+-		if (selectionArgs != null && selectionArgs.length > 0 && selectedFile != null) {
+-			// The app probably wants to query info about the specific file. Don't show a new file chooser
+-			timestamp = System.currentTimeMillis();
++		if (projection == null)
++			projection = DEFAULT_COLUMNS;
++		String kind = kindOf(uri);
++		long id = idFromUri(uri);
++
++		// The old picker: content://media/.../0 named the file chosen in the dialog.
++		if (id == 0 && selectedFile != null) {
++			MatrixCursor cursor = new MatrixCursor(projection);
++			Item it = itemOf(selectedFile);
++			Object[] row = new Object[projection.length];
++			for (int i = 0; i < projection.length; i++)
++				row[i] = value(it, projection[i]);
++			cursor.addRow(row);
++			return cursor;
+ 		}
+-		// if we haven't selected a file, open the file chooser
+-		if (!"0".equals(uri.getLastPathSegment()) && timestamp + 1000 < System.currentTimeMillis()) {
+-			openFileChooser();
++
++		// Old apps put "GROUP BY" in the selection: "1) GROUP BY (bucket_id".
++		String groupBy = null;
++		if (selection != null) {
++			Matcher g = Pattern.compile("(?is)^(.*)\\)\\s*GROUP\\s+BY\\s*\\((.*)$").matcher(selection);
++			if (g.matches()) {
++				selection = g.group(1);
++				groupBy = g.group(2).trim();
++			}
+ 		}
+-		MatrixCursor cursor = new MatrixCursor(projection);
+-		Object[] row = new Object[projection.length];
+-		if (uri.getQueryParameter("distinct") != null) {
+-			for (int i = 0; i < projection.length; i++) {
+-				switch (projection[i]) {
+-					case "bucket_display_name":
+-						row[i] = "files";
+-						break;
+-					case "bucket_id":
+-						row[i] = 0;
+-						break;
+-				}
++		String group = uri.getQueryParameter("group_by");
++		if (group != null)
++			groupBy = group;
++
++		Where.Node where = null;
++		if (selection != null && !selection.trim().isEmpty()) {
++			try {
++				where = new Where(selection, selectionArgs).parse();
++			} catch (RuntimeException e) {
++				Log.w(TAG, "selection not understood, ignored: " + selection + " (" + e.getMessage() + ")");
+ 			}
++		}
++
++		List<Item> found = new ArrayList<Item>();
++		if (id > 0) {
++			Item it = find(id);
++			if (it != null && (where == null || where.test(it)))
++				found.add(it);
+ 		} else {
+-			for (int i = 0; i < projection.length; i++) {
+-				switch (projection[i]) {
+-					case "_id":
+-						row[i] = 0;
+-						break;
+-					case "_data":
+-					case "title":
+-						row[i] = selectedFile.getName();
+-						break;
+-					case "mime_type":
+-						row[i] = getType(uri);
+-						break;
+-					case "media_type":
+-						if (getType(uri).startsWith("image/"))
+-							row[i] = 1;
+-						else if (getType(uri).startsWith("audio/"))
+-							row[i] = 2;
+-						else if (getType(uri).startsWith("video/"))
+-							row[i] = 3;
+-						else
+-							row[i] = 0;
+-						break;
+-					case "date_modified":
+-					case "datetaken":
+-						row[i] = selectedFile.lastModified();
+-						break;
+-					case "orientation":
+-						row[i] = 0;
+-						break;
+-					case "_size":
+-						row[i] = selectedFile.length();
+-						break;
++			for (Item it : scan())
++				if (kindMatches(kind, uri, it) && (where == null || where.test(it)))
++					found.add(it);
++		}
++
++		int limit = -1, offset = 0;
++		String limitParam = uri.getQueryParameter("limit");
++		if (sortOrder != null) {
++			Matcher l = Pattern.compile("(?is)^(.*?)\\s*\\bLIMIT\\s+(\\d+)(?:\\s*(?:OFFSET\\s+|,\\s*)(\\d+))?\\s*$").matcher(sortOrder);
++			if (l.matches()) {
++				sortOrder = l.group(1);
++				if (l.group(3) != null && l.group(0).toUpperCase(Locale.ROOT).contains("OFFSET")) {
++					limit = Integer.parseInt(l.group(2));
++					offset = Integer.parseInt(l.group(3));
++				} else if (l.group(3) != null) {
++					offset = Integer.parseInt(l.group(2));
++					limit = Integer.parseInt(l.group(3));
++				} else {
++					limit = Integer.parseInt(l.group(2));
+ 				}
+ 			}
+ 		}
+-		cursor.addRow(row);
++		if (limitParam != null) {
++			try {
++				limit = Integer.parseInt(limitParam.trim());
++			} catch (NumberFormatException e) {
++			}
++		}
++		sort(found, sortOrder);
++
++		// count(*) and friends: per group with GROUP BY, else one row for all
++		String[] columns = new String[projection.length];
++		boolean count = false;
++		for (int i = 0; i < projection.length; i++) {
++			columns[i] = Where.unquote(projection[i].replaceAll("(?is)\\s+AS\\s+\\S+\\s*$", "").trim());
++			if (columns[i].matches("(?i)count\\(.*\\)"))
++				count = true;
++		}
++		HashMap<Object, Integer> counts = new HashMap<Object, Integer>();
++		if (count) {
++			for (Item it : found) {
++				Object key = groupBy == null ? "" : value(it, Where.unquote(groupBy));
++				Integer c = counts.get(key);
++				counts.put(key, c == null ? 1 : c + 1);
++			}
++			if (groupBy == null) {
++				MatrixCursor one = new MatrixCursor(projection);
++				Object[] row = new Object[projection.length];
++				for (int i = 0; i < projection.length; i++)
++					row[i] = columns[i].matches("(?i)count\\(.*\\)") ? (Object)found.size() : (found.isEmpty() ? null : value(found.get(0), columns[i]));
++				one.addRow(row);
++				return one;
++			}
++		}
++
++		MatrixCursor cursor = new MatrixCursor(projection);
++		HashSet<Object> groups = new HashSet<Object>();
++		HashSet<List<Object>> distinct = new HashSet<List<Object>>();
++		boolean isDistinct = uri.getQueryParameter("distinct") != null;
++		int skipped = 0, added = 0;
++		for (Item it : found) {
++			if (groupBy != null && !groups.add(value(it, Where.unquote(groupBy))))
++				continue;
++			Object[] row = new Object[projection.length];
++			for (int i = 0; i < projection.length; i++) {
++				if (count && columns[i].matches("(?i)count\\(.*\\)"))
++					row[i] = counts.get(groupBy == null ? "" : value(it, Where.unquote(groupBy)));
++				else
++					row[i] = value(it, columns[i]);
++			}
++			if (isDistinct) {
++				List<Object> key = new ArrayList<Object>();
++				Collections.addAll(key, row);
++				if (!distinct.add(key))
++					continue;
++			}
++			if (skipped < offset) {
++				skipped++;
++				continue;
++			}
++			if (limit >= 0 && added >= limit)
++				break;
++			cursor.addRow(row);
++			added++;
++		}
+ 		return cursor;
+ 	}
+ 
++	static void sort(List<Item> items, String sortOrder) {
++		if (sortOrder == null || sortOrder.trim().isEmpty())
++			return;
++		final List<String> cols = new ArrayList<String>();
++		final List<Boolean> desc = new ArrayList<Boolean>();
++		final List<Boolean> nocase = new ArrayList<Boolean>();
++		for (String term : sortOrder.split(",")) {
++			String t = term.trim();
++			if (t.isEmpty())
++				continue;
++			String up = t.toUpperCase(Locale.ROOT);
++			nocase.add(up.contains("COLLATE NOCASE") || up.contains("COLLATE LOCALIZED"));
++			t = t.replaceAll("(?i)\\s+COLLATE\\s+\\w+", "");
++			boolean d = t.toUpperCase(Locale.ROOT).endsWith(" DESC");
++			t = t.replaceAll("(?i)\\s+(ASC|DESC)$", "").trim();
++			Matcher f = Pattern.compile("(?i)^(?:lower|upper)\\((.*)\\)$").matcher(t);
++			if (f.matches()) {
++				t = f.group(1).trim();
++				nocase.set(nocase.size() - 1, true);
++			}
++			cols.add(Where.unquote(t));
++			desc.add(d);
++		}
++		Collections.sort(items, new Comparator<Item>() {
++			public int compare(Item a, Item b) {
++				for (int i = 0; i < cols.size(); i++) {
++					Object va = value(a, cols.get(i)), vb = value(b, cols.get(i));
++					if (nocase.get(i)) {
++						va = va == null ? null : String.valueOf(va).toLowerCase(Locale.ROOT);
++						vb = vb == null ? null : String.valueOf(vb).toLowerCase(Locale.ROOT);
++					}
++					int c = ATLMediaContentProvider.compare(va, vb);
++					if (c != 0)
++						return desc.get(i) ? -c : c;
++				}
++				return 0;
++			}
++		});
++	}
++
++	private Item find(long id) {
++		synchronized (pending) {
++			Item p = pending.get(id);
++			if (p != null) {
++				Item fresh = itemOf(p.file);
++				fresh.mime = p.mime != null ? p.mime : fresh.mime;
++				fresh.mediaType = p.mediaType;
++				return fresh;
++			}
++		}
++		for (Item it : scan())
++			if (it.id == id)
++				return it;
++		invalidate();
++		for (Item it : scan())
++			if (it.id == id)
++				return it;
++		return null;
++	}
++
+ 	@Override
+ 	public String getType(Uri uri) {
+-		try {
+-			return Files.probeContentType(selectedFile.toPath());
+-		} catch (IOException e) {
+-			e.printStackTrace();
+-			return "application/octet-stream";
+-		}
++		long id = idFromUri(uri);
++		if (id == 0 && selectedFile != null)
++			return mimeOf(selectedFile.getName());
++		Item it = id > 0 ? find(id) : null;
++		if (it != null)
++			return it.mime != null ? it.mime : "application/octet-stream";
++		String kind = kindOf(uri);
++		return "vnd.android.cursor.dir/" + kind;
+ 	}
+ 
+ 	@Override
+ 	public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+-		return ParcelFileDescriptor.open(selectedFile, ParcelFileDescriptor.parseMode(mode));
++		long id = idFromUri(uri);
++		File f = null;
++		if (id == 0 && selectedFile != null) {
++			f = selectedFile;
++		} else if (id > 0) {
++			Item it = find(id);
++			if (it != null)
++				f = it.file;
++		}
++		if (f == null)
++			throw new FileNotFoundException(uri.toString());
++		if (mode.contains("w") || mode.contains("t"))
++			invalidate();
++		return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode));
+ 	}
+ 
++	/* ---- changes ---- */
++
+ 	@Override
+ 	public Uri insert(Uri uri, ContentValues values) {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'insert'");
++		String kind = kindOf(uri);
++		String name = values == null ? null : values.getAsString("_display_name");
++		String mime = values == null ? null : values.getAsString("mime_type");
++		String data = values == null ? null : values.getAsString("_data");
++		int mediaType = kind.equals("images") ? MEDIA_TYPE_IMAGE : kind.equals("video") ? MEDIA_TYPE_VIDEO : kind.equals("audio") ? MEDIA_TYPE_AUDIO : mediaTypeOf(mime);
++		File f;
++		if (data != null) {
++			f = new File(data);
++		} else {
++			if (name == null)
++				name = values != null && values.getAsString("title") != null ? values.getAsString("title") : "file-" + System.currentTimeMillis();
++			if (mimeOf(name) == null && mime != null) {
++				for (Map.Entry<String, String> e : MIME.entrySet()) {
++					if (e.getValue().equals(mime)) {
++						name = name + "." + e.getKey();
++						break;
++					}
++				}
++			}
++			File dir = dirFor(values == null ? null : values.getAsString("relative_path"), mediaType);
++			f = new File(dir, name);
++			// like MediaStore: "a.jpg" exists, so "a (1).jpg"
++			int dot = name.lastIndexOf('.');
++			String base = dot > 0 ? name.substring(0, dot) : name, ext = dot > 0 ? name.substring(dot) : "";
++			for (int n = 1; f.exists(); n++)
++				f = new File(dir, base + " (" + n + ")" + ext);
++		}
++		File parent = f.getParentFile();
++		if (parent != null)
++			parent.mkdirs();
++		try {
++			f.createNewFile();
++		} catch (IOException e) {
++			Log.w(TAG, "insert: can't create " + f + ": " + e);
++			return null;
++		}
++		Item it = itemOf(f);
++		if (mime != null)
++			it.mime = mime;
++		it.mediaType = mediaType;
++		synchronized (pending) {
++			pending.put(it.id, it);
++		}
++		invalidate();
++		Log.i(TAG, "insert: " + f);
++		return uriOf(it);
++	}
++
++	private List<Item> matching(Uri uri, String selection, String[] selectionArgs) {
++		List<Item> out = new ArrayList<Item>();
++		long id = idFromUri(uri);
++		Where.Node where = null;
++		if (selection != null && !selection.trim().isEmpty()) {
++			try {
++				where = new Where(selection, selectionArgs).parse();
++			} catch (RuntimeException e) {
++				Log.w(TAG, "selection not understood: " + selection);
++				if (id <= 0)
++					return out; // never change files for a selection we can't read
++			}
++		}
++		if (id > 0) {
++			Item it = find(id);
++			if (it != null && (where == null || where.test(it)))
++				out.add(it);
++		} else if (where != null) {
++			String kind = kindOf(uri);
++			for (Item it : scan())
++				if (kindMatches(kind, uri, it) && where.test(it))
++					out.add(it);
++		}
++		return out;
+ 	}
+ 
+ 	@Override
+ 	public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'update'");
++		int n = 0;
++		for (Item it : matching(uri, selection, selectionArgs)) {
++			n++;
++			String name = values == null ? null : values.getAsString("_display_name");
++			String rel = values == null ? null : values.getAsString("relative_path");
++			String data = values == null ? null : values.getAsString("_data");
++			File to = null;
++			if (data != null && !data.equals(it.path))
++				to = new File(data);
++			else if (rel != null)
++				to = new File(dirFor(rel, it.mediaType), name != null ? name : it.file.getName());
++			else if (name != null && !name.equals(it.file.getName()))
++				to = new File(it.file.getParentFile(), name);
++			if (to != null) {
++				if (to.getParentFile() != null)
++					to.getParentFile().mkdirs();
++				if (!it.file.renameTo(to))
++					Log.w(TAG, "update: can't move " + it.file + " to " + to);
++			}
++			Integer pend = values == null ? null : values.getAsInteger("is_pending");
++			if (pend != null && pend == 0) {
++				synchronized (pending) {
++					pending.remove(it.id);
++				}
++			}
++		}
++		invalidate();
++		return n;
+ 	}
+ 
+ 	@Override
+ 	public int delete(Uri uri, String selection, String[] selectionArgs) {
+-		// TODO Auto-generated method stub
+-		throw new UnsupportedOperationException("Unimplemented method 'delete'");
++		int n = 0;
++		for (Item it : matching(uri, selection, selectionArgs)) {
++			if (it.file.delete())
++				n++;
++			synchronized (pending) {
++				pending.remove(it.id);
++			}
++		}
++		invalidate();
++		return n;
+ 	}
+ 
+ 	private native void native_open_media_folder();
+diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
+index 8061311..46c4704 100644
+--- a/src/api-impl/android/content/ContentResolver.java
++++ b/src/api-impl/android/content/ContentResolver.java
+@@ -85,6 +85,33 @@ public class ContentResolver {
+ 	}
+ 
+ 	public Cursor query(Uri uri, String[] projection, Bundle queryArgs, CancellationSignal cancellationSignal) {
++		ContentProvider provider = ContentProvider.atl_get_content_provider(uri.getAuthority());
++		if (provider != null) {
++			// ContentResolver.QUERY_ARG_*: the SQL parts, or sort columns, limit and offset
++			String selection = null, sortOrder = null;
++			String[] selectionArgs = null;
++			if (queryArgs != null) {
++				selection = queryArgs.getString("android:query-arg-sql-selection");
++				selectionArgs = queryArgs.getStringArray("android:query-arg-sql-selection-args");
++				sortOrder = queryArgs.getString("android:query-arg-sql-sort-order");
++				String[] sortColumns = queryArgs.getStringArray("android:query-arg-sort-columns");
++				if (sortOrder == null && sortColumns != null && sortColumns.length > 0) {
++					boolean desc = queryArgs.getInt("android:query-arg-sort-direction", 0) == 1;
++					StringBuilder sb = new StringBuilder();
++					for (String c : sortColumns)
++						sb.append(sb.length() > 0 ? ", " : "").append(c).append(desc ? " DESC" : " ASC");
++					sortOrder = sb.toString();
++				}
++				String group = queryArgs.getString("android:query-arg-sql-group-by");
++				if (group != null)
++					uri = uri.buildUpon().appendQueryParameter("group_by", group).build();
++				int limit = queryArgs.getInt("android:query-arg-limit", -1);
++				int offset = queryArgs.getInt("android:query-arg-offset", 0);
++				if (limit >= 0)
++					sortOrder = (sortOrder == null ? "" : sortOrder) + " LIMIT " + limit + (offset > 0 ? " OFFSET " + offset : "");
++			}
++			return provider.query(uri, projection, selection, selectionArgs, sortOrder);
++		}
+ 		if ("file".equals(uri.getScheme())) {
+ 			MatrixCursor cursor = new MatrixCursor(projection);
+ 			Object[] row = new Object[projection.length];
+diff --git a/src/api-impl/android/content/res/AssetManager.java b/src/api-impl/android/content/res/AssetManager.java
+index 3abc77c..49df598 100644
+--- a/src/api-impl/android/content/res/AssetManager.java
++++ b/src/api-impl/android/content/res/AssetManager.java
+@@ -558,10 +558,11 @@ public final class AssetManager {
+ 			}
+ 		}
+ 		public final void mark(int readlimit) {
+-			mMarkPos = seekAsset(mAsset, 0, 0);
++			// the native seek takes lseek's whence (SEEK_SET 0, SEEK_CUR 1)
++			mMarkPos = seekAsset(mAsset, 0, 1);
+ 		}
+ 		public final void reset() throws IOException {
+-			seekAsset(mAsset, mMarkPos, -1);
++			seekAsset(mAsset, mMarkPos, 0);
+ 		}
+ 		public final int read(byte[] b) throws IOException {
+ 			return readAsset_internal(mAsset, b, 0, b.length);
+@@ -570,12 +571,12 @@ public final class AssetManager {
+ 			return readAsset_internal(mAsset, b, off, len);
+ 		}
+ 		public final long skip(long n) throws IOException {
+-			long pos = seekAsset(mAsset, 0, 0);
++			long pos = seekAsset(mAsset, 0, 1);
+ 			if ((pos + n) > mLength) {
+ 				n = mLength - pos;
+ 			}
+ 			if (n > 0) {
+-				seekAsset(mAsset, n, 0);
++				seekAsset(mAsset, n, 1);
+ 			}
+ 			return n;
+ 		}
 diff --git a/src/api-impl/android/graphics/BitmapFactory.java b/src/api-impl/android/graphics/BitmapFactory.java
 index ca354ae..529cd84 100644
 --- a/src/api-impl/android/graphics/BitmapFactory.java
@@ -335,6 +1489,76 @@ index 1aa9af2..a7d3672 100644
  			return this;
  		}
  	}
+diff --git a/src/api-impl/android/os/Environment.java b/src/api-impl/android/os/Environment.java
+index 730ed2f..8afccb3 100644
+--- a/src/api-impl/android/os/Environment.java
++++ b/src/api-impl/android/os/Environment.java
+@@ -493,6 +493,11 @@ public class Environment {
+ 	 */
+ 	public static File getExternalStoragePublicDirectory(String type) {
+ 		throwIfUserRequired();
++		// The user's own folders (Pictures -> ~/Immagini ...), where the Files app and the MediaStore see them.
++		if (type != null && java.util.Arrays.asList(DIRECTORY_PICTURES, DIRECTORY_DCIM, DIRECTORY_MOVIES, DIRECTORY_MUSIC,
++		                                            DIRECTORY_PODCASTS, DIRECTORY_RINGTONES, DIRECTORY_ALARMS, DIRECTORY_NOTIFICATIONS,
++		                                            DIRECTORY_DOWNLOADS, DIRECTORY_DOCUMENTS).contains(type))
++			return android.atl.ATLMediaContentProvider.dirFor(type + "/", 0);
+ 		return sCurrentUser.buildExternalStoragePublicDirs(type)[0];
+ 	}
+ 
+diff --git a/src/api-impl/android/util/SizeF.java b/src/api-impl/android/util/SizeF.java
+index ffef5f9..af1e702 100644
+--- a/src/api-impl/android/util/SizeF.java
++++ b/src/api-impl/android/util/SizeF.java
+@@ -1,4 +1,48 @@
+ package android.util;
+ 
+-public class SizeF {
++public final class SizeF {
++	private final float mWidth;
++	private final float mHeight;
++
++	public SizeF(float width, float height) {
++		mWidth = width;
++		mHeight = height;
++	}
++
++	public float getWidth() {
++		return mWidth;
++	}
++
++	public float getHeight() {
++		return mHeight;
++	}
++
++	@Override
++	public boolean equals(Object obj) {
++		if (this == obj)
++			return true;
++		if (!(obj instanceof SizeF))
++			return false;
++		SizeF other = (SizeF)obj;
++		return mWidth == other.mWidth && mHeight == other.mHeight;
++	}
++
++	@Override
++	public int hashCode() {
++		return Float.floatToIntBits(mWidth) ^ Float.floatToIntBits(mHeight);
++	}
++
++	@Override
++	public String toString() {
++		return mWidth + "x" + mHeight;
++	}
++
++	public static SizeF parseSizeF(String string) throws NumberFormatException {
++		int sep = string.indexOf('*');
++		if (sep < 0)
++			sep = string.indexOf('x');
++		if (sep < 0)
++			throw new NumberFormatException("Invalid SizeF: \"" + string + "\"");
++		return new SizeF(Float.parseFloat(string.substring(0, sep)), Float.parseFloat(string.substring(sep + 1)));
++	}
+ }
 diff --git a/src/api-impl/android/widget/TextClock.java b/src/api-impl/android/widget/TextClock.java
 index 41eda08..53bdf9f 100644
 --- a/src/api-impl/android/widget/TextClock.java
