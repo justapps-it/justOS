@@ -1,0 +1,214 @@
+diff --git a/src/api-impl/android/net/ConnectivityManager.java b/src/api-impl/android/net/ConnectivityManager.java
+index 405707a..169b057 100644
+--- a/src/api-impl/android/net/ConnectivityManager.java
++++ b/src/api-impl/android/net/ConnectivityManager.java
+@@ -1,26 +1,48 @@
+ package android.net;
+ 
+ import android.os.Handler;
++import android.os.Looper;
+ 
+ class ProxyInfo {}
+ 
+ public class ConnectivityManager {
+ 
+-	public class NetworkCallback {
++	public static final int RESTRICT_BACKGROUND_STATUS_DISABLED = 1;
++
++	// static, as in Android: apps subclass it with a plain constructor
++	public static class NetworkCallback {
++		public NetworkCallback() {}
++		public NetworkCallback(int flags) {}
++		public void onPreCheck(Network network) {}
+ 		public void onAvailable(Network network) {}
++		public void onLosing(Network network, int maxMsToLive) {}
+ 		public void onLost(Network network) {}
++		public void onUnavailable() {}
++		public void onCapabilitiesChanged(Network network, NetworkCapabilities networkCapabilities) {}
++		public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {}
++		public void onBlockedStatusChanged(Network network, boolean blocked) {}
+ 	}
+ 
+ 	public NetworkInfo getNetworkInfo(int networkType) {
+ 		return new NetworkInfo(nativeGetNetworkAvailable());
+ 	}
+ 
++	public NetworkInfo getNetworkInfo(Network network) {
++		return new NetworkInfo(nativeGetNetworkAvailable());
++	}
++
+ 	public NetworkInfo getActiveNetworkInfo() {
+ 		return new NetworkInfo(nativeGetNetworkAvailable());
+ 	}
+ 
++	// GNetworkMonitor's "network-changed" (onAvailable / onLost)
+ 	public native void registerNetworkCallback(NetworkRequest request, NetworkCallback callback);
+ 
++	public void registerNetworkCallback(NetworkRequest request, NetworkCallback callback, Handler handler) {
++		registerNetworkCallback(request, callback);
++		announce(callback, handler);
++	}
++
+ 	public void unregisterNetworkCallback(NetworkCallback callback) {}
+ 
+ 	public native boolean isActiveNetworkMetered();
+@@ -32,11 +54,12 @@ public class ConnectivityManager {
+ 	}
+ 
+ 	public Network getActiveNetwork() {
+-		return new Network();
++		return nativeGetNetworkAvailable() ? new Network() : null;
+ 	}
+ 
+ 	public Network[] getAllNetworks() {
+-		return new Network[] {getActiveNetwork()};
++		Network network = getActiveNetwork();
++		return network == null ? new Network[0] : new Network[] {network};
+ 	}
+ 
+ 	public NetworkCapabilities getNetworkCapabilities(Network network) {
+@@ -46,6 +69,10 @@ public class ConnectivityManager {
+ 
+ 		NetworkCapabilities capabilities = new NetworkCapabilities();
+ 		capabilities.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
++		capabilities.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
++		capabilities.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING);
++		capabilities.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED);
++		capabilities.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
+ 
+ 		if (!isActiveNetworkMetered())
+ 			capabilities.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+@@ -55,11 +82,68 @@ public class ConnectivityManager {
+ 		return capabilities;
+ 	}
+ 
+-	public void registerDefaultNetworkCallback(NetworkCallback cb, Handler hdl) {}
++	// The callbacks Android makes at once for the network there is, then
++	// the later changes from GNetworkMonitor.
++	private void announce(final NetworkCallback cb, Handler handler) {
++		if (cb == null)
++			return;
++		final Network network = getActiveNetwork();
++		if (network == null)
++			return;
++		final NetworkCapabilities capabilities = getNetworkCapabilities(network);
++		Handler h = handler != null ? handler : new Handler(Looper.getMainLooper());
++		h.post(new Runnable() {
++			@Override
++			public void run() {
++				cb.onAvailable(network);
++				if (capabilities != null)
++					cb.onCapabilitiesChanged(network, capabilities);
++				cb.onLinkPropertiesChanged(network, new LinkProperties());
++				cb.onBlockedStatusChanged(network, false);
++			}
++		});
++	}
+ 
+-	public void registerDefaultNetworkCallback(NetworkCallback cb) {}
++	public void registerNetworkCallback(NetworkRequest request, NetworkCallback cb, int flags) {
++		registerNetworkCallback(request, cb, (Handler)null);
++	}
++
++	public void registerDefaultNetworkCallback(NetworkCallback cb, Handler hdl) {
++		registerNetworkCallback(null, cb);
++		announce(cb, hdl);
++	}
++
++	public void registerDefaultNetworkCallback(NetworkCallback cb) {
++		registerDefaultNetworkCallback(cb, null);
++	}
++
++	public void registerBestMatchingNetworkCallback(NetworkRequest request, NetworkCallback cb, Handler hdl) {
++		registerNetworkCallback(request, cb, hdl);
++	}
++
++	public void requestNetwork(NetworkRequest request, NetworkCallback cb) {
++		registerNetworkCallback(request, cb, (Handler)null);
++	}
++
++	public void requestNetwork(NetworkRequest request, NetworkCallback cb, Handler hdl) {
++		registerNetworkCallback(request, cb, hdl);
++	}
++
++	public int getRestrictBackgroundStatus() {
++		return RESTRICT_BACKGROUND_STATUS_DISABLED;
++	}
++
++	public boolean isDefaultNetworkActive() {
++		return nativeGetNetworkAvailable();
++	}
++
++	public Network getBoundNetworkForProcess() { return null; }
++
++	public boolean bindProcessToNetwork(Network network) { return true; }
+ 
+ 	public ProxyInfo getDefaultProxy() { return null; }
+ 
+-	public LinkProperties getLinkProperties(Network network) { return null; }
++	public LinkProperties getLinkProperties(Network network) {
++		return network == null ? null : new LinkProperties();
++	}
+ }
+diff --git a/src/api-impl/android/net/NetworkRequest.java b/src/api-impl/android/net/NetworkRequest.java
+index 1aa9af2..a7d3672 100644
+--- a/src/api-impl/android/net/NetworkRequest.java
++++ b/src/api-impl/android/net/NetworkRequest.java
+@@ -2,13 +2,55 @@ package android.net;
+ 
+ public class NetworkRequest {
+ 
+-	public class Builder {
++	private final NetworkCapabilities capabilities;
++
++	private NetworkRequest(NetworkCapabilities capabilities) {
++		this.capabilities = capabilities;
++	}
++
++	public boolean hasCapability(int capability) {
++		return capabilities.hasCapability(capability);
++	}
++
++	public boolean hasTransport(int transportType) {
++		return capabilities.hasTransport(transportType);
++	}
++
++	public boolean canBeSatisfiedBy(NetworkCapabilities nc) {
++		return nc != null;
++	}
++
++	// static, as in Android: apps make it with a plain constructor
++	public static class Builder {
++		private final NetworkCapabilities capabilities = new NetworkCapabilities();
++
++		public Builder() {}
+ 
+ 		public NetworkRequest build() {
+-			return new NetworkRequest();
++			return new NetworkRequest(capabilities);
+ 		}
+ 
+ 		public Builder addCapability(int capability) {
++			capabilities.addCapability(capability);
++			return this;
++		}
++
++		public Builder removeCapability(int capability) {
++			capabilities.removeCapability(capability);
++			return this;
++		}
++
++		public Builder addTransportType(int transportType) {
++			capabilities.addTransportType(transportType);
++			return this;
++		}
++
++		public Builder removeTransportType(int transportType) {
++			capabilities.removeTransportType(transportType);
++			return this;
++		}
++
++		public Builder clearCapabilities() {
+ 			return this;
+ 		}
+ 	}
