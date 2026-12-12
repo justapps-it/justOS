@@ -43,12 +43,16 @@ def types(params):
 
 
 def signature(member):
-    """Method name and parameter types."""
-    m = re.search(r"(\w+)\s*\(([^)]*)\)", member)
+    """Method name and parameter types; a field's name and None."""
+    m = re.search(r"(\w+)\s*\(([^)]*)\)", member.split("=")[0])
+    if not m:
+        return re.search(r"(\w+)\s*(?:=|;)", member).group(1), None
     return m.group(1), types(m.group(2))
 
 
 def declared(source, name, params):
+    if params is None:
+        return re.search(r"\b\w+(?:<[^;=]*>)?(?:\[\])*\s+" + name + r"\s*[=;]", source) is not None
     for m in re.finditer(r"\b" + name + r"\s*\(([^)]*)\)\s*(?:throws[^{;]*)?[{;]", source):
         if types(m.group(1)) == params:
             return True

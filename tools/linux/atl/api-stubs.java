@@ -164,3 +164,14 @@
 	public void removeViewsInLayout(int start, int count) { for (int i = start + count - 1; i >= start; i--) removeViewInLayout(getChildAt(i)); }
 	public ActionMode startActionModeForChild(View originalView, ActionMode.Callback callback, int type) { return null; }
 	protected int computeHorizontalScrollOffset() { return 0; }
+@@ android/view/animation/Animation.java
+	public static final int INFINITE = -1;
+	public static final int RESTART = 1;
+	public static final int REVERSE = 2;
+	public static final int ABSOLUTE = 0;
+	public static final int RELATIVE_TO_SELF = 1;
+	public static final int RELATIVE_TO_PARENT = 2;
+	public boolean getTransformation(long currentTime, Transformation outTransformation) { return false; }
+	public boolean getTransformation(long currentTime, Transformation outTransformation, float scale) { return false; }
+	public long getDuration() { return 0; }
+	public boolean hasEnded() { return true; }

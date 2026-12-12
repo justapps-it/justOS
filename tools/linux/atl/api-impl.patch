@@ -4010,6 +4010,38 @@ index 0000000..018a0b0
 +	public AccessibilityNodeInfo getSource() { return null; }
 +	public int getWindowId() { return -1; }
 +}
+diff --git a/src/api-impl/android/view/animation/RotateAnimation.java b/src/api-impl/android/view/animation/RotateAnimation.java
+new file mode 100644
+index 0000000..1f6ab7c
+--- /dev/null
++++ b/src/api-impl/android/view/animation/RotateAnimation.java
+@@ -0,0 +1,26 @@
++package android.view.animation;
++
++import android.content.Context;
++import android.util.AttributeSet;
++
++/* Like the other view animations here, it does not move the view yet:
++ * start() reports the animation as run at once. */
++public class RotateAnimation extends Animation {
++	private float fromDegrees;
++	private float toDegrees;
++
++	public RotateAnimation(Context context, AttributeSet attrs) {}
++
++	public RotateAnimation(float fromDegrees, float toDegrees) {
++		this.fromDegrees = fromDegrees;
++		this.toDegrees = toDegrees;
++	}
++
++	public RotateAnimation(float fromDegrees, float toDegrees, float pivotX, float pivotY) {
++		this(fromDegrees, toDegrees);
++	}
++
++	public RotateAnimation(float fromDegrees, float toDegrees, int pivotXType, float pivotXValue, int pivotYType, float pivotYValue) {
++		this(fromDegrees, toDegrees);
++	}
++}
 diff --git a/src/api-impl/android/widget/AbsSeekBar.java b/src/api-impl/android/widget/AbsSeekBar.java
 index 6adc9a5..db79059 100644
 --- a/src/api-impl/android/widget/AbsSeekBar.java
@@ -4463,7 +4495,7 @@ index 133e74e..0467bc4 100644
  
  	public void setNavigationOnClickListener(OnClickListener listener) {}
 diff --git a/src/api-impl/meson.build b/src/api-impl/meson.build
-index 40e6c16..006118e 100644
+index 40e6c16..0673d57 100644
 --- a/src/api-impl/meson.build
 +++ b/src/api-impl/meson.build
 @@ -625,6 +625,8 @@ srcs = [
@@ -4492,3 +4524,11 @@ index 40e6c16..006118e 100644
  	'android/view/accessibility/AccessibilityNodeInfo.java',
  	'android/view/accessibility/AccessibilityNodeProvider.java',
  	'android/view/accessibility/CaptioningManager.java',
+@@ -680,6 +685,7 @@ srcs = [
+ 	'android/view/animation/LinearInterpolator.java',
+ 	'android/view/animation/OvershootInterpolator.java',
+ 	'android/view/animation/PathInterpolator.java',
++	'android/view/animation/RotateAnimation.java',
+ 	'android/view/animation/ScaleAnimation.java',
+ 	'android/view/animation/Transformation.java',
+ 	'android/view/animation/TranslateAnimation.java',
