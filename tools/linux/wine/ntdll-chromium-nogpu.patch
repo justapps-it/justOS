@@ -10,13 +10,16 @@ process, which shows nothing under Wine; --in-process-gpu keeps the
 compositor in the process that owns the window, and the page appears.
 
 A program counts as built on Chromium when Chromium's V8 snapshot
-(v8_context_snapshot.bin or snapshot_blob.bin) is next to it; only its
-browser process (no --type= on its command line) gets the switches, which
-it passes on.
+(v8_context_snapshot.bin or snapshot_blob.bin) is next to it, or, for the
+browsers (Chromium, Chrome, Edge, Brave), which keep it in a folder named
+after their version, when their chrome_proxy.exe or msedge_proxy.exe is;
+only its browser process (no --type= on its command line) gets the
+switches, which it passes on. A program started with --disable-gpu by hand
+still gets --in-process-gpu: without it its window stays black.
 
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
-@@ -4318,6 +4318,63 @@
+@@ -4318,6 +4318,64 @@
  #endif
  }
  
@@ -33,7 +36,8 @@ it passes on.
 +static void chromium_no_gpu(void)
 +{
 +    static const WCHAR flag[] = L" --disable-gpu --disable-gpu-compositing --in-process-gpu";
-+    static const WCHAR *files[] = { L"v8_context_snapshot.bin", L"snapshot_blob.bin" };
++    static const WCHAR *files[] = { L"v8_context_snapshot.bin", L"snapshot_blob.bin",
++                                    L"chrome_proxy.exe", L"msedge_proxy.exe" };
 +    RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
 +    UNICODE_STRING *cmd = &params->CommandLine, *image = &params->ImagePathName, name;
 +    OBJECT_ATTRIBUTES attr;
@@ -47,7 +51,7 @@ it passes on.
 +    if (!(line = RtlAllocateHeap( GetProcessHeap(), 0, (len + ARRAY_SIZE(flag)) * sizeof(WCHAR) ))) return;
 +    memcpy( line, cmd->Buffer, len * sizeof(WCHAR) );
 +    line[len] = 0;
-+    if (wcsstr( line, L"--type=" ) || wcsstr( line, L"--disable-gpu" )) goto done;
++    if (wcsstr( line, L"--type=" ) || wcsstr( line, L"--in-process-gpu" )) goto done;
 +
 +    for (slash = NULL, i = 0; i < image->Length / sizeof(WCHAR); i++)
 +        if (image->Buffer[i] == '\\') slash = image->Buffer + i;
@@ -80,7 +84,7 @@ it passes on.
  /******************************************************************
   *		loader_init
   *
-@@ -4363,6 +4420,7 @@
+@@ -4363,6 +4421,7 @@
              InitializeListHead( &hash_table[i] );
  
          init_user_process_params();

@@ -1,0 +1,30 @@
+# Chromium's window stayed black (winapps4): its V8 snapshot is in a folder
+# named after its version, so Wine did not see a Chromium program and its
+# GPU process drew on the browser's window. Chromium as it is started from
+# its shortcut, then with --disable-gpu by hand.
+#
+# download chromium.exe gh:ungoogled-software/ungoogled-chromium-windows:ungoogled-chromium_[0-9.-]+_installer_x64\.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\chromium.exe --do-not-launch-chrome & echo !M!-chromium=!errorlevel!"
+until 900 inst-chromium=
+serial ./wine64 "C:\users\root\AppData\Local\Chromium\Application\chrome.exe" --no-first-run about:version &
+wait 120
+shot chromium
+serial ./wine64 taskkill /f /im chrome.exe
+wait 15
+serial ./wine64 "C:\users\root\AppData\Local\Chromium\Application\chrome.exe" --no-first-run --disable-gpu about:blank &
+wait 90
+shot chromium-nogpu
+serial ./wine64 taskkill /f /im chrome.exe
+wait 10
+serial shutdown
+wait 20
