@@ -91,6 +91,22 @@ atl_api_impl() {
     rm -rf "$OUT/api-impl" "$dev" "$src"
 }
 atl_api_impl
+
+# What the packages' triggers would have done (--no-scripts leaves them
+# out): without the MIME database and gdk-pixbuf's loader cache no image
+# decoded ("Couldn't recognize the image file format"), so apps had no
+# icons and crashed on drawables; then GSettings' schemas, GIO's modules,
+# the font and icon caches. Run inside the tree, as root (chroot).
+SU=; [ "$(id -u)" = 0 ] || SU=sudo
+$SU chroot "$TREE" /usr/bin/update-mime-database /usr/share/mime
+$SU chroot "$TREE" /usr/bin/gdk-pixbuf-query-loaders --update-cache
+$SU chroot "$TREE" /usr/bin/glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null
+$SU chroot "$TREE" /usr/bin/gio-querymodules /usr/lib/gio/modules
+$SU chroot "$TREE" /usr/bin/fc-cache --system-only
+for d in "$TREE"/usr/share/icons/*/; do
+    [ -f "$d/index.theme" ] && $SU chroot "$TREE" /usr/bin/gtk-update-icon-cache -q -t -f "/usr/share/icons/$(basename "$d")"
+done
+$SU chown -R "$(id -u):$(id -g)" "$TREE"
 rm -rf "$TREE/var/cache/apk" "$TREE/etc/apk/keys"
 mkdir -p "$TREE/etc/apk/keys" && cp "$OUT/keys"/*.pub "$TREE/etc/apk/keys/"
 

@@ -804,7 +804,11 @@ che l'app potrebbe incontrare. Il workflow *App Android*
 release e fa il controllo sulle app del test grafico
 (`scripts/gui/android.steps`).
 
-Anche il resto del sistema conta: GLib chiede al kernel le rotte
+Le cache che i pacchetti di Alpine creano installandosi (il database
+MIME, la cache dei loader di `gdk-pixbuf`, gli schemi di GSettings, le
+cache di font e icone) `atl.sh` le crea nella cartella con `chroot`:
+senza, nessuna immagine si decodificava e le app restavano senza icone o
+si fermavano sui drawable. Anche il resto del sistema conta: GLib chiede al kernel le rotte
 (`RTM_GETROUTE` via netlink) e senza una rotta predefinita dice alle app
 che sono offline; e le immagini (`gdk-pixbuf` con glycin) si decodificano
 senza la sandbox di glycin, perché l'app è già chiusa nel suo
