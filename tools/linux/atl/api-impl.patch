@@ -1082,7 +1082,7 @@ index 704d700..f0de2b9 100644
  
  	private native void native_open_media_folder();
 diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
-index c31eff1..41c4999 100644
+index c31eff1..4674216 100644
 --- a/src/api-impl/android/atl/GskCanvas.java
 +++ b/src/api-impl/android/atl/GskCanvas.java
 @@ -22,6 +22,24 @@ public class GskCanvas extends DisplayListCanvas {
@@ -1110,6 +1110,47 @@ index c31eff1..41c4999 100644
  	@Override
  	public int save() {
  		native_save(snapshot);
+@@ -68,11 +86,39 @@ public class GskCanvas extends DisplayListCanvas {
+ 	@Override
+ 	public void concat(Matrix matrix) {
+ 		if (matrix != null) {
+-			native_concat(snapshot, matrix.native_instance);
++			concatAffine(matrix);
+ 			state_stack.peek().preConcat(matrix);
+ 		}
+ 	}
+ 
++	/* A generic matrix is a 3D transform to GTK, and the Cairo renderer (used off the main thread,
++	 * e.g. by Glide's thumbnail crop) paints 3D transforms pink. An affine matrix is split into
++	 * translate, rotate, scale, rotate instead, which GTK keeps as 2D. */
++	private void concatAffine(Matrix matrix) {
++		float[] v = new float[9];
++		matrix.getValues(v);
++		if (v[Matrix.MPERSP_0] != 0 || v[Matrix.MPERSP_1] != 0 || v[Matrix.MPERSP_2] != 1) {
++			native_concat(snapshot, matrix.native_instance);
++			return;
++		}
++		float a = v[Matrix.MSCALE_X], c = v[Matrix.MSKEW_X], b = v[Matrix.MSKEW_Y], d = v[Matrix.MSCALE_Y];
++		if (v[Matrix.MTRANS_X] != 0 || v[Matrix.MTRANS_Y] != 0)
++			native_translate(snapshot, v[Matrix.MTRANS_X], v[Matrix.MTRANS_Y]);
++		if (b == 0 && c == 0) {
++			if (a != 1 || d != 1)
++				native_scale(snapshot, a, d);
++			return;
++		}
++		// M = R(phi) * diag(s1, s2) * R(theta)
++		double e = (a + d) / 2.0, f = (a - d) / 2.0, g = (b + c) / 2.0, h = (b - c) / 2.0;
++		double q = Math.hypot(e, h), r = Math.hypot(f, g);
++		double a1 = Math.atan2(g, f), a2 = Math.atan2(h, e);
++		double theta = (a2 - a1) / 2.0, phi = (a2 + a1) / 2.0;
++		native_rotate(snapshot, (float)Math.toDegrees(phi));
++		native_scale(snapshot, (float)(q + r), (float)(q - r));
++		native_rotate(snapshot, (float)Math.toDegrees(theta));
++	}
++
+ 	@Override
+ 	public void getMatrix(Matrix matrix) {
+ 		matrix.set(state_stack.peek());
 diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
 index 8061311..46c4704 100644
 --- a/src/api-impl/android/content/ContentResolver.java
