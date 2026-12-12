@@ -93,7 +93,29 @@ atl_api_impl() {
     javac -nowarn -bootclasspath "$boot" -source 1.8 -target 1.8 -encoding UTF-8 -Xlint:-options -parameters \
         -d "$OUT/api-impl" @"$OUT/api-impl.srcs"
     java -cp "$dx" com.android.dx.command.Main --dex --output="$TREE/usr/lib/java/dex/android_translation_layer/api-impl.jar" "$OUT/api-impl"
-    rm -rf "$OUT/api-impl" "$dev" "$src"
+    rm -rf "$OUT/api-impl" "$src"
+
+    # wolfssljni-hostdex.jar (the apps' TLS) built again from art_standalone
+    # at the commit Alpine packaged, with atl/wolfssljni.patch: setting a
+    # session context's timeout threw on sessions already closed, and
+    # stopped F-Droid while it was fetching its repositories.
+    art=$(awk '/^P:art_standalone$/{f=1} f&&/^c:/{print substr($0,3); exit}' "$TREE/lib/apk/db/installed")
+    acommit=$(curl -sSf "$APORTS/$art/testing/art_standalone/APKBUILD" | sed -n 's/^_commit="*\([0-9a-f]\{7,\}\)"*.*/\1/p')
+    [ -n "$acommit" ] || { echo "atl.sh: no art_standalone commit in aports $art" >&2; exit 1; }
+    echo "art_standalone $acommit (aports $art)"
+    wsrc=$OUT/art-src
+    rm -rf "$wsrc"; mkdir -p "$wsrc"
+    git -C "$wsrc" init -q
+    git -C "$wsrc" sparse-checkout set external/wolfssljni/src/java
+    git -C "$wsrc" fetch -q --depth 1 --filter=blob:none https://gitlab.com/android_translation_layer/art_standalone.git "$acommit"
+    git -C "$wsrc" checkout -q FETCH_HEAD
+    git -C "$wsrc" apply "$HERE/atl/wolfssljni.patch"
+    find "$wsrc/external/wolfssljni/src/java" -name '*.java' ! -name WolfSSLJDK8Helper.java > "$OUT/wolfssljni.srcs"
+    rm -rf "$OUT/wolfssljni"; mkdir -p "$OUT/wolfssljni"
+    javac -nowarn -bootclasspath "$boot" -source 1.8 -target 1.8 -encoding UTF-8 -Xlint:-options \
+        -d "$OUT/wolfssljni" @"$OUT/wolfssljni.srcs"
+    java -cp "$dx" com.android.dx.command.Main --dex --output="$TREE/usr/lib/java/dex/art/wolfssljni-hostdex.jar" "$OUT/wolfssljni"
+    rm -rf "$OUT/wolfssljni" "$OUT/wolfssljni.srcs" "$dev" "$wsrc"
 }
 atl_api_impl
 

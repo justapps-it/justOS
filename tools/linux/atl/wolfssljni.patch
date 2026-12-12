@@ -1,0 +1,20 @@
+diff --git a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java
+index e5eb1a9..a9ac51c 100644
+--- a/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java
++++ b/external/wolfssljni/src/java/com/wolfssl/provider/jsse/WolfSSLImplementSSLSession.java
+@@ -550,7 +550,14 @@ public class WolfSSLImplementSSLSession implements SSLSession {
+      * @param in timeout in seconds
+      */
+     protected void setNativeTimeout(long in) {
+-        ssl.setSessTimeout(in);
++        /* The store keeps sessions whose native object was already freed
++         * (their connection closed): setting the context's timeout threw
++         * IllegalStateException from there and stopped F-Droid. */
++        try {
++            ssl.setSessTimeout(in);
++        } catch (IllegalStateException e) {
++            /* freed: nothing to update */
++        }
+     }
+ 
+ 
