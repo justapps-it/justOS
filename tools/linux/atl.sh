@@ -19,7 +19,10 @@ set -eu
 OUT=${1:-build/atl}
 HERE=$(cd "$(dirname "$0")" && pwd)
 MIRROR=https://dl-cdn.alpinelinux.org/alpine
-KEYS=https://gitlab.alpinelinux.org/alpine/aports/-/raw/master/main/alpine-keys
+# aports through its official mirror on GitHub (gitlab.alpinelinux.org turns
+# away automated clients).
+APORTS=https://raw.githubusercontent.com/alpinelinux/aports
+KEYS=$APORTS/master/main/alpine-keys
 mkdir -p "$OUT/keys"
 OUT=$(cd "$OUT" && pwd)
 
@@ -58,7 +61,7 @@ atl_api_impl() {
     aports=$(awk '/^P:android-translation-layer$/{f=1} f&&/^c:/{print substr($0,3); exit}' "$TREE/lib/apk/db/installed")
     commit=
     for repo in testing community; do
-        commit=$(curl -sSf "https://gitlab.alpinelinux.org/alpine/aports/-/raw/$aports/$repo/android-translation-layer/APKBUILD" 2>/dev/null |
+        commit=$(curl -sSf "$APORTS/$aports/$repo/android-translation-layer/APKBUILD" 2>/dev/null |
             sed -n 's/^_commit="*\([0-9a-f]\{7,\}\)"*.*/\1/p') && [ -n "$commit" ] && break
     done
     [ -n "$commit" ] || { echo "atl.sh: no ATL commit in aports $aports" >&2; exit 1; }
