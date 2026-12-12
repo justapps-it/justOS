@@ -72,6 +72,7 @@ extern "C" {
     fn fstat(fd: i32, st: *mut Stat) -> i32;
     fn write(fd: i32, buf: *const c_void, n: usize) -> isize;
     fn read(fd: i32, buf: *mut c_void, n: usize) -> isize;
+    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
 }
 
 const SOL_SOCKET: i32 = 1;
@@ -86,6 +87,8 @@ const MFD_CLOEXEC: u32 = 1;
 const O_CLOEXEC: i32 = 0o2000000;
 const O_NONBLOCK: i32 = 0o4000;
 pub const POLLIN: i16 = 1;
+const POLLOUT: i16 = 4;
+const F_SETFL: i32 = 4;
 const EAGAIN: i32 = 11;
 
 /// Most descriptors one message carries.
@@ -224,6 +227,68 @@ pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
         return Err(io::Error::last_os_error());
     }
     Ok(unsafe { (OwnedFd::from_raw_fd(p[0]), OwnedFd::from_raw_fd(p[1])) })
+}
+
+/// A pipe for a transfer to a client (the data device): the read end,
+/// ours, non-blocking; the write end, for the client, blocking.
+pub fn transfer_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let (r, w) = pipe()?;
+    unsafe { fcntl(w.as_raw_fd(), F_SETFL, 0) };
+    Ok((r, w))
+}
+
+/// Reads `fd` to its end: at most `limit` bytes, for at most `ms`
+/// milliseconds in all. None when it did not end in time.
+pub fn read_all(fd: RawFd, limit: usize, ms: u64) -> Option<Vec<u8>> {
+    let end = uptime_ms() + ms;
+    let mut out = Vec::new();
+    let mut b = vec![0u8; 64 << 10];
+    loop {
+        let n = unsafe { read(fd, b.as_mut_ptr().cast(), b.len()) };
+        if n == 0 {
+            return Some(out);
+        }
+        if n > 0 {
+            if out.len() + n as usize > limit {
+                return None;
+            }
+            out.extend_from_slice(&b[..n as usize]);
+            continue;
+        }
+        if io::Error::last_os_error().raw_os_error() != Some(EAGAIN) {
+            return Some(out);
+        }
+        let now = uptime_ms();
+        if now >= end {
+            return None;
+        }
+        let mut p = [PollFd { fd, events: POLLIN, revents: 0 }];
+        wait(&mut p, (end - now).min(1000) as i32);
+    }
+}
+
+/// Writes all of `data` to `fd`, blocking or not, for at most `ms`
+/// milliseconds in all.
+pub fn write_all(fd: RawFd, data: &[u8], ms: u64) -> bool {
+    let end = uptime_ms() + ms;
+    let mut at = 0;
+    while at < data.len() {
+        let n = unsafe { write(fd, data[at..].as_ptr().cast(), data.len() - at) };
+        if n > 0 {
+            at += n as usize;
+            continue;
+        }
+        if n < 0 && io::Error::last_os_error().raw_os_error() != Some(EAGAIN) {
+            return false;
+        }
+        let now = uptime_ms();
+        if now >= end {
+            return false;
+        }
+        let mut p = [PollFd { fd, events: POLLOUT, revents: 0 }];
+        wait(&mut p, (end - now).min(1000) as i32);
+    }
+    true
 }
 
 pub fn poke(fd: RawFd) {

@@ -80,6 +80,17 @@
 #    Direct3D devices of a program (Office draws on one, composes on another);
 #  - dxgi-sequential-keep-contents.patch: after a present the back buffer of a
 #    sequential swap chain holds the frame presented, which Office draws on;
+#  - mspatcha-pa19-pe32.patch: patches (PA19) of 32-bit PE files apply:
+#    the old file is normalized and, with a rift table, moved to the new
+#    layout as the encoder did (Adobe Reader's updates);
+#  - msi-create-missing-folder.patch: a component's folder removed since it
+#    was created is created again before files go there;
+#  - zz-msi-keep-unpatched.patch: with WINE_MSI_KEEP_UNPATCHED set, a file
+#    whose patch fails stays at its old version and the install goes on;
+#  - winemenubuilder-wait-for-icon.patch (winemenubuilder.exe, also built
+#    here): a shortcut whose icon file is not there yet (an installer writes
+#    its icons after its shortcuts) waits for the installer to end, rather
+#    than keep Wine's generic icon (Adobe Acrobat's in the dock);
 #  - winewayland-client-stacking.patch (winewayland.so, the Wayland driver,
 #    a Unix library also built here in place of Debian's): the surfaces of
 #    windows drawn with OpenGL or Direct3D are stacked as their windows, a
@@ -92,7 +103,11 @@
 #    SHA-256). It needs Wayland's, xkbcommon's and EGL's headers (Debian
 #    and Ubuntu: libwayland-dev libxkbcommon-dev libxkbregistry-dev
 #    libegl-dev) and Perl's XML::LibXML (libxml-libxml-perl); without them
-#    Debian's driver stays.
+#    Debian's driver stays;
+#  - winewayland-clipboard.patch (the same winewayland.so): the clipboard,
+#    which Wine 10.0's Wayland driver did not have: text copied in a Windows
+#    program goes to justOS's clipboard (through justwl's data device) and
+#    text copied in justOS comes into Windows programs.
 #
 # Of Debian's patches of Wine 10.0, the one for binutils 2.44 changes how
 # winebuild lays out delay imports (without it the build's ntdll.dll
@@ -123,8 +138,8 @@ SUM=c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601
 WIN=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows
 KHRONOS=khronos-api_4.6+git20220505-1_all.deb
 KHRONOS_SUM=8564a5c60381df8b5dd789429e1fcac88901401ec4da40acdf6d64ded227ca81
-DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11"
-PROGRAMS="cmd taskkill"
+DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11 mspatcha msi"
+PROGRAMS="cmd taskkill winemenubuilder"
 
 [ -f "$WIN/ntdll.dll" ] || exit 0
 if ! grep -q "^wine $VERSION~" "$OUT/usr/PACKAGES" 2>/dev/null; then

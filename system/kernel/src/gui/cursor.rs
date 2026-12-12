@@ -20,9 +20,13 @@ pub struct Cursor {
     img: Canvas,
     drawn: Option<Rect>,
     raw: Option<(i32, i32)>,
+    /// A tablet's last position (units), for movements while locked.
+    abs: Option<(i32, i32)>,
     wheel: Option<i32>,
     /// Wheel movement since the last poll (positive: towards the user).
     pub scrolled: i32,
+    /// Not drawn: a window holds the pointer locked (a game).
+    pub hidden: bool,
 }
 
 /// Is (`x`, `y`) inside the polygon? Even-odd rule.
@@ -163,7 +167,7 @@ impl Cursor {
         // Movements from now on count: the first one is not taken for where
         // the device starts (a pointer that has not moved yet is at 0, 0).
         let p = input::pointer().unwrap_or_default();
-        Cursor { x: w / 2, y: h / 2, buttons: 0, img: arrow(scale), drawn: None, raw: Some((p.x, p.y)), wheel: Some(p.wheel), scrolled: 0 }
+        Cursor { x: w / 2, y: h / 2, buttons: 0, img: arrow(scale), drawn: None, raw: Some((p.x, p.y)), abs: None, wheel: Some(p.wheel), scrolled: 0, hidden: false }
     }
 
     /// The screen has another scale: the arrow is drawn for it and keeps
@@ -192,6 +196,7 @@ impl Cursor {
             let k = self.img.scale();
             self.x = p.x / k;
             self.y = p.y / k;
+            self.abs = Some((self.x, self.y));
         } else {
             if let Some((rx, ry)) = self.raw {
                 // Drivers report motion in screen directions (down is
@@ -204,6 +209,26 @@ impl Cursor {
         self.x = self.x.clamp(0, w - 1);
         self.y = self.y.clamp(0, h - 1);
         (self.x, self.y) != (old_x, old_y)
+    }
+
+    /// Reads the pointing device with the pointer locked: it stays where it
+    /// is, and the movement (units) is returned.
+    pub fn poll_still(&mut self) -> (i32, i32) {
+        let Some(p) = input::pointer() else { return (0, 0) };
+        self.buttons = p.buttons;
+        self.scrolled = self.wheel.map_or(0, |w| p.wheel - w);
+        self.wheel = Some(p.wheel);
+        if p.absolute {
+            let k = self.img.scale();
+            let now = (p.x / k, p.y / k);
+            let moved = self.abs.map_or((0, 0), |(ax, ay)| (now.0 - ax, now.1 - ay));
+            self.abs = Some(now);
+            moved
+        } else {
+            let moved = self.raw.map_or((0, 0), |(rx, ry)| (p.x - rx, p.y - ry));
+            self.raw = Some((p.x, p.y));
+            moved
+        }
     }
 
     /// Where a click reported at device position (`x`, `y`) happened on
@@ -226,6 +251,9 @@ impl Cursor {
     }
 
     pub fn show(&mut self, d: &Display) {
+        if self.hidden {
+            return;
+        }
         let r = self.rect().intersect(&d.scene.bounds());
         let k = d.scene.scale();
         if k != self.img.scale() {

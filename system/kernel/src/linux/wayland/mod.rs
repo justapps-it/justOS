@@ -231,6 +231,15 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
             }
             None => -err::ENOENT,
         },
+        wb::CONSTRAIN => match b.win(w[0]) {
+            Some(win) if w[1] <= wb::POINTER_CONFINED => {
+                win.lock().constraint = w[1];
+                crate::dev::input::wake_gui_soon();
+                0
+            }
+            Some(_) => -err::EINVAL,
+            None => -err::ENOENT,
+        },
         wb::MOVE => match b.win(w[0]) {
             Some(win) => {
                 win.lock().move_asked = true;
@@ -284,9 +293,37 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
                 None => -err::ENOENT,
             }
         }
+        wb::CLIP_GET => {
+            let text = crate::gui::clipboard();
+            let n = text.len().min(w[1] as usize);
+            if n > 0 {
+                match super::user_bytes(w[0], n as u64) {
+                    Ok(out) => out.copy_from_slice(&text.as_bytes()[..n]),
+                    Err(e) => return e,
+                }
+            }
+            w[2] = crate::gui::clipboard_serial();
+            text.len() as i64
+        }
+        wb::CLIP_SET => {
+            let len = w[1].min(wb::CLIP_MAX);
+            let text = if len == 0 {
+                Ok(String::new())
+            } else {
+                super::user_bytes(w[0], len).map(|b| String::from_utf8_lossy(b).into_owned())
+            };
+            match text {
+                Ok(t) => {
+                    crate::gui::set_clipboard(&t);
+                    w[2] = crate::gui::clipboard_serial();
+                    0
+                }
+                Err(e) => e,
+            }
+        }
         _ => -err::ENOTTY,
     };
-    if r >= 0 && matches!(req, wb::INFO | wb::MONITOR) {
+    if r >= 0 && matches!(req, wb::INFO | wb::MONITOR | wb::CLIP_GET | wb::CLIP_SET) {
         if let Ok(bytes) = super::user_bytes(arg, 64) {
             for (i, c) in bytes.chunks_exact_mut(8).enumerate() {
                 c.copy_from_slice(&w[i].to_le_bytes());
@@ -308,10 +345,13 @@ fn create(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
         Err(e) => return e,
     };
     // The program's icon; a Windows program installed from the launcher
-    // has its own.
+    // has its own. Wine names its processes after the Windows program
+    // ("Acrobat.exe", cut to 15 characters), and its window class is the
+    // program's file name.
     let name = crate::user::name_of(pid);
     let program = crate::gui::window::icon_for(&name);
-    let icon = if name.starts_with("wine") { crate::gui::window::icon_for_class(&app_id).unwrap_or(program) } else { program };
+    let windows = name.starts_with("wine") || [&name, &app_id].iter().any(|s| s.to_ascii_lowercase().ends_with(".exe"));
+    let icon = if windows { crate::gui::window::icon_for_class(&app_id).unwrap_or(program) } else { program };
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
     let win = Arc::new(Mutex::new(Win {
         title,
@@ -326,10 +366,11 @@ fn create(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
         parent: w[3],
         own_title: false,
         move_asked: false,
+        inset: (0, 0, 0, 0),
+        constraint: wb::POINTER_FREE,
     }));
     b.wins.lock().push(win.clone());
     window::open(win, Arc::downgrade(b), icon);
-    crate::debug!("wayland", "window {handle} {cw}x{ch} of process {pid}");
     handle as i64
 }
 
@@ -378,6 +419,11 @@ fn present(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
     for (i, row) in px.chunks_exact(r.w.max(1) as usize).enumerate() {
         let at = ((r.y + i as i32) * stride + r.x) as usize;
         win.frame.px[at..at + row.len()].copy_from_slice(row);
+    }
+    let inset = if win.own_title { window::margins(&win.frame) } else { (0, 0, 0, 0) };
+    if inset != win.inset {
+        crate::debug!("wayland", "window {}: margins {inset:?}", win.handle);
+        win.inset = inset;
     }
     win.generation += 1;
     // The desktop shows it at its next frame, not at its next look.

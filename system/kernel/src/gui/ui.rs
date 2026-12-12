@@ -958,6 +958,12 @@ pub enum Event {
     },
     /// The left button went up.
     Release,
+    /// The pointer, held locked by the focused window, moved by (`dx`,
+    /// `dy`) units: [`View::pointer_hold`].
+    Relative {
+        dx: i32,
+        dy: i32,
+    },
     /// The pointer moved (with the left button `held` or not).
     Move {
         x: i32,
@@ -994,6 +1000,12 @@ pub trait View {
     /// (uptime in ms), after the events of that touch and the drawing they
     /// caused: what it touched may want the keyboard (see [`caret_since`]).
     fn tapped(&mut self, _l: &mut Looper, _at: u64) {}
+    /// Whether the focused window holds the pointer: its mode
+    /// (`wlbridge::POINTER_LOCKED` or `POINTER_CONFINED`) and its content,
+    /// where the pointer must be for it to hold it.
+    fn pointer_hold(&self) -> Option<(u64, Rect)> {
+        None
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -1080,8 +1092,18 @@ static HISTORY: crate::sync::IrqLock<alloc::vec::Vec<alloc::string::String>> = c
 /// How many texts the history keeps.
 pub const HISTORY_MAX: usize = 25;
 
+/// Counts the copies: a program outside the desktop (the Wayland
+/// compositor) sees from it that the clipboard changed.
+static CLIP_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+/// The number of the clipboard's last copy.
+pub fn clip_serial() -> u64 {
+    CLIP_SERIAL.load(core::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn copy(text: &str) {
     *CLIPBOARD.lock() = alloc::string::String::from(text);
+    CLIP_SERIAL.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
     if text.trim().is_empty() {
         return;
     }
@@ -1198,7 +1220,35 @@ impl Looper {
             }
             let mut events: alloc::vec::Vec<Event> = alloc::vec::Vec::new();
             let (w, h) = (d.width(), d.height());
-            let moved = self.cursor.poll(w, h);
+            // A window may hold the pointer: locked (a game: the arrow stays,
+            // hidden, and its movements go to the window) or confined.
+            let hold = view.pointer_hold();
+            let at = (self.cursor.x, self.cursor.y);
+            let locked = matches!(hold, Some((m, r)) if m == justdk::wlbridge::POINTER_LOCKED && r.contains(at.0, at.1));
+            let mut moved = false;
+            if locked != self.cursor.hidden {
+                if locked {
+                    self.cursor.hide(d);
+                } else {
+                    moved = true;
+                }
+                self.cursor.hidden = locked;
+            }
+            if locked {
+                let (dx, dy) = self.cursor.poll_still();
+                if (dx, dy) != (0, 0) {
+                    events.push(Event::Relative { dx, dy });
+                }
+            } else {
+                moved |= self.cursor.poll(w, h);
+                if let Some((m, r)) = hold {
+                    if m == justdk::wlbridge::POINTER_CONFINED && r.contains(at.0, at.1) && !r.is_empty() {
+                        self.cursor.x = self.cursor.x.clamp(r.x, r.right() - 1);
+                        self.cursor.y = self.cursor.y.clamp(r.y, r.bottom() - 1);
+                        moved = (self.cursor.x, self.cursor.y) != at;
+                    }
+                }
+            }
             let (x, y) = (self.cursor.x, self.cursor.y);
             let b = self.cursor.buttons;
             if moved {

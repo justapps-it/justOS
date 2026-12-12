@@ -1,0 +1,20 @@
+msi: create a component's folder again when it is gone.
+
+A folder created earlier in an install can be removed again by an action
+that ran since; files installed or patched there then failed. Adobe
+Reader's install with its update (.msp) ran into it.
+
+--- a/dlls/msi/files.c	2026-12-12 08:32:18.424866016 +0000
++++ b/dlls/msi/files.c	2026-12-12 08:32:18.436188321 +0000
+@@ -481,7 +481,10 @@
+     if (!install_path) return ERROR_FUNCTION_FAILED;
+ 
+     folder = msi_get_loaded_folder( package, dir );
+-    if (folder->State == FOLDER_STATE_UNINITIALIZED)
++    /* a folder created earlier in the install may be gone again, removed by
++     * an action that ran since (RemoveFolders, a custom action) */
++    if (folder->State == FOLDER_STATE_UNINITIALIZED
++        || msi_get_file_attributes( package, install_path ) == INVALID_FILE_ATTRIBUTES)
+     {
+         msi_create_full_path( package, install_path );
+         folder->State = FOLDER_STATE_CREATED;

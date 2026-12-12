@@ -54,6 +54,23 @@ pub const OWN_TITLE: u64 = 0x4a57_000a;
 /// `[handle]`: the client asked to move the window with the pointer (after
 /// a press on its content: `xdg_toplevel.move`).
 pub const MOVE: u64 = 0x4a57_000b;
+/// `[buf ptr, cap]` -> the length (bytes) of the text on justOS's
+/// clipboard, of which the first `cap` bytes go to `buf`; out: word 2 is
+/// the number of the clipboard's last copy (it grows with each copy).
+pub const CLIP_GET: u64 = 0x4a57_000c;
+/// `[text ptr, len]`: the text (UTF-8) goes on justOS's clipboard; out:
+/// word 2 is the number of that copy.
+pub const CLIP_SET: u64 = 0x4a57_000d;
+/// The most text the clipboard takes from a program (bytes).
+pub const CLIP_MAX: u64 = 16 << 20;
+/// `[handle, mode]`: the window holds the pointer while it has the focus
+/// and the pointer is on its content: [`POINTER_FREE`], [`POINTER_LOCKED`]
+/// (the arrow stays where it is and movements come as [`EV_RELATIVE`]: games,
+/// 3D programs) or [`POINTER_CONFINED`] (the arrow stays on the content).
+pub const CONSTRAIN: u64 = 0x4a57_000e;
+pub const POINTER_FREE: u64 = 0;
+pub const POINTER_LOCKED: u64 = 1;
+pub const POINTER_CONFINED: u64 = 2;
 
 /// An event, as `read` gives it: five 64-bit words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -101,6 +118,8 @@ pub const EV_FOCUS: u64 = 7;
 pub const EV_DRAWN: u64 = 8;
 /// The user closed the window.
 pub const EV_CLOSE: u64 = 9;
+/// The pointer, locked, moved by (a, b) units (signed).
+pub const EV_RELATIVE: u64 = 10;
 
 /// evdev button codes.
 pub const BTN_LEFT: u64 = 0x110;

@@ -104,6 +104,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("notify", "<titolo> <testo> [icona]", "mostra una notifica sulla scrivania"),
     ("anim", "slow <volte> | normal", "rallenta le animazioni della barra (per filmarle)"),
     ("desk", "usb <nome> | usb off", "una chiavetta USB finta sulla scrivania (per le schermate)"),
+    ("clip", "[testo]", "mostra il testo degli appunti, o ci mette quello dato"),
     ("clear", "", "pulisce lo schermo (anche: cls)"),
     ("restart", "", "riavvia il computer (anche: reboot)"),
     ("shutdown", "", "spegne il computer (anche: off)"),
@@ -1285,6 +1286,13 @@ impl Shell {
                 crate::acpi::power_off();
                 println!("{WARN}this computer cannot be turned off by software; it is safe to switch it off now{RESET}");
                 crate::arch::cpu::halt_forever();
+            }
+            "clip" => {
+                if rest.is_empty() {
+                    println!("{}", crate::gui::clipboard());
+                } else {
+                    crate::gui::set_clipboard(&rest.join(" "));
+                }
             }
             "suspend" | "sleep" => match rest.first().copied() {
                 Some("check") => match crate::sleep::kind() {

@@ -309,6 +309,13 @@ pub trait App {
         Action::None
     }
     /// The pointer moved over the content (`None`: it left).
+    /// How the content holds the pointer while focused
+    /// (`wlbridge::POINTER_*`: a game locks it, a CAD program confines it).
+    fn pointer_mode(&self) -> u64 {
+        0
+    }
+    /// The pointer, locked, moved by (`dx`, `dy`) units.
+    fn relative(&mut self, _dx: i32, _dy: i32) {}
     fn hover(&mut self, _at: Option<(i32, i32)>, _area: Rect) -> bool {
         false
     }

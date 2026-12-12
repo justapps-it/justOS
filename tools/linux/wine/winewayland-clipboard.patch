@@ -1,0 +1,625 @@
+winewayland.drv: The clipboard, through the Wayland data device.
+
+Wine 10.0's Wayland driver had no clipboard: text copied in a Windows
+program stayed inside Wine, and text copied elsewhere did not come in.
+Now the clipboard manager window of the desktop process (explorer.exe,
+through the driver's ClipboardWindowProc) keeps the two the same, for
+text: the compositor's selection becomes CF_UNICODETEXT, rendered from
+the compositor through a pipe when a program asks for it; text a Windows
+program copies becomes the selection, a data source whose text (UTF-8,
+\n line ends) is written when the compositor asks. No drag and drop.
+
+diff -ruN a/dlls/winewayland.drv/Makefile.in b/dlls/winewayland.drv/Makefile.in
+--- a/dlls/winewayland.drv/Makefile.in
++++ b/dlls/winewayland.drv/Makefile.in
+@@ -13,6 +13,7 @@
+ 	viewporter.xml \
+ 	vulkan.c \
+ 	wayland.c \
++	wayland_data_device.c \
+ 	wayland_keyboard.c \
+ 	wayland_output.c \
+ 	wayland_pointer.c \
+diff -ruN a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -164,6 +164,12 @@
+         process_wayland.zwp_relative_pointer_manager_v1 =
+             wl_registry_bind(registry, id, &zwp_relative_pointer_manager_v1_interface, 1);
+     }
++    else if (strcmp(interface, "wl_data_device_manager") == 0)
++    {
++        process_wayland.wl_data_device_manager =
++            wl_registry_bind(registry, id, &wl_data_device_manager_interface,
++                             version < 3 ? version : 3);
++    }
+ }
+ 
+ static void registry_handle_global_remove(void *data, struct wl_registry *registry,
+diff -ruN a/dlls/winewayland.drv/wayland_data_device.c b/dlls/winewayland.drv/wayland_data_device.c
+--- /dev/null
++++ b/dlls/winewayland.drv/wayland_data_device.c
+@@ -0,0 +1,553 @@
++/*
++ * Wayland data device: the clipboard
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/*
++ * The clipboard manager window of the desktop process (explorer.exe) keeps
++ * the Windows clipboard and the Wayland selection the same, for text:
++ *
++ *  - a selection the compositor offers becomes CF_UNICODETEXT on the
++ *    Windows clipboard, rendered when a program asks for it (the text is
++ *    then received from the compositor through a pipe);
++ *  - text a Windows program copies becomes the Wayland selection: a data
++ *    source whose text is written to the compositor when it asks.
++ *
++ * Wayland events come on the thread that reads them; what needs the
++ * Windows clipboard is posted to the manager window (WM_USER, the one
++ * message of its own explorer passes on).
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++
++#include "waylanddrv.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(clipboard);
++
++/* Text types, the best first; the text we offer is UTF-8 in all of them. */
++static const char *const text_types[] =
++{
++    "text/plain;charset=utf-8",
++    "UTF8_STRING",
++    "text/plain",
++    "TEXT",
++    "STRING",
++};
++#define TEXT_TYPES (sizeof(text_types) / sizeof(text_types[0]))
++
++/* What the manager window is asked to do (WM_USER's wparam). */
++enum clipboard_request
++{
++    CLIPBOARD_SELECTION = 1, /* the compositor offers a new selection */
++    CLIPBOARD_SEND = 2,      /* write our text to the descriptor in lparam */
++};
++
++/* Longest text taken, and how long a transfer may take (ms). */
++#define CLIPBOARD_MAX (16 << 20)
++#define CLIPBOARD_TIME 5000
++
++static pthread_mutex_t clipboard_mutex = PTHREAD_MUTEX_INITIALIZER;
++static HWND clipboard_hwnd;
++static struct wl_data_device *data_device;
++/* The selection the compositor offers, with text; its best type. */
++static struct wl_data_offer *selection_offer;
++static int selection_type;
++/* Our data source, the selection while it lasts. */
++static struct wl_data_source *own_source;
++
++/**********************************************************************
++ *          Text
++ */
++
++/* UTF-8 (up to a NUL), with \n line ends, to NUL-ended UTF-16 with \r\n. */
++static WCHAR *text_from_utf8(const char *s, size_t len, size_t *size)
++{
++    WCHAR *out;
++    size_t i = 0, n = 0;
++
++    if (!(out = malloc((len * 2 + 1) * sizeof(WCHAR)))) return NULL;
++    while (i < len && s[i])
++    {
++        unsigned char c = s[i++];
++        unsigned int cp;
++        int extra;
++
++        if (c < 0x80) { cp = c; extra = 0; }
++        else if ((c & 0xe0) == 0xc0) { cp = c & 0x1f; extra = 1; }
++        else if ((c & 0xf0) == 0xe0) { cp = c & 0x0f; extra = 2; }
++        else if ((c & 0xf8) == 0xf0) { cp = c & 0x07; extra = 3; }
++        else { cp = 0xfffd; extra = 0; }
++        for (; extra; extra--, i++)
++        {
++            if (i >= len || (s[i] & 0xc0) != 0x80) { cp = 0xfffd; break; }
++            cp = (cp << 6) | (s[i] & 0x3f);
++        }
++
++        if (cp == '\n' && !(n && out[n - 1] == '\r')) out[n++] = '\r';
++        if (cp >= 0x10000 && cp <= 0x10ffff)
++        {
++            cp -= 0x10000;
++            out[n++] = 0xd800 | (cp >> 10);
++            out[n++] = 0xdc00 | (cp & 0x3ff);
++        }
++        else if (cp > 0x10ffff || (cp >= 0xd800 && cp < 0xe000)) out[n++] = 0xfffd;
++        else out[n++] = cp;
++    }
++    out[n++] = 0;
++    *size = n * sizeof(WCHAR);
++    return out;
++}
++
++/* UTF-16 (up to a NUL), with \r\n line ends, to UTF-8 with \n. */
++static char *text_to_utf8(const WCHAR *w, size_t count, size_t *len)
++{
++    char *out;
++    size_t i, n = 0;
++
++    if (!(out = malloc(count * 3 + 1))) return NULL;
++    for (i = 0; i < count && w[i]; i++)
++    {
++        unsigned int cp = w[i];
++
++        if (cp == '\r' && i + 1 < count && w[i + 1] == '\n') continue;
++        if (cp >= 0xd800 && cp < 0xdc00 && i + 1 < count && w[i + 1] >= 0xdc00 && w[i + 1] < 0xe000)
++        {
++            cp = 0x10000 + ((cp - 0xd800) << 10) + (w[i + 1] - 0xdc00);
++            i++;
++        }
++        else if (cp >= 0xd800 && cp < 0xe000) cp = 0xfffd;
++
++        if (cp < 0x80) out[n++] = cp;
++        else if (cp < 0x800)
++        {
++            out[n++] = 0xc0 | (cp >> 6);
++            out[n++] = 0x80 | (cp & 0x3f);
++        }
++        else if (cp < 0x10000)
++        {
++            out[n++] = 0xe0 | (cp >> 12);
++            out[n++] = 0x80 | ((cp >> 6) & 0x3f);
++            out[n++] = 0x80 | (cp & 0x3f);
++        }
++        else
++        {
++            out[n++] = 0xf0 | (cp >> 18);
++            out[n++] = 0x80 | ((cp >> 12) & 0x3f);
++            out[n++] = 0x80 | ((cp >> 6) & 0x3f);
++            out[n++] = 0x80 | (cp & 0x3f);
++        }
++    }
++    out[n] = 0;
++    *len = n;
++    return out;
++}
++
++static int now_ms(void)
++{
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++/* Reads fd to its end, for at most CLIPBOARD_TIME; NULL if it did not end. */
++static char *read_all(int fd, size_t *len)
++{
++    int end = now_ms() + CLIPBOARD_TIME;
++    size_t cap = 4096, n = 0;
++    char *buf = malloc(cap + 1), *grown;
++
++    while (buf)
++    {
++        struct pollfd p = { .fd = fd, .events = POLLIN };
++        int left = end - now_ms();
++        ssize_t r;
++
++        if (left <= 0 || poll(&p, 1, left) <= 0)
++        {
++            if (left > 0 && errno == EINTR) continue;
++            break;
++        }
++        if (n == cap)
++        {
++            if (cap >= CLIPBOARD_MAX || !(grown = realloc(buf, cap * 2 + 1))) break;
++            buf = grown;
++            cap *= 2;
++        }
++        r = read(fd, buf + n, cap - n);
++        if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
++        if (r <= 0)
++        {
++            if (r < 0) break;
++            buf[n] = 0;
++            *len = n;
++            return buf;
++        }
++        n += r;
++    }
++    WARN("the selection's text did not come\n");
++    free(buf);
++    return NULL;
++}
++
++static void write_all(int fd, const char *data, size_t len)
++{
++    int end = now_ms() + CLIPBOARD_TIME;
++    size_t at = 0;
++
++    while (at < len)
++    {
++        struct pollfd p = { .fd = fd, .events = POLLOUT };
++        ssize_t r;
++        int left = end - now_ms();
++
++        if (left <= 0) break;
++        if (poll(&p, 1, left) < 0 && errno != EINTR) break;
++        r = write(fd, data + at, len - at);
++        if (r > 0) at += r;
++        else if (r < 0 && errno != EINTR && errno != EAGAIN) break;
++    }
++}
++
++/**********************************************************************
++ *          The compositor's offers (the thread that reads events)
++ */
++
++static void offer_handle_offer(void *data, struct wl_data_offer *offer, const char *type)
++{
++    int best = (int)(INT_PTR)wl_data_offer_get_user_data(offer); /* best index + 1, or 0 */
++    unsigned int i;
++
++    for (i = 0; i < TEXT_TYPES; i++)
++    {
++        if (strcmp(type, text_types[i])) continue;
++        if (!best || (int)i + 1 < best) wl_data_offer_set_user_data(offer, (void *)(INT_PTR)(i + 1));
++        break;
++    }
++}
++
++static void offer_handle_source_actions(void *data, struct wl_data_offer *offer, uint32_t actions)
++{
++}
++
++static void offer_handle_action(void *data, struct wl_data_offer *offer, uint32_t action)
++{
++}
++
++static const struct wl_data_offer_listener offer_listener =
++{
++    offer_handle_offer,
++    offer_handle_source_actions,
++    offer_handle_action,
++};
++
++static void device_handle_data_offer(void *data, struct wl_data_device *device,
++                                     struct wl_data_offer *offer)
++{
++    wl_data_offer_add_listener(offer, &offer_listener, NULL);
++}
++
++static void device_handle_enter(void *data, struct wl_data_device *device, uint32_t serial,
++                                struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y,
++                                struct wl_data_offer *offer)
++{
++    /* No drag and drop yet. */
++    if (offer) wl_data_offer_destroy(offer);
++}
++
++static void device_handle_leave(void *data, struct wl_data_device *device)
++{
++}
++
++static void device_handle_motion(void *data, struct wl_data_device *device, uint32_t time,
++                                 wl_fixed_t x, wl_fixed_t y)
++{
++}
++
++static void device_handle_drop(void *data, struct wl_data_device *device)
++{
++}
++
++static void device_handle_selection(void *data, struct wl_data_device *device,
++                                    struct wl_data_offer *offer)
++{
++    int best = offer ? (int)(INT_PTR)wl_data_offer_get_user_data(offer) : 0;
++    HWND hwnd;
++
++    TRACE("offer=%p type=%s\n", offer, best ? text_types[best - 1] : "(none)");
++
++    pthread_mutex_lock(&clipboard_mutex);
++    if (selection_offer && selection_offer != offer) wl_data_offer_destroy(selection_offer);
++    selection_offer = NULL;
++    if (offer && best)
++    {
++        selection_offer = offer;
++        selection_type = best - 1;
++    }
++    else if (offer) wl_data_offer_destroy(offer);
++    hwnd = clipboard_hwnd;
++    pthread_mutex_unlock(&clipboard_mutex);
++
++    if (hwnd) NtUserPostMessage(hwnd, WM_USER, CLIPBOARD_SELECTION, 0);
++}
++
++static const struct wl_data_device_listener device_listener =
++{
++    device_handle_data_offer,
++    device_handle_enter,
++    device_handle_leave,
++    device_handle_motion,
++    device_handle_drop,
++    device_handle_selection,
++};
++
++/**********************************************************************
++ *          Our data source (the thread that reads events)
++ */
++
++static void source_handle_target(void *data, struct wl_data_source *source, const char *type)
++{
++}
++
++static void source_handle_send(void *data, struct wl_data_source *source, const char *type,
++                               int32_t fd)
++{
++    HWND hwnd;
++
++    TRACE("source=%p type=%s fd=%d\n", source, debugstr_a(type), fd);
++
++    pthread_mutex_lock(&clipboard_mutex);
++    hwnd = clipboard_hwnd;
++    pthread_mutex_unlock(&clipboard_mutex);
++    if (!hwnd || !NtUserPostMessage(hwnd, WM_USER, CLIPBOARD_SEND, fd)) close(fd);
++}
++
++static void source_handle_cancelled(void *data, struct wl_data_source *source)
++{
++    TRACE("source=%p\n", source);
++
++    pthread_mutex_lock(&clipboard_mutex);
++    if (own_source == source) own_source = NULL;
++    pthread_mutex_unlock(&clipboard_mutex);
++    wl_data_source_destroy(source);
++}
++
++static void source_handle_dnd_drop_performed(void *data, struct wl_data_source *source)
++{
++}
++
++static void source_handle_dnd_finished(void *data, struct wl_data_source *source)
++{
++}
++
++static void source_handle_action(void *data, struct wl_data_source *source, uint32_t action)
++{
++}
++
++static const struct wl_data_source_listener source_listener =
++{
++    source_handle_target,
++    source_handle_send,
++    source_handle_cancelled,
++    source_handle_dnd_drop_performed,
++    source_handle_dnd_finished,
++    source_handle_action,
++};
++
++/**********************************************************************
++ *          The manager window (its own thread)
++ */
++
++static BOOL clipboard_init(HWND hwnd)
++{
++    struct wayland_seat *seat = &process_wayland.seat;
++
++    pthread_mutex_lock(&clipboard_mutex);
++    clipboard_hwnd = hwnd;
++    pthread_mutex_lock(&seat->mutex);
++    if (process_wayland.wl_data_device_manager && seat->wl_seat && !data_device)
++    {
++        data_device = wl_data_device_manager_get_data_device(process_wayland.wl_data_device_manager,
++                                                             seat->wl_seat);
++        if (data_device) wl_data_device_add_listener(data_device, &device_listener, NULL);
++    }
++    pthread_mutex_unlock(&seat->mutex);
++    pthread_mutex_unlock(&clipboard_mutex);
++
++    if (!data_device)
++    {
++        WARN("no data device: the clipboard stays Wine's\n");
++        return TRUE;
++    }
++    NtUserAddClipboardFormatListener(hwnd);
++    wl_display_flush(process_wayland.wl_display);
++    TRACE("clipboard manager %p, data device %p\n", hwnd, data_device);
++    return TRUE;
++}
++
++/* The compositor's selection becomes the Windows clipboard's text, rendered
++ * when asked for. */
++static void import_selection(HWND hwnd)
++{
++    BOOL text;
++
++    pthread_mutex_lock(&clipboard_mutex);
++    text = selection_offer != NULL;
++    pthread_mutex_unlock(&clipboard_mutex);
++
++    if (!text) return; /* nothing on the other side: the clipboard stays */
++    if (!NtUserOpenClipboard(hwnd, 0))
++    {
++        WARN("could not open the clipboard\n");
++        return;
++    }
++    NtUserEmptyClipboard();
++    {
++        struct set_clipboard_params params = { .data = NULL };
++        NtUserSetClipboardData(CF_UNICODETEXT, 0, &params);
++    }
++    NtUserCloseClipboard();
++}
++
++static void render_format(UINT format)
++{
++    struct set_clipboard_params params = { 0 };
++    char *text = NULL;
++    size_t len, size;
++    int fds[2];
++
++    if (format != CF_UNICODETEXT) return;
++    if (pipe2(fds, O_CLOEXEC) < 0) return;
++
++    pthread_mutex_lock(&clipboard_mutex);
++    if (selection_offer)
++        wl_data_offer_receive(selection_offer, text_types[selection_type], fds[1]);
++    else
++    {
++        close(fds[0]);
++        fds[0] = -1;
++    }
++    pthread_mutex_unlock(&clipboard_mutex);
++    close(fds[1]);
++    if (fds[0] < 0) return;
++
++    wl_display_flush(process_wayland.wl_display);
++    text = read_all(fds[0], &len);
++    close(fds[0]);
++    if (!text) return;
++
++    if ((params.data = text_from_utf8(text, len, &size)))
++    {
++        params.size = size;
++        NtUserSetClipboardData(CF_UNICODETEXT, 0, &params);
++        free(params.data);
++    }
++    free(text);
++}
++
++/* A Windows program copied text: it becomes the Wayland selection. */
++static void export_clipboard(void)
++{
++    if (!NtUserIsClipboardFormatAvailable(CF_UNICODETEXT)) return;
++
++    pthread_mutex_lock(&clipboard_mutex);
++    if (data_device && process_wayland.wl_data_device_manager)
++    {
++        struct wl_data_source *source;
++        unsigned int i;
++
++        source = wl_data_device_manager_create_data_source(process_wayland.wl_data_device_manager);
++        if (source)
++        {
++            wl_data_source_add_listener(source, &source_listener, NULL);
++            for (i = 0; i < TEXT_TYPES; i++) wl_data_source_offer(source, text_types[i]);
++            wl_data_device_set_selection(data_device, source, process_wayland.pointer.button_serial);
++            own_source = source;
++            TRACE("source %p\n", source);
++        }
++    }
++    pthread_mutex_unlock(&clipboard_mutex);
++    wl_display_flush(process_wayland.wl_display);
++}
++
++/* The compositor asked for our text: written to fd, which is closed. */
++static void send_clipboard(HWND hwnd, int fd)
++{
++    struct get_clipboard_params params = { .data_only = TRUE };
++    size_t cap = 4096;
++
++    if (NtUserOpenClipboard(hwnd, 0))
++    {
++        params.data = malloc(cap);
++        while (params.data)
++        {
++            params.size = cap;
++            if (NtUserGetClipboardData(CF_UNICODETEXT, &params))
++            {
++                size_t len;
++                char *text = text_to_utf8(params.data, params.size / sizeof(WCHAR), &len);
++                if (text) write_all(fd, text, len);
++                free(text);
++                break;
++            }
++            if (!params.data_size) break;
++            free(params.data);
++            cap = params.data_size;
++            params.data = malloc(cap);
++            params.data_size = 0;
++        }
++        free(params.data);
++        NtUserCloseClipboard();
++    }
++    close(fd);
++}
++
++/**********************************************************************
++ *          WAYLAND_ClipboardWindowProc
++ */
++LRESULT WAYLAND_ClipboardWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
++{
++    switch (msg)
++    {
++    case WM_NCCREATE:
++        return clipboard_init(hwnd);
++    case WM_CLIPBOARDUPDATE:
++        /* Our own import makes this window the owner: not copied back. */
++        if (NtUserGetClipboardOwner() != hwnd) export_clipboard();
++        break;
++    case WM_RENDERFORMAT:
++        render_format(wparam);
++        break;
++    case WM_USER:
++        if (wparam == CLIPBOARD_SELECTION) import_selection(hwnd);
++        else if (wparam == CLIPBOARD_SEND) send_clipboard(hwnd, (int)lparam);
++        break;
++    }
++    return NtUserMessageCall(hwnd, msg, wparam, lparam, NULL, NtUserDefWindowProc, FALSE);
++}
+diff -ruN a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -132,6 +132,7 @@
+     struct wl_subcompositor *wl_subcompositor;
+     struct zwp_pointer_constraints_v1 *zwp_pointer_constraints_v1;
+     struct zwp_relative_pointer_manager_v1 *zwp_relative_pointer_manager_v1;
++    struct wl_data_device_manager *wl_data_device_manager;
+     struct wayland_seat seat;
+     struct wayland_keyboard keyboard;
+     struct wayland_pointer pointer;
+@@ -372,6 +373,7 @@
+  */
+ 
+ BOOL WAYLAND_ClipCursor(const RECT *clip, BOOL reset);
++LRESULT WAYLAND_ClipboardWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+ LRESULT WAYLAND_DesktopWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+ void WAYLAND_DestroyWindow(HWND hwnd);
+ void WAYLAND_SetCursor(HWND hwnd, HCURSOR hcursor);
+diff -ruN a/dlls/winewayland.drv/waylanddrv_main.c b/dlls/winewayland.drv/waylanddrv_main.c
+--- a/dlls/winewayland.drv/waylanddrv_main.c
++++ b/dlls/winewayland.drv/waylanddrv_main.c
+@@ -36,6 +36,7 @@
+ static const struct user_driver_funcs waylanddrv_funcs =
+ {
+     .pClipCursor = WAYLAND_ClipCursor,
++    .pClipboardWindowProc = WAYLAND_ClipboardWindowProc,
+     .pDesktopWindowProc = WAYLAND_DesktopWindowProc,
+     .pDestroyWindow = WAYLAND_DestroyWindow,
+     .pKbdLayerDescriptor = WAYLAND_KbdLayerDescriptor,

@@ -1,0 +1,30 @@
+description: winemenubuilder waits for a shortcut's icon file that is not there yet
+
+Windows Installer makes the shortcuts (CreateShortcuts) before it writes
+the icons they name (PublishProduct, into C:\windows\Installer\{product}).
+winemenubuilder, started for each shortcut as it is saved, waits for the
+installer to end only when the icon is a module LoadLibrary cannot find; a
+missing file failed in SearchPath first, and the shortcut got the icon of
+the ".ico" file type, Wine's generic program icon, for good (Adobe Acrobat).
+
+--- a/programs/winemenubuilder/winemenubuilder.c
++++ b/programs/winemenubuilder/winemenubuilder.c
+@@ -1009,6 +1009,18 @@
+ {
+     HRESULT hr;
+ 
++    /* An installer may make a shortcut before the icon it names: Windows
++     * Installer writes its icons (C:\windows\Installer\{product}\*.ico)
++     * after the shortcuts. Wait for the installer to end, as for a module
++     * that is not there yet, rather than give the shortcut an icon of the
++     * file's type for good. */
++    if (bWait && GetFileAttributesW(filename) == INVALID_FILE_ATTRIBUTES)
++    {
++        WINE_WARN("Can't find file: %s, give a chance to parent process to create it\n",
++                  wine_dbgstr_w(filename));
++        return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
++    }
++
+     hr = open_module_icon(filename, index, ppStream);
+     if (FAILED(hr))
+     {

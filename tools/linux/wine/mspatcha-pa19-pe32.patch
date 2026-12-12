@@ -1,0 +1,945 @@
+mspatcha: patches of 32-bit x86 PE files (normalization and rift transform).
+
+Adobe Reader's updates (.msp) patch their 32-bit DLLs and EXEs with PA19
+deltas, and Wine's mspatcha took none: the old file must first be
+normalized (COFF time stamp, image base and PE checksum of the new file)
+before its CRC matches, and when the patch has a rift table the encoder
+compressed against an old image moved to the new layout (absolute
+addresses, import, export and resource tables, E9/E8 displacements and the
+.reloc table). This parses the rift table and the rebase fields, does both
+steps, and seeds a large old file's window with its first bytes, as the
+encoder did. 380 of the 403 patches of Reader 26.003.22210 that meet an
+installed file now apply (17 of the rest are for another VC runtime build;
+6 32-bit DLLs still fail their CRC check).
+
+--- a/dlls/mspatcha/pa19.c	2026-12-12 08:32:03.006562759 +0000
++++ b/dlls/mspatcha/pa19.c	2026-12-12 08:32:03.007924222 +0000
+@@ -17,19 +17,19 @@
+  * License along with this library; if not, write to the Free Software
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  *
++ * Notes
++ * - A 32-bit x86 PE old file is normalized before its CRC is checked: it
++ *   takes the COFF time stamp, image base and PE checksum of the new file.
++ *   When the patch has a rift table, the encoder compressed against an old
++ *   image whose addresses were moved to the new layout: absolute addresses,
++ *   import, export and resource tables, E9 jump (and E8 call) displacements
++ *   and the .reloc table itself. pe32_transform() repeats this.
++ *
+  * TODO
+- * - Normalization of 32-bit PE executable files and reversal of special
+- *   processing of these executables is not implemented.
+- *   Without normalization, old files cannot be validated for patching. The
+- *   function NormalizeFileForPatchSignature() in Windows could be used to work
+- *   out exactly how normalization works.
+- *   Most/all of the special processing seems to be relocation of targets for
+- *   some jump/call instructions to match more of the old file and improve
+- *   compression. Patching of 64-bit exes works because mspatchc.dll does not
+- *   implement special processing of them. In 32-bit patches, the variable
+- *   named here 'unknown_count' seems to indicate presence of data related to
+- *   reversing the processing. The changes that must be reversed occur at some,
+- *   but not all, of the positions listed in the PE .reloc table.
++ * - Some patches of 32-bit images still fail their CRC check after the
++ *   transform; a part of it is missing.
++ * - The resource time stamp fix-up (PATCH_OPTION_NO_RESTIMEFIX clear) and
++ *   an explicit LZX window size are not implemented.
+  */
+ 
+ #include <stdarg.h>
+@@ -68,7 +68,9 @@
+  *  UINT32 options;
+  *  UINT32 options_2; (present if PATCH_OPTION_EXTRA_FLAGS set)
+  *  UINT32 timestamp; (if PATCH_OPTION_NO_TIMESTAMP is SET in options)
+- *  UVLI rebase;      (present if PATCH_OPTION_NO_REBASE is not set; used on 32-bit executables)
++ *  UINT16 new_image_base_hi; (present if PATCH_OPTION_NO_REBASE is not set; used on 32-bit executables)
++ *  SVLI coff_time_delta;     (as above: new COFF time = timestamp - coff_time_delta)
++ *  SVLI res_time_delta;      (present if PATCH_OPTION_NO_RESTIMEFIX is not set)
+  *  UVLI unpatched_size;
+  *  UINT32 crc32_patched;
+  *  BYTE input_file_count;
+@@ -85,8 +87,11 @@
+  *          SVLI (OffsetInOldFile - (prevOffsetInOldFile + prevLengthInBytes));
+  *          SVLI (OffsetInNewFile - OffsetInOldFile);
+  *          UVLI LengthInBytes;
+- *      UVLI unknown_count; (a count of pairs of values related to the reversal of special
+- *                           processing done to improve compression of 32-bit executables)
++ *      UVLI rift_count; (pairs of old and new RVAs that drive the transform of a
++ *                        32-bit executable before decoding)
++ *      For each rift entry:
++ *          UVLI (old_rva - prev_old_rva);
++ *          SVLI (new_rva - prev_new_rva);
+  *      UVLI interleave_count; (present only if PATCH_OPTION_INTERLEAVE_FILES is set in options)
+  *          UVLI interleave_values[interleave_count * 3 - 1];
+  *      UVLI lzxd_input_size;
+@@ -100,6 +105,11 @@
+ 
+ #define MAX_RANGES 255
+ 
++struct rift_entry {
++    ULONG old_rva;
++    ULONG new_rva;
++};
++
+ struct input_file_info {
+     size_t input_size;
+     DWORD crc32;
+@@ -107,7 +117,8 @@
+     BYTE retain_range_count;
+     PATCH_IGNORE_RANGE ignore_table[MAX_RANGES];
+     PATCH_RETAIN_RANGE retain_table[MAX_RANGES];
+-    size_t unknown_count;
++    size_t rift_count;
++    struct rift_entry *rift_table;
+     size_t stream_size;
+     const BYTE *stream_start;
+     int next_i;
+@@ -116,7 +127,14 @@
+ 
+ struct patch_file_header {
+     DWORD flags;
++    DWORD extra_flags;
++    BOOL has_timestamp;
+     DWORD timestamp;
++    BOOL has_rebase;
++    ULONG new_image_base;
++    INT64 coff_time_delta;
++    BOOL has_res_time;
++    INT64 res_time_delta;
+     size_t patched_size;
+     DWORD patched_crc32;
+     unsigned input_file_count;
+@@ -143,9 +161,31 @@
+     | PATCH_OPTION_NO_TIMESTAMP \
+     | PATCH_OPTION_EXTRA_FLAGS)
+ 
++/* extra flags: the transforms of 32-bit PE images that the patch did not use */
++#define PATCH_TRANSFORM_NO_RELOCS    0x00000001
++#define PATCH_TRANSFORM_NO_IMPORTS   0x00000002
++#define PATCH_TRANSFORM_NO_EXPORTS   0x00000004
++#define PATCH_TRANSFORM_NO_RELJMPS   0x00000008
++#define PATCH_TRANSFORM_NO_RELCALLS  0x00000010
++#define PATCH_TRANSFORM_NO_RESOURCE  0x00000020
++#define PATCH_EXTRA_HAS_WINDOW_BITS  0x00010000
++
+ 
+ /* read a byte-aligned little-endian UINT32 from input and set error if eof
+  */
++static inline UINT16 read_raw_uint16(struct patch_file_header *ph)
++{
++    const BYTE *src = ph->src;
++
++    ph->src += 2;
++    if (ph->src > ph->end)
++    {
++        ph->err = ERROR_PATCH_CORRUPT;
++        return 0;
++    }
++    return src[0] | (src[1] << 8);
++}
++
+ static inline UINT32 read_raw_uint32(struct patch_file_header *ph)
+ {
+     const BYTE *src = ph->src;
+@@ -283,28 +323,40 @@
+     }
+ 
+     /* additional 32-bit flag field */
++    ph->extra_flags = 0;
+     if (ph->flags & PATCH_OPTION_EXTRA_FLAGS)
+-    {
+-        TRACE("skipping extra flag field\n");
+-        (void)read_raw_uint32(ph);
+-    }
++        ph->extra_flags = read_raw_uint32(ph);
+ 
+     /* the meaning of PATCH_OPTION_NO_TIMESTAMP is inverted for decoding */
+-    if(ph->flags & PATCH_OPTION_NO_TIMESTAMP)
++    ph->has_timestamp = !!(ph->flags & PATCH_OPTION_NO_TIMESTAMP);
++    if (ph->has_timestamp)
+         ph->timestamp = read_raw_uint32(ph);
+ 
+-    /* not sure what this value is for, but its absence seems to mean only that timestamps
+-     * in the decompressed 32-bit exe are not modified */
+-    if (!(ph->flags & PATCH_OPTION_NO_REBASE))
+-    {
+-        TRACE("skipping rebase field\n");
+-        (void)read_uvli(ph);
++    /* the image base and COFF time of the new file, which a 32-bit PE old file
++     * takes before it is patched */
++    ph->has_rebase = !(ph->flags & PATCH_OPTION_NO_REBASE);
++    if (ph->has_rebase)
++    {
++        ph->new_image_base = (ULONG)read_raw_uint16(ph) << 16;
++        ph->coff_time_delta = read_svli(ph);
+     }
+ 
++    /* the time stamp of the new file's resource directory */
++    ph->has_res_time = !(ph->flags & PATCH_OPTION_NO_RESTIMEFIX);
++    if (ph->has_res_time)
++        ph->res_time_delta = read_svli(ph);
++
+     ph->patched_size = (size_t)read_uvli(ph);
+     TRACE("patched file size will be %u\n", (unsigned)ph->patched_size);
+     ph->patched_crc32 = read_raw_uint32(ph);
+ 
++    if (ph->extra_flags & PATCH_EXTRA_HAS_WINDOW_BITS)
++    {
++        FIXME("explicit window size not supported\n");
++        ph->err = ERROR_PATCH_PACKAGE_UNSUPPORTED;
++        return -1;
++    }
++
+     ph->input_file_count = *ph->src;
+     ++ph->src;
+     TRACE("patch supports %u old file(s)\n", ph->input_file_count);
+@@ -397,12 +449,30 @@
+             }
+         }
+ 
+-        fi->unknown_count = (size_t)read_uvli(ph);
+-        if (fi->unknown_count)
++        /* pairs of matching addresses in the old and the new 32-bit PE image */
++        fi->rift_count = (size_t)read_uvli(ph);
++        if (fi->rift_count)
+         {
+-            FIXME("special processing of 32-bit executables not implemented.\n");
+-            ph->err = ERROR_PATCH_PACKAGE_UNSUPPORTED;
+-            return -1;
++            ULONG old_rva = 0, new_rva = 0;
++
++            if (fi->rift_count > ph->end - ph->src)
++            {
++                ph->err = ERROR_PATCH_CORRUPT;
++                return -1;
++            }
++            fi->rift_table = malloc(fi->rift_count * sizeof(*fi->rift_table));
++            if (!fi->rift_table)
++            {
++                ph->err = ERROR_OUTOFMEMORY;
++                return -1;
++            }
++            for (i = 0; i < fi->rift_count; ++i)
++            {
++                old_rva += (ULONG)read_uvli(ph);
++                new_rva += (ULONG)read_svli(ph);
++                fi->rift_table[i].old_rva = old_rva;
++                fi->rift_table[i].new_rva = new_rva;
++            }
+         }
+         fi->stream_size = (size_t)read_uvli(ph);
+     }
+@@ -521,6 +591,608 @@
+     return start;
+ }
+ 
++/* Normalization and seed transform of 32-bit x86 PE images
++ *
++ * For an i386 PE image, the patch encoder does not compress against the old
++ * file as it is. It first normalizes it (COFF time stamp, image base and PE
++ * checksum of the new file), and the input file CRC is taken over that
++ * normalized image. Then, if the patch carries a rift table, it moves the
++ * addresses inside the old image to where the same items are in the new
++ * image, so that more of the old image matches the new one. The rift table
++ * pairs old RVAs with new RVAs; an old RVA maps through the entry with the
++ * largest old RVA not above it.
++ */
++
++struct pe32_section {
++    ULONG va, vsize, raw_off, raw_size, chars;
++};
++
++struct pe32_image {
++    BYTE *buf;
++    size_t size;
++    ULONG nt_off;
++    ULONG opt_off;
++    ULONG image_base;
++    ULONG checksum_off;
++    ULONG dir_count;
++    ULONG dir_off;
++    unsigned sec_count;
++    struct pe32_section sec[96];
++    size_t reloc_count;
++    ULONG *reloc_rva;   /* HIGHLOW (type 3) and other entries, type in the top 4 bits of reloc_type */
++    BYTE *reloc_type;
++};
++
++static inline ULONG get_u32(const BYTE *p) { return p[0] | p[1] << 8 | p[2] << 16 | (ULONG)p[3] << 24; }
++static inline USHORT get_u16(const BYTE *p) { return p[0] | p[1] << 8; }
++static inline void put_u32(BYTE *p, ULONG v) { p[0] = (BYTE)v; p[1] = (BYTE)(v >> 8); p[2] = (BYTE)(v >> 16); p[3] = (BYTE)(v >> 24); }
++static inline void put_u16(BYTE *p, USHORT v) { p[0] = (BYTE)v; p[1] = (BYTE)(v >> 8); }
++
++/* file offset of rva, or (size_t)-1 if it has no data in the file */
++static size_t pe32_rva_to_off(const struct pe32_image *img, ULONG rva)
++{
++    unsigned i;
++    for (i = 0; i < img->sec_count; ++i)
++    {
++        const struct pe32_section *s = &img->sec[i];
++        ULONG span = max(s->vsize, s->raw_size);
++        if (rva >= s->va && rva - s->va < span)
++        {
++            if (rva - s->va >= s->raw_size || (size_t)s->raw_off + (rva - s->va) >= img->size)
++                return (size_t)-1;
++            return s->raw_off + (rva - s->va);
++        }
++    }
++    if (img->sec_count && rva < img->sec[0].raw_off && rva < img->size)
++        return rva;
++    return (size_t)-1;
++}
++
++/* a pointer to len bytes at rva, or NULL */
++static BYTE *pe32_ptr(const struct pe32_image *img, ULONG rva, size_t len)
++{
++    size_t off = pe32_rva_to_off(img, rva);
++    if (off == (size_t)-1 || off + len > img->size)
++        return NULL;
++    return img->buf + off;
++}
++
++static void pe32_dir(const struct pe32_image *img, unsigned index, ULONG *rva, ULONG *size)
++{
++    *rva = *size = 0;
++    if (index < img->dir_count && img->dir_off + 8 * (index + 1) <= img->size)
++    {
++        *rva = get_u32(img->buf + img->dir_off + 8 * index);
++        *size = get_u32(img->buf + img->dir_off + 8 * index + 4);
++    }
++}
++
++static void pe32_free(struct pe32_image *img)
++{
++    free(img->reloc_rva);
++    free(img->reloc_type);
++    img->reloc_rva = NULL;
++    img->reloc_type = NULL;
++    img->reloc_count = 0;
++}
++
++/* read the entries of the .reloc table */
++static BOOL pe32_read_relocs(struct pe32_image *img)
++{
++    ULONG rva, size, pos;
++    size_t off, cap = 0;
++
++    pe32_free(img);
++    pe32_dir(img, IMAGE_DIRECTORY_ENTRY_BASERELOC, &rva, &size);
++    if (!rva)
++        return TRUE;
++    off = pe32_rva_to_off(img, rva);
++    if (off == (size_t)-1)
++        return TRUE;
++    if (off + size > img->size)
++        size = (ULONG)(img->size - off);
++    for (pos = 0; pos + 8 <= size; )
++    {
++        ULONG page = get_u32(img->buf + off + pos);
++        ULONG block = get_u32(img->buf + off + pos + 4);
++        ULONG i;
++        if (block < 8 || block > size - pos)
++            break;
++        for (i = 0; i < (block - 8) / 2; ++i)
++        {
++            USHORT e = get_u16(img->buf + off + pos + 8 + 2 * i);
++            if (img->reloc_count == cap)
++            {
++                ULONG *r;
++                BYTE *t;
++                cap = cap ? cap * 2 : 1024;
++                r = realloc(img->reloc_rva, cap * sizeof(*r));
++                if (!r) return FALSE;
++                img->reloc_rva = r;
++                t = realloc(img->reloc_type, cap);
++                if (!t) return FALSE;
++                img->reloc_type = t;
++            }
++            img->reloc_rva[img->reloc_count] = page + (e & 0xfff);
++            img->reloc_type[img->reloc_count] = e >> 12;
++            ++img->reloc_count;
++        }
++        pos += block;
++    }
++    return TRUE;
++}
++
++/* parse the headers of a 32-bit x86 PE image; FALSE if it is not one */
++static BOOL pe32_parse(struct pe32_image *img, BYTE *buf, size_t size)
++{
++    ULONG nt, opt_size, sec_off;
++    unsigned i;
++
++    memset(img, 0, sizeof(*img));
++    img->buf = buf;
++    img->size = size;
++    if (size < 0x40 || buf[0] != 'M' || buf[1] != 'Z')
++        return FALSE;
++    nt = get_u32(buf + 0x3c);
++    if (nt > size || size - nt < 24 + 96 || get_u32(buf + nt) != IMAGE_NT_SIGNATURE)
++        return FALSE;
++    if (get_u16(buf + nt + 4) != IMAGE_FILE_MACHINE_I386)
++        return FALSE;
++    img->opt_off = nt + 24;
++    if (get_u16(buf + img->opt_off) != IMAGE_NT_OPTIONAL_HDR32_MAGIC)
++        return FALSE;
++    img->nt_off = nt;
++    img->sec_count = get_u16(buf + nt + 6);
++    opt_size = get_u16(buf + nt + 20);
++    img->image_base = get_u32(buf + img->opt_off + 28);
++    img->checksum_off = img->opt_off + 64;
++    img->dir_count = get_u32(buf + img->opt_off + 92);
++    img->dir_off = img->opt_off + 96;
++    if (img->dir_count > 16)
++        img->dir_count = 16;
++    sec_off = img->opt_off + opt_size;
++    if (img->sec_count > ARRAY_SIZE(img->sec) || sec_off > size || (size - sec_off) / 40 < img->sec_count)
++        return FALSE;
++    for (i = 0; i < img->sec_count; ++i)
++    {
++        const BYTE *s = buf + sec_off + 40 * i;
++        img->sec[i].vsize = get_u32(s + 8);
++        img->sec[i].va = get_u32(s + 12);
++        img->sec[i].raw_size = get_u32(s + 16);
++        img->sec[i].raw_off = get_u32(s + 20);
++        img->sec[i].chars = get_u32(s + 36);
++    }
++    return TRUE;
++}
++
++static ULONG pe32_checksum(const BYTE *buf, size_t size, ULONG checksum_off)
++{
++    UINT64 sum = 0;
++    size_t i;
++    for (i = 0; i + 1 < size; i += 2)
++    {
++        if (i == checksum_off || i == checksum_off + 2)
++            continue;
++        sum += get_u16(buf + i);
++        sum = (sum & 0xffff) + (sum >> 16);
++    }
++    if (size & 1)
++    {
++        sum += buf[size - 1];
++        sum = (sum & 0xffff) + (sum >> 16);
++    }
++    sum = (sum & 0xffff) + (sum >> 16);
++    return (ULONG)(sum + size);
++}
++
++/* bring the old image to the form whose CRC the patch records */
++static void pe32_normalize(struct pe32_image *img, const struct patch_file_header *ph)
++{
++    BYTE *buf = img->buf;
++
++    if (ph->has_timestamp)
++    {
++        ULONG t = ph->timestamp;
++        if (ph->has_rebase)
++            t -= (ULONG)ph->coff_time_delta;
++        put_u32(buf + img->nt_off + 8, t);
++    }
++    if (ph->has_rebase && ph->new_image_base != img->image_base)
++    {
++        ULONG delta = ph->new_image_base - img->image_base;
++        size_t i;
++        for (i = 0; i < img->reloc_count; ++i)
++        {
++            BYTE *p;
++            if (img->reloc_type[i] != IMAGE_REL_BASED_HIGHLOW)
++                continue;
++            if ((p = pe32_ptr(img, img->reloc_rva[i], 4)))
++                put_u32(p, get_u32(p) + delta);
++        }
++        put_u32(buf + img->opt_off + 28, ph->new_image_base);
++        img->image_base = ph->new_image_base;
++    }
++    if (!(ph->flags & PATCH_OPTION_NO_CHECKSUM) && get_u32(buf + img->checksum_off))
++        put_u32(buf + img->checksum_off, pe32_checksum(buf, img->size, img->checksum_off));
++    if (ph->has_res_time)
++        FIXME("resource time stamp fix-up not implemented\n");
++}
++
++static ULONG rift_map(const struct input_file_info *fi, ULONG rva)
++{
++    size_t lo = 0, hi = fi->rift_count;
++    /* find the last entry with old_rva <= rva */
++    while (lo < hi)
++    {
++        size_t mid = (lo + hi) / 2;
++        if (fi->rift_table[mid].old_rva <= rva)
++            lo = mid + 1;
++        else
++            hi = mid;
++    }
++    if (lo == 0)
++        return rva;
++    return rva - fi->rift_table[lo - 1].old_rva + fi->rift_table[lo - 1].new_rva;
++}
++
++/* absolute addresses listed in the .reloc table */
++static void xform_relocs(struct pe32_image *img, const struct input_file_info *fi)
++{
++    size_t i;
++    for (i = 0; i < img->reloc_count; ++i)
++    {
++        BYTE *p;
++        if (img->reloc_type[i] != IMAGE_REL_BASED_HIGHLOW)
++            continue;
++        if ((p = pe32_ptr(img, img->reloc_rva[i], 4)))
++            put_u32(p, img->image_base + rift_map(fi, get_u32(p) - img->image_base));
++    }
++}
++
++static void xform_thunks(struct pe32_image *img, const struct input_file_info *fi, ULONG rva)
++{
++    BYTE *p;
++    while ((p = pe32_ptr(img, rva, 4)))
++    {
++        ULONG v = get_u32(p);
++        if (!v)
++            break;
++        if (!(v & IMAGE_ORDINAL_FLAG32))
++            put_u32(p, rift_map(fi, v));
++        rva += 4;
++    }
++}
++
++static void xform_imports(struct pe32_image *img, const struct input_file_info *fi)
++{
++    ULONG rva, size;
++    BYTE *d;
++
++    pe32_dir(img, IMAGE_DIRECTORY_ENTRY_IMPORT, &rva, &size);
++    if (!rva)
++        return;
++    for (; (d = pe32_ptr(img, rva, 20)); rva += 20)
++    {
++        ULONG oft = get_u32(d), name = get_u32(d + 12), ft = get_u32(d + 16);
++        if (!oft && !name && !ft)
++            break;
++        if (oft)
++            xform_thunks(img, fi, oft);
++        if (ft && ft != oft)
++            xform_thunks(img, fi, ft);
++        if (oft) put_u32(d, rift_map(fi, oft));
++        if (name) put_u32(d + 12, rift_map(fi, name));
++        if (ft) put_u32(d + 16, rift_map(fi, ft));
++    }
++}
++
++static void xform_rva_array(struct pe32_image *img, const struct input_file_info *fi, ULONG rva, ULONG count, BOOL skip_zero)
++{
++    ULONG i;
++    for (i = 0; i < count; ++i)
++    {
++        BYTE *p = pe32_ptr(img, rva + 4 * i, 4);
++        if (!p)
++            break;
++        if (!skip_zero || get_u32(p))
++            put_u32(p, rift_map(fi, get_u32(p)));
++    }
++}
++
++static void xform_exports(struct pe32_image *img, const struct input_file_info *fi)
++{
++    ULONG rva, size, name, funcs, names, ords;
++    BYTE *d;
++
++    pe32_dir(img, IMAGE_DIRECTORY_ENTRY_EXPORT, &rva, &size);
++    if (!rva || !(d = pe32_ptr(img, rva, 40)))
++        return;
++    name = get_u32(d + 12);
++    funcs = get_u32(d + 28);
++    names = get_u32(d + 32);
++    ords = get_u32(d + 36);
++    if (funcs) xform_rva_array(img, fi, funcs, get_u32(d + 20), TRUE);
++    if (names) xform_rva_array(img, fi, names, get_u32(d + 24), FALSE);
++    if (name) put_u32(d + 12, rift_map(fi, name));
++    if (funcs) put_u32(d + 28, rift_map(fi, funcs));
++    if (names) put_u32(d + 32, rift_map(fi, names));
++    if (ords) put_u32(d + 36, rift_map(fi, ords));
++}
++
++struct res_fix {
++    BYTE *p;
++    ULONG v;
++};
++
++struct res_walk {
++    struct pe32_image *img;
++    const struct input_file_info *fi;
++    ULONG dir_rva;
++    ULONG new_dir_rva;
++    size_t dir_off;
++    ULONG dir_size;
++    BOOL offsets;
++    struct res_fix *fix;
++    size_t count, cap;
++};
++
++static BOOL res_add(struct res_walk *w, BYTE *p, ULONG v)
++{
++    if (w->count == w->cap)
++    {
++        struct res_fix *f;
++        w->cap = w->cap ? w->cap * 2 : 256;
++        f = realloc(w->fix, w->cap * sizeof(*f));
++        if (!f) return FALSE;
++        w->fix = f;
++    }
++    w->fix[w->count].p = p;
++    w->fix[w->count].v = v;
++    ++w->count;
++    return TRUE;
++}
++
++static ULONG res_map_offset(struct res_walk *w, ULONG v)
++{
++    return (v & 0x80000000) | ((rift_map(w->fi, w->dir_rva + (v & 0x7fffffff)) - w->new_dir_rva) & 0x7fffffff);
++}
++
++static BOOL res_walk_dir(struct res_walk *w, ULONG off, unsigned depth)
++{
++    BYTE *base = w->img->buf + w->dir_off;
++    ULONG n, i;
++
++    if (depth > 8 || off > w->dir_size || w->dir_size - off < 16)
++        return TRUE;
++    n = get_u16(base + off + 12) + get_u16(base + off + 14);
++    if ((w->dir_size - off - 16) / 8 < n)
++        return TRUE;
++    for (i = 0; i < n; ++i)
++    {
++        BYTE *e = base + off + 16 + 8 * i;
++        ULONG name = get_u32(e), data = get_u32(e + 4);
++        if (data & 0x80000000)
++        {
++            if (!res_walk_dir(w, data & 0x7fffffff, depth + 1))
++                return FALSE;
++        }
++        else if (data <= w->dir_size - 16)
++        {
++            BYTE *de = base + data;
++            if (!res_add(w, de, rift_map(w->fi, get_u32(de))))
++                return FALSE;
++        }
++        if (w->offsets)
++        {
++            if (!res_add(w, e + 4, res_map_offset(w, data)))
++                return FALSE;
++            if ((name & 0x80000000) && !res_add(w, e, res_map_offset(w, name)))
++                return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++/* the data RVAs of the resource tree and, unless the patch disables it, the
++ * offsets inside the tree; all are read before any is written */
++static BOOL xform_resources(struct pe32_image *img, const struct input_file_info *fi, BOOL offsets)
++{
++    struct res_walk w;
++    ULONG rva, size;
++    BOOL ret;
++    size_t i;
++
++    pe32_dir(img, IMAGE_DIRECTORY_ENTRY_RESOURCE, &rva, &size);
++    if (!rva)
++        return TRUE;
++    memset(&w, 0, sizeof(w));
++    w.img = img;
++    w.fi = fi;
++    w.dir_rva = rva;
++    w.new_dir_rva = rift_map(fi, rva);
++    w.dir_off = pe32_rva_to_off(img, rva);
++    w.offsets = offsets;
++    if (w.dir_off == (size_t)-1)
++        return TRUE;
++    w.dir_size = (ULONG)min((size_t)0x7fffffff, img->size - w.dir_off);
++    ret = res_walk_dir(&w, 0, 0);
++    if (ret)
++        for (i = 0; i < w.count; ++i)
++            put_u32(w.fix[i].p, w.fix[i].v);
++    free(w.fix);
++    return ret;
++}
++
++static int __cdecl compare_ulong(const void *a, const void *b)
++{
++    ULONG x = *(const ULONG *)a, y = *(const ULONG *)b;
++    return x < y ? -1 : x > y;
++}
++
++static BOOL is_reloc_site(const ULONG *sites, size_t count, ULONG rva)
++{
++    return bsearch(&rva, sites, count, sizeof(*sites), compare_ulong) != NULL;
++}
++
++/* displacements of E9 jumps, and of E8 calls unless the patch disables them,
++ * whose target is in an executable section; a displacement that is part of
++ * an address listed in the .reloc table is skipped */
++static BOOL xform_branches(struct pe32_image *img, const struct input_file_info *fi, BOOL calls, BOOL jumps)
++{
++    ULONG *sites;
++    size_t nsites = 0, i;
++    unsigned s, t;
++
++    sites = malloc((img->reloc_count * 4 + 1) * sizeof(*sites));
++    if (!sites)
++        return FALSE;
++    for (i = 0; i < img->reloc_count; ++i)
++    {
++        unsigned k;
++        if (img->reloc_type[i] != IMAGE_REL_BASED_HIGHLOW)
++            continue;
++        for (k = 0; k < 4; ++k)
++            sites[nsites++] = img->reloc_rva[i] + k;
++    }
++    qsort(sites, nsites, sizeof(*sites), compare_ulong);
++
++    for (s = 0; s < img->sec_count; ++s)
++    {
++        const struct pe32_section *sec = &img->sec[s];
++        ULONG n = min(sec->vsize, sec->raw_size), pos;
++        BYTE *code;
++
++        if (!(sec->chars & IMAGE_SCN_MEM_EXECUTE) || sec->raw_off >= img->size)
++            continue;
++        if (n > img->size - sec->raw_off)
++            n = (ULONG)(img->size - sec->raw_off);
++        code = img->buf + sec->raw_off;
++        for (pos = 0; pos + 6 < n; )
++        {
++            BYTE op = code[pos];
++            if (((op == 0xE9 && jumps) || (op == 0xE8 && calls))
++                && !is_reloc_site(sites, nsites, sec->va + pos + 1))
++            {
++                ULONG end = sec->va + pos + 5;
++                ULONG target = end + get_u32(code + pos + 1);
++                for (t = 0; t < img->sec_count; ++t)
++                {
++                    const struct pe32_section *ts = &img->sec[t];
++                    if ((ts->chars & IMAGE_SCN_MEM_EXECUTE) && target >= ts->va && target - ts->va < ts->vsize)
++                        break;
++                }
++                if (t < img->sec_count)
++                {
++                    put_u32(code + pos + 1, rift_map(fi, target) - rift_map(fi, end));
++                    pos += 5;
++                    continue;
++                }
++            }
++            ++pos;
++        }
++    }
++    free(sites);
++    return TRUE;
++}
++
++/* rewrite the .reloc table in place with the entries moved to their new
++ * RVAs, sorted and grouped into pages. Bytes past the new table are kept, and
++ * the new table may run past the size in the directory when pages split */
++static BOOL xform_reloc_table(struct pe32_image *img, const struct input_file_info *fi)
++{
++    ULONG rva, size, *ent;
++    size_t off, n = 0, i, pos = 0;
++
++    pe32_dir(img, IMAGE_DIRECTORY_ENTRY_BASERELOC, &rva, &size);
++    if (!rva || (off = pe32_rva_to_off(img, rva)) == (size_t)-1)
++        return TRUE;
++    ent = malloc((img->reloc_count + 1) * sizeof(*ent));
++    if (!ent)
++        return FALSE;
++    for (i = 0; i < img->reloc_count; ++i)
++        if (img->reloc_type[i] != IMAGE_REL_BASED_ABSOLUTE)
++            ent[n++] = i;
++    /* order by new RVA, keeping the old order of equal RVAs */
++    {
++        ULONG *key = malloc((n + 1) * sizeof(*key));
++        size_t *idx = malloc((n + 1) * sizeof(*idx));
++        if (!key || !idx)
++        {
++            free(key); free(idx); free(ent);
++            return FALSE;
++        }
++        for (i = 0; i < n; ++i)
++        {
++            key[i] = rift_map(fi, img->reloc_rva[ent[i]]);
++            idx[i] = i;
++        }
++        /* merge sort of indices by key, stable */
++        {
++            size_t width, *tmp = malloc((n + 1) * sizeof(*tmp));
++            if (!tmp)
++            {
++                free(key); free(idx); free(ent);
++                return FALSE;
++            }
++            for (width = 1; width < n; width *= 2)
++            {
++                size_t lo;
++                for (lo = 0; lo < n; lo += 2 * width)
++                {
++                    size_t mid = min(lo + width, n), hi = min(lo + 2 * width, n), a = lo, b = mid, k = lo;
++                    while (a < mid && b < hi)
++                        tmp[k++] = (key[idx[b]] < key[idx[a]]) ? idx[b++] : idx[a++];
++                    while (a < mid) tmp[k++] = idx[a++];
++                    while (b < hi) tmp[k++] = idx[b++];
++                }
++                memcpy(idx, tmp, n * sizeof(*idx));
++            }
++            free(tmp);
++        }
++        for (i = 0; i < n; )
++        {
++            ULONG page = key[idx[i]] & ~0xfffu;
++            size_t j = i, count, k;
++            while (j < n && (key[idx[j]] & ~0xfffu) == page)
++                ++j;
++            count = j - i;
++            if (off + pos + 8 + 2 * (count + 1) > img->size)
++                break;
++            for (k = 0; k < count; ++k)
++                put_u16(img->buf + off + pos + 8 + 2 * k,
++                    (USHORT)(img->reloc_type[ent[idx[i + k]]] << 12 | (key[idx[i + k]] & 0xfff)));
++            if (count & 1)
++                put_u16(img->buf + off + pos + 8 + 2 * count++, 0);
++            put_u32(img->buf + off + pos, page);
++            put_u32(img->buf + off + pos + 4, (ULONG)(8 + 2 * count));
++            pos += 8 + 2 * count;
++            i = j;
++        }
++        free(key);
++        free(idx);
++    }
++    free(ent);
++    return TRUE;
++}
++
++/* transform the normalized old image as the encoder did before compressing */
++static DWORD pe32_transform(struct pe32_image *img, const struct input_file_info *fi, DWORD extra)
++{
++    BOOL ok = TRUE;
++
++    if (!(extra & PATCH_TRANSFORM_NO_RELOCS))
++        xform_relocs(img, fi);
++    if (!(extra & PATCH_TRANSFORM_NO_IMPORTS))
++        xform_imports(img, fi);
++    if (!(extra & PATCH_TRANSFORM_NO_EXPORTS))
++        xform_exports(img, fi);
++    ok = ok && xform_resources(img, fi, !(extra & PATCH_TRANSFORM_NO_RESOURCE));
++    ok = ok && xform_branches(img, fi, !(extra & PATCH_TRANSFORM_NO_RELCALLS), !(extra & PATCH_TRANSFORM_NO_RELJMPS));
++    if (!(extra & PATCH_TRANSFORM_NO_RELOCS))
++        ok = ok && xform_reloc_table(img, fi);
++    return ok ? ERROR_SUCCESS : ERROR_OUTOFMEMORY;
++}
++
+ /* Use the crc32 of the input file to match the file with an entry in the patch file table
+  */
+ struct input_file_info *find_matching_old_file(const struct patch_file_header *ph, const BYTE *old_file_view, ULONG old_file_size)
+@@ -629,7 +1301,12 @@
+     size_t buf_size;
+     BYTE *new_file_buf = NULL;
+     BYTE *decode_buf = NULL;
++    BYTE *norm_buf = NULL;
++    const BYTE *old_data = old_file_view;
++    struct pe32_image img;
++    BOOL normalized = FALSE;
+ 
++    memset(&img, 0, sizeof(img));
+     if (pnew_file_buf == NULL)
+     {
+         if (!test_header_only && !(apply_option_flags & APPLY_OPTION_TEST_ONLY))
+@@ -658,7 +1335,28 @@
+         goto free_patch_header;
+     }
+ 
+-    file_info = find_matching_old_file(&ph, old_file_view, old_file_size);
++    if (old_file_view != NULL && old_file_size != 0 && (norm_buf = malloc(old_file_size)))
++    {
++        memcpy(norm_buf, old_file_view, old_file_size);
++        if (pe32_parse(&img, norm_buf, old_file_size))
++        {
++            if (!pe32_read_relocs(&img))
++            {
++                err = ERROR_OUTOFMEMORY;
++                goto free_patch_header;
++            }
++            pe32_normalize(&img, &ph);
++            normalized = TRUE;
++        }
++    }
++
++    file_info = NULL;
++    if (normalized)
++        file_info = find_matching_old_file(&ph, norm_buf, old_file_size);
++    if (file_info != NULL)
++        old_data = norm_buf;
++    else
++        file_info = find_matching_old_file(&ph, old_file_view, old_file_size);
+     if (file_info == NULL)
+     {
+         err = ERROR_PATCH_WRONG_FILE;
+@@ -674,14 +1372,6 @@
+         err = ERROR_PATCH_NOT_NECESSARY;
+         goto free_patch_header;
+     }
+-    if (file_info->stream_size != 0
+-        && file_info->input_size > ((ph.flags & PATCH_OPTION_USE_LZX_LARGE) ? MAX_LARGE_WINDOW : MAX_NORMAL_WINDOW))
+-    {
+-        /* interleaved by default but not the same as PATCH_OPTION_INTERLEAVE_FILES */
+-        FIXME("interleaved LZXD decompression is not supported.\n");
+-        err = ERROR_PATCH_PACKAGE_UNSUPPORTED;
+-        goto free_patch_header;
+-    }
+ 
+     if (test_header_only)
+         goto free_patch_header;
+@@ -707,16 +1397,29 @@
+         }
+     }
+ 
+-    if (old_file_view != NULL)
+-        memcpy(decode_buf, old_file_view, file_info->input_size);
++    if (old_data != NULL)
++        memcpy(decode_buf, old_data, file_info->input_size);
++
++    /* a 32-bit PE patch with a rift table was made against a transformed old image */
++    if (old_data == norm_buf && file_info->rift_count)
++    {
++        img.buf = decode_buf;
++        err = pe32_transform(&img, file_info, ph.extra_flags);
++        if (err != ERROR_SUCCESS)
++            goto free_decode_buf;
++    }
+ 
+     zero_fill_ignored_ranges(decode_buf, file_info);
+     zero_fill_retained_ranges(decode_buf, decode_buf + file_info->input_size, file_info);
+ 
+     if (file_info->stream_size != 0)
+     {
++        size_t max_window = (ph.flags & PATCH_OPTION_USE_LZX_LARGE) ? MAX_LARGE_WINDOW : MAX_NORMAL_WINDOW;
++        size_t seed_size = min(file_info->input_size, max_window);
++        if (seed_size < file_info->input_size)
++            memmove(decode_buf + file_info->input_size - seed_size, decode_buf, seed_size);
+         err = decode_lzxd_stream(file_info->stream_start, file_info->stream_size,
+-            decode_buf, ph.patched_size, file_info->input_size,
++            decode_buf + file_info->input_size - seed_size, ph.patched_size, seed_size,
+             ph.flags & PATCH_OPTION_USE_LZX_LARGE,
+             progress_fn, progress_ctx);
+     }
+@@ -781,6 +1484,14 @@
+         VirtualFree(decode_buf, 0, MEM_RELEASE);
+ 
+ free_patch_header:
++    pe32_free(&img);
++    free(norm_buf);
++    if (ph.file_table)
++    {
++        unsigned i;
++        for (i = 0; i < ph.input_file_count; ++i)
++            free(ph.file_table[i].rift_table);
++    }
+     free(ph.file_table);
+ 
+     return err;

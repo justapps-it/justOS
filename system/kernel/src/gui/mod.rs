@@ -382,6 +382,11 @@ pub fn set_clipboard(text: &str) {
     ui::copy(text)
 }
 
+/// The number of the clipboard's last copy: it grows with each copy.
+pub fn clipboard_serial() -> u64 {
+    ui::clip_serial()
+}
+
 /// The clock of the bar's animations, in milliseconds: the uptime, slowed
 /// down by `anim slow` on the serial console (to film them frame by frame).
 static SLOW: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
