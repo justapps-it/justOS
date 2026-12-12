@@ -1559,6 +1559,22 @@ index ffef5f9..af1e702 100644
 +		return new SizeF(Float.parseFloat(string.substring(0, sep)), Float.parseFloat(string.substring(sep + 1)));
 +	}
  }
+diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
+index ab26061..7732361 100644
+--- a/src/api-impl/android/view/View.java
++++ b/src/api-impl/android/view/View.java
+@@ -1349,7 +1349,10 @@ public class View implements Drawable.Callback {
+ 				window.view_tree_observer = new ViewTreeObserver(window);
+ 			return window.view_tree_observer;
+ 		} else {
+-			floating_observer = new ViewTreeObserver(null);
++			// one until the view is attached, like AOSP's mFloatingTreeObserver: a new one each call
++			// lost the listeners added before (Fossify Calendar's month grid waits for onGlobalLayout)
++			if (floating_observer == null)
++				floating_observer = new ViewTreeObserver(null);
+ 			return floating_observer;
+ 		}
+ 	}
 diff --git a/src/api-impl/android/widget/TextClock.java b/src/api-impl/android/widget/TextClock.java
 index 41eda08..53bdf9f 100644
 --- a/src/api-impl/android/widget/TextClock.java
