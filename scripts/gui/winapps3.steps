@@ -1,0 +1,48 @@
+# Windows programs that failed in winapps2, looked at closer: Chromium with
+# its own installer (Chrome's MSI needs GoogleUpdater's COM server), and
+# Telegram and Zoom with their logs printed after the run.
+#
+# download chromium.exe gh:ungoogled-software/ungoogled-chromium-windows:ungoogled-chromium_[0-9.-]+_installer_x64\.exe
+# download telegram.exe https://telegram.org/dl/desktop/win64
+# download zoom.msi https://zoom.us/client/latest/ZoomInstallerFull.msi?archType=x64
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\chromium.exe --do-not-launch-chrome & echo !M!-chromium=!errorlevel!"
+until 900 inst-chromium=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\telegram.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-telegram=!errorlevel!"
+until 600 inst-telegram=
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\zoom.msi /qn & echo !M!-zoom=!errorlevel!"
+until 900 inst-zoom=
+serial ./wine64 cmd /c dir /s /b C:\chrome.exe
+wait 60
+serial ./wine64 "C:\users\root\AppData\Local\Chromium\Application\chrome.exe" --no-first-run about:version &
+wait 90
+shot chromium
+serial ./wine64 taskkill /f /im chrome.exe
+wait 15
+serial ./wine64 "C:\users\root\AppData\Roaming\Telegram Desktop\Telegram.exe" -debug &
+wait 90
+shot telegram
+serial ./wine64 taskkill /f /im Telegram.exe
+wait 10
+serial ./wine64 cmd /c type "C:\users\root\AppData\Roaming\Telegram Desktop\log.txt"
+wait 15
+serial ./wine64 cmd /c dir /s /b "C:\users\root\AppData\Roaming\Telegram Desktop\DebugLogs"
+wait 10
+serial ./wine64 "C:\Program Files\Zoom\bin\Zoom.exe" &
+wait 90
+shot zoom
+serial ./wine64 taskkill /f /im Zoom.exe
+wait 10
+serial ./wine64 cmd /c dir /s /b C:\users\root\AppData\Roaming\Zoom\logs "C:\Program Files\Zoom\logs"
+wait 10
+serial shutdown
+wait 20
