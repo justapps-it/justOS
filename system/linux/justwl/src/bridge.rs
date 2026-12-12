@@ -23,6 +23,8 @@ pub enum Input {
     Focus(bool, u64),
     Drawn,
     Close,
+    /// The pointer, locked, moved by (dx, dy) units.
+    Relative(i32, i32),
 }
 
 /// Input of all the windows of one client: the dispatcher fills it and
@@ -130,6 +132,7 @@ fn route(e: Event) {
         wb::EV_FOCUS => Input::Focus(e.a != 0, e.b),
         wb::EV_DRAWN => Input::Drawn,
         wb::EV_CLOSE => Input::Close,
+        wb::EV_RELATIVE => Input::Relative(a, b),
         _ => return,
     };
     inbox.push(surface, ev);
@@ -184,6 +187,13 @@ pub fn set_own_title(h: u64, on: bool) {
     }
 }
 
+/// How window `h` holds the pointer (`wb::POINTER_*`).
+pub fn constrain(h: u64, mode: u64) {
+    if h != 0 {
+        call(wb::CONSTRAIN, &mut [h, mode, 0, 0, 0, 0, 0, 0]);
+    }
+}
+
 /// The client asked to move window `h` with the pointer.
 pub fn request_move(h: u64) {
     if h != 0 {
@@ -235,4 +245,42 @@ pub fn monitors() -> Vec<justgfx::gfx::Rect> {
         }
     }
     list
+}
+
+/// The number of justOS's clipboard's last copy (0: not known).
+pub fn clip_serial() -> u64 {
+    let mut a = [0u64; 8];
+    if call(wb::CLIP_GET, &mut a) < 0 {
+        return 0;
+    }
+    a[2]
+}
+
+/// The text on justOS's clipboard, and the number of its copy.
+pub fn clip_get() -> (String, u64) {
+    let mut buf = vec![0u8; 64 << 10];
+    for _ in 0..3 {
+        let mut a = [buf.as_mut_ptr() as u64, buf.len() as u64, 0, 0, 0, 0, 0, 0];
+        let r = call(wb::CLIP_GET, &mut a);
+        if r < 0 {
+            break;
+        }
+        let n = r as usize;
+        if n <= buf.len() {
+            buf.truncate(n);
+            return (String::from_utf8_lossy(&buf).into_owned(), a[2]);
+        }
+        // Longer than the room: again, with room for all of it.
+        buf = vec![0u8; n.min(wb::CLIP_MAX as usize)];
+    }
+    (String::new(), 0)
+}
+
+/// Puts text on justOS's clipboard: the number of that copy.
+pub fn clip_set(text: &str) -> u64 {
+    let mut a = [text.as_ptr() as u64, text.len() as u64, 0, 0, 0, 0, 0, 0];
+    if call(wb::CLIP_SET, &mut a) < 0 {
+        return 0;
+    }
+    a[2]
 }

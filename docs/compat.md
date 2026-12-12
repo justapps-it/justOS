@@ -156,7 +156,8 @@ programma disegna.
 | `xdg_wm_base` | finestre (`xdg_toplevel`: titolo, dimensioni minime e massime, ridimensionamento dalla cornice, stato attivo, chiusura, la finestra a cui appartiene un dialogo) e popup (`xdg_popup`, posizionati con le regole del loro `xdg_positioner` dentro la finestra; un clic fuori chiude un menu) |
 | `wp_viewporter` | una parte del buffer, mostrata a una dimensione data (Wine disegna in buffer più grandi delle sue finestre) |
 | `wl_seat` | puntatore (movimento, pulsanti, rotellina) e tastiera, con una mappa XKB di justOS: i tasti arrivano già tradotti dal layout scelto, anche le lettere accentate |
-| `wl_data_device_manager` | presente, ma gli appunti non passano ancora tra i programmi Linux e justOS |
+| `wl_data_device_manager` | gli appunti, condivisi con quelli di justOS: il testo copiato in un programma Linux (o Windows, con Wine) si incolla in justOS e viceversa; niente trascinamento ancora |
+| `zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1` | un gioco blocca il puntatore (la freccia sparisce e il programma riceve solo i movimenti relativi), un programma CAD lo tiene dentro la finestra; vale solo per la finestra attiva e finché la freccia è sul suo contenuto |
 
 **Dialoghi.** Un programma dice a quale finestra appartiene un dialogo con
 `xdg_toplevel.set_parent` (GTK lo fa per ogni finestra con
@@ -574,8 +575,10 @@ programma funzioni: i programmi grandi possono usare parti di Windows che
 Wine non ha, o chiamate di Linux che il kernel non fa ancora. Il suono passa da `winepulse.drv` e dal server PulseAudio
 del kernel (vedi sopra), in uscita (WASAPI, `waveOut`) e in entrata (la
 cattura di WASAPI, dal microfono, con il suo permesso): lo prova
-`make test-wine-audio`. Mancano ancora gli appunti condivisi con justOS e
-le icone nell'area di notifica.
+`make test-wine-audio`. Gli appunti sono condivisi con justOS: il driver
+Wayland di Wine 10.0 non li aveva, li aggiunge
+`tools/linux/wine/winewayland-clipboard.patch` (testo). Mancano ancora le
+icone nell'area di notifica.
 
 **Grafica 3D, con il processore.** Con Wine l'immagine porta Mesa di
 Debian (`libegl-mesa0`, `libgl1-mesa-dri`, `mesa-vulkan-drivers` in

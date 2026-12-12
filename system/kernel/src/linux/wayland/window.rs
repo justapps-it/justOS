@@ -37,6 +37,46 @@ pub struct Win {
     pub own_title: bool,
     /// The client asked for a move ([`App::take_move`]).
     pub move_asked: bool,
+    /// The see-through margins round the frame (left, top, right, bottom;
+    /// units), of a program that draws its own title: [`margins`].
+    pub inset: (i32, i32, i32, i32),
+    /// How it holds the pointer (`wb::POINTER_*`): [`App::pointer_mode`].
+    pub constraint: u64,
+}
+
+/// The see-through margins of a frame (left, top, right, bottom; units).
+/// A Windows program that draws its own frame (Acrobat) keeps a band round
+/// itself where Windows has its invisible resize borders, with nothing or
+/// only a faint shadow in it; the desktop leaves it out and gives the
+/// program that much more room, so that what it draws fills the window.
+pub fn margins(frame: &Canvas) -> (i32, i32, i32, i32) {
+    const MOST: i32 = 32;
+    let k = frame.scale().max(1);
+    let (w, h) = (frame.pixel_width() / k, frame.pixel_height() / k);
+    if w < 4 * MOST || h < 4 * MOST {
+        return (0, 0, 0, 0);
+    }
+    let clear = |x: i32, y: i32| frame.get(x, y) >> 24 < 0x80;
+    // Nothing drawn yet.
+    if clear(w / 2, h / 2) {
+        return (0, 0, 0, 0);
+    }
+    let n = 16;
+    let column = |x: i32| (0..n).all(|i| clear(x, h / 4 + h / 2 * i / n));
+    let row = |y: i32| (0..n).all(|i| clear(w / 4 + w / 2 * i / n, y));
+    let left = (0..MOST).take_while(|&x| column(x)).count() as i32;
+    let right = (0..MOST).take_while(|&x| column(w - 1 - x)).count() as i32;
+    let top = (0..MOST).take_while(|&y| row(y)).count() as i32;
+    let bottom = (0..MOST).take_while(|&y| row(h - 1 - y)).count() as i32;
+    (left, top, right, bottom)
+}
+
+/// The part of the frame the desktop shows (units).
+fn inner(w: &Win) -> Rect {
+    let k = w.frame.scale().max(1);
+    let (fw, fh) = (w.frame.pixel_width() / k, w.frame.pixel_height() / k);
+    let (l, t, r, b) = w.inset;
+    Rect::new(l, t, (fw - l - r).max(0), (fh - t - b).max(0))
 }
 
 struct Opening {
@@ -92,6 +132,8 @@ impl WlWindow {
     }
 
     fn motion(&self, x: i32, y: i32) {
+        let (l, t, _, _) = self.win.lock().inset;
+        let (x, y) = (x + l, y + t);
         self.push(wb::EV_MOTION, x as i64 as u64, y as i64 as u64);
     }
 }
@@ -110,7 +152,9 @@ impl App for WlWindow {
     }
 
     fn size(&self) -> (i32, i32) {
-        self.win.lock().size
+        let w = self.win.lock();
+        let (l, t, r, b) = w.inset;
+        (w.size.0 - l - r, w.size.1 - t - b)
     }
 
     fn resizable(&self) -> bool {
@@ -121,9 +165,12 @@ impl App for WlWindow {
         let mut evs = Vec::new();
         {
             let mut w = self.win.lock();
-            if w.area != (area.w, area.h) {
-                w.area = (area.w, area.h);
-                evs.push((wb::EV_RESIZE, area.w.max(0) as u64, area.h.max(0) as u64));
+            // The size asked of the program: the area, with its margins.
+            let (l, t, r, b) = w.inset;
+            let want = (area.w + l + r, area.h + t + b);
+            if w.area != want {
+                w.area = want;
+                evs.push((wb::EV_RESIZE, want.0.max(0) as u64, want.1.max(0) as u64));
             }
             if w.focused != focused {
                 w.focused = focused;
@@ -135,10 +182,12 @@ impl App for WlWindow {
             }
             let old = c.clip();
             c.set_clip(old.intersect(&area));
-            c.draw_image(&w.frame, area.x, area.y, 255);
+            let (l, t, _, _) = w.inset;
+            c.draw_image(&w.frame, area.x - l, area.y - t, 255);
             if w.own_title {
-                hide_edge(c, &w.frame, area);
-                cover_buttons(c, &w.frame, area);
+                let part = inner(&w);
+                hide_edge(c, &w.frame, part, area);
+                cover_buttons(c, &w.frame, part, area);
             }
             c.set_clip(old);
         }
@@ -167,6 +216,14 @@ impl App for WlWindow {
             self.button = 0;
         }
         Action::None
+    }
+
+    fn pointer_mode(&self) -> u64 {
+        self.win.lock().constraint
+    }
+
+    fn relative(&mut self, dx: i32, dy: i32) {
+        self.push(wb::EV_RELATIVE, dx as i64 as u64, dy as i64 as u64);
     }
 
     fn hover(&mut self, at: Option<(i32, i32)>, _area: Rect) -> bool {
@@ -230,14 +287,13 @@ impl App for WlWindow {
 
     fn title_colour(&self) -> Option<u32> {
         let w = self.win.lock();
-        let k = w.frame.scale().max(1);
-        let (fw, fh) = (w.frame.pixel_width() / k, w.frame.pixel_height() / k);
-        (w.own_title && fw > 8 && fh > 8).then(|| w.frame.get(fw - 3, 2) | 0xFF00_0000)
+        let p = inner(&w);
+        (w.own_title && p.w > 8 && p.h > 8).then(|| row_colour(&w.frame, p) | 0xFF00_0000)
     }
 
     fn title_height(&self) -> i32 {
         let w = self.win.lock();
-        if w.own_title { title_row(&w.frame) } else { 0 }
+        if w.own_title { title_row(&w.frame, inner(&w)) } else { 0 }
     }
 
     fn take_move(&mut self) -> bool {
@@ -253,15 +309,20 @@ impl App for WlWindow {
 /// as far as the row's colour goes (Office's buttons reach the edge and
 /// are of the row's colour until the pointer is on them; the desktop's
 /// buttons cover them). 0: not known.
-fn title_row(frame: &Canvas) -> i32 {
-    let k = frame.scale().max(1);
-    let (w, h) = (frame.pixel_width() / k, frame.pixel_height() / k);
-    if w < 200 || h < 80 {
+fn title_row(frame: &Canvas, part: Rect) -> i32 {
+    if part.w < 200 || part.h < 80 {
         return 0;
     }
-    let colour = frame.get(w - 3, 2) & 0xFF_FFFF;
+    let colour = row_colour(frame, part);
     let near = |c: u32| (0..3).all(|i| ((c >> (8 * i)) & 0xFF).abs_diff((colour >> (8 * i)) & 0xFF) <= 6);
-    let rows = (2..72).take_while(|&y| near(frame.get(w - 3, y))).count() as i32 + 2;
+    // Down the right edge (or just inside a frame of Wine's), or (where the program draws something dark
+    // there, Acrobat's buttons on Wine's dark theme) just left of where
+    // its buttons are: the longer run is the row.
+    let run = |x: i32| match (0..8).find(|&y| near(frame.get(x, part.y + y))) {
+        Some(top) => (top..72).take_while(|&y| near(frame.get(x, part.y + y))).count() as i32 + top,
+        None => 0,
+    };
+    let rows = run(part.right() - 3).max(run(part.right() - 8)).max(run(part.right() - 160));
     // On a dark theme Office's tab row is of the title row's colour too:
     // past 48 units the two are one, and the title row is Office's usual.
     match rows {
@@ -278,41 +339,87 @@ fn title_row(frame: &Canvas) -> i32 {
 /// Windows programs that draw their own title (Office's dialogs) also draw
 /// a one-pixel line around themselves; inside justOS's frame it would be a
 /// second border, so it takes the colour just inside it.
-fn hide_edge(c: &mut Canvas, frame: &Canvas, area: Rect) {
-    let k = frame.scale().max(1);
-    let (w, h) = ((frame.pixel_width() / k).min(area.w), (frame.pixel_height() / k).min(area.h));
+fn hide_edge(c: &mut Canvas, frame: &Canvas, part: Rect, area: Rect) {
+    let (w, h) = (part.w.min(area.w), part.h.min(area.h));
     if w < 48 || h < 48 {
         return;
     }
-    let rgb = |x: i32, y: i32| frame.get(x, y) & 0xFF_FFFF;
-    let line = rgb(w / 2, h - 1);
-    let inner = rgb(w / 2, h - 3);
-    if line == inner {
-        return;
-    }
+    let rgb = |x: i32, y: i32| frame.get(part.x + x, part.y + y) & 0xFF_FFFF;
+    // Each side on its own, up to four lines deep (Wine's thick frame on
+    // the dark theme, around Acrobat: two lines of one colour, two of
+    // another): the lines of one colour all along, up to where the colour
+    // changes, take the colour of what is just inside them.
+    // `at(depth, i)`: the point `depth` lines in from the side, `i` along it.
     let n = 12;
-    let on_edge = (0..=n).all(|i| {
-        let (x, y) = (w * i / (n + 1) + w / (2 * (n + 1)), h * i / (n + 1) + h / (2 * (n + 1)));
-        rgb(x, h - 1) == line && rgb(0, y) == line && rgb(w - 1, y) == line
-    });
-    if !on_edge {
-        return;
-    }
-    let colour = inner | 0xFF00_0000;
-    c.fill(Rect::new(area.x, area.y, w, 1), colour);
-    c.fill(Rect::new(area.x, area.y + h - 1, w, 1), colour);
-    c.fill(Rect::new(area.x, area.y, 1, h), colour);
-    c.fill(Rect::new(area.x + w - 1, area.y, 1, h), colour);
+    let mut side = |at: &dyn Fn(i32, i32) -> (i32, i32), len: i32| {
+        let along = |k: i32| (0..=n).map(move |i| len * i / (n + 1) + len / (2 * (n + 1))).map(move |i| at(k, i));
+        let colour = |k: i32| {
+            let (x, y) = at(k, len / 2);
+            rgb(x, y)
+        };
+        let even = |k: i32| along(k).all(|(x, y)| rgb(x, y) == colour(k));
+        let mut depth = 0;
+        for k in 1..=4 {
+            if !even(k - 1) {
+                break;
+            }
+            if colour(k - 1) != colour(k) {
+                depth = k;
+            }
+        }
+        if depth == 0 {
+            return;
+        }
+        // In runs of one colour, not a point at a time.
+        let mut i = 0;
+        while i < len {
+            let (x, y) = at(depth, i);
+            let col = rgb(x, y);
+            let mut j = i + 1;
+            while j < len && {
+                let (x, y) = at(depth, j);
+                rgb(x, y) == col
+            } {
+                j += 1;
+            }
+            let (x0, y0) = at(0, i);
+            let (x1, y1) = at(depth - 1, j - 1);
+            let r = Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs() + 1, (y1 - y0).abs() + 1);
+            c.fill(Rect::new(area.x + r.x, area.y + r.y, r.w, r.h), col | 0xFF00_0000);
+            i = j;
+        }
+    };
+    side(&|k, i| (i, k), w);
+    side(&|k, i| (i, h - 1 - k), w);
+    side(&|k, i| (k, i), h);
+    side(&|k, i| (w - 1 - k, i), h);
 }
 
-fn cover_buttons(c: &mut Canvas, frame: &Canvas, area: Rect) {
+fn cover_buttons(c: &mut Canvas, frame: &Canvas, part: Rect, area: Rect) {
     const W: i32 = 150;
-    let k = frame.scale().max(1);
-    let shown = (frame.pixel_width() / k).min(area.w);
-    let h = title_row(frame);
+    let shown = part.w.min(area.w);
+    let h = title_row(frame, part);
     if shown < W + 40 || h == 0 {
         return;
     }
-    let colour = frame.get(shown - 3, 2) | 0xFF00_0000;
+    let colour = row_colour(frame, part) | 0xFF00_0000;
     c.fill(Rect::new(area.x + shown - W, area.y, W, h), colour);
+}
+
+/// The colour of the program's own title row: the commonest along its
+/// right half, a few units down (not the one at its corner, which a
+/// program may draw dark, as Acrobat does on Wine's dark theme).
+fn row_colour(frame: &Canvas, part: Rect) -> u32 {
+    let y = part.y + 8.min(part.h - 1);
+    let mut seen: Vec<(u32, u32)> = Vec::new();
+    let mut x = part.x + part.w / 2;
+    while x < part.right() - 1 {
+        let c = frame.get(x, y) & 0xFF_FFFF;
+        match seen.iter_mut().find(|(k, _)| *k == c) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((c, 1)),
+        }
+        x += 3;
+    }
+    seen.iter().max_by_key(|(_, n)| *n).map_or(frame.get(part.right() - 3, part.y + 2) & 0xFF_FFFF, |(c, _)| *c)
 }

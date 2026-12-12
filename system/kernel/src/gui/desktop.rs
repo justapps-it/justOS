@@ -3051,6 +3051,16 @@ impl View for Desktop {
             || self.desk_animating()
     }
 
+    fn pointer_hold(&self) -> Option<(u64, Rect)> {
+        if self.sh.locked || self.overview.is_some() || self.popup.is_some() {
+            return None;
+        }
+        let id = self.focused()?;
+        let win = self.windows.iter().find(|w| w.id == id)?;
+        let mode = win.app.pointer_mode();
+        (mode != 0).then(|| (mode, win.body()))
+    }
+
     fn event(&mut self, l: &mut Looper, ev: Event) -> bool {
         let quit = self.handle(l, ev);
         // Into or out of full screen: the bar goes down or comes back.
@@ -3168,6 +3178,13 @@ impl Desktop {
                 if let Some(win) = self.windows.iter_mut().rev().find(|w| w.shown(space) && w.rect.contains(x, y)) {
                     if win.body().contains(x, y) && win.app.scroll(lines) {
                         l.damage(win.bounds());
+                    }
+                }
+            }
+            Event::Relative { dx, dy } => {
+                if let Some(id) = self.focused() {
+                    if let Some(win) = self.windows.iter_mut().find(|w| w.id == id) {
+                        win.app.relative(dx, dy);
                     }
                 }
             }

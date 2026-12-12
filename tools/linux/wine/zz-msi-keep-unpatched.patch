@@ -1,0 +1,22 @@
+msi: optionally keep a file whose patch cannot be applied (opt-in).
+
+With WINE_MSI_KEEP_UNPATCHED set in the environment, a file that mspatcha
+cannot patch stays at its old version (with a FIXME in the log) and the
+install goes on; without it, the install fails as before. Applied after
+msi-create-missing-folder.patch (same file).
+
+--- a/dlls/msi/files.c	2026-12-12 08:32:25.822906934 +0000
++++ b/dlls/msi/files.c	2026-12-12 08:32:25.834970369 +0000
+@@ -715,6 +715,12 @@
+         msi_delete_file( package, patch->File->TargetPath );
+         msi_move_file( package, tmpfile, patch->File->TargetPath, 0 );
+     }
++    else if (GetEnvironmentVariableW( L"WINE_MSI_KEEP_UNPATCHED", NULL, 0 ))
++    {
++        /* opt-in: a patch mspatcha cannot apply leaves the file as it was,
++         * at its old version, instead of failing the whole install */
++        FIXME( "failed to patch %s: %#lx, kept unpatched\n", debugstr_w(patch->File->TargetPath), GetLastError() );
++    }
+     else
+     {
+         WARN( "failed to patch %s: %#lx\n", debugstr_w(patch->File->TargetPath), GetLastError() );

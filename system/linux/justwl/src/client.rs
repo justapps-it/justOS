@@ -14,18 +14,23 @@
 //! the screen's scale, for sharp HiDPI drawing), `wl_seat` with pointer and
 //! keyboard, `xdg_wm_base` with toplevels and popups (placed with their
 //! positioner inside the window), `wp_viewporter` (surfaces cropped and
-//! scaled: Wine's windows), and the data device (no clipboard yet). A
+//! scaled: Wine's windows), and the data device's selection: the
+//! clipboard, shared with justOS's own (copy and paste; no drag and drop
+//! yet), and pointer constraints with relative motion (a game locks the
+//! pointer, a CAD program confines it to its window). A
 //! toplevel's parent (`set_parent`: a dialog's window) goes to the
 //! desktop, which keeps the dialog above it.
 
 use crate::bridge::{self, Inbox, Input};
 use crate::keymap;
+use justdk::wlbridge as wb;
 use crate::sys::{self, PollFd, Shm};
 use crate::wire::{self, Args, Out};
 use justgfx::gfx::{self, Canvas, Rect};
 use std::collections::{BTreeMap, VecDeque};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Largest window content (units), as for justOS's own programs.
@@ -152,12 +157,18 @@ enum Iface {
     DataManager,
     DataSource,
     DataDevice,
+    DataOffer,
     DecoManager,
     Deco,
     KdeManager,
     KdeDeco,
     Viewporter,
     Viewport,
+    Constraints,
+    LockedPointer,
+    ConfinedPointer,
+    RelManager,
+    RelPointer,
 }
 
 /// The globals, by name (index + 1), with the versions offered.
@@ -172,6 +183,8 @@ const GLOBALS: &[(&str, u32, Iface)] = &[
     ("zxdg_decoration_manager_v1", 1, Iface::DecoManager),
     ("org_kde_kwin_server_decoration_manager", 1, Iface::KdeManager),
     ("wp_viewporter", 1, Iface::Viewporter),
+    ("zwp_pointer_constraints_v1", 1, Iface::Constraints),
+    ("zwp_relative_pointer_manager_v1", 1, Iface::RelManager),
 ];
 
 /// The monitors in units, the primary first.
@@ -480,8 +493,30 @@ struct Client {
     held: u64,
     /// Frame callbacks of surfaces on no window: when to answer them.
     timers: Vec<(u64, u32)>,
+    clip: Clip,
     dead: bool,
 }
+
+/// The selection (the clipboard), between this client and justOS.
+struct Clip {
+    /// The copy on justOS's clipboard the client was last told of (or
+    /// that is its own): 0, none yet.
+    told: u64,
+    /// The client's data source on justOS's clipboard, if any.
+    source: Option<u32>,
+    /// The number of the copy the client's source made, once its text is
+    /// on justOS's clipboard (from the thread that reads it).
+    own: Arc<AtomicU64>,
+    /// The text of the copy the client was last offered.
+    text: Arc<String>,
+    /// The next id for an object of ours (data offers).
+    next_id: u32,
+}
+
+/// Text types a data source may offer, the best first; ours are all UTF-8.
+const TEXT_TYPES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
+/// How long a transfer of the clipboard's text may take (ms).
+const CLIP_TIME: u64 = 5000;
 
 /// Serves one client until it goes.
 pub fn serve(sock: UnixStream) {
@@ -510,6 +545,7 @@ pub fn serve(sock: UnixStream) {
         mods: 0,
         held: 0,
         timers: Vec::new(),
+        clip: Clip { told: 0, source: None, own: Arc::new(AtomicU64::new(0)), text: Arc::new(String::new()), next_id: 0xff00_0000 },
         dead: false,
     }
     .run();
@@ -542,6 +578,7 @@ impl Client {
             for (id, ev) in self.inbox.take() {
                 self.input(id, ev);
             }
+            self.sync_clip();
             self.fire_timers();
             self.sync_windows();
             self.flush();
@@ -834,7 +871,7 @@ impl Client {
                     }
                 }
             }
-            // The data device: enough for programs to start; no clipboard yet.
+            // The data device: the selection (the clipboard).
             (Iface::DataManager, 0) => {
                 let id = a.uint();
                 self.add(id, Iface::DataSource, ver, Data::Source(Vec::new()));
@@ -849,8 +886,31 @@ impl Client {
                     m.push(mime);
                 }
             }
-            (Iface::DataSource, 1) | (Iface::DataDevice, 2) => self.destroyed(obj),
-            (Iface::DataSource, _) | (Iface::DataDevice, _) => {}
+            (Iface::DataSource, 1) => {
+                if self.clip.source == Some(obj) {
+                    self.clip.source = None;
+                }
+                self.destroyed(obj);
+            }
+            (Iface::DataDevice, 1) => {
+                let (source, _serial) = (a.uint(), a.uint());
+                self.set_selection(source);
+            }
+            (Iface::DataDevice, 2) => self.destroyed(obj),
+            (Iface::DataOffer, 1) => {
+                let _mime = a.text();
+                if let Some(fd) = a.fd() {
+                    let text = self.clip.text.clone();
+                    std::thread::spawn(move || {
+                        sys::write_all(fd.as_raw_fd(), text.as_bytes(), CLIP_TIME);
+                    });
+                }
+            }
+            // Ours: no delete_id.
+            (Iface::DataOffer, 2) => {
+                self.objs.remove(&obj);
+            }
+            (Iface::DataSource, _) | (Iface::DataDevice, _) | (Iface::DataOffer, _) => {}
             // Decorations: always the server's.
             // wp_viewporter
             (Iface::Viewporter, 0) => self.destroyed(obj),
@@ -862,6 +922,37 @@ impl Client {
                 self.add(id, Iface::Viewport, 1, Data::Surface(surf));
             }
             (Iface::Viewport, _) => self.viewport_request(obj, op, a),
+            // zwp_pointer_constraints_v1: a game locks the pointer (it then
+            // gets only relative motion), a CAD program confines it to its
+            // window. The desktop does it, for the whole window.
+            (Iface::Constraints, 0) => self.destroyed(obj),
+            (Iface::Constraints, 1 | 2) => {
+                let (id, surf) = (a.uint(), a.uint());
+                let (iface, mode) = match op {
+                    1 => (Iface::LockedPointer, wb::POINTER_LOCKED),
+                    _ => (Iface::ConfinedPointer, wb::POINTER_CONFINED),
+                };
+                if !self.surfs.contains_key(&surf) {
+                    return self.error(obj, 0, "no surface");
+                }
+                self.add(id, iface, 1, Data::Surface(surf));
+                self.constrain(surf, mode);
+                self.out.event(id, 0); // locked / confined
+            }
+            (Iface::LockedPointer | Iface::ConfinedPointer, 0) => {
+                if let Some(surf) = self.surface_of(obj) {
+                    self.constrain(surf, wb::POINTER_FREE);
+                }
+                self.destroyed(obj);
+            }
+            (Iface::LockedPointer | Iface::ConfinedPointer, _) => {}
+            // zwp_relative_pointer_manager_v1
+            (Iface::RelManager, 0) | (Iface::RelPointer, 0) => self.destroyed(obj),
+            (Iface::RelManager, 1) => {
+                let id = a.uint();
+                self.add(id, Iface::RelPointer, 1, Data::None);
+            }
+            (Iface::RelManager, _) | (Iface::RelPointer, _) => {}
             (Iface::DecoManager, 0) => self.destroyed(obj),
             (Iface::DecoManager, 1) => {
                 let (id, top) = (a.uint(), a.uint());
@@ -1894,6 +1985,17 @@ impl Client {
                 // Popups may need to move to stay inside.
                 self.compose(t, None);
             }
+            Input::Relative(dx, dy) => {
+                if self.pointer.is_none() {
+                    return;
+                }
+                let us = crate::sys::uptime_ms().wrapping_mul(1000);
+                let pointers = self.objects_of(Iface::Pointer);
+                for (r, _) in self.objects_of(Iface::RelPointer) {
+                    self.out.event(r, 0).uint((us >> 32) as u32).uint(us as u32).fixed(dx).fixed(dy).fixed(dx).fixed(dy);
+                }
+                self.pointer_frame(&pointers);
+            }
             Input::Drawn => self.drawn(t),
             Input::Close => {
                 if let Some(Surface { role: Role::Top(top), .. }) = self.surfs.get(&t) {
@@ -1901,6 +2003,15 @@ impl Client {
                     self.out.event(id, 1);
                 }
             }
+        }
+    }
+
+    /// Tells the desktop how surface `surf`'s window holds the pointer
+    /// (`wb::POINTER_*`).
+    fn constrain(&mut self, surf: u32, mode: u64) {
+        let Some(t) = self.root(surf) else { return };
+        if let Some(Surface { role: Role::Top(Top { win: Some(w), .. }), .. }) = self.surfs.get(&t) {
+            bridge::constrain(w.lock().handle, mode);
         }
     }
 
@@ -1955,6 +2066,89 @@ impl Client {
             }
         }
         t
+    }
+
+    /// The client made `source` the selection: its text goes to justOS's
+    /// clipboard, read by a thread of its own.
+    fn set_selection(&mut self, source: u32) {
+        let mime = match self.objs.get(&source) {
+            Some(Obj { data: Data::Source(m), .. }) => {
+                TEXT_TYPES.iter().find(|t| m.iter().any(|x| x == *t)).map(|t| t.to_string())
+            }
+            _ => None,
+        };
+        if let Some(old) = self.clip.source.take() {
+            if old != source && self.objs.contains_key(&old) {
+                self.out.event(old, 2);
+            }
+        }
+        let Some(mime) = mime else { return };
+        let Ok((r, w)) = sys::transfer_pipe() else { return };
+        self.clip.source = Some(source);
+        self.clip.own.store(0, Ordering::Relaxed);
+        self.out.event(source, 1).string(&mime).fd(w);
+        let own = self.clip.own.clone();
+        let pid = self.pid;
+        std::thread::spawn(move || {
+            match sys::read_all(r.as_raw_fd(), wb::CLIP_MAX as usize, CLIP_TIME) {
+                Some(b) => {
+                    let text = String::from_utf8_lossy(&b);
+                    let text = text.trim_end_matches('\0');
+                    // 0: justOS did not take it (u64::MAX: no copy of its).
+                    let n = bridge::clip_set(text);
+                    own.store(if n == 0 { u64::MAX } else { n }, Ordering::Relaxed);
+                }
+                None => {
+                    crate::debug!("client {pid}: the selection's text did not come");
+                    own.store(u64::MAX, Ordering::Relaxed);
+                }
+            }
+        });
+    }
+
+    /// Follows justOS's clipboard: a new copy cancels the client's source,
+    /// and is offered to it, with the keyboard or not: Wine keeps the
+    /// clipboard in its desktop process (explorer.exe), which has no window.
+    fn sync_clip(&mut self) {
+        if self.objects_of(Iface::DataDevice).is_empty() && self.clip.source.is_none() {
+            return;
+        }
+        let serial = bridge::clip_serial();
+        if serial == 0 || serial == self.clip.told {
+            return;
+        }
+        let own = self.clip.own.load(Ordering::Relaxed);
+        if self.clip.source.is_some() && own == 0 {
+            // Its text is on the way: nothing to tell yet.
+            return;
+        }
+        if own == serial {
+            // The client's own copy.
+            self.clip.told = serial;
+            return;
+        }
+        if let Some(src) = self.clip.source.take() {
+            if self.objs.contains_key(&src) {
+                self.out.event(src, 2);
+            }
+        }
+        let (text, serial) = bridge::clip_get();
+        self.clip.told = serial;
+        self.clip.text = Arc::new(text);
+        for (dev, ver) in self.objects_of(Iface::DataDevice) {
+            if self.clip.text.is_empty() {
+                self.out.event(dev, 5).object(0);
+                continue;
+            }
+            let id = self.clip.next_id;
+            self.clip.next_id = if id == u32::MAX { 0xff00_0000 } else { id + 1 };
+            self.objs.insert(id, Obj { iface: Iface::DataOffer, version: ver, data: Data::None });
+            self.out.event(dev, 0).uint(id);
+            for t in TEXT_TYPES {
+                self.out.event(id, 0).string(t);
+            }
+            self.out.event(dev, 5).object(id);
+        }
     }
 
     fn focus_keyboard(&mut self, to: Option<u32>) {
@@ -2155,8 +2349,11 @@ fn windows_frame(s: &Surface) -> Option<[i32; 4]> {
 
 /// Windows programs (as Wine names them: the program's file) whose main
 /// windows draw their own title row, with their own window buttons at the
-/// right: Microsoft Office's.
+/// right: Microsoft Office's, and Adobe Acrobat's (Reader's too, which is
+/// the same program).
 const OWN_TITLE: &[&str] = &[
+    "acrobat.exe",
+    "acrord32.exe",
     "winword.exe",
     "excel.exe",
     "powerpnt.exe",
