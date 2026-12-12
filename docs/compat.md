@@ -857,7 +857,24 @@ sorgenti di ATL prima di compilarli) e in `atl.sh`:
   BouncyCastle falliva e Organic Maps si chiudeva; c'è anche `SizeF`.
 - **Layout.** Un `ViewTreeObserver` solo finché la view non è in una
   finestra: i listener `onGlobalLayout` aggiunti prima andavano persi e il
-  mese di Fossify Calendar restava vuoto.
+  mese di Fossify Calendar restava vuoto. Il `Canvas` di una view ha le
+  dimensioni della view (Fossify Calendar disegnava la griglia del mese
+  in uno spazio largo zero), e un `RenderNode` tiene la posizione separata
+  dalla traslazione: le parti delle schermate Compose di Thunderbird
+  finivano una sopra l'altra.
+- **Disegno.** Le matrici del `Canvas` arrivano a GTK come traslazione,
+  rotazione e scala: una matrice qualsiasi per GTK è 3D, e il renderer
+  cairo la disegnava come un rettangolo rosa (le miniature di Fossify
+  Gallery). `LinearGradient`, `RadialGradient`, `SweepGradient`,
+  `BitmapShader` e `ComposeShader` disegnano davvero (il logo di
+  Thunderbird era nero), e `getPixel`/`setPixel` di `Bitmap` leggono e
+  scrivono i colori nell'ordine giusto senza chiudere l'app.
+- **Permessi.** `requestPermissions` risponde all'app
+  (`onRequestPermissionsResult`, con la pausa e la ripresa dell'attività
+  come su Android), e le app scritte per prima di Android 6 hanno i
+  permessi dall'installazione, tranne fotocamera e microfono: Organic
+  Maps restava fermo sulla schermata iniziale. `Environment` risponde
+  anche alle domande sulle cartelle esterne.
 - `atl-run --exec programma` esegue un programma qualsiasi nel contenitore
   (per le diagnosi); `busybox --install` ci mette i comandi di base.
 
