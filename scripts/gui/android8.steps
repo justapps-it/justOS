@@ -1,0 +1,32 @@
+# Organic Maps downloads its world map and shows it; buttons take their
+# enabled and pressed colors. File Manager and Catima as a check.
+#
+# download maps.apk gh:organicmaps/organicmaps:[^/]*\.apk
+# download files.apk gh:FossifyOrg/File-Manager:[^/]*\.apk
+# download catima.apk gh:CatimaLoyalty/Android:[^/]*\.apk
+serial install android
+until 900 /opt/android/atl-run
+wait 5
+serial sys:/home/maps.apk &
+wait 150
+shot maps
+click 800 642
+wait 60
+shot maps-dl
+wait 180
+shot maps-map
+wait 120
+shot maps-map2
+key alt-f4
+wait 10
+serial sys:/home/files.apk &
+wait 120
+shot files
+key alt-f4
+wait 10
+serial sys:/home/catima.apk &
+wait 120
+shot catima
+key alt-f4
+wait 10
+shot end

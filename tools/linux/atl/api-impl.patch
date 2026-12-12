@@ -2285,6 +2285,191 @@ index 392415c..1e2e846 100644
  	protected native long native_constructor();
  	protected native void native_invalidate(long paintable);
  	protected native void native_draw(long paintable, long snapshot, int width, int height);
+diff --git a/src/api-impl/android/graphics/drawable/DrawableContainer.java b/src/api-impl/android/graphics/drawable/DrawableContainer.java
+index b994069..08ed532 100644
+--- a/src/api-impl/android/graphics/drawable/DrawableContainer.java
++++ b/src/api-impl/android/graphics/drawable/DrawableContainer.java
+@@ -7,6 +7,14 @@ public class DrawableContainer extends Drawable {
+ 
+ 	private DrawableContainerState state;
+ 	private int curIndex = -1;
++	private int[] bounds;
++
++	@Override
++	protected boolean onStateChange(int[] stateSet) {
++		if (curIndex != -1 && state.drawables[curIndex].isStateful())
++			return state.drawables[curIndex].setState(stateSet);
++		return false;
++	}
+ 
+ 	protected native long native_constructor();
+ 	protected native void native_selectChild(long container, long child);
+@@ -18,7 +26,13 @@ public class DrawableContainer extends Drawable {
+ 	public boolean selectDrawable(int idx) {
+ 		if (idx >= 0 && idx < state.childCount && idx != curIndex && state.drawables[idx] != null) {
+ 			curIndex = idx;
+-			native_selectChild(paintable, state.drawables[idx].paintable);
++			Drawable d = state.drawables[idx];
++			// The chosen child takes over the container's state and bounds.
++			if (d.isStateful())
++				d.setState(getState());
++			if (bounds != null)
++				d.setBounds(bounds[0], bounds[1], bounds[2], bounds[3]);
++			native_selectChild(paintable, d.paintable);
+ 			invalidateSelf();
+ 			return true;
+ 		}
+@@ -108,6 +122,7 @@ public class DrawableContainer extends Drawable {
+ 
+ 	@Override
+ 	public void setBounds(int left, int top, int right, int bottom) {
++		bounds = new int[] {left, top, right, bottom};
+ 		if (curIndex != -1)
+ 			state.drawables[curIndex].setBounds(left, top, right, bottom);
+ 	}
+diff --git a/src/api-impl/android/graphics/drawable/GradientDrawable.java b/src/api-impl/android/graphics/drawable/GradientDrawable.java
+index 0edb257..f404d3c 100644
+--- a/src/api-impl/android/graphics/drawable/GradientDrawable.java
++++ b/src/api-impl/android/graphics/drawable/GradientDrawable.java
+@@ -640,11 +640,58 @@ public class GradientDrawable extends Drawable {
+ 	 * @see #setColors(int[])
+ 	 */
+ 	public void setColor(int argb) {
++		mGradientState.mSolidColors = null;
+ 		mGradientState.setSolidColor(argb);
+ 		mFillPaint.setColor(argb);
+ 		invalidateSelf();
+ 	}
+ 
++	/* A color state list (a button's colors, with the disabled one first)
++	 * is drawn in the color for the drawable's state. */
++	public void setColor(ColorStateList colors) {
++		if (colors == null) {
++			setColor(0);
++			return;
++		}
++		int argb = colors.getColorForState(getState(), colors.getDefaultColor());
++		mGradientState.setSolidColor(argb);
++		mGradientState.mSolidColors = colors;
++		mFillPaint.setColor(argb);
++		invalidateSelf();
++	}
++
++	public ColorStateList getColor() {
++		return mGradientState.mSolidColors != null ? mGradientState.mSolidColors
++		                                           : (mGradientState.mHasSolidColor ? ColorStateList.valueOf(mGradientState.mSolidColor) : null);
++	}
++
++	@Override
++	public boolean isStateful() {
++		final GradientState s = mGradientState;
++		return super.isStateful() || (s.mSolidColors != null && s.mSolidColors.isStateful()) || (s.mTint != null && s.mTint.isStateful());
++	}
++
++	@Override
++	protected boolean onStateChange(int[] stateSet) {
++		final GradientState s = mGradientState;
++		boolean changed = false;
++		if (s.mSolidColors != null) {
++			int argb = s.mSolidColors.getColorForState(stateSet, s.mSolidColors.getDefaultColor());
++			if (argb != mFillPaint.getColor()) {
++				s.mSolidColor = argb;
++				mFillPaint.setColor(argb);
++				changed = true;
++			}
++		}
++		if (s.mTint != null && s.mTint.isStateful()) {
++			mTintFilter = updateTintFilter(mTintFilter, s.mTint, s.mTintMode);
++			changed = true;
++		}
++		if (changed)
++			invalidateSelf();
++		return changed;
++	}
++
+ 	@Override
+ 	public int getChangingConfigurations() {
+ 		return super.getChangingConfigurations() | mGradientState.mChangingConfigurations;
+@@ -1011,8 +1058,13 @@ public class GradientDrawable extends Drawable {
+ 				                     com.android.internal.R.styleable.GradientDrawableSolid);
+ 				int argb = a.getColor(
+ 				    com.android.internal.R.styleable.GradientDrawableSolid_color, 0);
++				ColorStateList colors = a.getColorStateList(
++				    com.android.internal.R.styleable.GradientDrawableSolid_color);
+ 				a.recycle();
+-				setColor(argb);
++				if (colors != null && colors.isStateful())
++					setColor(colors);
++				else
++					setColor(argb);
+ 			} else if (name.equals("stroke")) {
+ 				a = obtainAttributes(r, theme, attrs,
+ 				                     com.android.internal.R.styleable.GradientDrawableStroke);
+@@ -1145,6 +1197,7 @@ public class GradientDrawable extends Drawable {
+ 		private boolean mOpaque;
+ 
+ 		ColorStateList mTint = null;
++		ColorStateList mSolidColors = null;
+ 		PorterDuff.Mode mTintMode = DEFAULT_TINT_MODE;
+ 
+ 		GradientState(Orientation orientation, int[] colors) {
+@@ -1190,6 +1243,7 @@ public class GradientDrawable extends Drawable {
+ 			mOpaque = state.mOpaque;
+ 
+ 			mTint = state.mTint;
++			mSolidColors = state.mSolidColors;
+ 			mTintMode = state.mTintMode;
+ 		}
+ 
+diff --git a/src/api-impl/android/graphics/drawable/LayerDrawable.java b/src/api-impl/android/graphics/drawable/LayerDrawable.java
+index cb4d5c9..6e1f63d 100644
+--- a/src/api-impl/android/graphics/drawable/LayerDrawable.java
++++ b/src/api-impl/android/graphics/drawable/LayerDrawable.java
+@@ -331,10 +331,9 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
+ 	// overrides from Drawable.Callback
+ 
+ 	public void invalidateDrawable(Drawable who) {
+-		final Callback callback = getCallback();
+-		if (callback != null) {
+-			callback.invalidateDrawable(this);
+-		}
++		// The layers are drawn into this drawable's own paintable, which
++		// has to be redrawn too.
++		invalidateSelf();
+ 	}
+ 
+ 	public void scheduleDrawable(Drawable who, Runnable what, long when) {
+@@ -476,12 +475,17 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
+ 		return mLayerState.mAutoMirrored;
+ 	}*/
+ 
+-	/*@Override
++	@Override
+ 	public boolean isStateful() {
+-		return mLayerState.isStateful();
+-	}*/
++		final ChildDrawable[] array = mLayerState.mChildren;
++		for (int i = 0; i < mLayerState.mNum; i++) {
++			if (array[i].mDrawable.isStateful())
++				return true;
++		}
++		return false;
++	}
+ 
+-	/*@Override
++	@Override
+ 	protected boolean onStateChange(int[] state) {
+ 		final ChildDrawable[] array = mLayerState.mChildren;
+ 		final int N = mLayerState.mNum;
+@@ -500,7 +504,7 @@ public class LayerDrawable extends Drawable implements Drawable.Callback {
+ 			onBoundsChange(getBounds());
+ 		}
+ 		return changed;
+-	}*/
++	}
+ 
+ 	/*@Override
+ 	protected boolean onLevelChange(int level) {
 diff --git a/src/api-impl/android/location/LocationManager.java b/src/api-impl/android/location/LocationManager.java
 index 9d02993..41e071b 100644
 --- a/src/api-impl/android/location/LocationManager.java
@@ -2735,10 +2920,50 @@ index 2a7b7ec..6f38f28 100644
  
  		/**
 diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
-index ab26061..e11176d 100644
+index ab26061..0c990e4 100644
 --- a/src/api-impl/android/view/View.java
 +++ b/src/api-impl/android/view/View.java
-@@ -1149,8 +1149,11 @@ public class View implements Drawable.Callback {
+@@ -1125,11 +1125,36 @@ public class View implements Drawable.Callback {
+ 	}
+ 
+ 	protected int[] onCreateDrawableState(int extraSpace) {
+-		return new int[0];
++		int[] states = new int[5];
++		int n = 0;
++		states[n++] = R.attr.state_window_focused;
++		if (atl_enabled)
++			states[n++] = R.attr.state_enabled;
++		if (pressed)
++			states[n++] = R.attr.state_pressed;
++		if (selected)
++			states[n++] = R.attr.state_selected;
++		if (activated)
++			states[n++] = R.attr.state_activated;
++		int[] result = new int[n + extraSpace];
++		System.arraycopy(states, 0, result, 0, n);
++		return result;
++	}
++
++	protected static int[] mergeDrawableStates(int[] baseState, int[] additionalState) {
++		int i = baseState.length - 1;
++		while (i >= 0 && baseState[i] == 0)
++			i--;
++		System.arraycopy(additionalState, 0, baseState, i + 1, additionalState.length);
++		return baseState;
+ 	}
+ 
+-	protected static int[] mergeDrawableStates(int[] curState, int[] newState) {
+-		return new int[0];
++	/* The background's colors depend on the state (a Material button's tint
++	 * list has its disabled color first): it is told the state when it is
++	 * set and whenever the state changes. */
++	protected void drawableStateChanged() {
++		if (background != null && background.isStateful() && background.setState(getDrawableState()))
++			invalidate();
+ 	}
+ 
+ 	public View findViewById(int id) {
+@@ -1149,8 +1174,11 @@ public class View implements Drawable.Callback {
  			native_drawChildren(widget, ((GskCanvas)canvas).snapshot);
  	}
  	public void draw(Canvas canvas) {
@@ -2751,7 +2976,29 @@ index ab26061..e11176d 100644
  		onDraw(canvas);
  		// HACK: catch non critical exceptions happening in some composeUI apps
  		try {
-@@ -1349,7 +1352,10 @@ public class View implements Drawable.Callback {
+@@ -1334,12 +1362,18 @@ public class View implements Drawable.Callback {
+ 		Slog.w(TAG, "calling setPressed on " + this + " with value: " + pressed);
+ 		if (this.pressed != pressed) {
+ 			this.pressed = pressed;
+-			if (background != null && background.isStateful())
+-				background.setState(getDrawableState());
++			refreshDrawableState();
+ 		}
+ 	}
+ 
+-	public void setSelected(boolean selected) {}
++	private boolean selected;
++	private boolean activated;
++	public void setSelected(boolean selected) {
++		if (this.selected != selected) {
++			this.selected = selected;
++			refreshDrawableState();
++		}
++	}
+ 
+ 	public native Window native_get_window(long widget);
+ 	public ViewTreeObserver getViewTreeObserver() {
+@@ -1349,7 +1383,10 @@ public class View implements Drawable.Callback {
  				window.view_tree_observer = new ViewTreeObserver(window);
  			return window.view_tree_observer;
  		} else {
@@ -2763,6 +3010,75 @@ index ab26061..e11176d 100644
  			return floating_observer;
  		}
  	}
+@@ -1530,6 +1567,7 @@ public class View implements Drawable.Callback {
+ 	}
+ 
+ 	public void refreshDrawableState() {
++		drawableStateChanged();
+ 	}
+ 
+ 	public void setDescendantFocusability(int value) {}
+@@ -1547,8 +1585,11 @@ public class View implements Drawable.Callback {
+ 	public void setClickable(boolean clickable) {}
+ 
+ 	public void setEnabled(boolean enabled) {
++		boolean changed = atl_enabled != enabled;
+ 		atl_enabled = enabled;
+ 		native_setVisibility(widget, visibility, alpha, atl_enabled);
++		if (changed)
++			refreshDrawableState();
+ 	}
+ 
+ 	public CharSequence getContentDescription() {
+@@ -1729,6 +1770,8 @@ public class View implements Drawable.Callback {
+ 			backgroundDrawable.setCallback(this);
+ 			if (backgroundTint != 0)
+ 				backgroundDrawable.setTint(backgroundTint);
++			if (backgroundDrawable.isStateful())
++				backgroundDrawable.setState(getDrawableState());
+ 		}
+ 		native_setBackgroundDrawable(widget, backgroundDrawable != null ? backgroundDrawable.paintable : 0);
+ 	}
+@@ -1821,7 +1864,7 @@ public class View implements Drawable.Callback {
+ 			on_layout_change_listeners.remove(listener);
+ 	}
+ 
+-	public boolean isSelected() { return false; }
++	public boolean isSelected() { return selected; }
+ 
+ 	public void sendAccessibilityEvent(int eventType) {}
+ 
+@@ -1832,9 +1875,14 @@ public class View implements Drawable.Callback {
+ 		this.minWidth = minWidth;
+ 	}
+ 
+-	public void setActivated(boolean activated) {}
++	public void setActivated(boolean activated) {
++		if (this.activated != activated) {
++			this.activated = activated;
++			refreshDrawableState();
++		}
++	}
+ 
+-	public boolean isActivated() { return false; }
++	public boolean isActivated() { return activated; }
+ 
+ 	public int getVisibility() { return visibility; }
+ 
+@@ -1851,12 +1899,7 @@ public class View implements Drawable.Callback {
+ 	}
+ 
+ 	public final int[] getDrawableState() {
+-		int[] state = new int[2];
+-		state[0] = R.attr.state_enabled;
+-		if (pressed) {
+-			state[1] = R.attr.state_pressed;
+-		}
+-		return state;
++		return onCreateDrawableState(0);
+ 	}
+ 
+ 	public float getRotation() { return 0.f; }
 diff --git a/src/api-impl/android/widget/TextClock.java b/src/api-impl/android/widget/TextClock.java
 index 41eda08..53bdf9f 100644
 --- a/src/api-impl/android/widget/TextClock.java
