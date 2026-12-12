@@ -1,0 +1,622 @@
+windows.storage.applicationdata: Windows.Storage.Streams.DataWriter.
+
+Telegram Desktop keeps a DataWriter as a member of its media controls
+and creates it outside any error handling when it starts; Wine 10.0 has
+no class for it, so the activation threw and Telegram closed at once.
+A DataWriter now collects what is written in memory (numbers in either
+byte order, strings in UTF-8 or UTF-16, bytes); storing it to a stream
+fails with E_NOTIMPL, which Telegram handles. The Windows.Storage.Streams
+classes are registered with this DLL; the others are still not there.
+
+diff --git a/dlls/windows.storage.applicationdata/Makefile.in b/dlls/windows.storage.applicationdata/Makefile.in
+index f712fef..fd0a07b 100644
+--- a/dlls/windows.storage.applicationdata/Makefile.in
++++ b/dlls/windows.storage.applicationdata/Makefile.in
+@@ -4,4 +4,6 @@ IMPORTS = combase
+ SOURCES = \
+ 	applicationdata.c \
+ 	classes.idl \
+-	main.c
++	datawriter.c \
++	main.c \
++	streams.idl
+diff --git a/dlls/windows.storage.applicationdata/datawriter.c b/dlls/windows.storage.applicationdata/datawriter.c
+new file mode 100644
+index 0000000..329ea0a
+--- /dev/null
++++ b/dlls/windows.storage.applicationdata/datawriter.c
+@@ -0,0 +1,538 @@
++/* WinRT Windows.Storage.Streams.DataWriter Implementation
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(data);
++
++/* A data writer that collects what is written in memory. Programs such as
++ * Telegram create one as a member of an object and only store it later, so
++ * creating and filling one has to work; storing to a stream is not done. */
++struct data_writer
++{
++    IDataWriter IDataWriter_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++    IOutputStream *stream;
++    BYTE *data;
++    UINT32 size;
++    UINT32 capacity;
++    UnicodeEncoding encoding;
++    ByteOrder order;
++};
++
++static inline struct data_writer *impl_from_IDataWriter( IDataWriter *iface )
++{
++    return CONTAINING_RECORD( iface, struct data_writer, IDataWriter_iface );
++}
++
++static HRESULT WINAPI writer_QueryInterface( IDataWriter *iface, REFIID iid, void **out )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IDataWriter ))
++    {
++        *out = &impl->IDataWriter_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
++    if (IsEqualGUID( iid, &IID_IClosable ))
++    {
++        *out = &impl->IClosable_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI writer_AddRef( IDataWriter *iface )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI writer_Release( IDataWriter *iface )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        if (impl->stream) IOutputStream_Release( impl->stream );
++        free( impl->data );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI writer_GetIids( IDataWriter *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI writer_GetRuntimeClassName( IDataWriter *iface, HSTRING *class_name )
++{
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( RuntimeClass_Windows_Storage_Streams_DataWriter,
++                                wcslen( RuntimeClass_Windows_Storage_Streams_DataWriter ), class_name );
++}
++
++static HRESULT WINAPI writer_GetTrustLevel( IDataWriter *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT writer_append( struct data_writer *impl, const void *data, UINT32 size )
++{
++    if (size > impl->capacity - impl->size)
++    {
++        UINT32 capacity = max( 64, impl->capacity );
++        BYTE *buffer;
++
++        while (capacity - impl->size < size)
++        {
++            if (capacity > 0x7fffffff) return E_OUTOFMEMORY;
++            capacity *= 2;
++        }
++        if (!(buffer = realloc( impl->data, capacity ))) return E_OUTOFMEMORY;
++        impl->data = buffer;
++        impl->capacity = capacity;
++    }
++    memcpy( impl->data + impl->size, data, size );
++    impl->size += size;
++    return S_OK;
++}
++
++/* Appends a number in the writer's byte order. */
++static HRESULT writer_append_number( struct data_writer *impl, const void *data, UINT32 size )
++{
++    BYTE swapped[16];
++    UINT32 i;
++
++    if (impl->order == ByteOrder_LittleEndian) return writer_append( impl, data, size );
++    for (i = 0; i < size; i++) swapped[i] = ((const BYTE *)data)[size - 1 - i];
++    return writer_append( impl, swapped, size );
++}
++
++static HRESULT WINAPI writer_get_UnstoredBufferLength( IDataWriter *iface, UINT32 *value )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl->size;
++    return S_OK;
++}
++
++static HRESULT WINAPI writer_get_UnicodeEncoding( IDataWriter *iface, UnicodeEncoding *value )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl->encoding;
++    return S_OK;
++}
++
++static HRESULT WINAPI writer_put_UnicodeEncoding( IDataWriter *iface, UnicodeEncoding value )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl->encoding = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI writer_get_ByteOrder( IDataWriter *iface, ByteOrder *value )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl->order;
++    return S_OK;
++}
++
++static HRESULT WINAPI writer_put_ByteOrder( IDataWriter *iface, ByteOrder value )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl->order = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI writer_WriteByte( IDataWriter *iface, BYTE value )
++{
++    return writer_append( impl_from_IDataWriter( iface ), &value, 1 );
++}
++
++static HRESULT WINAPI writer_WriteBytes( IDataWriter *iface, UINT32 value_size, BYTE *value )
++{
++    TRACE( "iface %p, value_size %u, value %p.\n", iface, value_size, value );
++    if (value_size && !value) return E_POINTER;
++    return writer_append( impl_from_IDataWriter( iface ), value, value_size );
++}
++
++static HRESULT WINAPI writer_WriteBuffer( IDataWriter *iface, IBuffer *buffer )
++{
++    FIXME( "iface %p, buffer %p stub!\n", iface, buffer );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI writer_WriteBufferRange( IDataWriter *iface, IBuffer *buffer, UINT32 start, UINT32 count )
++{
++    FIXME( "iface %p, buffer %p, start %u, count %u stub!\n", iface, buffer, start, count );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI writer_WriteBoolean( IDataWriter *iface, boolean value )
++{
++    BYTE byte = value ? 1 : 0;
++    return writer_append( impl_from_IDataWriter( iface ), &byte, 1 );
++}
++
++static HRESULT WINAPI writer_WriteGuid( IDataWriter *iface, GUID value )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    HRESULT hr;
++
++    if (FAILED(hr = writer_append_number( impl, &value.Data1, 4 ))) return hr;
++    if (FAILED(hr = writer_append_number( impl, &value.Data2, 2 ))) return hr;
++    if (FAILED(hr = writer_append_number( impl, &value.Data3, 2 ))) return hr;
++    return writer_append( impl, value.Data4, 8 );
++}
++
++#define WRITER_NUMBER( name, type )                                                \
++    static HRESULT WINAPI writer_Write##name( IDataWriter *iface, type value )     \
++    {                                                                              \
++        return writer_append_number( impl_from_IDataWriter( iface ), &value, sizeof(value) ); \
++    }
++
++WRITER_NUMBER( Int16, INT16 )
++WRITER_NUMBER( Int32, INT32 )
++WRITER_NUMBER( Int64, INT64 )
++WRITER_NUMBER( UInt16, UINT16 )
++WRITER_NUMBER( UInt32, UINT32 )
++WRITER_NUMBER( UInt64, UINT64 )
++WRITER_NUMBER( Single, FLOAT )
++WRITER_NUMBER( Double, DOUBLE )
++
++static HRESULT WINAPI writer_WriteDateTime( IDataWriter *iface, DateTime value )
++{
++    return writer_append_number( impl_from_IDataWriter( iface ), &value.UniversalTime, sizeof(INT64) );
++}
++
++static HRESULT WINAPI writer_WriteTimeSpan( IDataWriter *iface, TimeSpan value )
++{
++    return writer_append_number( impl_from_IDataWriter( iface ), &value.Duration, sizeof(INT64) );
++}
++
++/* Writes the string in the writer's encoding, or only measures it when
++ * impl is NULL. The count is in code units of that encoding. */
++static HRESULT writer_string( struct data_writer *impl, UnicodeEncoding encoding, HSTRING value, UINT32 *count )
++{
++    UINT32 length, i;
++    const WCHAR *str = WindowsGetStringRawBuffer( value, &length );
++    HRESULT hr = S_OK;
++
++    if (!count) return E_POINTER;
++
++    if (encoding == UnicodeEncoding_Utf8)
++    {
++        int size = length ? WideCharToMultiByte( CP_UTF8, 0, str, length, NULL, 0, NULL, NULL ) : 0;
++        char *utf8;
++
++        *count = size;
++        if (!impl || !size) return S_OK;
++        if (!(utf8 = malloc( size ))) return E_OUTOFMEMORY;
++        WideCharToMultiByte( CP_UTF8, 0, str, length, utf8, size, NULL, NULL );
++        hr = writer_append( impl, utf8, size );
++        free( utf8 );
++        return hr;
++    }
++
++    *count = length;
++    if (!impl) return S_OK;
++    for (i = 0; i < length && SUCCEEDED(hr); i++)
++    {
++        BYTE bytes[2] = { str[i] & 0xff, str[i] >> 8 };
++        if (encoding == UnicodeEncoding_Utf16BE) { BYTE b = bytes[0]; bytes[0] = bytes[1]; bytes[1] = b; }
++        hr = writer_append( impl, bytes, 2 );
++    }
++    return hr;
++}
++
++static HRESULT WINAPI writer_WriteString( IDataWriter *iface, HSTRING value, UINT32 *code_unit_count )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    TRACE( "iface %p, value %s, code_unit_count %p.\n", iface, debugstr_hstring( value ), code_unit_count );
++    return writer_string( impl, impl->encoding, value, code_unit_count );
++}
++
++static HRESULT WINAPI writer_MeasureString( IDataWriter *iface, HSTRING value, UINT32 *code_unit_count )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++    TRACE( "iface %p, value %s, code_unit_count %p.\n", iface, debugstr_hstring( value ), code_unit_count );
++    return writer_string( NULL, impl->encoding, value, code_unit_count );
++}
++
++static HRESULT WINAPI writer_StoreAsync( IDataWriter *iface, IAsyncOperation_UINT32 **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI writer_FlushAsync( IDataWriter *iface, IAsyncOperation_boolean **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI writer_DetachBuffer( IDataWriter *iface, IBuffer **buffer )
++{
++    FIXME( "iface %p, buffer %p stub!\n", iface, buffer );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI writer_DetachStream( IDataWriter *iface, IOutputStream **output_stream )
++{
++    struct data_writer *impl = impl_from_IDataWriter( iface );
++
++    TRACE( "iface %p, output_stream %p.\n", iface, output_stream );
++
++    if (!impl->stream) return E_ILLEGAL_METHOD_CALL;
++    *output_stream = impl->stream;
++    impl->stream = NULL;
++    return S_OK;
++}
++
++static const struct IDataWriterVtbl writer_vtbl =
++{
++    writer_QueryInterface,
++    writer_AddRef,
++    writer_Release,
++    /* IInspectable methods */
++    writer_GetIids,
++    writer_GetRuntimeClassName,
++    writer_GetTrustLevel,
++    /* IDataWriter methods */
++    writer_get_UnstoredBufferLength,
++    writer_get_UnicodeEncoding,
++    writer_put_UnicodeEncoding,
++    writer_get_ByteOrder,
++    writer_put_ByteOrder,
++    writer_WriteByte,
++    writer_WriteBytes,
++    writer_WriteBuffer,
++    writer_WriteBufferRange,
++    writer_WriteBoolean,
++    writer_WriteGuid,
++    writer_WriteInt16,
++    writer_WriteInt32,
++    writer_WriteInt64,
++    writer_WriteUInt16,
++    writer_WriteUInt32,
++    writer_WriteUInt64,
++    writer_WriteSingle,
++    writer_WriteDouble,
++    writer_WriteDateTime,
++    writer_WriteTimeSpan,
++    writer_WriteString,
++    writer_MeasureString,
++    writer_StoreAsync,
++    writer_FlushAsync,
++    writer_DetachBuffer,
++    writer_DetachStream,
++};
++
++DEFINE_IINSPECTABLE( writer_closable, IClosable, struct data_writer, IDataWriter_iface )
++
++static HRESULT WINAPI writer_closable_Close( IClosable *iface )
++{
++    struct data_writer *impl = impl_from_IClosable( iface );
++
++    TRACE( "iface %p.\n", iface );
++
++    if (impl->stream)
++    {
++        IOutputStream_Release( impl->stream );
++        impl->stream = NULL;
++    }
++    impl->size = 0;
++    return S_OK;
++}
++
++static const struct IClosableVtbl writer_closable_vtbl =
++{
++    writer_closable_QueryInterface,
++    writer_closable_AddRef,
++    writer_closable_Release,
++    /* IInspectable methods */
++    writer_closable_GetIids,
++    writer_closable_GetRuntimeClassName,
++    writer_closable_GetTrustLevel,
++    /* IClosable methods */
++    writer_closable_Close,
++};
++
++static HRESULT create_writer( IOutputStream *stream, IDataWriter **out )
++{
++    struct data_writer *impl;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IDataWriter_iface.lpVtbl = &writer_vtbl;
++    impl->IClosable_iface.lpVtbl = &writer_closable_vtbl;
++    impl->ref = 1;
++    impl->encoding = UnicodeEncoding_Utf8;
++    impl->order = ByteOrder_LittleEndian;
++    if ((impl->stream = stream)) IOutputStream_AddRef( stream );
++
++    *out = &impl->IDataWriter_iface;
++    TRACE( "created data writer %p.\n", *out );
++    return S_OK;
++}
++
++struct data_writer_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IDataWriterFactory IDataWriterFactory_iface;
++    LONG ref;
++};
++
++static inline struct data_writer_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct data_writer_statics, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct data_writer_statics *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IActivationFactory ))
++    {
++        *out = &impl->IActivationFactory_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
++    if (IsEqualGUID( iid, &IID_IDataWriterFactory ))
++    {
++        *out = &impl->IDataWriterFactory_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    struct data_writer_statics *impl = impl_from_IActivationFactory( iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    struct data_writer_statics *impl = impl_from_IActivationFactory( iface );
++    return InterlockedDecrement( &impl->ref );
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    return create_writer( NULL, (IDataWriter **)instance );
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( data_writer_factory, IDataWriterFactory, struct data_writer_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI data_writer_factory_CreateDataWriter( IDataWriterFactory *iface, IOutputStream *output_stream,
++                                                            IDataWriter **data_writer )
++{
++    TRACE( "iface %p, output_stream %p, data_writer %p.\n", iface, output_stream, data_writer );
++    if (!output_stream) return E_POINTER;
++    return create_writer( output_stream, data_writer );
++}
++
++static const struct IDataWriterFactoryVtbl data_writer_factory_vtbl =
++{
++    data_writer_factory_QueryInterface,
++    data_writer_factory_AddRef,
++    data_writer_factory_Release,
++    /* IInspectable methods */
++    data_writer_factory_GetIids,
++    data_writer_factory_GetRuntimeClassName,
++    data_writer_factory_GetTrustLevel,
++    /* IDataWriterFactory methods */
++    data_writer_factory_CreateDataWriter,
++};
++
++static struct data_writer_statics data_writer_statics =
++{
++    {&factory_vtbl},
++    {&data_writer_factory_vtbl},
++    1,
++};
++
++IActivationFactory *data_writer_factory = &data_writer_statics.IActivationFactory_iface;
+diff --git a/dlls/windows.storage.applicationdata/main.c b/dlls/windows.storage.applicationdata/main.c
+index 508ba0d..5e5eae3 100644
+--- a/dlls/windows.storage.applicationdata/main.c
++++ b/dlls/windows.storage.applicationdata/main.c
+@@ -40,6 +40,8 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+ 
+     if (!wcscmp( buffer, RuntimeClass_Windows_Storage_ApplicationData ))
+         IActivationFactory_QueryInterface( application_data_factory, &IID_IActivationFactory, (void **)factory );
++    if (!wcscmp( buffer, RuntimeClass_Windows_Storage_Streams_DataWriter ))
++        IActivationFactory_QueryInterface( data_writer_factory, &IID_IActivationFactory, (void **)factory );
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/windows.storage.applicationdata/private.h b/dlls/windows.storage.applicationdata/private.h
+index 6eebc9b..45d8076 100644
+--- a/dlls/windows.storage.applicationdata/private.h
++++ b/dlls/windows.storage.applicationdata/private.h
+@@ -33,9 +33,11 @@
+ #define WIDL_using_Windows_Foundation_Collections
+ #include "windows.foundation.h"
+ #define WIDL_using_Windows_Storage
++#define WIDL_using_Windows_Storage_Streams
+ #include "windows.storage.h"
+ 
+ extern IActivationFactory *application_data_factory;
++extern IActivationFactory *data_writer_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/dlls/windows.storage.applicationdata/streams.idl b/dlls/windows.storage.applicationdata/streams.idl
+new file mode 100644
+index 0000000..a700077
+--- /dev/null
++++ b/dlls/windows.storage.applicationdata/streams.idl
+@@ -0,0 +1,21 @@
++/*
++ * Copyright 2026 justOS contributors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep register
++
++#include "windows.storage.streams.idl"

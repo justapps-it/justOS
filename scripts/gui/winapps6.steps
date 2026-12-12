@@ -1,0 +1,36 @@
+# Telegram closed at once: Wine had no Windows.Storage.Streams.DataWriter,
+# which it creates when it starts (now windows-storage-datawriter.patch).
+# Zoom drew three empty windows of a pixel (now left out by justwl).
+#
+# download telegram.exe https://telegram.org/dl/desktop/win64
+# download zoom.msi https://zoom.us/client/latest/ZoomInstallerFull.msi?archType=x64
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\telegram.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-telegram=!errorlevel!"
+until 600 inst-telegram=
+serial ./wine64 cmd /v:on /c "msiexec /i Z:\home\zoom.msi /qn & echo !M!-zoom=!errorlevel!"
+until 900 inst-zoom=
+serial ./wine64 taskkill /f /im Telegram.exe
+wait 10
+serial ./wine64 "C:\users\root\AppData\Roaming\Telegram Desktop\Telegram.exe" &
+wait 90
+shot telegram
+wait 60
+shot telegram2
+serial ./wine64 taskkill /f /im Telegram.exe
+wait 10
+serial ./wine64 "C:\Program Files\Zoom\bin\Zoom.exe" &
+wait 120
+shot zoom
+serial ./wine64 taskkill /f /im Zoom.exe
+wait 10
+serial shutdown
+wait 20

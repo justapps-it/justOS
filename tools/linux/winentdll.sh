@@ -81,6 +81,9 @@
 #    Direct3D devices of a program (Office draws on one, composes on another);
 #  - dxgi-sequential-keep-contents.patch: after a present the back buffer of a
 #    sequential swap chain holds the frame presented, which Office draws on;
+#  - windows-storage-datawriter.patch: Windows.Storage.Streams.DataWriter,
+#    which Telegram Desktop creates when it starts (it closed at once
+#    without it); what is written is kept in memory.
 #  - winewayland-client-stacking.patch (winewayland.so, the Wayland driver,
 #    a Unix library also built here in place of Debian's): the surfaces of
 #    windows drawn with OpenGL or Direct3D are stacked as their windows, a
@@ -124,7 +127,7 @@ SUM=c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601
 WIN=$OUT/usr/lib/x86_64-linux-gnu/wine/x86_64-windows
 KHRONOS=khronos-api_4.6+git20220505-1_all.deb
 KHRONOS_SUM=8564a5c60381df8b5dd789429e1fcac88901401ec4da40acdf6d64ded227ca81
-DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11"
+DLLS="ntdll user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11 windows.storage.applicationdata"
 PROGRAMS="cmd taskkill"
 
 [ -f "$WIN/ntdll.dll" ] || exit 0
