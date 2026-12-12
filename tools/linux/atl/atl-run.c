@@ -93,7 +93,7 @@ static void bind(const char *what, const char *at) {
 }
 
 /* ART takes the time zone's name from /etc/timezone, without which the apps
- * keep to UTC: the tree gets the name the system's /etc/localtime links to
+ * keep to UTC (with the zones' data, see ANDROID_ROOT below): the tree gets the name the system's /etc/localtime links to
  * (/usr/share/zoneinfo/Europe/Rome). */
 static void zone(const char *root) {
     char link[PATH_MAX];
@@ -118,7 +118,7 @@ static void zone(const char *root) {
         return;
     f = fopen(path, "w");
     if (f) {
-        fprintf(f, "%s\n", name);
+        fputs(name, f); /* libcore takes the whole file as the name */
         fclose(f);
     }
 }
@@ -204,6 +204,9 @@ int main(int argc, char **argv) {
      * netlink one reads the routes. */
     setenv("GIO_USE_NETWORK_MONITOR", "netlink", 0);
 
+    /* ART derives its root from libart's place, /usr/lib; libcore reads
+     * it from the environment alone, to find the time zones (tzdata). */
+    setenv("ANDROID_ROOT", "/usr/lib", 0);
     /* GSK's GL renderer draws big glyphs (a clock's digits) as white
      * boxes; cairo draws them right. */
     setenv("GSK_RENDERER", "cairo", 0);

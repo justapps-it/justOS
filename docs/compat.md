@@ -832,8 +832,9 @@ sorgenti di ATL prima di compilarli) e in `atl.sh`:
   KeePassDX si fermava su un drawable `<bitmap>`.
 - **TextClock** mostra l'ora e la tiene aggiornata: la pagina principale
   di Fossify Clock era vuota. `atl-run` scrive in `/etc/timezone` del
-  contenitore il fuso del sistema (ART lo legge da lì; senza, le app
-  restavano in UTC) e fa disegnare GTK con cairo (`GSK_RENDERER`): con GL
+  contenitore il fuso del sistema, e `atl.sh` aggiunge il file `tzdata`
+  di Android (`tools/linux/atl/ZoneData.java`, dalle regole dei fusi del
+  JDK) che ART non trovava: senza, le app restavano in UTC e fa disegnare GTK con cairo (`GSK_RENDERER`): con GL
   le cifre grandi dell'orologio erano rettangoli bianchi.
 - **Sessioni TLS.** `wolfssljni-hostdex.jar` è ricompilato con
   `tools/linux/atl/wolfssljni.patch`: cambiare il timeout di una sessione
