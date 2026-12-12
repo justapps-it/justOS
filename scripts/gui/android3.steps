@@ -1,37 +1,36 @@
-# Images under ATL, on their own: atl-run --exec runs gdk-pixbuf-csource on a
-# PNG of the tree in the same container ATL gets, with glycin's messages, once
-# without glycin's sandbox and once with it, then glycin's loader by itself.
-# Then Fossify Clock, whose page stayed blank (GL context failures), with
-# GTK's renderer on GL and on cairo, and F-Droid for the network callbacks.
+# Images and network under ATL, on their own: atl-run --exec runs
+# gdk-pixbuf-csource on a PNG of the tree in the same container ATL gets
+# (glycin's messages on), and atl-netcheck, what GLib's network monitor
+# says. Then F-Droid (online?), KeePassDX (drawables), and Fossify Clock on
+# cairo, whose clock page stayed blank.
 #
 # download clock.apk gh:FossifyOrg/Clock:[^/]*\.apk
 # download fdroid.apk https://f-droid.org/F-Droid.apk
+# download keepassdx.apk gh:Kunzisoft/KeePassDX:[^/]*libre[^/]*\.apk
 serial install android
 until 900 /opt/android/atl-run
 wait 5
-serial /opt/android/atl-run --exec /bin/sh -c "export G_MESSAGES_DEBUG=all RUST_LOG=debug RUST_BACKTRACE=1 GLYCIN_DISABLE_SANDBOX=1; gdk-pixbuf-csource /usr/share/icons/Adwaita/16x16/places/user-trash.png 2>&1 | head -40; echo csource-rc=$?"
+serial /opt/android/atl-run --exec /bin/sh -c "export G_MESSAGES_DEBUG=all RUST_LOG=debug RUST_BACKTRACE=1 GLYCIN_DISABLE_SANDBOX=1; gdk-pixbuf-csource /usr/share/icons/Adwaita/16x16/places/user-trash.png 2>&1 | head -30; echo csource-rc=$?"
 wait 60
-serial /opt/android/atl-run --exec /bin/sh -c "export G_MESSAGES_DEBUG=all; gdk-pixbuf-csource /usr/share/icons/Adwaita/16x16/places/user-trash.png 2>&1 | head -40; echo sandbox-rc=$?"
-wait 60
-serial /opt/android/atl-run --exec /bin/sh -c "ls -la /usr/libexec/glycin-loaders/2+/; /usr/libexec/glycin-loaders/2+/glycin-image-rs --help 2>&1 | head; echo loader-rc=$?; ls -la /dev/shm /tmp; head -20 /usr/share/glycin-loaders/2+/conf.d/glycin-image-rs.conf"
-wait 30
-serial /opt/android/atl-run --exec /bin/sh -c "ls -la /usr/lib/libEGL* /usr/lib/dri 2>&1 | head; echo GSK=$GSK_RENDERER"
-wait 10
-serial sys:/home/clock.apk &
+serial /opt/android/atl-run --exec /bin/sh -c "ls -la /usr/libexec/glycin-loaders/2+/ /dev/shm /tmp; /usr/libexec/glycin-loaders/2+/glycin-image-rs --help 2>&1 | head; echo loader-rc=$?"
+wait 20
+serial /opt/android/atl-run --exec /bin/sh -c "atl-netcheck; GIO_USE_NETWORK_MONITOR=netlink atl-netcheck"
+wait 20
+serial sys:/home/fdroid.apk &
 wait 240
-shot clock
+shot fdroid
+key alt-f4
+wait 10
+serial sys:/home/keepassdx.apk &
+wait 120
+shot keepassdx
 key alt-f4
 wait 10
 serial export GSK_RENDERER=cairo
 wait 2
 serial sys:/home/clock.apk &
-wait 90
+wait 120
 shot clock-cairo
-key alt-f4
-wait 10
-serial sys:/home/fdroid.apk &
-wait 150
-shot fdroid
 key alt-f4
 wait 10
 shot end

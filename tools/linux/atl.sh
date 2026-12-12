@@ -109,6 +109,8 @@ $SU chroot "$TREE" /usr/bin/fc-cache --system-only
 for d in "$TREE"/usr/share/icons/*/; do
     [ -f "$d/index.theme" ] && $SU chroot "$TREE" /usr/bin/gtk-update-icon-cache -q -t -f "/usr/share/icons/$(basename "$d")"
 done
+# busybox's applets (ls, head…), for atl-run --exec /bin/sh.
+$SU chroot "$TREE" /bin/busybox --install -s
 $SU chown -R "$(id -u):$(id -g)" "$TREE"
 rm -rf "$TREE/var/cache/apk" "$TREE/etc/apk/keys"
 mkdir -p "$TREE/etc/apk/keys" && cp "$OUT/keys"/*.pub "$TREE/etc/apk/keys/"
@@ -125,6 +127,11 @@ done
 cp "$HERE/atl/fonts-local.conf" "$TREE/etc/fonts/local.conf"
 musl-gcc -static -O2 -o "$TREE/atl-run" "$HERE/atl/atl-run.c"
 strip "$TREE/atl-run"
+# atl-netcheck: what GLib's network monitor says, against the tree's GLib.
+mkdir -p "$TREE/usr/local/bin"
+musl-gcc -O2 -o "$TREE/usr/local/bin/atl-netcheck" "$HERE/atl/atl-netcheck.c" -L"$TREE/usr/lib" \
+    -l:libgio-2.0.so.0 -l:libgobject-2.0.so.0 -Wl,--dynamic-linker=/lib/ld-musl-x86_64.so.1 \
+    -Wl,--allow-shlib-undefined -Wl,-rpath-link="$TREE/usr/lib:$TREE/lib"
 # Under a top folder of its own, which the store leaves out as it unpacks
 # into /opt/android. S: not the targets of symbolic links, which would
 # turn ../x into android./x.

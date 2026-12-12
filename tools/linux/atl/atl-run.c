@@ -167,6 +167,10 @@ int main(int argc, char **argv) {
     // drawable came back empty (GDK_IS_PIXBUF assertions, then apps crashing
     // on "needs a valid src"). The app is already confined to this chroot.
     setenv("GLYCIN_DISABLE_SANDBOX", "1", 0);
+    /* GLib picks its systemd network monitor, which without systemd's
+     * /run/systemd/netif always says offline (F-Droid, NewPipe); the
+     * netlink one reads the routes. */
+    setenv("GIO_USE_NETWORK_MONITOR", "netlink", 0);
 
     /* ATL's own options come after the app. */
     char **args = calloc(argc + 2, sizeof *args);
