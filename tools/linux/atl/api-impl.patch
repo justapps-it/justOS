@@ -2537,6 +2537,303 @@ index cb4d5c9..6e1f63d 100644
  
  	/*@Override
  	protected boolean onLevelChange(int level) {
+diff --git a/src/api-impl/android/location/Location.java b/src/api-impl/android/location/Location.java
+index 1517471..b5b94b7 100644
+--- a/src/api-impl/android/location/Location.java
++++ b/src/api-impl/android/location/Location.java
+@@ -1,16 +1,36 @@
+ package android.location;
+ 
+-public class Location {
++import android.os.Bundle;
++import android.os.Parcel;
++import android.os.Parcelable;
++import android.os.SystemClock;
+ 
++public class Location implements Parcelable {
++
++	private String provider = "fused";
+ 	private double latitude;
+ 	private double longitude;
+-	private double altitude;
+-	private double accuracy;
+-	private double speed;
+-	private double bearing;
++	private double altitude = -Double.MAX_VALUE;
++	private double accuracy = -1;
++	private double speed = -1;
++	private double bearing = -1;
+ 	private long timestamp;
++	private long elapsedRealtimeNanos;
++	private float verticalAccuracy = -1;
++	private float speedAccuracy = -1;
++	private float bearingAccuracy = -1;
++	private double mslAltitude = Double.NaN;
++	private float mslAltitudeAccuracy = -1;
++	private boolean mock;
++	private Bundle extras;
+ 
+-	public Location(String provider) {}
++	public Location(String provider) {
++		this.provider = provider;
++	}
++
++	public Location(Location l) {
++		set(l);
++	}
+ 
+ 	/* for internal use */
+ 	public Location(double latitude,
+@@ -27,65 +47,188 @@ public class Location {
+ 		this.speed = speed;
+ 		this.bearing = bearing;
+ 		this.timestamp = timestamp;
+-	}
+-
+-	public double getLatitude() {
+-		return latitude;
+-	}
+-
+-	public void setLatitude(double latitude) {
+-		this.latitude = latitude;
+-	}
+-
+-	public double getLongitude() {
+-		return longitude;
+-	}
+-
+-	public void setLongitude(double longitude) {
+-		this.longitude = longitude;
+-	}
+-
+-	public boolean hasAltitude() {
+-		return altitude != -Double.MAX_VALUE;
+-	}
+-
+-	public double getAltitude() {
+-		return altitude;
+-	}
+-
+-	public boolean hasAccuracy() {
+-		return true;
+-	}
+-
+-	public float getAccuracy() {
+-		return (float)accuracy;
+-	}
+-
+-	public void setAccuracy(float accuracy) {
+-		this.accuracy = accuracy;
+-	}
+-
+-	public boolean hasSpeed() {
+-		return speed != -1;
+-	}
+-
+-	public float getSpeed() {
+-		return (float)speed;
+-	}
+-
+-	public boolean hasBearing() {
+-		return bearing != -1;
+-	}
+-
+-	public float getBearing() {
+-		return (float)bearing;
+-	}
+-
+-	public long getTime() {
+-		return timestamp;
+-	}
+-
+-	public String getProvider() {
+-		return "fused";
+-	}
++		this.elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos();
++	}
++
++	public void set(Location l) {
++		provider = l.provider;
++		latitude = l.latitude;
++		longitude = l.longitude;
++		altitude = l.altitude;
++		accuracy = l.accuracy;
++		speed = l.speed;
++		bearing = l.bearing;
++		timestamp = l.timestamp;
++		elapsedRealtimeNanos = l.elapsedRealtimeNanos;
++		verticalAccuracy = l.verticalAccuracy;
++		speedAccuracy = l.speedAccuracy;
++		bearingAccuracy = l.bearingAccuracy;
++		mslAltitude = l.mslAltitude;
++		mslAltitudeAccuracy = l.mslAltitudeAccuracy;
++		mock = l.mock;
++		extras = l.extras == null ? null : new Bundle(l.extras);
++	}
++
++	public void reset() {
++		set(new Location(provider));
++	}
++
++	public double getLatitude() { return latitude; }
++	public void setLatitude(double latitude) { this.latitude = latitude; }
++	public double getLongitude() { return longitude; }
++	public void setLongitude(double longitude) { this.longitude = longitude; }
++
++	public boolean hasAltitude() { return altitude != -Double.MAX_VALUE; }
++	public double getAltitude() { return hasAltitude() ? altitude : 0; }
++	public void setAltitude(double altitude) { this.altitude = altitude; }
++	public void removeAltitude() { altitude = -Double.MAX_VALUE; }
++
++	public boolean hasAccuracy() { return accuracy >= 0; }
++	public float getAccuracy() { return hasAccuracy() ? (float)accuracy : 0; }
++	public void setAccuracy(float accuracy) { this.accuracy = accuracy; }
++	public void removeAccuracy() { accuracy = -1; }
++
++	public boolean hasSpeed() { return speed >= 0; }
++	public float getSpeed() { return hasSpeed() ? (float)speed : 0; }
++	public void setSpeed(float speed) { this.speed = speed; }
++	public void removeSpeed() { speed = -1; }
++
++	public boolean hasBearing() { return bearing >= 0; }
++	public float getBearing() { return hasBearing() ? (float)bearing : 0; }
++	public void setBearing(float bearing) {
++		float b = bearing % 360f;
++		this.bearing = b < 0 ? b + 360f : b;
++	}
++	public void removeBearing() { bearing = -1; }
++
++	public boolean hasVerticalAccuracy() { return verticalAccuracy >= 0; }
++	public float getVerticalAccuracyMeters() { return hasVerticalAccuracy() ? verticalAccuracy : 0; }
++	public void setVerticalAccuracyMeters(float v) { verticalAccuracy = v; }
++	public void removeVerticalAccuracy() { verticalAccuracy = -1; }
++
++	public boolean hasSpeedAccuracy() { return speedAccuracy >= 0; }
++	public float getSpeedAccuracyMetersPerSecond() { return hasSpeedAccuracy() ? speedAccuracy : 0; }
++	public void setSpeedAccuracyMetersPerSecond(float v) { speedAccuracy = v; }
++	public void removeSpeedAccuracy() { speedAccuracy = -1; }
++
++	public boolean hasBearingAccuracy() { return bearingAccuracy >= 0; }
++	public float getBearingAccuracyDegrees() { return hasBearingAccuracy() ? bearingAccuracy : 0; }
++	public void setBearingAccuracyDegrees(float v) { bearingAccuracy = v; }
++	public void removeBearingAccuracy() { bearingAccuracy = -1; }
++
++	public boolean hasMslAltitude() { return !Double.isNaN(mslAltitude); }
++	public double getMslAltitudeMeters() { return hasMslAltitude() ? mslAltitude : 0; }
++	public void setMslAltitudeMeters(double v) { mslAltitude = v; }
++	public void removeMslAltitude() { mslAltitude = Double.NaN; }
++
++	public boolean hasMslAltitudeAccuracy() { return mslAltitudeAccuracy >= 0; }
++	public float getMslAltitudeAccuracyMeters() { return hasMslAltitudeAccuracy() ? mslAltitudeAccuracy : 0; }
++	public void setMslAltitudeAccuracyMeters(float v) { mslAltitudeAccuracy = v; }
++	public void removeMslAltitudeAccuracy() { mslAltitudeAccuracy = -1; }
++
++	public long getTime() { return timestamp; }
++	public void setTime(long time) { timestamp = time; }
++	public long getElapsedRealtimeNanos() { return elapsedRealtimeNanos; }
++	public void setElapsedRealtimeNanos(long nanos) { elapsedRealtimeNanos = nanos; }
++	public long getElapsedRealtimeMillis() { return elapsedRealtimeNanos / 1000000; }
++	public long getElapsedRealtimeAgeMillis() { return SystemClock.elapsedRealtime() - getElapsedRealtimeMillis(); }
++	public boolean hasElapsedRealtimeUncertaintyNanos() { return false; }
++	public double getElapsedRealtimeUncertaintyNanos() { return 0; }
++
++	public String getProvider() { return provider; }
++	public void setProvider(String provider) { this.provider = provider; }
++
++	public boolean isFromMockProvider() { return mock; }
++	public boolean isMock() { return mock; }
++	public void setMock(boolean mock) { this.mock = mock; }
++
++	public Bundle getExtras() { return extras; }
++	public void setExtras(Bundle extras) { this.extras = extras == null ? null : new Bundle(extras); }
++
++	private static final double EARTH_RADIUS = 6371008.8;
++
++	/* Haversine distance and initial bearing; results[0] distance in
++	 * metres, results[1] initial and results[2] final bearing in degrees. */
++	public static void distanceBetween(double startLatitude, double startLongitude,
++	                                   double endLatitude, double endLongitude, float[] results) {
++		if (results == null || results.length < 1)
++			throw new IllegalArgumentException("results is null or has length < 1");
++		double f1 = Math.toRadians(startLatitude), f2 = Math.toRadians(endLatitude);
++		double df = f2 - f1, dl = Math.toRadians(endLongitude - startLongitude);
++		double a = Math.sin(df / 2) * Math.sin(df / 2) + Math.cos(f1) * Math.cos(f2) * Math.sin(dl / 2) * Math.sin(dl / 2);
++		results[0] = (float)(2 * EARTH_RADIUS * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
++		if (results.length > 1)
++			results[1] = (float)initialBearing(f1, f2, dl);
++		if (results.length > 2)
++			results[2] = (float)((initialBearing(f2, f1, -dl) + 180) % 360);
++	}
++
++	private static double initialBearing(double f1, double f2, double dl) {
++		double y = Math.sin(dl) * Math.cos(f2);
++		double x = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl);
++		double deg = Math.toDegrees(Math.atan2(y, x));
++		return deg > 180 ? deg - 360 : deg;
++	}
++
++	public float distanceTo(Location dest) {
++		float[] r = new float[1];
++		distanceBetween(latitude, longitude, dest.latitude, dest.longitude, r);
++		return r[0];
++	}
++
++	public float bearingTo(Location dest) {
++		float[] r = new float[2];
++		distanceBetween(latitude, longitude, dest.latitude, dest.longitude, r);
++		return r[1];
++	}
++
++	public static final int FORMAT_DEGREES = 0;
++	public static final int FORMAT_MINUTES = 1;
++	public static final int FORMAT_SECONDS = 2;
++
++	public static String convert(double coordinate, int outputType) {
++		StringBuilder sb = new StringBuilder();
++		if (coordinate < 0) {
++			sb.append('-');
++			coordinate = -coordinate;
++		}
++		if (outputType == FORMAT_MINUTES || outputType == FORMAT_SECONDS) {
++			int degrees = (int)Math.floor(coordinate);
++			sb.append(degrees).append(':');
++			coordinate = (coordinate - degrees) * 60;
++			if (outputType == FORMAT_SECONDS) {
++				int minutes = (int)Math.floor(coordinate);
++				sb.append(minutes).append(':');
++				coordinate = (coordinate - minutes) * 60;
++			}
++		}
++		sb.append(coordinate);
++		return sb.toString();
++	}
++
++	public static double convert(String coordinate) {
++		String[] parts = coordinate.split(":");
++		boolean negative = parts[0].startsWith("-");
++		double value = Math.abs(Double.parseDouble(parts[0]));
++		if (parts.length > 1)
++			value += Double.parseDouble(parts[1]) / 60;
++		if (parts.length > 2)
++			value += Double.parseDouble(parts[2]) / 3600;
++		return negative ? -value : value;
++	}
++
++	@Override
++	public String toString() {
++		return "Location[" + provider + " " + latitude + "," + longitude + " acc=" + getAccuracy() + " t=" + timestamp + "]";
++	}
++
++	public static final Parcelable.Creator<Location> CREATOR = new Parcelable.Creator<Location>() {
++		public Location createFromParcel(Parcel in) {
++			return new Location("fused");
++		}
++
++		public Location[] newArray(int size) {
++			return new Location[size];
++		}
++	};
+ }
 diff --git a/src/api-impl/android/location/LocationManager.java b/src/api-impl/android/location/LocationManager.java
 index 9d02993..41e071b 100644
 --- a/src/api-impl/android/location/LocationManager.java
@@ -2945,6 +3242,121 @@ index ffef5f9..af1e702 100644
 +		return new SizeF(Float.parseFloat(string.substring(0, sep)), Float.parseFloat(string.substring(sep + 1)));
 +	}
  }
+diff --git a/src/api-impl/android/view/AbsSavedState.java b/src/api-impl/android/view/AbsSavedState.java
+index b9ef9f9..7408363 100644
+--- a/src/api-impl/android/view/AbsSavedState.java
++++ b/src/api-impl/android/view/AbsSavedState.java
+@@ -1,4 +1,48 @@
+ package android.view;
+ 
+-public class AbsSavedState {
++import android.os.Parcel;
++import android.os.Parcelable;
++
++public abstract class AbsSavedState implements Parcelable {
++	public static final AbsSavedState EMPTY_STATE = new AbsSavedState() {};
++
++	private final Parcelable mSuperState;
++
++	private AbsSavedState() {
++		mSuperState = null;
++	}
++
++	protected AbsSavedState(Parcelable superState) {
++		if (superState == null)
++			throw new IllegalArgumentException("superState must not be null");
++		mSuperState = superState != EMPTY_STATE ? superState : null;
++	}
++
++	protected AbsSavedState(Parcel source) {
++		this(source, null);
++	}
++
++	protected AbsSavedState(Parcel source, ClassLoader loader) {
++		mSuperState = EMPTY_STATE;
++	}
++
++	public final Parcelable getSuperState() {
++		return mSuperState;
++	}
++
++	public void writeToParcel(Parcel dest, int flags) {}
++
++	public static final Parcelable.Creator<AbsSavedState> CREATOR = new Parcelable.ClassLoaderCreator<AbsSavedState>() {
++		public AbsSavedState createFromParcel(Parcel in) {
++			return EMPTY_STATE;
++		}
++
++		public AbsSavedState createFromParcel(Parcel in, ClassLoader loader) {
++			return EMPTY_STATE;
++		}
++
++		public AbsSavedState[] newArray(int size) {
++			return new AbsSavedState[size];
++		}
++	};
+ }
+diff --git a/src/api-impl/android/view/KeyboardShortcutGroup.java b/src/api-impl/android/view/KeyboardShortcutGroup.java
+new file mode 100644
+index 0000000..6fac1a2
+--- /dev/null
++++ b/src/api-impl/android/view/KeyboardShortcutGroup.java
+@@ -0,0 +1,22 @@
++package android.view;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public final class KeyboardShortcutGroup {
++	private final CharSequence label;
++	private final List<KeyboardShortcutInfo> items;
++
++	public KeyboardShortcutGroup(CharSequence label, List<KeyboardShortcutInfo> items) {
++		this.label = label;
++		this.items = new ArrayList<>(items);
++	}
++
++	public KeyboardShortcutGroup(CharSequence label) {
++		this(label, new ArrayList<KeyboardShortcutInfo>());
++	}
++
++	public List<KeyboardShortcutInfo> getItems() { return items; }
++	public CharSequence getLabel() { return label; }
++	public void addItem(KeyboardShortcutInfo item) { items.add(item); }
++}
+diff --git a/src/api-impl/android/view/KeyboardShortcutInfo.java b/src/api-impl/android/view/KeyboardShortcutInfo.java
+new file mode 100644
+index 0000000..7a4c37e
+--- /dev/null
++++ b/src/api-impl/android/view/KeyboardShortcutInfo.java
+@@ -0,0 +1,27 @@
++package android.view;
++
++public final class KeyboardShortcutInfo {
++	private final CharSequence label;
++	private final int keycode;
++	private final char baseCharacter;
++	private final int modifiers;
++
++	public KeyboardShortcutInfo(CharSequence label, int keycode, int modifiers) {
++		this.label = label;
++		this.keycode = keycode;
++		this.baseCharacter = Character.MIN_VALUE;
++		this.modifiers = modifiers;
++	}
++
++	public KeyboardShortcutInfo(CharSequence label, char baseCharacter, int modifiers) {
++		this.label = label;
++		this.keycode = KeyEvent.KEYCODE_UNKNOWN;
++		this.baseCharacter = baseCharacter;
++		this.modifiers = modifiers;
++	}
++
++	public CharSequence getLabel() { return label; }
++	public int getKeycode() { return keycode; }
++	public char getBaseCharacter() { return baseCharacter; }
++	public int getModifiers() { return modifiers; }
++}
 diff --git a/src/api-impl/android/view/RenderNode.java b/src/api-impl/android/view/RenderNode.java
 index 170d6a0..5878702 100644
 --- a/src/api-impl/android/view/RenderNode.java
@@ -3045,6 +3457,25 @@ index 170d6a0..5878702 100644
  	}
  
  	public void end(DisplayListCanvas canvas) {
+diff --git a/src/api-impl/android/view/SearchEvent.java b/src/api-impl/android/view/SearchEvent.java
+new file mode 100644
+index 0000000..ef5fe7c
+--- /dev/null
++++ b/src/api-impl/android/view/SearchEvent.java
+@@ -0,0 +1,13 @@
++package android.view;
++
++public class SearchEvent {
++	private final InputDevice inputDevice;
++
++	public SearchEvent(InputDevice inputDevice) {
++		this.inputDevice = inputDevice;
++	}
++
++	public InputDevice getInputDevice() {
++		return inputDevice;
++	}
++}
 diff --git a/src/api-impl/android/view/SurfaceView.java b/src/api-impl/android/view/SurfaceView.java
 index 2a7b7ec..ad45628 100644
 --- a/src/api-impl/android/view/SurfaceView.java
@@ -3091,10 +3522,18 @@ index 2e9bb82..4e73b28 100644
  
  	public void setSurfaceTextureListener(SurfaceTextureListener surfaceTextureListener) {
 diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
-index ab26061..0c990e4 100644
+index ab26061..457ece4 100644
 --- a/src/api-impl/android/view/View.java
 +++ b/src/api-impl/android/view/View.java
-@@ -1125,11 +1125,36 @@ public class View implements Drawable.Callback {
+@@ -26,6 +26,7 @@ import android.os.Bundle;
+ import android.os.Handler;
+ import android.os.IBinder;
+ import android.os.Looper;
++import android.os.Parcel;
+ import android.os.Parcelable;
+ import android.os.SystemClock;
+ import android.os.Vibrator;
+@@ -1125,11 +1126,36 @@ public class View implements Drawable.Callback {
  	}
  
  	protected int[] onCreateDrawableState(int extraSpace) {
@@ -3134,7 +3573,7 @@ index ab26061..0c990e4 100644
  	}
  
  	public View findViewById(int id) {
-@@ -1149,8 +1174,11 @@ public class View implements Drawable.Callback {
+@@ -1149,8 +1175,11 @@ public class View implements Drawable.Callback {
  			native_drawChildren(widget, ((GskCanvas)canvas).snapshot);
  	}
  	public void draw(Canvas canvas) {
@@ -3147,7 +3586,7 @@ index ab26061..0c990e4 100644
  		onDraw(canvas);
  		// HACK: catch non critical exceptions happening in some composeUI apps
  		try {
-@@ -1334,12 +1362,18 @@ public class View implements Drawable.Callback {
+@@ -1334,12 +1363,18 @@ public class View implements Drawable.Callback {
  		Slog.w(TAG, "calling setPressed on " + this + " with value: " + pressed);
  		if (this.pressed != pressed) {
  			this.pressed = pressed;
@@ -3169,7 +3608,7 @@ index ab26061..0c990e4 100644
  
  	public native Window native_get_window(long widget);
  	public ViewTreeObserver getViewTreeObserver() {
-@@ -1349,7 +1383,10 @@ public class View implements Drawable.Callback {
+@@ -1349,7 +1384,10 @@ public class View implements Drawable.Callback {
  				window.view_tree_observer = new ViewTreeObserver(window);
  			return window.view_tree_observer;
  		} else {
@@ -3181,7 +3620,7 @@ index ab26061..0c990e4 100644
  			return floating_observer;
  		}
  	}
-@@ -1530,6 +1567,7 @@ public class View implements Drawable.Callback {
+@@ -1530,6 +1568,7 @@ public class View implements Drawable.Callback {
  	}
  
  	public void refreshDrawableState() {
@@ -3189,7 +3628,22 @@ index ab26061..0c990e4 100644
  	}
  
  	public void setDescendantFocusability(int value) {}
-@@ -1547,8 +1585,11 @@ public class View implements Drawable.Callback {
+@@ -1538,6 +1577,14 @@ public class View implements Drawable.Callback {
+ 
+ 	public static class AccessibilityDelegate {
+ 		public void sendAccessibilityEvent(View view, int eventType) {}
++		public void sendAccessibilityEventUnchecked(View view, android.view.accessibility.AccessibilityEvent event) {}
++		public boolean dispatchPopulateAccessibilityEvent(View view, android.view.accessibility.AccessibilityEvent event) { return false; }
++		public void onPopulateAccessibilityEvent(View view, android.view.accessibility.AccessibilityEvent event) {}
++		public void onInitializeAccessibilityEvent(View view, android.view.accessibility.AccessibilityEvent event) {}
++		public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {}
++		public boolean onRequestSendAccessibilityEvent(ViewGroup host, View child, android.view.accessibility.AccessibilityEvent event) { return true; }
++		public boolean performAccessibilityAction(View host, int action, Bundle args) { return false; }
++		public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider(View host) { return null; }
+ 	}
+ 
+ 	public Drawable getBackground() {
+@@ -1547,8 +1594,11 @@ public class View implements Drawable.Callback {
  	public void setClickable(boolean clickable) {}
  
  	public void setEnabled(boolean enabled) {
@@ -3201,7 +3655,7 @@ index ab26061..0c990e4 100644
  	}
  
  	public CharSequence getContentDescription() {
-@@ -1729,6 +1770,8 @@ public class View implements Drawable.Callback {
+@@ -1729,6 +1779,8 @@ public class View implements Drawable.Callback {
  			backgroundDrawable.setCallback(this);
  			if (backgroundTint != 0)
  				backgroundDrawable.setTint(backgroundTint);
@@ -3210,7 +3664,7 @@ index ab26061..0c990e4 100644
  		}
  		native_setBackgroundDrawable(widget, backgroundDrawable != null ? backgroundDrawable.paintable : 0);
  	}
-@@ -1821,7 +1864,7 @@ public class View implements Drawable.Callback {
+@@ -1821,7 +1873,7 @@ public class View implements Drawable.Callback {
  			on_layout_change_listeners.remove(listener);
  	}
  
@@ -3219,7 +3673,7 @@ index ab26061..0c990e4 100644
  
  	public void sendAccessibilityEvent(int eventType) {}
  
-@@ -1832,9 +1875,14 @@ public class View implements Drawable.Callback {
+@@ -1832,9 +1884,14 @@ public class View implements Drawable.Callback {
  		this.minWidth = minWidth;
  	}
  
@@ -3236,7 +3690,7 @@ index ab26061..0c990e4 100644
  
  	public int getVisibility() { return visibility; }
  
-@@ -1851,12 +1899,7 @@ public class View implements Drawable.Callback {
+@@ -1851,12 +1908,7 @@ public class View implements Drawable.Callback {
  	}
  
  	public final int[] getDrawableState() {
@@ -3250,6 +3704,37 @@ index ab26061..0c990e4 100644
  	}
  
  	public float getRotation() { return 0.f; }
+@@ -1962,6 +2014,17 @@ public class View implements Drawable.Callback {
+ 	}
+ 
+ 	public static class BaseSavedState extends AbsSavedState {
++		public BaseSavedState(Parcelable superState) {
++			super(superState);
++		}
++
++		public BaseSavedState(Parcel source) {
++			super(source);
++		}
++
++		public BaseSavedState(Parcel source, ClassLoader loader) {
++			super(source, loader);
++		}
+ 	}
+ 
+ 	public void clearFocus() {}
+diff --git a/src/api-impl/android/view/ViewParent.java b/src/api-impl/android/view/ViewParent.java
+index 6f42753..8ba3c11 100644
+--- a/src/api-impl/android/view/ViewParent.java
++++ b/src/api-impl/android/view/ViewParent.java
+@@ -24,4 +24,8 @@ public interface ViewParent {
+ 	public void onDescendantInvalidated(View child, View target);
+ 
+ 	public void requestLayout();
++
++	public default boolean requestSendAccessibilityEvent(View child, android.view.accessibility.AccessibilityEvent event) {
++		return false;
++	}
+ }
 diff --git a/src/api-impl/android/view/ViewStub.java b/src/api-impl/android/view/ViewStub.java
 index 089e356..1e039ea 100644
 --- a/src/api-impl/android/view/ViewStub.java
@@ -3265,6 +3750,237 @@ index 089e356..1e039ea 100644
  	private void initialize(Context context) {
  		initialized = true;
  		setVisibility(GONE);
+diff --git a/src/api-impl/android/view/Window.java b/src/api-impl/android/view/Window.java
+index 9efeaa4..571d4a1 100644
+--- a/src/api-impl/android/view/Window.java
++++ b/src/api-impl/android/view/Window.java
+@@ -29,6 +29,27 @@ public class Window {
+ 		public void onPanelClosed(int featureId, Menu menu);
+ 
+ 		public boolean onMenuOpened(int featureId, Menu menu);
++
++		// The rest of the AOSP interface. AppCompat wraps the activity's
++		// callback and forwards every one of these to it.
++		public default boolean dispatchKeyEvent(KeyEvent event) { return false; }
++		public default boolean dispatchKeyShortcutEvent(KeyEvent event) { return false; }
++		public default boolean dispatchTouchEvent(MotionEvent event) { return false; }
++		public default boolean dispatchTrackballEvent(MotionEvent event) { return false; }
++		public default boolean dispatchGenericMotionEvent(MotionEvent event) { return false; }
++		public default boolean dispatchPopulateAccessibilityEvent(android.view.accessibility.AccessibilityEvent event) { return false; }
++		public default void onWindowAttributesChanged(WindowManager.LayoutParams attrs) {}
++		public default void onWindowFocusChanged(boolean hasFocus) {}
++		public default void onAttachedToWindow() {}
++		public default void onDetachedFromWindow() {}
++		public default boolean onSearchRequested() { return false; }
++		public default boolean onSearchRequested(SearchEvent searchEvent) { return onSearchRequested(); }
++		public default ActionMode onWindowStartingActionMode(ActionMode.Callback callback) { return null; }
++		public default ActionMode onWindowStartingActionMode(ActionMode.Callback callback, int type) { return null; }
++		public default void onActionModeStarted(ActionMode mode) {}
++		public default void onActionModeFinished(ActionMode mode) {}
++		public default void onProvideKeyboardShortcuts(java.util.List<KeyboardShortcutGroup> data, Menu menu, int deviceId) {}
++		public default void onPointerCaptureChanged(boolean hasCapture) {}
+ 	}
+ 
+ 	public static interface OnFrameMetricsAvailableListener {}
+diff --git a/src/api-impl/android/view/accessibility/AccessibilityEvent.java b/src/api-impl/android/view/accessibility/AccessibilityEvent.java
+new file mode 100644
+index 0000000..6bbd1ed
+--- /dev/null
++++ b/src/api-impl/android/view/accessibility/AccessibilityEvent.java
+@@ -0,0 +1,91 @@
++package android.view.accessibility;
++
++import android.os.Parcelable;
++import java.util.ArrayList;
++
++public final class AccessibilityEvent extends AccessibilityRecord implements Parcelable {
++	public static final int INVALID_POSITION = -1;
++	public static final int TYPE_VIEW_CLICKED = 0x00000001;
++	public static final int TYPE_VIEW_LONG_CLICKED = 0x00000002;
++	public static final int TYPE_VIEW_SELECTED = 0x00000004;
++	public static final int TYPE_VIEW_FOCUSED = 0x00000008;
++	public static final int TYPE_VIEW_TEXT_CHANGED = 0x00000010;
++	public static final int TYPE_WINDOW_STATE_CHANGED = 0x00000020;
++	public static final int TYPE_NOTIFICATION_STATE_CHANGED = 0x00000040;
++	public static final int TYPE_VIEW_HOVER_ENTER = 0x00000080;
++	public static final int TYPE_VIEW_HOVER_EXIT = 0x00000100;
++	public static final int TYPE_TOUCH_EXPLORATION_GESTURE_START = 0x00000200;
++	public static final int TYPE_TOUCH_EXPLORATION_GESTURE_END = 0x00000400;
++	public static final int TYPE_WINDOW_CONTENT_CHANGED = 0x00000800;
++	public static final int TYPE_VIEW_SCROLLED = 0x00001000;
++	public static final int TYPE_VIEW_TEXT_SELECTION_CHANGED = 0x00002000;
++	public static final int TYPE_ANNOUNCEMENT = 0x00004000;
++	public static final int TYPE_VIEW_ACCESSIBILITY_FOCUSED = 0x00008000;
++	public static final int TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED = 0x00010000;
++	public static final int TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY = 0x00020000;
++	public static final int TYPE_GESTURE_DETECTION_START = 0x00040000;
++	public static final int TYPE_GESTURE_DETECTION_END = 0x00080000;
++	public static final int TYPE_TOUCH_INTERACTION_START = 0x00100000;
++	public static final int TYPE_TOUCH_INTERACTION_END = 0x00200000;
++	public static final int TYPE_WINDOWS_CHANGED = 0x00400000;
++	public static final int TYPE_VIEW_CONTEXT_CLICKED = 0x00800000;
++	public static final int TYPE_ASSIST_READING_CONTEXT = 0x01000000;
++	public static final int TYPES_ALL_MASK = 0xFFFFFFFF;
++	public static final int CONTENT_CHANGE_TYPE_UNDEFINED = 0x00000000;
++	public static final int CONTENT_CHANGE_TYPE_SUBTREE = 0x00000001;
++	public static final int CONTENT_CHANGE_TYPE_TEXT = 0x00000002;
++	public static final int CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION = 0x00000004;
++	public static final int CONTENT_CHANGE_TYPE_STATE_DESCRIPTION = 0x00000040;
++	public static final int CONTENT_CHANGE_TYPE_PANE_TITLE = 0x00000008;
++	public static final int CONTENT_CHANGE_TYPE_PANE_APPEARED = 0x00000010;
++	public static final int CONTENT_CHANGE_TYPE_PANE_DISAPPEARED = 0x00000020;
++
++	private int eventType;
++	private CharSequence packageName;
++	private long eventTime;
++	private int action, movementGranularity, contentChangeTypes, windowChanges;
++	private final ArrayList<AccessibilityRecord> records = new ArrayList<>();
++
++	public AccessibilityEvent() {}
++
++	public AccessibilityEvent(int eventType) {
++		this.eventType = eventType;
++	}
++
++	public AccessibilityEvent(AccessibilityEvent event) {
++		super(event);
++		eventType = event.eventType;
++		packageName = event.packageName;
++		eventTime = event.eventTime;
++	}
++
++	public static AccessibilityEvent obtain() { return new AccessibilityEvent(); }
++	public static AccessibilityEvent obtain(int eventType) { return new AccessibilityEvent(eventType); }
++	public static AccessibilityEvent obtain(AccessibilityEvent event) { return new AccessibilityEvent(event); }
++
++	public int getEventType() { return eventType; }
++	public void setEventType(int eventType) { this.eventType = eventType; }
++	public CharSequence getPackageName() { return packageName; }
++	public void setPackageName(CharSequence packageName) { this.packageName = packageName; }
++	public long getEventTime() { return eventTime; }
++	public void setEventTime(long eventTime) { this.eventTime = eventTime; }
++	public int getAction() { return action; }
++	public void setAction(int action) { this.action = action; }
++	public int getMovementGranularity() { return movementGranularity; }
++	public void setMovementGranularity(int granularity) { this.movementGranularity = granularity; }
++	public int getContentChangeTypes() { return contentChangeTypes; }
++	public void setContentChangeTypes(int changeTypes) { this.contentChangeTypes = changeTypes; }
++	public int getWindowChanges() { return windowChanges; }
++	public int getRecordCount() { return records.size(); }
++	public void appendRecord(AccessibilityRecord record) { records.add(record); }
++	public AccessibilityRecord getRecord(int index) { return records.get(index); }
++
++	public static String eventTypeToString(int eventType) {
++		return "0x" + Integer.toHexString(eventType);
++	}
++
++	public static final Parcelable.Creator<AccessibilityEvent> CREATOR = new Parcelable.Creator<AccessibilityEvent>() {
++		public AccessibilityEvent createFromParcel(android.os.Parcel in) { return new AccessibilityEvent(); }
++		public AccessibilityEvent[] newArray(int size) { return new AccessibilityEvent[size]; }
++	};
++}
+diff --git a/src/api-impl/android/view/accessibility/AccessibilityManager.java b/src/api-impl/android/view/accessibility/AccessibilityManager.java
+index 140e35e..b9e5803 100644
+--- a/src/api-impl/android/view/accessibility/AccessibilityManager.java
++++ b/src/api-impl/android/view/accessibility/AccessibilityManager.java
+@@ -13,6 +13,10 @@ public class AccessibilityManager {
+ 
+ 	public boolean isEnabled() { return false; }
+ 
++	public void sendAccessibilityEvent(AccessibilityEvent event) {}
++
++	public void interrupt() {}
++
+ 	public List getEnabledAccessibilityServiceList(int feedbackTypeFlags) {
+ 		return new ArrayList<>();
+ 	}
+diff --git a/src/api-impl/android/view/accessibility/AccessibilityRecord.java b/src/api-impl/android/view/accessibility/AccessibilityRecord.java
+new file mode 100644
+index 0000000..018a0b0
+--- /dev/null
++++ b/src/api-impl/android/view/accessibility/AccessibilityRecord.java
+@@ -0,0 +1,81 @@
++package android.view.accessibility;
++
++import android.os.Parcelable;
++import android.view.View;
++import java.util.ArrayList;
++import java.util.List;
++
++/* Nothing reads accessibility events here (there is no screen reader
++ * bridge yet), so a record just keeps what the app puts in it. */
++public class AccessibilityRecord {
++	private final List<CharSequence> text = new ArrayList<>();
++	private CharSequence className;
++	private CharSequence contentDescription;
++	private CharSequence beforeText;
++	private Parcelable parcelableData;
++	private boolean checked, enabled = true, password, fullScreen, scrollable;
++	private int itemCount = -1, currentItemIndex = -1, fromIndex = -1, toIndex = -1;
++	private int scrollX, scrollY, maxScrollX, maxScrollY, scrollDeltaX, scrollDeltaY;
++	private int addedCount = -1, removedCount = -1;
++	private View source;
++
++	public AccessibilityRecord() {}
++
++	public AccessibilityRecord(AccessibilityRecord record) {
++		text.addAll(record.text);
++		className = record.className;
++		contentDescription = record.contentDescription;
++	}
++
++	public static AccessibilityRecord obtain() { return new AccessibilityRecord(); }
++	public static AccessibilityRecord obtain(AccessibilityRecord record) { return new AccessibilityRecord(record); }
++	public void recycle() {}
++
++	public List<CharSequence> getText() { return text; }
++	public CharSequence getClassName() { return className; }
++	public void setClassName(CharSequence className) { this.className = className; }
++	public CharSequence getContentDescription() { return contentDescription; }
++	public void setContentDescription(CharSequence contentDescription) { this.contentDescription = contentDescription; }
++	public CharSequence getBeforeText() { return beforeText; }
++	public void setBeforeText(CharSequence beforeText) { this.beforeText = beforeText; }
++	public Parcelable getParcelableData() { return parcelableData; }
++	public void setParcelableData(Parcelable parcelableData) { this.parcelableData = parcelableData; }
++	public boolean isChecked() { return checked; }
++	public void setChecked(boolean checked) { this.checked = checked; }
++	public boolean isEnabled() { return enabled; }
++	public void setEnabled(boolean enabled) { this.enabled = enabled; }
++	public boolean isPassword() { return password; }
++	public void setPassword(boolean password) { this.password = password; }
++	public boolean isFullScreen() { return fullScreen; }
++	public void setFullScreen(boolean fullScreen) { this.fullScreen = fullScreen; }
++	public boolean isScrollable() { return scrollable; }
++	public void setScrollable(boolean scrollable) { this.scrollable = scrollable; }
++	public int getItemCount() { return itemCount; }
++	public void setItemCount(int itemCount) { this.itemCount = itemCount; }
++	public int getCurrentItemIndex() { return currentItemIndex; }
++	public void setCurrentItemIndex(int currentItemIndex) { this.currentItemIndex = currentItemIndex; }
++	public int getFromIndex() { return fromIndex; }
++	public void setFromIndex(int fromIndex) { this.fromIndex = fromIndex; }
++	public int getToIndex() { return toIndex; }
++	public void setToIndex(int toIndex) { this.toIndex = toIndex; }
++	public int getScrollX() { return scrollX; }
++	public void setScrollX(int scrollX) { this.scrollX = scrollX; }
++	public int getScrollY() { return scrollY; }
++	public void setScrollY(int scrollY) { this.scrollY = scrollY; }
++	public int getMaxScrollX() { return maxScrollX; }
++	public void setMaxScrollX(int maxScrollX) { this.maxScrollX = maxScrollX; }
++	public int getMaxScrollY() { return maxScrollY; }
++	public void setMaxScrollY(int maxScrollY) { this.maxScrollY = maxScrollY; }
++	public int getScrollDeltaX() { return scrollDeltaX; }
++	public void setScrollDeltaX(int scrollDeltaX) { this.scrollDeltaX = scrollDeltaX; }
++	public int getScrollDeltaY() { return scrollDeltaY; }
++	public void setScrollDeltaY(int scrollDeltaY) { this.scrollDeltaY = scrollDeltaY; }
++	public int getAddedCount() { return addedCount; }
++	public void setAddedCount(int addedCount) { this.addedCount = addedCount; }
++	public int getRemovedCount() { return removedCount; }
++	public void setRemovedCount(int removedCount) { this.removedCount = removedCount; }
++	public void setSource(View source) { this.source = source; }
++	public void setSource(View root, int virtualDescendantId) { this.source = root; }
++	public AccessibilityNodeInfo getSource() { return null; }
++	public int getWindowId() { return -1; }
++}
 diff --git a/src/api-impl/android/widget/AbsSeekBar.java b/src/api-impl/android/widget/AbsSeekBar.java
 index 6adc9a5..db79059 100644
 --- a/src/api-impl/android/widget/AbsSeekBar.java
