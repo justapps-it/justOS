@@ -1,0 +1,38 @@
+# Chromium's page stayed black in winapps3, and Telegram ended quietly:
+# Chromium without its GPU process and without its sandbox, one at a
+# time, and Telegram with Wine's trace of exceptions.
+#
+# download chromium.exe gh:ungoogled-software/ungoogled-chromium-windows:ungoogled-chromium_[0-9.-]+_installer_x64\.exe
+# download telegram.exe https://telegram.org/dl/desktop/win64
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\chromium.exe --do-not-launch-chrome & echo !M!-chromium=!errorlevel!"
+until 900 inst-chromium=
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\telegram.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART & echo !M!-telegram=!errorlevel!"
+until 600 inst-telegram=
+serial ./wine64 "C:\users\root\AppData\Local\Chromium\Application\chrome.exe" --no-first-run --disable-gpu about:version &
+wait 90
+shot chromium-nogpu
+serial ./wine64 taskkill /f /im chrome.exe
+wait 15
+serial ./wine64 "C:\users\root\AppData\Local\Chromium\Application\chrome.exe" --no-first-run --no-sandbox about:version &
+wait 90
+shot chromium-nosandbox
+serial ./wine64 taskkill /f /im chrome.exe
+wait 15
+serial export WINEDEBUG=err+all,fixme-all,+seh
+serial ./wine64 "C:\users\root\AppData\Roaming\Telegram Desktop\Telegram.exe" &
+wait 90
+shot telegram
+serial ./wine64 taskkill /f /im Telegram.exe
+wait 10
+serial shutdown
+wait 20
