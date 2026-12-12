@@ -1,6 +1,11 @@
 # Images under ATL, on their own: atl-run --exec runs gdk-pixbuf-csource on a
 # PNG of the tree in the same container ATL gets, with glycin's messages, once
 # without glycin's sandbox and once with it, then glycin's loader by itself.
+# Then Fossify Clock, whose page stayed blank (GL context failures), with
+# GTK's renderer on GL and on cairo, and F-Droid for the network callbacks.
+#
+# download clock.apk gh:FossifyOrg/Clock:[^/]*\.apk
+# download fdroid.apk https://f-droid.org/F-Droid.apk
 serial install android
 until 900 /opt/android/atl-run
 wait 5
@@ -10,4 +15,23 @@ serial /opt/android/atl-run --exec /bin/sh -c "export G_MESSAGES_DEBUG=all; gdk-
 wait 60
 serial /opt/android/atl-run --exec /bin/sh -c "ls -la /usr/libexec/glycin-loaders/2+/; /usr/libexec/glycin-loaders/2+/glycin-image-rs --help 2>&1 | head; echo loader-rc=$?; ls -la /dev/shm /tmp; head -20 /usr/share/glycin-loaders/2+/conf.d/glycin-image-rs.conf"
 wait 30
+serial /opt/android/atl-run --exec /bin/sh -c "ls -la /usr/lib/libEGL* /usr/lib/dri 2>&1 | head; echo GSK=$GSK_RENDERER"
+wait 10
+serial sys:/home/clock.apk &
+wait 240
+shot clock
+key alt-f4
+wait 10
+serial export GSK_RENDERER=cairo
+wait 2
+serial sys:/home/clock.apk &
+wait 90
+shot clock-cairo
+key alt-f4
+wait 10
+serial sys:/home/fdroid.apk &
+wait 150
+shot fdroid
+key alt-f4
+wait 10
 shot end
