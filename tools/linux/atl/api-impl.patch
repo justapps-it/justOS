@@ -34,6 +34,102 @@ index cefdfe0..eac58dc 100644
  	public boolean shouldShowRequestPermissionRationale(String permission) {
  		return true;
  	}
+diff --git a/src/api-impl/android/app/Dialog.java b/src/api-impl/android/app/Dialog.java
+index 1f4c3c6..7224c25 100644
+--- a/src/api-impl/android/app/Dialog.java
++++ b/src/api-impl/android/app/Dialog.java
+@@ -9,6 +9,7 @@ import android.os.Bundle;
+ import android.os.Handler;
+ import android.os.Looper;
+ import android.os.Message;
++import android.view.KeyEvent;
+ import android.view.LayoutInflater;
+ import android.view.Menu;
+ import android.view.MenuItem;
+@@ -94,7 +95,7 @@ public class Dialog implements Window.Callback, DialogInterface {
+ 		Runnable action = new Runnable() {
+ 			@Override
+ 			public void run() {
+-				onCreate(null);
++				create();
+ 				// Read the size of the main window. Floating dialogs should be smaller as specified in the windowMinWidth* attributes.
+ 				// Non-floating are typically constructed with MATCH_PARENT layout params and thus get the exact size of the main window.
+ 				// Most non-floating dialogs are technically dialogs, but are expected to behave more like full size activities.
+@@ -123,6 +124,7 @@ public class Dialog implements Window.Callback, DialogInterface {
+ 				getWindow().getDecorView().internalSetDefaultMeasureSpec(widthMeasureSpec, heightMeasureSpec);
+ 
+ 				nativeShow(nativePtr);
++				onStart();
+ 				if (onShowListener != null)
+ 					onShowListener.onShow(Dialog.this);
+ 			}
+@@ -148,6 +150,7 @@ public class Dialog implements Window.Callback, DialogInterface {
+ 			@Override
+ 			public void run() {
+ 				nativeClose(nativePtr);
++				onStop();
+ 				if (onDismissListener != null)
+ 					onDismissListener.onDismiss(Dialog.this);
+ 			}
+@@ -207,6 +210,58 @@ public class Dialog implements Window.Callback, DialogInterface {
+ 		System.out.println("- onCreate - Dialog!");
+ 	}
+ 
++	private boolean created;
++
++	/* AOSP runs onCreate once, on the first show() or create(). */
++	public void create() {
++		if (!created) {
++			created = true;
++			onCreate(null);
++		}
++	}
++
++	protected void onStart() {}
++
++	protected void onStop() {}
++
++	public void onAttachedToWindow() {}
++
++	public void onDetachedFromWindow() {}
++
++	public void onBackPressed() {
++		cancel();
++	}
++
++	public boolean onKeyDown(int keyCode, KeyEvent event) {
++		return false;
++	}
++
++	public boolean onKeyUp(int keyCode, KeyEvent event) {
++		if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
++			onBackPressed();
++			return true;
++		}
++		return false;
++	}
++
++	public boolean dispatchKeyEvent(KeyEvent event) {
++		return false;
++	}
++
++	public Bundle onSaveInstanceState() {
++		return new Bundle();
++	}
++
++	public void onRestoreInstanceState(Bundle savedInstanceState) {}
++
++	public LayoutInflater getLayoutInflater() {
++		return LayoutInflater.from(getContext());
++	}
++
++	public void addContentView(View view, ViewGroup.LayoutParams params) {
++		((ViewGroup)getWindow().getDecorView()).addView(view, params);
++	}
++
+ 	public void hide() {
+ 		System.out.println("hiding the Dialog " + this);
+ 		nativeClose(nativePtr);
 diff --git a/src/api-impl/android/atl/ATLMediaContentProvider.java b/src/api-impl/android/atl/ATLMediaContentProvider.java
 index 704d700..f0de2b9 100644
 --- a/src/api-impl/android/atl/ATLMediaContentProvider.java

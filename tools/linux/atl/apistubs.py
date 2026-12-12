@@ -4,9 +4,9 @@
 Usage: apistubs.py <api-stubs.java> <src/api-impl folder>
 
 Each member goes before the closing brace of its file's top-level class,
-unless the class already declares a method of the same name whose first
-parameter has the same type (or that has no parameters, like the stub),
-so the list keeps working as ATL catches up.
+unless the class already declares a method of the same name with the
+same parameter types (by simple name, generics left out), so the list
+keeps working as ATL catches up.
 """
 import re
 import sys
@@ -25,19 +25,32 @@ def blocks(path):
         yield current, members
 
 
+def types(params):
+    """The simple names of a parameter list's types: generics, annotations,
+    'final' and the names dropped, varargs as arrays."""
+    params = re.sub(r"<[^<>]*>", "", re.sub(r"<[^<>]*>", "", params))
+    out = []
+    for p in params.split(","):
+        words = [w for w in p.replace("...", "[] ").split() if not w.startswith("@") and w != "final"]
+        if not words:
+            continue
+        if len(words) < 2:
+            return None  # a call's arguments, not a declaration
+        t = words[-2]
+        dims = t.count("[]") + words[-1].count("[]")
+        out.append(t.replace("[]", "").split(".")[-1] + "[]" * dims)
+    return tuple(out)
+
+
 def signature(member):
-    """Method name and the simple name of its first parameter type ('' for none)."""
+    """Method name and parameter types."""
     m = re.search(r"(\w+)\s*\(([^)]*)\)", member)
-    params = m.group(2).strip()
-    first = params.split(",")[0].split()[0].split(".")[-1] if params else ""
-    return m.group(1), first
+    return m.group(1), types(m.group(2))
 
 
-def declared(source, name, first):
+def declared(source, name, params):
     for m in re.finditer(r"\b" + name + r"\s*\(([^)]*)\)\s*(?:throws[^{;]*)?[{;]", source):
-        params = m.group(1).strip()
-        have = params.split(",")[0].split()[-2].split(".")[-1] if params else ""
-        if have == first:
+        if types(m.group(1)) == params:
             return True
     return False
 

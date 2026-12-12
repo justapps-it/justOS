@@ -116,3 +116,51 @@
 	public void setMaxEms(int maxEms) {}
 	public void setMinEms(int minEms) {}
 	public ColorStateList getHintTextColors() { return ColorStateList.valueOf(0x80000000); }
+@@ android/content/Context.java
+	public boolean bindService(Intent service, int flags, java.util.concurrent.Executor executor, ServiceConnection conn) { return bindService(service, conn, flags); }
+	public Context createAttributionContext(String attributionTag) { return this; }
+	public boolean deleteFile(String name) { return new File(getFilesDir(), name).delete(); }
+	public File getCodeCacheDir() { File dir = new File(getCacheDir(), "code_cache"); dir.mkdirs(); return dir; }
+	public java.util.concurrent.Executor getMainExecutor() { final android.os.Handler handler = new android.os.Handler(getMainLooper()); return new java.util.concurrent.Executor() { public void execute(Runnable r) { handler.post(r); } }; }
+	public String getOpPackageName() { return getPackageName(); }
+	public String getSystemServiceName(Class<?> serviceClass) { return null; }
+	public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter, int flags) { return registerReceiver(receiver, filter); }
+	public void startActivities(Intent[] intents, android.os.Bundle options) { for (Intent intent : intents) startActivity(intent); }
+	public ComponentName startForegroundService(Intent service) { return startService(service); }
+@@ android/graphics/drawable/Drawable.java
+	public void applyTheme(Theme t) {}
+	public boolean canApplyTheme() { return false; }
+	public int getAlpha() { return 0xFF; }
+	public Rect getDirtyBounds() { return getBounds(); }
+	public void getHotspotBounds(Rect outRect) { outRect.set(getBounds()); }
+	public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+	public android.graphics.Insets getOpticalInsets() { return android.graphics.Insets.NONE; }
+	public void getOutline(android.graphics.Outline outline) {}
+	public android.graphics.Region getTransparentRegion() { return null; }
+	public void inflate(Resources r, XmlPullParser parser, AttributeSet attrs, Theme theme) throws XmlPullParserException, IOException {}
+	public void inflate(Resources r, XmlPullParser parser, AttributeSet attrs) throws XmlPullParserException, IOException { inflate(r, parser, attrs, null); }
+	public boolean isAutoMirrored() { return false; }
+	protected boolean onLevelChange(int level) { return false; }
+	public static int resolveOpacity(int op1, int op2) { if (op1 == op2) return op1; if (op1 == android.graphics.PixelFormat.UNKNOWN || op2 == android.graphics.PixelFormat.UNKNOWN) return android.graphics.PixelFormat.UNKNOWN; if (op1 == android.graphics.PixelFormat.TRANSLUCENT || op2 == android.graphics.PixelFormat.TRANSLUCENT) return android.graphics.PixelFormat.TRANSLUCENT; if (op1 == android.graphics.PixelFormat.TRANSPARENT || op2 == android.graphics.PixelFormat.TRANSPARENT) return android.graphics.PixelFormat.TRANSPARENT; return android.graphics.PixelFormat.OPAQUE; }
+@@ android/graphics/drawable/LayerDrawable.java
+	public int getLayerGravity(int index) { return 0; }
+	public int getLayerWidth(int index) { return -1; }
+	public int getLayerHeight(int index) { return -1; }
+	public void setLayerSize(int index, int w, int h) {}
+	public int getLayerInsetLeft(int index) { return 0; }
+	public int getLayerInsetTop(int index) { return 0; }
+	public int getLayerInsetRight(int index) { return 0; }
+	public int getLayerInsetBottom(int index) { return 0; }
+	public int getLayerInsetStart(int index) { return 0; }
+	public int getLayerInsetEnd(int index) { return 0; }
+	public void setLayerInsetLeft(int index, int l) {}
+	public void setLayerInsetTop(int index, int t) {}
+	public void setLayerInsetRight(int index, int r) {}
+	public void setLayerInsetBottom(int index, int b) {}
+	public void setLayerInsetStart(int index, int s) {}
+	public void setLayerInsetEnd(int index, int e) {}
+@@ android/view/ViewGroup.java
+	public void removeViews(int start, int count) { for (int i = start + count - 1; i >= start; i--) removeViewAt(i); }
+	public void removeViewsInLayout(int start, int count) { for (int i = start + count - 1; i >= start; i--) removeViewInLayout(getChildAt(i)); }
+	public ActionMode startActionModeForChild(View originalView, ActionMode.Callback callback, int type) { return null; }
+	protected int computeHorizontalScrollOffset() { return 0; }
