@@ -245,11 +245,23 @@ fn record_answer(pid: u32) -> Option<bool> {
     answer
 }
 
-/// Silence on `rec` until the user answers for `pid`, asked meanwhile.
+/// Silence on `rec` until the user answers for `pid`, asked meanwhile, and
+/// only once the stream has recorded for a second: Wine opens a record
+/// stream just to list the devices and closes it at once (VLC asked for the
+/// microphone as it started), and a corked stream records nothing.
 fn ask_soon(pid: u32, rec: &Arc<capture::Recording>) {
     rec.set_held(true);
     let rec = rec.clone();
     let _ = crate::task::spawn("pulse-ask", move || {
+        let mut recording_ms = 0;
+        while recording_ms < 1000 {
+            crate::task::sleep_ms(250);
+            match rec.running() {
+                (false, _) => return,
+                (true, true) => recording_ms += 250,
+                (true, false) => recording_ms = 0,
+            }
+        }
         let ok = crate::sandbox::device_allowed(pid, "microphone");
         crate::debug!("pulse", "client {pid}: microphone {}", if ok { "allowed" } else { "denied, silence" });
         rec.set_held(!ok);

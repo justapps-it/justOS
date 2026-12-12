@@ -272,6 +272,12 @@ impl Recording {
         }
     }
 
+    /// Is the recording still open, and taking frames (not corked)?
+    pub fn running(self: &Arc<Self>) -> (bool, bool) {
+        let open = RECORDINGS.lock().iter().any(|r| Arc::ptr_eq(r, self));
+        (open, !self.st.lock().corked)
+    }
+
     /// The recording ends: nothing more is added.
     pub fn close(self: &Arc<Self>) {
         RECORDINGS.lock().retain(|r| !Arc::ptr_eq(r, self));
