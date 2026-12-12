@@ -93,7 +93,14 @@ atl_api_impl() {
     javac -nowarn -bootclasspath "$boot" -source 1.8 -target 1.8 -encoding UTF-8 -Xlint:-options -parameters \
         -d "$OUT/api-impl" @"$OUT/api-impl.srcs"
     java -cp "$dx" com.android.dx.command.Main --dex --output="$TREE/usr/lib/java/dex/android_translation_layer/api-impl.jar" "$OUT/api-impl"
-    rm -rf "$OUT/api-impl" "$src"
+    # A kit to rebuild single classes elsewhere without Alpine: the boot
+    # classpath, dx and api-impl's classes (javac against them, then dx).
+    rm -rf "$OUT/devkit"; mkdir -p "$OUT/devkit"
+    cp "$dev"/usr/lib/java/core-all_classes.jar "$dev"/usr/lib/java/core-junit_classes.jar \
+        "$dev"/usr/lib/java/junit-runner_classes.jar "$dx" "$OUT/devkit/"
+    (cd "$OUT/api-impl" && jar cf "$OUT/devkit/api-impl-classes.jar" .)
+    tar -C "$OUT" -cJf "$OUT/atl-devkit.tar.xz" devkit
+    rm -rf "$OUT/api-impl" "$OUT/devkit" "$src"
 
     # wolfssljni-hostdex.jar (the apps' TLS) built again from art_standalone
     # at the commit Alpine packaged, with atl/wolfssljni.patch: setting a

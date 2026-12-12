@@ -58,6 +58,7 @@ jobs:
           name=android-atl-$(date -u +%Y%m%d).tar.xz
           mv build/atl/android-atl.tar.xz "build/atl/$name"
           gh release upload "${{ inputs.tag }}" "build/atl/$name" --clobber
+          [ -f build/atl/atl-devkit.tar.xz ] && gh release upload "${{ inputs.tag }}" build/atl/atl-devkit.tar.xz --clobber
           echo "url https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}/$name"
           sha256sum "build/atl/$name"
           stat -c %s "build/atl/$name"

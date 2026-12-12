@@ -1357,7 +1357,7 @@ index c31eff1..1a1e8c4 100644
  	}
  
 diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
-index 8061311..46c4704 100644
+index 8061311..ecbe8cf 100644
 --- a/src/api-impl/android/content/ContentResolver.java
 +++ b/src/api-impl/android/content/ContentResolver.java
 @@ -85,6 +85,33 @@ public class ContentResolver {
@@ -1394,8 +1394,35 @@ index 8061311..46c4704 100644
  		if ("file".equals(uri.getScheme())) {
  			MatrixCursor cursor = new MatrixCursor(projection);
  			Object[] row = new Object[projection.length];
+@@ -183,5 +210,13 @@ public class ContentResolver {
+ 		return false;
+ 	}
+ 
++	public final Bundle call(Uri uri, String method, String arg, Bundle extras) {
++		return null;
++	}
++
++	public final Bundle call(String authority, String method, String arg, Bundle extras) {
++		return null;
++	}
++
+ 	private static native void native_query_file_info(String path, String[] attributes, Object[] result);
+ }
+diff --git a/src/api-impl/android/content/pm/ApplicationInfo.java b/src/api-impl/android/content/pm/ApplicationInfo.java
+index 1724351..632a0f3 100644
+--- a/src/api-impl/android/content/pm/ApplicationInfo.java
++++ b/src/api-impl/android/content/pm/ApplicationInfo.java
+@@ -657,7 +657,7 @@ public class ApplicationInfo extends PackageItemInfo {
+ 				    com.android.internal.R.drawable.sym_app_on_sd_unavailable_icon);
+ 			}
+ 			return pm.getDefaultActivityIcon();*/
+-		return null;
++		return pm.getDefaultActivityIcon();
+ 	}
+ 
+ 	private boolean isPackageUnavailable(PackageManager pm) {
 diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
-index 82e5453..44e40bd 100644
+index 82e5453..9f1ad0c 100644
 --- a/src/api-impl/android/content/pm/PackageManager.java
 +++ b/src/api-impl/android/content/pm/PackageManager.java
 @@ -32,6 +32,7 @@ import android.content.res.Resources;
@@ -1420,6 +1447,60 @@ index 82e5453..44e40bd 100644
  		switch (permName) {
  			// TODO: we shouldn't just automatically grant these once we have bubblewrap set up
  			// for now, the app can access anything it wants, so no point telling it otherwise
+@@ -2643,9 +2651,29 @@ public class PackageManager {
+ 	 */
+ 	public Drawable getDrawable(String packageName, int resid, ApplicationInfo appInfo) {
+ 		ATLLoadedApp app = ATLLoadedAppManager.getAppFromPackageName(packageName);
+-		if (app == null)
++		if (app != null)
++			return app.default_resources.getDrawable(resid, app.getDefaultTheme());
++		// a package that isn't loaded: an archive from getPackageArchiveInfo, with its sourceDir set
++		String archive = appInfo != null ? appInfo.sourceDir : null;
++		if (archive == null || !new java.io.File(archive).isFile())
++			return null;
++		try {
++			StringBuilder system = new StringBuilder();
++			for (String path : System.getProperty("java.class.path", "").split(":")) {
++				if (path.isEmpty() || path.endsWith(".apk"))
++					continue;
++				if (system.length() > 0)
++					system.append(':');
++				system.append(path);
++			}
++			android.content.res.AssetManager assets = new android.content.res.AssetManager(system.toString());
++			assets.addAssetPath(archive);
++			android.content.res.Resources system_res = android.content.res.Resources.getSystem();
++			android.content.res.Resources res = new android.content.res.Resources(assets, system_res.getDisplayMetrics(), system_res.getConfiguration());
++			return res.getDrawable(resid, null);
++		} catch (Throwable e) {
+ 			return null;
+-		return app.default_resources.getDrawable(resid, app.getDefaultTheme());
++		}
+ 	}
+ 
+ 	/**
+@@ -2695,7 +2723,11 @@ public class PackageManager {
+ 	 * @return Drawable Image of the icon.
+ 	 */
+ 	public Drawable getDefaultActivityIcon() {
+-		return null;
++		try {
++			return android.content.res.Resources.getSystem().getDrawable(android.R.mipmap.sym_def_app_icon, null);
++		} catch (Throwable e) {
++			return new android.graphics.drawable.ColorDrawable(0xff9e9e9e);
++		}
+ 	}
+ 
+ 	/**
+@@ -2712,7 +2744,7 @@ public class PackageManager {
+ 	public Drawable getApplicationIcon(ApplicationInfo info) {
+ 		ATLLoadedApp app = ATLLoadedAppManager.getAppFromPackageName(info.packageName);
+ 		if (app == null)
+-			return null;
++			return info.loadIcon(this);
+ 		return app.default_resources.getDrawable(info.icon, app.getDefaultTheme());
+ 	}
+ 
 diff --git a/src/api-impl/android/content/res/AssetManager.java b/src/api-impl/android/content/res/AssetManager.java
 index 3abc77c..49df598 100644
 --- a/src/api-impl/android/content/res/AssetManager.java
@@ -2204,6 +2285,43 @@ index 392415c..1e2e846 100644
  	protected native long native_constructor();
  	protected native void native_invalidate(long paintable);
  	protected native void native_draw(long paintable, long snapshot, int width, int height);
+diff --git a/src/api-impl/android/location/LocationManager.java b/src/api-impl/android/location/LocationManager.java
+index 9d02993..41e071b 100644
+--- a/src/api-impl/android/location/LocationManager.java
++++ b/src/api-impl/android/location/LocationManager.java
+@@ -75,6 +75,32 @@ public class LocationManager {
+ 	public void unregisterGnssStatusCallback(GnssStatus.Callback callback) {
+ 	}
+ 
++	public boolean registerGnssStatusCallback(GnssStatus.Callback callback) {
++		return registerGnssStatusCallback(callback, null);
++	}
++
++	public boolean addGpsStatusListener(GpsStatus.Listener listener) {
++		return true;
++	}
++
++	public void removeGpsStatusListener(GpsStatus.Listener listener) {
++	}
++
++	public boolean addNmeaListener(GpsStatus.NmeaListener listener) {
++		return true;
++	}
++
++	public void removeNmeaListener(GpsStatus.NmeaListener listener) {
++	}
++
++	public void requestLocationUpdates(String provider, long minTimeMs, float minDistanceM, LocationListener listener, Looper looper) {
++		requestLocationUpdates(provider, minTimeMs, minDistanceM, listener);
++	}
++
++	public boolean isLocationEnabled() {
++		return isProviderEnabled("xdgportal");
++	}
++
+ 	public boolean isProviderEnabled(String provider) {
+ 		return System.getenv("ATL_UGLY_ENABLE_LOCATION") != null;
+ 	}
 diff --git a/src/api-impl/android/net/ConnectivityManager.java b/src/api-impl/android/net/ConnectivityManager.java
 index 405707a..169b057 100644
 --- a/src/api-impl/android/net/ConnectivityManager.java
