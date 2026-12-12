@@ -1,3 +1,39 @@
+diff --git a/src/api-impl/android/app/Activity.java b/src/api-impl/android/app/Activity.java
+index cefdfe0..eac58dc 100644
+--- a/src/api-impl/android/app/Activity.java
++++ b/src/api-impl/android/app/Activity.java
+@@ -644,9 +644,30 @@ public class Activity extends ContextThemeWrapper implements Window.Callback, La
+ 	}
+ 
+ 	public void requestPermissions(String[] permissions, int requestCode) {
+-		Slog.w(TAG, "requestPermissions(" + Arrays.toString(permissions) + "): not handled");
++		// On Android the question is an activity on top of this one: this one pauses,
++		// gets the answer and resumes, and apps often wait for that resume to go on.
++		final String[] asked = permissions.clone();
++		new Handler(Looper.getMainLooper()).post(new Runnable() {
++			@Override
++			public void run() {
++				int[] results = new int[asked.length];
++				for (int i = 0; i < asked.length; i++)
++					results[i] = checkSelfPermission(asked[i]);
++				Slog.i(TAG, "requestPermissions(" + Arrays.toString(asked) + "): " + Arrays.toString(results));
++				boolean resumed = !paused && !finishing;
++				if (resumed)
++					onPause();
++				onRequestPermissionsResult(requestCode, asked, results);
++				if (resumed && !finishing) {
++					onResume();
++					onPostResume();
++				}
++			}
++		});
+ 	}
+ 
++	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {}
++
+ 	public boolean shouldShowRequestPermissionRationale(String permission) {
+ 		return true;
+ 	}
 diff --git a/src/api-impl/android/atl/ATLMediaContentProvider.java b/src/api-impl/android/atl/ATLMediaContentProvider.java
 index 704d700..f0de2b9 100644
 --- a/src/api-impl/android/atl/ATLMediaContentProvider.java
@@ -1189,6 +1225,32 @@ index 8061311..46c4704 100644
  		if ("file".equals(uri.getScheme())) {
  			MatrixCursor cursor = new MatrixCursor(projection);
  			Object[] row = new Object[projection.length];
+diff --git a/src/api-impl/android/content/pm/PackageManager.java b/src/api-impl/android/content/pm/PackageManager.java
+index 82e5453..44e40bd 100644
+--- a/src/api-impl/android/content/pm/PackageManager.java
++++ b/src/api-impl/android/content/pm/PackageManager.java
+@@ -32,6 +32,7 @@ import android.content.res.Resources;
+ import android.content.res.XmlResourceParser;
+ import android.graphics.drawable.Drawable;
+ import android.net.Uri;
++import android.os.Build;
+ import android.os.Environment;
+ import android.os.UserHandle;
+ import android.util.AndroidException;
+@@ -1869,6 +1870,13 @@ public class PackageManager {
+ 		if (permName != null && permName.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"))
+ 			return PERMISSION_GRANTED;
+ 
++		// An app that targets Android 5 or older can't ask: its permissions come with the install.
++		// When the user takes one back, Android still answers "granted" and the data comes back
++		// empty, which is also what happens here for location unless it is enabled.
++		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M && permName != null
++		    && !permName.equals("android.permission.RECORD_AUDIO") && !permName.equals("android.permission.CAMERA"))
++			return PERMISSION_GRANTED;
++
+ 		switch (permName) {
+ 			// TODO: we shouldn't just automatically grant these once we have bubblewrap set up
+ 			// for now, the app can access anything it wants, so no point telling it otherwise
 diff --git a/src/api-impl/android/content/res/AssetManager.java b/src/api-impl/android/content/res/AssetManager.java
 index 3abc77c..49df598 100644
 --- a/src/api-impl/android/content/res/AssetManager.java
