@@ -29,7 +29,7 @@ jobs:
       - name: Archive
         run: |
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
-          tools/linux/atl.sh build/atl
+          sh tools/linux/atl.sh build/atl
 
       - name: Release asset
         env:
