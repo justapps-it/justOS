@@ -792,6 +792,24 @@ framework che ATL non ha ancora si fermano con `NoSuchMethodError`:
 justOS Connect, per esempio, ne usa una ventina (interruttori, appunti,
 notifiche, multicast).
 
+Per questo `atl.sh` ricompila la parte Java di ATL (`api-impl.jar`) dai
+sorgenti, allo stesso commit del pacchetto di Alpine (lo legge
+dall'APKBUILD), aggiungendo i metodi di `tools/linux/atl/api-stubs.java`
+(per esempio `Window.setExitTransition`, che mancava a Markor) con
+`tools/linux/atl/apistubs.py`. `tools/linux/atl/apicheck.py` legge i dex
+di un'app e quelli di ATL e risolve ogni metodo e campo che l'app usa,
+come farebbe ART: stampa quelli che mancano, cioè i `NoSuchMethodError`
+che l'app potrebbe incontrare. Il workflow *App Android*
+(`.github/workflows/atl.yml`) costruisce l'archivio, lo allega a una
+release e fa il controllo sulle app del test grafico
+(`scripts/gui/android.steps`).
+
+Anche il resto del sistema conta: GLib chiede al kernel le rotte
+(`RTM_GETROUTE` via netlink) e senza una rotta predefinita dice alle app
+che sono offline; e le immagini (`gdk-pixbuf` con glycin) si decodificano
+senza la sandbox di glycin, perché l'app è già chiusa nel suo
+contenitore.
+
 ## Installare programmi
 
 Il Negozio (`sys:/store`) ha, nella categoria *Sviluppatori*, due programmi
