@@ -1,0 +1,33 @@
+# Organic Maps past its splash (permissions, storage checks), and more apps:
+# Fossify File Manager, Fossify Music Player, Catima.
+#
+# download maps.apk gh:organicmaps/organicmaps:[^/]*\.apk
+# download files.apk gh:FossifyOrg/File-Manager:[^/]*\.apk
+# download music.apk gh:FossifyOrg/Music-Player:[^/]*\.apk
+# download catima.apk gh:CatimaLoyalty/Android:[^/]*\.apk
+serial install android
+until 900 /opt/android/atl-run
+wait 5
+serial sys:/home/maps.apk &
+wait 150
+shot maps
+wait 90
+shot maps2
+key alt-f4
+wait 10
+serial sys:/home/files.apk &
+wait 120
+shot files
+key alt-f4
+wait 10
+serial sys:/home/music.apk &
+wait 120
+shot music
+key alt-f4
+wait 10
+serial sys:/home/catima.apk &
+wait 120
+shot catima
+key alt-f4
+wait 10
+shot end

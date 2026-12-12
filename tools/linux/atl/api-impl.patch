@@ -2419,10 +2419,23 @@ index 1aa9af2..a7d3672 100644
  		}
  	}
 diff --git a/src/api-impl/android/os/Environment.java b/src/api-impl/android/os/Environment.java
-index 730ed2f..8afccb3 100644
+index 730ed2f..55e3803 100644
 --- a/src/api-impl/android/os/Environment.java
 +++ b/src/api-impl/android/os/Environment.java
-@@ -493,6 +493,11 @@ public class Environment {
+@@ -94,7 +94,11 @@ public class Environment {
+ 	}
+ 
+ 	public static boolean isExternalStorageRemovable(File file) {
+-		return true;
++		return false;
++	}
++
++	public static boolean isExternalStorageEmulated(File file) {
++		return false;
+ 	}
+ 
+ 	/**
+@@ -493,6 +497,11 @@ public class Environment {
  	 */
  	public static File getExternalStoragePublicDirectory(String type) {
  		throwIfUserRequired();
