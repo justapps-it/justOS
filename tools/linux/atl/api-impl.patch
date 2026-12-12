@@ -1081,6 +1081,35 @@ index 704d700..f0de2b9 100644
  	}
  
  	private native void native_open_media_folder();
+diff --git a/src/api-impl/android/atl/GskCanvas.java b/src/api-impl/android/atl/GskCanvas.java
+index c31eff1..41c4999 100644
+--- a/src/api-impl/android/atl/GskCanvas.java
++++ b/src/api-impl/android/atl/GskCanvas.java
+@@ -22,6 +22,24 @@ public class GskCanvas extends DisplayListCanvas {
+ 		state_stack.push(new Matrix());
+ 	}
+ 
++	private int width;
++	private int height;
++
++	public void setSize(int width, int height) {
++		this.width = width;
++		this.height = height;
++	}
++
++	@Override
++	public int getWidth() {
++		return width;
++	}
++
++	@Override
++	public int getHeight() {
++		return height;
++	}
++
+ 	@Override
+ 	public int save() {
+ 		native_save(snapshot);
 diff --git a/src/api-impl/android/content/ContentResolver.java b/src/api-impl/android/content/ContentResolver.java
 index 8061311..46c4704 100644
 --- a/src/api-impl/android/content/ContentResolver.java
@@ -1559,11 +1588,61 @@ index ffef5f9..af1e702 100644
 +		return new SizeF(Float.parseFloat(string.substring(0, sep)), Float.parseFloat(string.substring(sep + 1)));
 +	}
  }
+diff --git a/src/api-impl/android/view/RenderNode.java b/src/api-impl/android/view/RenderNode.java
+index 170d6a0..7ecad99 100644
+--- a/src/api-impl/android/view/RenderNode.java
++++ b/src/api-impl/android/view/RenderNode.java
+@@ -302,7 +302,7 @@ public class RenderNode {
+ 		this.height = height;
+ 		children.clear();
+ 		children_nodes.clear();
+-		return new GskCanvas(nativeCreateSnapshot()) {
++		GskCanvas canvas = new GskCanvas(nativeCreateSnapshot()) {
+ 			@Override
+ 			public void drawRenderNode(RenderNode node) {
+ 				/* gtk_snapshot_append_node() may unpack container nodes since GTK 4.22 https://gitlab.gnome.org/GNOME/gtk/-/merge_requests/9488
+@@ -312,6 +312,8 @@ public class RenderNode {
+ 				children_nodes.add(stub_node);
+ 			}
+ 		};
++		canvas.setSize(width, height);
++		return canvas;
+ 	}
+ 
+ 	public void end(DisplayListCanvas canvas) {
+diff --git a/src/api-impl/android/view/SurfaceView.java b/src/api-impl/android/view/SurfaceView.java
+index 2a7b7ec..6f38f28 100644
+--- a/src/api-impl/android/view/SurfaceView.java
++++ b/src/api-impl/android/view/SurfaceView.java
+@@ -196,7 +196,9 @@ public class SurfaceView extends View {
+ 			if (getWidth() == 0 || getHeight() == 0)
+ 				return null;
+ 
+-			return new GskCanvas(native_createSnapshot());
++			GskCanvas canvas = new GskCanvas(native_createSnapshot());
++			canvas.setSize(getWidth(), getHeight());
++			return canvas;
+ 		}
+ 
+ 		/**
 diff --git a/src/api-impl/android/view/View.java b/src/api-impl/android/view/View.java
-index ab26061..7732361 100644
+index ab26061..e11176d 100644
 --- a/src/api-impl/android/view/View.java
 +++ b/src/api-impl/android/view/View.java
-@@ -1349,7 +1349,10 @@ public class View implements Drawable.Callback {
+@@ -1149,8 +1149,11 @@ public class View implements Drawable.Callback {
+ 			native_drawChildren(widget, ((GskCanvas)canvas).snapshot);
+ 	}
+ 	public void draw(Canvas canvas) {
+-		if (canvas instanceof GskCanvas)
++		if (canvas instanceof GskCanvas) {
++			// a view's canvas is as big as the view (Fossify Calendar sizes its month from canvas.getWidth())
++			((GskCanvas)canvas).setSize(getWidth(), getHeight());
+ 			native_drawBackground(widget, ((GskCanvas)canvas).snapshot);
++		}
+ 		onDraw(canvas);
+ 		// HACK: catch non critical exceptions happening in some composeUI apps
+ 		try {
+@@ -1349,7 +1352,10 @@ public class View implements Drawable.Callback {
  				window.view_tree_observer = new ViewTreeObserver(window);
  			return window.view_tree_observer;
  		} else {
