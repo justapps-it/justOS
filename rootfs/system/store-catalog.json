@@ -112,8 +112,8 @@
         "telefono"
       ],
       "tarball": "https://github.com/justapps-it/justOS/releases/download/v0.17.0/android-atl-20261212.tar.xz",
-      "sha256": "f003f13a578c8862a95eddf921a93e7255457dac2c94a2dd1e6dc01b7210653a",
-      "bytes": 206482232,
+      "sha256": "996e61709155d4d18514d641747b99f57dd38652006e90b4a69fb8eefe91bf44",
+      "bytes": 206491548,
       "version": "2026.12.12",
       "file": "atl-run",
       "tree": "/opt/android",
