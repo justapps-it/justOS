@@ -845,8 +845,17 @@ fn fault_in(pid: u32, cr3: u64, addr: u64, write: bool) -> bool {
     let page = addr & !(PAGE_SIZE - 1);
     // A page fork left to both processes, wherever it is (the program's
     // segments and its break are not areas).
-    if write && paging::entry_in(cr3, page).is_some_and(|e| e & paging::COPY != 0) {
-        return copy_on_write_in(cr3, page);
+    if let Some(e) = paging::entry_in(cr3, page) {
+        if write && e & paging::COPY != 0 {
+            return copy_on_write_in(cr3, page);
+        }
+        // Already allowed: another processor still held the old, read-only
+        // entry in its TLB (fork's copy made writable meanwhile by another
+        // thread). The fault dropped that entry, so trying again works; the
+        // break and the program's segments, which are no areas, need this.
+        if e & paging::PRESENT != 0 && (!write || e & paging::WRITE != 0) && paging::user_accessible(cr3, page) {
+            return true;
+        }
     }
     let found = super::with_state_of(pid, |st| {
         let (&s, v) = st.vmas.range(..=page).next_back()?;
