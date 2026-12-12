@@ -829,7 +829,9 @@ sorgenti di ATL prima di compilarli) e in `atl.sh`:
   chiudeva all'avvio.
 - **Immagini.** `BitmapFactory` decodifica con GTK invece che con
   `gdk-pixbuf`, che qui non ha il loader PNG: prima ogni bitmap era vuota e
-  KeePassDX si fermava su un drawable `<bitmap>`.
+  KeePassDX si fermava su un drawable `<bitmap>`. Le immagini WebP, che
+  GTK non legge, passano da `dwebp` (pacchetto `libwebp-tools`) e diventano
+  PNG: le miniature di NewPipe restavano grigie.
 - **TextClock** mostra l'ora e la tiene aggiornata: la pagina principale
   di Fossify Clock era vuota. `atl-run` scrive in `/etc/timezone` del
   contenitore il fuso del sistema, e `atl.sh` aggiunge il file `tzdata`
