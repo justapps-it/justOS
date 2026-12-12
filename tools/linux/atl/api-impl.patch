@@ -1,3 +1,76 @@
+diff --git a/src/api-impl/android/graphics/BitmapFactory.java b/src/api-impl/android/graphics/BitmapFactory.java
+index ca354ae..0c79fc6 100644
+--- a/src/api-impl/android/graphics/BitmapFactory.java
++++ b/src/api-impl/android/graphics/BitmapFactory.java
+@@ -592,7 +592,16 @@ public class BitmapFactory {
+ 			tempStorage = opts.inTempStorage;
+ 		if (tempStorage == null)
+ 			tempStorage = new byte[DECODE_BUFFER_SIZE];
+-		final long texture = nativeDecodeStream(is, tempStorage, outPadding, opts);
++		// GTK decodes the image (PNG, JPEG, TIFF, the rest through glycin):
++		// nativeDecodeStream goes through gdk-pixbuf, which may have no
++		// loader for them, and then every bitmap came out null (KeePassDX
++		// crashed on a <bitmap> drawable). gdk-pixbuf stays the fallback.
++		byte[] data = readAll(is, tempStorage);
++		if (data == null)
++			return null;
++		long texture = textureFromBytes(data);
++		if (texture == 0)
++			texture = nativeDecodeStream(new java.io.ByteArrayInputStream(data), tempStorage, outPadding, opts);
+ 		if (texture == 0)
+ 			return null;
+ 		Bitmap decoded = new Bitmap(texture);
+@@ -682,6 +691,37 @@ public class BitmapFactory {
+ 		return decodeFileDescriptor(fd, null, null);
+ 	}
+ 
++	private static byte[] readAll(InputStream is, byte[] buf) {
++		java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
++		try {
++			int n;
++			while ((n = is.read(buf, 0, buf.length)) > 0)
++				out.write(buf, 0, n);
++		} catch (IOException e) {
++			return null;
++		}
++		return out.size() > 0 ? out.toByteArray() : null;
++	}
++
++	private static long textureFromBytes(byte[] data) {
++		java.io.File file = null;
++		try {
++			file = java.io.File.createTempFile("atl-bitmap", null);
++			java.io.FileOutputStream out = new java.io.FileOutputStream(file);
++			try {
++				out.write(data);
++			} finally {
++				out.close();
++			}
++			return android.graphics.drawable.Drawable.native_paintable_from_path(file.getPath());
++		} catch (IOException e) {
++			return 0;
++		} finally {
++			if (file != null)
++				file.delete();
++		}
++	}
++
+ 	private static native long nativeDecodeStream(InputStream is, byte[] storage,
+ 	                                              Rect padding, Options opts);
+ 	private static native Bitmap nativeDecodeFileDescriptor(FileDescriptor fd,
+diff --git a/src/api-impl/android/graphics/drawable/Drawable.java b/src/api-impl/android/graphics/drawable/Drawable.java
+index 392415c..1e2e846 100644
+--- a/src/api-impl/android/graphics/drawable/Drawable.java
++++ b/src/api-impl/android/graphics/drawable/Drawable.java
+@@ -421,7 +421,7 @@ public class Drawable {
+ 		}
+ 	}
+ 
+-	protected static native long native_paintable_from_path(String path);
++	public static native long native_paintable_from_path(String path);
+ 	protected native long native_constructor();
+ 	protected native void native_invalidate(long paintable);
+ 	protected native void native_draw(long paintable, long snapshot, int width, int height);
 diff --git a/src/api-impl/android/net/ConnectivityManager.java b/src/api-impl/android/net/ConnectivityManager.java
 index 405707a..169b057 100644
 --- a/src/api-impl/android/net/ConnectivityManager.java

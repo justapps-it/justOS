@@ -71,7 +71,9 @@ atl_api_impl() {
     git clone -q --filter=blob:none https://gitlab.com/android_translation_layer/android_translation_layer.git "$src"
     git -C "$src" checkout -q "$commit"
     # Fixes to ATL's Java side (ConnectivityManager's callbacks, which apps
-    # wait on to know they are online), then stubs for missing members.
+    # wait on to know they are online; BitmapFactory decoding through GTK
+    # rather than gdk-pixbuf, which has no PNG loader here), then stubs for
+    # missing members.
     git -C "$src" apply "$HERE/atl/api-impl.patch"
     python3 "$HERE/atl/apistubs.py" "$HERE/atl/api-stubs.java" "$src/src/api-impl"
 
