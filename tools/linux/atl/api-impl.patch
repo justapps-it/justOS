@@ -1,8 +1,8 @@
 diff --git a/src/api-impl/android/graphics/BitmapFactory.java b/src/api-impl/android/graphics/BitmapFactory.java
-index ca354ae..0c79fc6 100644
+index ca354ae..2b94a2f 100644
 --- a/src/api-impl/android/graphics/BitmapFactory.java
 +++ b/src/api-impl/android/graphics/BitmapFactory.java
-@@ -592,7 +592,16 @@ public class BitmapFactory {
+@@ -592,9 +592,22 @@ public class BitmapFactory {
  			tempStorage = opts.inTempStorage;
  		if (tempStorage == null)
  			tempStorage = new byte[DECODE_BUFFER_SIZE];
@@ -15,15 +15,39 @@ index ca354ae..0c79fc6 100644
 +		if (data == null)
 +			return null;
 +		long texture = textureFromBytes(data);
-+		if (texture == 0)
-+			texture = nativeDecodeStream(new java.io.ByteArrayInputStream(data), tempStorage, outPadding, opts);
  		if (texture == 0)
++			texture = nativeDecodeStream(new java.io.ByteArrayInputStream(data), tempStorage, outPadding, opts);
++		if (opts != null)
++			opts.outMimeType = mimeOf(data);
++		if (texture == 0) {
++			Log.w("BitmapFactory", "could not decode " + data.length + " bytes of " + mimeOf(data));
  			return null;
++		}
  		Bitmap decoded = new Bitmap(texture);
-@@ -682,6 +691,37 @@ public class BitmapFactory {
+ 		if (opts != null) {
+ 			opts.outWidth = decoded.getWidth();
+@@ -682,6 +695,55 @@ public class BitmapFactory {
  		return decodeFileDescriptor(fd, null, null);
  	}
  
++	/* The image's type from its first bytes, as Android reports it in
++	 * Options.outMimeType (apps pick their EXIF handling by it). */
++	private static String mimeOf(byte[] d) {
++		if (d.length >= 8 && (d[0] & 0xff) == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G')
++			return "image/png";
++		if (d.length >= 3 && (d[0] & 0xff) == 0xff && (d[1] & 0xff) == 0xd8 && (d[2] & 0xff) == 0xff)
++			return "image/jpeg";
++		if (d.length >= 12 && d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F' && d[8] == 'W' && d[9] == 'E' && d[10] == 'B' && d[11] == 'P')
++			return "image/webp";
++		if (d.length >= 6 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F')
++			return "image/gif";
++		if (d.length >= 2 && d[0] == 'B' && d[1] == 'M')
++			return "image/bmp";
++		if (d.length >= 12 && d[4] == 'f' && d[5] == 't' && d[6] == 'y' && d[7] == 'p')
++			return "image/heif";
++		return null;
++	}
++
 +	private static byte[] readAll(InputStream is, byte[] buf) {
 +		java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
 +		try {
