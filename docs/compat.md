@@ -814,6 +814,27 @@ che sono offline; e le immagini (`gdk-pixbuf` con glycin) si decodificano
 senza la sandbox di glycin, perché l'app è già chiusa nel suo
 contenitore.
 
+Altre correzioni, in `tools/linux/atl/api-impl.patch` (applicata ai
+sorgenti di ATL prima di compilarli) e in `atl.sh`:
+
+- **Rete.** Senza systemd il monitor di rete che GLib sceglie dice sempre
+  "offline": `atl-run` usa quello netlink (`GIO_USE_NETWORK_MONITOR`), e
+  `ConnectivityManager` chiama i callback (`onAvailable`…) che le app
+  aspettano per sapere di essere online. `atl-netcheck`, nella cartella,
+  stampa cosa vede GLib.
+- **HTTPS.** Il TLS delle app (wolfJSSE) cerca le autorità fidate in
+  `/etc/ssl/certs/java/cacerts`, un KeyStore JKS: `atl.sh` lo scrive dal
+  pacchetto dei certificati (`tools/linux/atl/CaStore.java`). Senza,
+  ogni connessione falliva (`certificate verify failed`) e NewPipe si
+  chiudeva all'avvio.
+- **Immagini.** `BitmapFactory` decodifica con GTK invece che con
+  `gdk-pixbuf`, che qui non ha il loader PNG: prima ogni bitmap era vuota e
+  KeePassDX si fermava su un drawable `<bitmap>`.
+- **TextClock** mostra l'ora e la tiene aggiornata: la pagina principale
+  di Fossify Clock era vuota.
+- `atl-run --exec programma` esegue un programma qualsiasi nel contenitore
+  (per le diagnosi); `busybox --install` ci mette i comandi di base.
+
 ## Installare programmi
 
 Il Negozio (`sys:/store`) ha, nella categoria *Sviluppatori*, due programmi
