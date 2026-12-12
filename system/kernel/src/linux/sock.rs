@@ -692,9 +692,28 @@ pub fn sys_recvmsg(fd: i32, msg: u64, flags: u64) -> i64 {
             if name != 0 {
                 netlink::write_addr(name, msg + 8, 0);
             }
+            // SCM_CREDENTIALS from the kernel (pid, uid, gid 0) when asked
+            // for and msg_control has room for it (32 bytes).
+            let mut controllen = 0u64;
+            let mut mflags = if cut { 0x20u32 } else { 0 }; // MSG_TRUNC
+            if link(&d).unwrap().passcred.load(core::sync::atomic::Ordering::Relaxed) {
+                if let Ok(h) = user_bytes(msg + 32, 16) {
+                    let (control, room) = (u64::from_le_bytes(h[0..8].try_into().unwrap()), u64::from_le_bytes(h[8..16].try_into().unwrap()));
+                    match user_bytes(control, 32) {
+                        Ok(c) if control != 0 && room >= 32 => {
+                            c.fill(0);
+                            c[0..8].copy_from_slice(&28u64.to_le_bytes()); // cmsg_len
+                            c[8..12].copy_from_slice(&1u32.to_le_bytes()); // SOL_SOCKET
+                            c[12..16].copy_from_slice(&2u32.to_le_bytes()); // SCM_CREDENTIALS
+                            controllen = 32;
+                        }
+                        _ => mflags |= 0x8, // MSG_CTRUNC
+                    }
+                }
+            }
             if let Ok(b) = user_bytes(msg + 40, 16) {
-                b[0..8].copy_from_slice(&0u64.to_le_bytes()); // msg_controllen
-                b[8..12].copy_from_slice(&(if cut { 0x20u32 } else { 0 }).to_le_bytes()); // MSG_TRUNC
+                b[0..8].copy_from_slice(&controllen.to_le_bytes()); // msg_controllen
+                b[8..12].copy_from_slice(&mflags.to_le_bytes()); // msg_flags
             }
             scatter(iov, iovlen, &tmp);
             return n;
@@ -811,6 +830,13 @@ pub fn sys_setsockopt(fd: i32, level: u64, name: u64, val: u64, len: u64) -> i64
         Ok(d) => d,
         Err(e) => return e,
     };
+    if let (Some(n), SOL_SOCKET, 16, 4..) = (link(&d), level, name, len) {
+        // SO_PASSCRED on a netlink socket.
+        match user_bytes(val, 4) {
+            Ok(b) => n.passcred.store(b[..4] != [0; 4], core::sync::atomic::Ordering::Relaxed),
+            Err(e) => return e,
+        }
+    }
     if let (Some(u), SOL_SOCKET, 4..) = (local(&d), level, len) {
         match user_bytes(val, 4) {
             Ok(b) => u.set_option(name, u32::from_le_bytes(b[..4].try_into().unwrap())),

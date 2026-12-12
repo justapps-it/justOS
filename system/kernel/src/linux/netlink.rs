@@ -40,6 +40,10 @@ pub struct Netlink {
     queue: IrqLock<VecDeque<Vec<u8>>>,
     /// Its port id (the process's, as Linux gives the first socket).
     pub port: u32,
+    /// SO_PASSCRED: each message comes with the sender's credentials, the
+    /// kernel's (pid 0). GLib's network monitor drops messages without
+    /// them, and saw no route at all.
+    pub passcred: core::sync::atomic::AtomicBool,
 }
 
 impl Netlink {
@@ -48,7 +52,7 @@ impl Netlink {
         if proto != 0 {
             return Err(-err::EPROTONOSUPPORT);
         }
-        Ok(Netlink { queue: IrqLock::new(VecDeque::new()), port: crate::task::current_pid() })
+        Ok(Netlink { queue: IrqLock::new(VecDeque::new()), port: crate::task::current_pid(), passcred: core::sync::atomic::AtomicBool::new(false) })
     }
 
     pub fn readable(&self) -> bool {
