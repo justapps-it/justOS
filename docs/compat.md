@@ -692,6 +692,20 @@ protezione generale. I giornali dell'installatore sono in
 `C:\users\root\AppData\Local\Autodesk\ODIS` (`Setup.log`, `DDA.log`,
 `DDA-UI.log`).
 
+**Browser e programmi di messaggi.** Chromium (l'installatore di
+ungoogled-chromium) si installa e apre le sue pagine, anche con
+`--disable-gpu`: senza scheda grafica il suo processo GPU si fermava e la
+finestra restava nera, e `tools/linux/wine/ntdll-chromium-nogpu.patch` fa
+disegnare Chromium, Chrome ed Edge nel processo del browser (riconosciuti
+anche quando lo snapshot di V8 sta nella cartella col numero di versione).
+Telegram Desktop si installa (`/VERYSILENT`) e arriva alla schermata di
+benvenuto: si chiudeva subito perché all'avvio crea un
+`Windows.Storage.Streams.DataWriter`, una classe WinRT che Wine 10.0 non ha
+(`windows-storage-datawriter.patch`, che tiene in memoria quel che si
+scrive). Zoom Workplace (l'MSI a 64 bit) mostra la sua finestra per entrare
+in una riunione; le tre finestre di aiuto di un pixel che apre non
+compaiono più sullo schermo.
+
 **Steam.** L'installatore ufficiale (a 32 bit, `SteamSetup.exe /S`) si
 installa da solo; Steam si aggiorna dalla rete, si riavvia e avvia la sua
 interfaccia (`steamwebhelper`, anche lei Chromium), che però si chiude e
