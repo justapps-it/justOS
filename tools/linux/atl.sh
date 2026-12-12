@@ -126,14 +126,11 @@ find "$TREE" -type l | while read -r link; do
 done
 
 # Trusted roots for the apps' TLS (wolfJSSE): it looks for them in
-# /etc/ssl/certs/java/cacerts as a KeyStore of ART's default type, BKS, and
+# /etc/ssl/certs/java/cacerts as a KeyStore of ART's default type, JKS, and
 # without one every HTTPS connection failed (certificate verify failed,
-# -188). Written from the tree's CA bundle with Bouncy Castle.
-BCPROV=bcprov-jdk18on-1.78.1.jar
-[ -s "$OUT/$BCPROV" ] || curl -sSfo "$OUT/$BCPROV" "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/$BCPROV"
-echo "add5915e6acfc6ab5836e1fd8a5e21c6488536a8c1f21f386eeb3bf280b702d7  $OUT/$BCPROV" | sha256sum -c --quiet
+# -188). Written from the tree's CA bundle.
 mkdir -p "$TREE/etc/ssl/certs/java"
-java -cp "$OUT/$BCPROV" "$HERE/atl/CaStore.java" "$TREE/etc/ssl/certs/ca-certificates.crt" "$TREE/etc/ssl/certs/java/cacerts"
+java "$HERE/atl/CaStore.java" "$TREE/etc/ssl/certs/ca-certificates.crt" "$TREE/etc/ssl/certs/java/cacerts"
 
 # Android's typefaces by name (Roboto…) as the tree's DejaVu.
 cp "$HERE/atl/fonts-local.conf" "$TREE/etc/fonts/local.conf"
