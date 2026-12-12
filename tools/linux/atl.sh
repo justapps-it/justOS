@@ -49,7 +49,7 @@ rm -rf "$TREE"; mkdir -p "$TREE"
     -X "$MIRROR/edge/main" -X "$MIRROR/edge/community" -X "$MIRROR/edge/testing" \
     --update-cache --no-scripts --no-progress \
     add alpine-baselayout-data musl android-translation-layer \
-        mesa-dri-gallium mesa-egl font-dejavu adwaita-icon-theme
+        mesa-dri-gallium mesa-egl font-dejavu adwaita-icon-theme libwebp-tools
 
 # api-impl.jar (ATL's Android API, in Java) built again from ATL's sources
 # at the commit Alpine packaged, with the methods real apps call that it

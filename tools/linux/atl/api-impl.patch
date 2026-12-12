@@ -1,5 +1,5 @@
 diff --git a/src/api-impl/android/graphics/BitmapFactory.java b/src/api-impl/android/graphics/BitmapFactory.java
-index ca354ae..2b94a2f 100644
+index ca354ae..529cd84 100644
 --- a/src/api-impl/android/graphics/BitmapFactory.java
 +++ b/src/api-impl/android/graphics/BitmapFactory.java
 @@ -592,9 +592,22 @@ public class BitmapFactory {
@@ -26,7 +26,7 @@ index ca354ae..2b94a2f 100644
  		Bitmap decoded = new Bitmap(texture);
  		if (opts != null) {
  			opts.outWidth = decoded.getWidth();
-@@ -682,6 +695,55 @@ public class BitmapFactory {
+@@ -682,6 +695,81 @@ public class BitmapFactory {
  		return decodeFileDescriptor(fd, null, null);
  	}
  
@@ -70,12 +70,38 @@ index ca354ae..2b94a2f 100644
 +			} finally {
 +				out.close();
 +			}
-+			return android.graphics.drawable.Drawable.native_paintable_from_path(file.getPath());
++			long texture = android.graphics.drawable.Drawable.native_paintable_from_path(file.getPath());
++			if (texture == 0 && "image/webp".equals(mimeOf(data)))
++				texture = textureFromWebp(file);
++			return texture;
 +		} catch (IOException e) {
 +			return 0;
 +		} finally {
 +			if (file != null)
 +				file.delete();
++		}
++	}
++
++	/* GTK reads no WebP, which apps get from the web all the time (NewPipe's
++	 * thumbnails stayed grey): libwebp's dwebp turns it into a PNG first. */
++	private static long textureFromWebp(java.io.File webp) {
++		java.io.File png = new java.io.File(webp.getPath() + ".png");
++		try {
++			Process p = new ProcessBuilder("/usr/bin/dwebp", "-quiet", webp.getPath(), "-o", png.getPath())
++			                .redirectErrorStream(true)
++			                .start();
++			p.getOutputStream().close();
++			InputStream out = p.getInputStream();
++			byte[] sink = new byte[512];
++			while (out.read(sink) >= 0) {
++			}
++			if (p.waitFor() != 0 || !png.isFile())
++				return 0;
++			return android.graphics.drawable.Drawable.native_paintable_from_path(png.getPath());
++		} catch (IOException | InterruptedException e) {
++			return 0;
++		} finally {
++			png.delete();
 +		}
 +	}
 +
