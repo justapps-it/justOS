@@ -35,7 +35,7 @@ index cefdfe0..eac58dc 100644
  		return true;
  	}
 diff --git a/src/api-impl/android/app/Dialog.java b/src/api-impl/android/app/Dialog.java
-index 1f4c3c6..7224c25 100644
+index 1f4c3c6..2d01dd9 100644
 --- a/src/api-impl/android/app/Dialog.java
 +++ b/src/api-impl/android/app/Dialog.java
 @@ -9,6 +9,7 @@ import android.os.Bundle;
@@ -55,23 +55,40 @@ index 1f4c3c6..7224c25 100644
  				// Read the size of the main window. Floating dialogs should be smaller as specified in the windowMinWidth* attributes.
  				// Non-floating are typically constructed with MATCH_PARENT layout params and thus get the exact size of the main window.
  				// Most non-floating dialogs are technically dialogs, but are expected to behave more like full size activities.
-@@ -123,6 +124,7 @@ public class Dialog implements Window.Callback, DialogInterface {
+@@ -123,6 +124,8 @@ public class Dialog implements Window.Callback, DialogInterface {
  				getWindow().getDecorView().internalSetDefaultMeasureSpec(widthMeasureSpec, heightMeasureSpec);
  
  				nativeShow(nativePtr);
++				mStarted = true;
 +				onStart();
  				if (onShowListener != null)
  					onShowListener.onShow(Dialog.this);
  			}
-@@ -148,6 +150,7 @@ public class Dialog implements Window.Callback, DialogInterface {
+@@ -134,6 +137,8 @@ public class Dialog implements Window.Callback, DialogInterface {
+ 		}
+ 	}
+ 
++	private boolean mStarted = false;
++
+ 	public boolean isShowing() {
+ 		return nativeIsShowing(nativePtr);
+ 	}
+@@ -147,7 +152,14 @@ public class Dialog implements Window.Callback, DialogInterface {
+ 		new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
  			@Override
  			public void run() {
++				// AOSP ignores dismiss() on a dialog that is not showing:
++				// a second one ran onStop() again, and androidx's
++				// ComponentDialog threw moving its lifecycle past DESTROYED.
++				if (!mStarted)
++					return;
++				mStarted = false;
  				nativeClose(nativePtr);
 +				onStop();
  				if (onDismissListener != null)
  					onDismissListener.onDismiss(Dialog.this);
  			}
-@@ -207,6 +210,58 @@ public class Dialog implements Window.Callback, DialogInterface {
+@@ -207,6 +219,58 @@ public class Dialog implements Window.Callback, DialogInterface {
  		System.out.println("- onCreate - Dialog!");
  	}
  
