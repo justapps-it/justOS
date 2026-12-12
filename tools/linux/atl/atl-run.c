@@ -233,6 +233,13 @@ int main(int argc, char **argv) {
         execv(apk, argv + i);
         die(apk);
     }
+    /* Fixes to ATL's EGL glue (atl/atl-preload.c), when the tree has them. */
+    if (access("/usr/lib/libatl_preload.so", R_OK) == 0) {
+        const char *pre = getenv("LD_PRELOAD");
+        char pres[PATH_MAX];
+        snprintf(pres, sizeof pres, "/usr/lib/libatl_preload.so%s%s", pre && *pre ? ":" : "", pre && *pre ? pre : "");
+        setenv("LD_PRELOAD", pres, 1);
+    }
     execv("/usr/bin/android-translation-layer", args);
     die("/usr/bin/android-translation-layer");
 }

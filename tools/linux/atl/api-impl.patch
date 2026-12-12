@@ -3750,10 +3750,10 @@ index 0000000..ef5fe7c
 +	}
 +}
 diff --git a/src/api-impl/android/view/SurfaceView.java b/src/api-impl/android/view/SurfaceView.java
-index 2a7b7ec..ad45628 100644
+index 2a7b7ec..c551c8a 100644
 --- a/src/api-impl/android/view/SurfaceView.java
 +++ b/src/api-impl/android/view/SurfaceView.java
-@@ -29,6 +29,10 @@ public class SurfaceView extends View {
+@@ -29,7 +29,16 @@ public class SurfaceView extends View {
  		mSurface.widget = this.widget;
  	}
  
@@ -3761,10 +3761,16 @@ index 2a7b7ec..ad45628 100644
 +		this(context, attrs, defStyleAttr);
 +	}
 +
++	private int mSurfaceWidth = 0;
++	private int mSurfaceHeight = 0;
++
  	private void surfaceChanged(int format, int width, int height) {
++		mSurfaceWidth = width;
++		mSurfaceHeight = height;
  		for (SurfaceHolder.Callback c : mCallbacks) {
  			c.surfaceChanged(mSurfaceHolder, format, width, height);
-@@ -196,7 +200,9 @@ public class SurfaceView extends View {
+ 		}
+@@ -196,7 +205,9 @@ public class SurfaceView extends View {
  			if (getWidth() == 0 || getHeight() == 0)
  				return null;
  
@@ -3775,6 +3781,18 @@ index 2a7b7ec..ad45628 100644
  		}
  
  		/**
+@@ -219,8 +230,9 @@ public class SurfaceView extends View {
+ 
+ 		@Override
+ 		public Rect getSurfaceFrame() {
+-			//		return mSurfaceFrame;
+-			return new Rect(0, 0, 400, 400);
++			int w = mSurfaceWidth > 0 ? mSurfaceWidth : getWidth();
++			int h = mSurfaceHeight > 0 ? mSurfaceHeight : getHeight();
++			return new Rect(0, 0, w > 0 ? w : 400, h > 0 ? h : 400);
+ 		}
+ 	};
+ 
 diff --git a/src/api-impl/android/view/TextureView.java b/src/api-impl/android/view/TextureView.java
 index 2e9bb82..4e73b28 100644
 --- a/src/api-impl/android/view/TextureView.java

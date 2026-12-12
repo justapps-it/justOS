@@ -109,6 +109,9 @@ atl_api_impl() {
         -o "$natives/libatl_extra.so" "$HERE/atl/atl-extra.c" \
         -L"$TREE/usr/lib" -l:libgtk-4.so.1 -l:libgobject-2.0.so.0 -Wl,--allow-shlib-undefined
     nm -D --defined-only "$natives/libatl_extra.so" | grep -q native_1setGravity
+    # libatl_preload.so: fixes to ATL's EGL glue (atl-run preloads it).
+    musl-gcc -shared -fPIC -O2 -o "$TREE/usr/lib/libatl_preload.so" "$HERE/atl/atl-preload.c"
+    nm -D --defined-only "$TREE/usr/lib/libatl_preload.so" | grep -q bionic_eglGetCurrentSurface
     # A kit to rebuild single classes elsewhere without Alpine: the boot
     # classpath, dx and api-impl's classes (javac against them, then dx).
     rm -rf "$OUT/devkit"; mkdir -p "$OUT/devkit"
