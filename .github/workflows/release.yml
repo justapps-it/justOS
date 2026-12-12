@@ -25,6 +25,8 @@ jobs:
 
       - name: Tools
         run: |
+          # The runner's Microsoft repo sometimes answers 403 and fails the update.
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update
           # MinGW, flex and bison build Wine's ntdll.dll with justOS's
           # changes (tools/linux/winentdll.sh).

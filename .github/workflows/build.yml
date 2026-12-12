@@ -18,6 +18,8 @@ jobs:
 
       - name: Tools
         run: |
+          # The runner's Microsoft repo sometimes answers 403 and fails the update.
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update
           # musl and MinGW build the Linux and Windows programs of test-compat.
           # OVMF is the UEFI firmware of the UEFI, live CD and update tests;
