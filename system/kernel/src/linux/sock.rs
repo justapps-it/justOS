@@ -16,6 +16,7 @@ use crate::net::tcp::{self, Conn, Read};
 use crate::net::{self, Ip};
 use crate::sync::IrqLock;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const AF_INET: u64 = 2;
 const AF_INET6: u64 = 10;
@@ -47,6 +48,30 @@ pub struct Socket {
     isolated: bool,
     /// An AF_INET6 socket: its addresses are written as IPv6 ones.
     v6: bool,
+    /// SO_RCVTIMEO and SO_SNDTIMEO, in ms (0: wait for ever): how long a
+    /// blocking receive (or accept) and send wait before EAGAIN. Java's
+    /// Socket.setSoTimeout sets the first, and OkHttp's read timeout rests
+    /// on it: without it a stalled download hung for ever instead of
+    /// being retried.
+    rcvtimeo: AtomicU64,
+    sndtimeo: AtomicU64,
+}
+
+const SO_RCVTIMEO_OLD: u64 = 20;
+const SO_SNDTIMEO_OLD: u64 = 21;
+const SO_RCVTIMEO_NEW: u64 = 66;
+const SO_SNDTIMEO_NEW: u64 = 67;
+
+/// When a blocking call that starts now with `timeo` ms gives up (uptime).
+fn deadline(timeo: &AtomicU64) -> Option<u64> {
+    match timeo.load(Ordering::Relaxed) {
+        0 => None,
+        t => Some(crate::time::uptime_ms() + t),
+    }
+}
+
+fn expired(at: Option<u64>) -> bool {
+    at.is_some_and(|at| crate::time::uptime_ms() >= at)
 }
 
 fn tcp_err(e: &str) -> i64 {
@@ -182,7 +207,7 @@ pub fn sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
         _ => return -err::EINVAL,
     };
     let isolated = super::ns::net() != 0;
-    let s = Socket { stream, state: IrqLock::new(State::Fresh { port: 0 }), error: IrqLock::new(0), isolated, v6: domain == AF_INET6 };
+    let s = Socket { stream, state: IrqLock::new(State::Fresh { port: 0 }), error: IrqLock::new(0), isolated, v6: domain == AF_INET6, rcvtimeo: AtomicU64::new(0), sndtimeo: AtomicU64::new(0) };
     let flags = O_RDWR | if ty & SOCK_NONBLOCK != 0 { O_NONBLOCK } else { 0 };
     fd::install(Desc::new(Kind::Socket(s), flags), ty & SOCK_CLOEXEC != 0)
 }
@@ -339,6 +364,7 @@ impl Socket {
             State::Connected(c) => {
                 drop(st);
                 let nb = d.nonblocking() || flags & MSG_DONTWAIT != 0;
+                let until = deadline(&self.sndtimeo);
                 let mut done = 0;
                 loop {
                     match tcp::try_send(c, &data[done..]) {
@@ -348,7 +374,7 @@ impl Socket {
                     if done == data.len() {
                         return done as i64;
                     }
-                    if nb {
+                    if nb || expired(until) {
                         return if done > 0 { done as i64 } else { -err::EAGAIN };
                     }
                     if let Some(e) = super::signal::interrupted() {
@@ -374,6 +400,7 @@ impl Socket {
     pub fn recv(&self, d: &Desc, buf: &mut [u8], flags: u64) -> (i64, Option<(Ip, u16)>) {
         self.settle();
         let nb = d.nonblocking() || flags & MSG_DONTWAIT != 0;
+        let until = deadline(&self.rcvtimeo);
         let st = self.state.lock();
         match *st {
             State::Connected(c) => {
@@ -389,7 +416,7 @@ impl Socket {
                         Err(e) => return (tcp_err(e), None),
                         _ => {}
                     }
-                    if nb {
+                    if nb || expired(until) {
                         return (-err::EAGAIN, None);
                     }
                     if let Some(e) = super::signal::interrupted() {
@@ -406,7 +433,7 @@ impl Socket {
                         buf[..n].copy_from_slice(&data[..n]);
                         return (n as i64, Some((ip, p)));
                     }
-                    if nb {
+                    if nb || expired(until) {
                         return (-err::EAGAIN, None);
                     }
                     if let Some(e) = super::signal::interrupted() {
@@ -498,11 +525,12 @@ pub fn sys_accept4(fd: i32, addr: u64, lenp: u64, flags: u64) -> i64 {
     }
     let s = sock(&d);
     let State::Listening(l, _) = *s.state.lock() else { return -err::EINVAL };
+    let until = deadline(&s.rcvtimeo);
     let conn = loop {
         if let Some(c) = tcp::try_accept(l) {
             break c;
         }
-        if d.nonblocking() {
+        if d.nonblocking() || expired(until) {
             return -err::EAGAIN;
         }
         if let Some(e) = super::signal::interrupted() {
@@ -513,7 +541,7 @@ pub fn sys_accept4(fd: i32, addr: u64, lenp: u64, flags: u64) -> i64 {
     if let Some((_, ip, port)) = tcp::endpoints(conn) {
         write_addr(addr, lenp, ip, port, s.v6);
     }
-    let ns = Socket { stream: true, state: IrqLock::new(State::Connected(conn)), error: IrqLock::new(0), isolated: false, v6: s.v6 };
+    let ns = Socket { stream: true, state: IrqLock::new(State::Connected(conn)), error: IrqLock::new(0), isolated: false, v6: s.v6, rcvtimeo: AtomicU64::new(0), sndtimeo: AtomicU64::new(0) };
     let fl = O_RDWR | if flags & SOCK_NONBLOCK != 0 { O_NONBLOCK } else { 0 };
     fd::install(Desc::new(Kind::Socket(ns), fl), flags & SOCK_CLOEXEC != 0)
 }
@@ -822,8 +850,8 @@ pub fn sys_getpeername(fd: i32, addr: u64, lenp: u64) -> i64 {
     }
 }
 
-/// setsockopt: only what a Unix socket keeps (SO_PASSCRED) matters; the
-/// rest is taken and ignored.
+/// setsockopt: what a Unix socket keeps (SO_PASSCRED) and the timeouts of
+/// a TCP or UDP one matter; the rest is taken and ignored.
 pub fn sys_setsockopt(fd: i32, level: u64, name: u64, val: u64, len: u64) -> i64 {
     const SOL_SOCKET: u64 = 1;
     let d = match socket_of(fd) {
@@ -842,6 +870,21 @@ pub fn sys_setsockopt(fd: i32, level: u64, name: u64, val: u64, len: u64) -> i64
             Ok(b) => u.set_option(name, u32::from_le_bytes(b[..4].try_into().unwrap())),
             Err(e) => return e,
         }
+    }
+    if let (Kind::Socket(s), SOL_SOCKET, SO_RCVTIMEO_OLD | SO_SNDTIMEO_OLD | SO_RCVTIMEO_NEW | SO_SNDTIMEO_NEW, 16..) = (&d.kind, level, name, len) {
+        // struct timeval (64-bit on x86-64, as is __kernel_sock_timeval).
+        let b = match user_bytes(val, 16) {
+            Ok(b) => b,
+            Err(e) => return e,
+        };
+        let sec = i64::from_le_bytes(b[..8].try_into().unwrap());
+        let usec = i64::from_le_bytes(b[8..16].try_into().unwrap());
+        if sec < 0 || !(0..1_000_000).contains(&usec) {
+            return -err::EINVAL;
+        }
+        let ms = (sec as u64).saturating_mul(1000).saturating_add((usec as u64).div_ceil(1000));
+        let t = if matches!(name, SO_RCVTIMEO_OLD | SO_RCVTIMEO_NEW) { &s.rcvtimeo } else { &s.sndtimeo };
+        t.store(ms, Ordering::Relaxed);
     }
     0
 }
@@ -884,6 +927,22 @@ pub fn sys_getsockopt(fd: i32, level: u64, name: u64, val: u64, lenp: u64) -> i6
     }
     let s = sock(&d);
     s.settle();
+    if let (SOL_SOCKET, SO_RCVTIMEO_OLD | SO_SNDTIMEO_OLD | SO_RCVTIMEO_NEW | SO_SNDTIMEO_NEW) = (level, name) {
+        let t = if matches!(name, SO_RCVTIMEO_OLD | SO_RCVTIMEO_NEW) { &s.rcvtimeo } else { &s.sndtimeo };
+        let ms = t.load(Ordering::Relaxed);
+        let mut tv = [0u8; 16];
+        tv[..8].copy_from_slice(&((ms / 1000) as i64).to_le_bytes());
+        tv[8..].copy_from_slice(&(((ms % 1000) * 1000) as i64).to_le_bytes());
+        if val != 0 {
+            if let Ok(b) = user_bytes(val, 16) {
+                b.copy_from_slice(&tv);
+            }
+            if let Ok(b) = user_bytes(lenp, 4) {
+                b.copy_from_slice(&16u32.to_le_bytes());
+            }
+        }
+        return 0;
+    }
     let v: i32 = match (level, name) {
         (SOL_SOCKET, SO_ERROR) => {
             let e = core::mem::replace(&mut *s.error.lock(), 0);

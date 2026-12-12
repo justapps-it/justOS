@@ -395,10 +395,9 @@ impl Tcb {
             self.recv_buf.extend(data);
             self.rcv_nxt = self.rcv_nxt.wrapping_add(data.len() as u32);
             // Segments that were waiting for this one.
-            while let Some((&s, _)) = self.ooo.iter().next() {
-                if seq_lt(self.rcv_nxt, s) {
-                    break;
-                }
+            // Sequence numbers wrap, so the map's order is not theirs: look
+            // for any segment that starts at or before what we have.
+            while let Some(s) = self.ooo.keys().copied().find(|&s| !seq_lt(self.rcv_nxt, s)) {
                 let d = self.ooo.remove(&s).unwrap();
                 let skip = self.rcv_nxt.wrapping_sub(s) as usize;
                 if skip < d.len() {
