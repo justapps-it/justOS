@@ -1,0 +1,44 @@
+# More Android apps, to find what ATL still lacks: AntennaPod (podcasts,
+# network and lists), Aegis (2FA, a vault to create), Thunderbird (mail),
+# Fossify Gallery and Calendar, Organic Maps (OpenGL maps, native code).
+#
+# download antennapod.apk gh:AntennaPod/AntennaPod:[^/]*\.apk
+# download aegis.apk gh:beemdevelopment/Aegis:[^/]*\.apk
+# download thunderbird.apk gh:thunderbird/thunderbird-android:[^/]*thunderbird[^/]*\.apk
+# download gallery.apk gh:FossifyOrg/Gallery:[^/]*\.apk
+# download calendar.apk gh:FossifyOrg/Calendar:[^/]*\.apk
+# download maps.apk gh:organicmaps/organicmaps:[^/]*\.apk
+serial install android
+until 900 /opt/android/atl-run
+wait 5
+serial sys:/home/antennapod.apk &
+wait 150
+shot antennapod
+key alt-f4
+wait 10
+serial sys:/home/aegis.apk &
+wait 120
+shot aegis
+key alt-f4
+wait 10
+serial sys:/home/thunderbird.apk &
+wait 150
+shot thunderbird
+key alt-f4
+wait 10
+serial sys:/home/gallery.apk &
+wait 120
+shot gallery
+key alt-f4
+wait 10
+serial sys:/home/calendar.apk &
+wait 120
+shot calendar
+key alt-f4
+wait 10
+serial sys:/home/maps.apk &
+wait 180
+shot maps
+key alt-f4
+wait 10
+shot end
