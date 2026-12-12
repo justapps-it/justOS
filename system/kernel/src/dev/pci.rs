@@ -298,6 +298,7 @@ pub fn vendor_name(vendor: u16) -> Option<&'static str> {
         0x10DE => "NVIDIA",
         0x1002 => "AMD/ATI",
         0x10EC => "Realtek",
+        0x14C3 => "MediaTek",
         0x14E4 => "Broadcom",
         0x1AF4 => "Red Hat (virtio)",
         0x1B36 => "Red Hat (QEMU)",

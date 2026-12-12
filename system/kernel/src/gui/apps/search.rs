@@ -181,7 +181,8 @@ pub fn find(query: &str, index: &mut Index) -> Vec<Found> {
         }
     }
     for &(words, app) in ALIASES {
-        let Some(&(_, name, icon)) = super::BUILT_IN.iter().find(|(id, _, _)| *id == app) else { continue };
+        let Some(&(_, (it, en), icon)) = super::BUILT_IN.iter().find(|(id, _, _)| *id == app) else { continue };
+        let name = crate::gui::settings::language().text(it, en);
         if words.split(' ').any(|w| w.starts_with(&q)) && !name.to_lowercase().contains(&q) {
             out.push(Found {
                 section: "App",

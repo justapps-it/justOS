@@ -105,7 +105,7 @@ fn pin_item(e: &str) -> Option<DockItem> {
         kept: true,
     };
     if e == "launcher" {
-        return Some(item("launcher", "apps".into(), "Applicazioni".into(), "launcher".into(), None));
+        return Some(item("launcher", "apps".into(), settings::language().text("Applicazioni", "Applications").into(), "launcher".into(), None));
     }
     if let Some(path) = e.strip_prefix("spawn:") {
         if !fs::abs(path).is_ok_and(|p| fs::exists(&p)) {
@@ -116,8 +116,8 @@ fn pin_item(e: &str) -> Option<DockItem> {
         let kind = s.icon?;
         return Some(item("", kind.clone(), s.name, kind, Some(Launch::Spawn(path.into()))));
     }
-    let &(id, name, icon) = apps::BUILT_IN.iter().find(|(id, _, _)| *id == e && !matches!(*id, "trash" | "viewer"))?;
-    Some(item(id, icon.into(), name.into(), apps::kind_of(id).into(), Some(Launch::App(id))))
+    let &(id, (it, en), icon) = apps::BUILT_IN.iter().find(|(id, _, _)| *id == e && !matches!(*id, "trash" | "viewer"))?;
+    Some(item(id, icon.into(), settings::language().text(it, en).into(), apps::kind_of(id).into(), Some(Launch::App(id))))
 }
 
 /// The apps kept in the dock: those the user chose, or the usual ones.
@@ -518,6 +518,7 @@ struct Desktop {
     /// The apps kept in the dock, and the settings' list they come from.
     pinned: Vec<DockItem>,
     pins_from: Option<Vec<String>>,
+    dock_language: settings::Language,
     /// How many times the settings had changed when they were last looked at.
     settings_seen: u32,
     /// The dock icon whose menu is open.
@@ -1907,10 +1908,11 @@ impl Desktop {
             self.sync_hidden(l);
         }
         let chosen = now.dock;
-        if chosen != self.pins_from {
+        if chosen != self.pins_from || now.language != self.dock_language {
             self.damage_bar(l);
             self.pinned = load_pinned(chosen.as_deref());
             self.pins_from = chosen;
+            self.dock_language = now.language;
             self.damage_bar(l);
         }
     }
@@ -3543,6 +3545,7 @@ pub fn run(d: &mut Display) {
         sh,
         pinned: load_pinned(pins.as_deref()),
         pins_from: pins,
+        dock_language: settings::language(),
         settings_seen: settings::changes(),
         dock_menu: None,
         desk: Desk::new(),
