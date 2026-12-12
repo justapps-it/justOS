@@ -153,14 +153,14 @@ done
 # -188). Written from the tree's CA bundle.
 mkdir -p "$TREE/etc/ssl/certs/java"
 java "$HERE/atl/CaStore.java" "$TREE/etc/ssl/certs/ca-certificates.crt" "$TREE/etc/ssl/certs/java/cacerts"
-# Time zones for ART's libcore, which looks for Android's tzdata file under
-# $ANDROID_ROOT/usr/share/zoneinfo; atl-run sets ANDROID_ROOT to /usr/lib,
-# the root ART derives from libart's place anyway. Without it every app ran
-# in UTC ("Couldn't find any tzdata file!").
-mkdir -p "$TREE/usr/lib/usr/share/zoneinfo"
+# Time zones for ART's libcore, which looks for Android's tzdata file in
+# $ANDROID_DATA/misc/zoneinfo/current (atl-run sets ANDROID_DATA). Without it
+# every app ran in UTC ("Couldn't find any tzdata file!").
+zones="$TREE/usr/share/android/misc/zoneinfo/current"
+mkdir -p "$zones"
 tab="$TREE/usr/share/zoneinfo/zone.tab"
 [ -f "$tab" ] || tab=/usr/share/zoneinfo/zone.tab
-java "$HERE/atl/ZoneData.java" "$TREE/usr/lib/usr/share/zoneinfo/tzdata" "$tab"
+java "$HERE/atl/ZoneData.java" "$zones/tzdata" "$tab"
 
 # Android's typefaces by name (Roboto…) as the tree's DejaVu.
 cp "$HERE/atl/fonts-local.conf" "$TREE/etc/fonts/local.conf"
