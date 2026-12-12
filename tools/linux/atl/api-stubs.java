@@ -175,3 +175,95 @@
 	public boolean getTransformation(long currentTime, Transformation outTransformation, float scale) { return false; }
 	public long getDuration() { return 0; }
 	public boolean hasEnded() { return true; }
+
+// Organic Maps: the window insets (GTK has no system bars, so all zero),
+// fling velocities, the framework fragment hooks and notification channels.
+@@ android/view/WindowInsets.java
+	public android.graphics.Insets getSystemWindowInsets() { return android.graphics.Insets.NONE; }
+	public android.graphics.Insets getStableInsets() { return android.graphics.Insets.NONE; }
+	public android.graphics.Insets getSystemGestureInsets() { return android.graphics.Insets.NONE; }
+	public android.graphics.Insets getMandatorySystemGestureInsets() { return android.graphics.Insets.NONE; }
+	public android.graphics.Insets getTappableElementInsets() { return android.graphics.Insets.NONE; }
+	public android.graphics.Insets getInsetsIgnoringVisibility(int typeMask) { return android.graphics.Insets.NONE; }
+	public WindowInsets inset(int left, int top, int right, int bottom) { return this; }
+	public WindowInsets inset(android.graphics.Insets insets) { return this; }
+	public WindowInsets consumeStableInsets() { return this; }
+	public boolean hasSystemWindowInsets() { return false; }
+	public boolean hasInsets() { return false; }
+	public boolean hasStableInsets() { return false; }
+
+@@ android/view/ViewConfiguration.java
+	public static int getMaximumFlingVelocity() { return 8000; }
+	public static int getMinimumFlingVelocity() { return 50; }
+	public static int getDoubleTapTimeout() { return 300; }
+	public static int getJumpTapTimeout() { return 500; }
+	public static int getKeyRepeatTimeout() { return 500; }
+	public static int getKeyRepeatDelay() { return 50; }
+	public static int getScrollBarFadeDuration() { return 250; }
+	public static int getScrollDefaultDelay() { return 300; }
+	public static int getTouchSlop() { return 8; }
+	public static float getScrollFriction() { return 0.015f; }
+	public static long getZoomControlsTimeout() { return 3000; }
+	public static long getGlobalActionKeyTimeout() { return 500; }
+	public int getScaledHoverSlop() { return 4; }
+	public int getScaledDoubleTapSlop() { return 100; }
+	public int getScaledWindowTouchSlop() { return 16; }
+	public int getScaledEdgeSlop() { return 12; }
+	public int getScaledOverscrollDistance() { return 0; }
+	public int getScaledOverflingDistance() { return 6; }
+	public int getScaledScrollBarSize() { return 4; }
+	public int getScaledMaximumFlingVelocity(int inputDeviceId, int axis, int source) { return 8000; }
+	public int getScaledMinimumFlingVelocity(int inputDeviceId, int axis, int source) { return 50; }
+	public float getScaledHorizontalScrollFactor() { return 64f; }
+	public float getScaledVerticalScrollFactor() { return 64f; }
+
+@@ android/app/Fragment.java
+	public boolean isRemoving() { return false; }
+	public boolean isAdded() { return true; }
+	public boolean isDetached() { return false; }
+	public boolean isHidden() { return false; }
+	public boolean isVisible() { return true; }
+	public boolean isResumed() { return true; }
+	public void onActivityCreated(android.os.Bundle savedInstanceState) {}
+	public void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {}
+	public void onSaveInstanceState(android.os.Bundle outState) {}
+	public void onAttach(android.content.Context context) {}
+	public void onAttach(Activity activity) {}
+	public void onDetach() {}
+	public void onDestroyView() {}
+	public void onHiddenChanged(boolean hidden) {}
+	public void onLowMemory() {}
+	public void onTrimMemory(int level) {}
+	public void onConfigurationChanged(android.content.res.Configuration newConfig) {}
+	public void setRetainInstance(boolean retain) {}
+	public void setHasOptionsMenu(boolean hasMenu) {}
+	public android.os.Bundle getArguments() { return null; }
+	public void setArguments(android.os.Bundle args) {}
+	public android.content.Context getContext() { return getActivity(); }
+	public void dump(String prefix, java.io.FileDescriptor fd, java.io.PrintWriter writer, String[] args) {}
+
+@@ android/app/FragmentTransaction.java
+	public int commitAllowingStateLoss() { return commit(); }
+	public void commitNow() { commit(); }
+	public void commitNowAllowingStateLoss() { commit(); }
+
+@@ android/app/NotificationChannel.java
+	public CharSequence getName() { return name; }
+	public void setName(CharSequence name) { this.name = name; }
+	public String getId() { return id; }
+	public int getImportance() { return importance; }
+	public void setImportance(int importance) { this.importance = importance; }
+	public String getDescription() { return description; }
+	public String getGroup() { return null; }
+	public void setConversationId(String parentChannelId, String conversationId) {}
+	public void setAllowBubbles(boolean allowBubbles) {}
+	public boolean canShowBadge() { return true; }
+	public boolean canBypassDnd() { return false; }
+	public int getLockscreenVisibility() { return 0; }
+	public long[] getVibrationPattern() { return null; }
+	public android.media.AudioAttributes getAudioAttributes() { return null; }
+
+@@ android/app/Service.java
+	public final void startForeground(int id, Notification notification, int foregroundServiceType) { startForeground(id, notification); }
+	public final void stopForeground(int flags) {}
+	public final int getForegroundServiceType() { return 0; }

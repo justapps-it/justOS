@@ -130,6 +130,115 @@ index 1f4c3c6..7224c25 100644
  	public void hide() {
  		System.out.println("hiding the Dialog " + this);
  		nativeClose(nativePtr);
+diff --git a/src/api-impl/android/app/Notification.java b/src/api-impl/android/app/Notification.java
+index 54f49ea..61b3953 100644
+--- a/src/api-impl/android/app/Notification.java
++++ b/src/api-impl/android/app/Notification.java
+@@ -197,6 +197,40 @@ public class Notification implements Parcelable {
+ 
+ 		public Builder addExtras(Bundle bundle) { return this; }
+ 
++		public Builder setSmallIcon(Icon icon) { return this.setSmallIcon(icon != null && icon.getType() == Icon.TYPE_RESOURCE ? icon.getResId() : 0, -1); }
++
++		public Builder setColorized(boolean colorize) { return this; }
++
++		public Builder setCustomContentView(RemoteViews contentView) { return this; }
++
++		public Builder setCustomBigContentView(RemoteViews contentView) { return this; }
++
++		public Builder setCustomHeadsUpContentView(RemoteViews contentView) { return this; }
++
++		public Builder setForegroundServiceBehavior(int behavior) { return this; }
++
++		public Builder setShortCriticalText(String text) { return this; }
++
++		public Builder setAllowSystemGeneratedContextualActions(boolean allowed) { return this; }
++
++		public Builder setBubbleMetadata(BubbleMetadata data) { return this; }
++
++		public Builder addPerson(Person person) { return this; }
++
++		public Builder addPerson(String uri) { return this; }
++
++		public Builder setChannelId(String channelId) { return this; }
++
++		public Builder setChronometerCountDown(boolean countDown) { return this; }
++
++		public Builder setActions(Action... actions) {
++			for (Action action : actions)
++				addAction(action);
++			return this;
++		}
++
++		public Bundle getExtras() { return new Bundle(); }
++
+ 		public Notification build() {
+ 			return notification;
+ 		}
+@@ -232,6 +266,14 @@ public class Notification implements Parcelable {
+ 
+ 			public Builder setAllowGeneratedReplies(boolean allowGeneratedReplies) { return this; }
+ 
++			public Builder setAuthenticationRequired(boolean required) { return this; }
++
++			public Builder setContextual(boolean contextual) { return this; }
++
++			public Builder setSemanticAction(int semanticAction) { return this; }
++
++			public Builder setShowsUserInterface(boolean shows) { return this; }
++
+ 			public Action build() {
+ 				return action;
+ 			}
+@@ -268,4 +310,18 @@ public class Notification implements Parcelable {
+ 
+ 		public InboxStyle addLine(CharSequence line) { return this; }
+ 	}
++
++	public static final class BubbleMetadata {
++		public static final class Builder {
++			public Builder() {}
++			public Builder(String shortcutId) {}
++			public Builder(PendingIntent intent, Icon icon) {}
++			public Builder setDesiredHeight(int height) { return this; }
++			public Builder setAutoExpandBubble(boolean autoExpand) { return this; }
++			public Builder setSuppressNotification(boolean suppress) { return this; }
++			public Builder setIntent(PendingIntent intent) { return this; }
++			public Builder setIcon(Icon icon) { return this; }
++			public BubbleMetadata build() { return new BubbleMetadata(); }
++		}
++	}
+ }
+diff --git a/src/api-impl/android/app/NotificationChannel.java b/src/api-impl/android/app/NotificationChannel.java
+index 4cf4092..d8e9994 100644
+--- a/src/api-impl/android/app/NotificationChannel.java
++++ b/src/api-impl/android/app/NotificationChannel.java
+@@ -5,7 +5,16 @@ import android.net.Uri;
+ 
+ public class NotificationChannel {
+ 
+-	public NotificationChannel(String id, CharSequence name, int importance) {}
++	private final String id;
++	private CharSequence name;
++	private int importance;
++	private String description;
++
++	public NotificationChannel(String id, CharSequence name, int importance) {
++		this.id = id;
++		this.name = name;
++		this.importance = importance;
++	}
+ 
+ 	public void setLockscreenVisibility(int a) {}
+ 	public void setShowBadge(boolean a) {}
+@@ -19,6 +28,6 @@ public class NotificationChannel {
+ 	public int getLightColor() { return 0; }
+ 	public boolean shouldVibrate() { return false; }
+ 	public Uri getSound() { return null; }
+-	public void setDescription(String description) {}
++	public void setDescription(String description) { this.description = description; }
+ 	public void setBypassDnd(boolean bypassDnd) {}
+ }
 diff --git a/src/api-impl/android/atl/ATLMediaContentProvider.java b/src/api-impl/android/atl/ATLMediaContentProvider.java
 index 704d700..f0de2b9 100644
 --- a/src/api-impl/android/atl/ATLMediaContentProvider.java
@@ -2517,6 +2626,141 @@ index 0edb257..f404d3c 100644
  			mTintMode = state.mTintMode;
  		}
  
+diff --git a/src/api-impl/android/graphics/drawable/Icon.java b/src/api-impl/android/graphics/drawable/Icon.java
+index ba7ff92..50234b6 100644
+--- a/src/api-impl/android/graphics/drawable/Icon.java
++++ b/src/api-impl/android/graphics/drawable/Icon.java
+@@ -1,14 +1,126 @@
+ package android.graphics.drawable;
+ 
++import android.content.Context;
++import android.content.res.ColorStateList;
+ import android.graphics.Bitmap;
++import android.graphics.BitmapFactory;
++import android.graphics.PorterDuff;
++import android.net.Uri;
++import android.os.Parcel;
++import android.os.Parcelable;
+ 
+-public class Icon {
++public final class Icon implements Parcelable {
+ 
+-	public static Icon createWithResource(String packageName, int resourceId) {
+-		return null;
++	public static final int TYPE_BITMAP = 1;
++	public static final int TYPE_RESOURCE = 2;
++	public static final int TYPE_DATA = 3;
++	public static final int TYPE_URI = 4;
++	public static final int TYPE_ADAPTIVE_BITMAP = 5;
++	public static final int TYPE_URI_ADAPTIVE_BITMAP = 6;
++
++	private final int type;
++	private Bitmap bitmap;
++	private String resPackage;
++	private int resId;
++	private String uri;
++	private ColorStateList tint;
++	private PorterDuff.Mode tintMode;
++
++	private Icon(int type) {
++		this.type = type;
++	}
++
++	public static Icon createWithResource(Context context, int resId) {
++		return createWithResource(context != null ? context.getPackageName() : "", resId);
++	}
++
++	public static Icon createWithResource(String packageName, int resId) {
++		Icon icon = new Icon(TYPE_RESOURCE);
++		icon.resPackage = packageName;
++		icon.resId = resId;
++		return icon;
+ 	}
+ 
+ 	public static Icon createWithBitmap(Bitmap bitmap) {
+-		return null;
++		Icon icon = new Icon(TYPE_BITMAP);
++		icon.bitmap = bitmap;
++		return icon;
++	}
++
++	public static Icon createWithAdaptiveBitmap(Bitmap bitmap) {
++		Icon icon = new Icon(TYPE_ADAPTIVE_BITMAP);
++		icon.bitmap = bitmap;
++		return icon;
++	}
++
++	public static Icon createWithData(byte[] data, int offset, int length) {
++		Icon icon = new Icon(TYPE_DATA);
++		icon.bitmap = BitmapFactory.decodeByteArray(data, offset, length);
++		return icon;
++	}
++
++	public static Icon createWithContentUri(String uri) {
++		Icon icon = new Icon(TYPE_URI);
++		icon.uri = uri;
++		return icon;
++	}
++
++	public static Icon createWithContentUri(Uri uri) {
++		return createWithContentUri(String.valueOf(uri));
+ 	}
++
++	public static Icon createWithAdaptiveBitmapContentUri(String uri) {
++		Icon icon = new Icon(TYPE_URI_ADAPTIVE_BITMAP);
++		icon.uri = uri;
++		return icon;
++	}
++
++	public static Icon createWithAdaptiveBitmapContentUri(Uri uri) {
++		return createWithAdaptiveBitmapContentUri(String.valueOf(uri));
++	}
++
++	public int getType() { return type; }
++	public int getResId() { return resId; }
++	public String getResPackage() { return resPackage; }
++	public Uri getUri() { return uri != null ? Uri.parse(uri) : null; }
++
++	public Icon setTint(int tint) { return setTintList(ColorStateList.valueOf(tint)); }
++	public Icon setTintList(ColorStateList tint) { this.tint = tint; return this; }
++	public Icon setTintMode(PorterDuff.Mode mode) { this.tintMode = mode; return this; }
++
++	public Drawable loadDrawable(Context context) {
++		Drawable drawable = null;
++		try {
++			if (type == TYPE_RESOURCE && context != null)
++				drawable = context.getResources().getDrawable(resId);
++			else if (bitmap != null)
++				drawable = new BitmapDrawable(context != null ? context.getResources() : null, bitmap);
++		} catch (Exception e) {
++			return null;
++		}
++		if (drawable != null && tint != null)
++			drawable.setTintList(tint);
++		return drawable;
++	}
++
++	public int describeContents() { return 0; }
++
++	public void writeToParcel(Parcel dest, int flags) {
++		dest.writeInt(type);
++		dest.writeString(resPackage);
++		dest.writeInt(resId);
++		dest.writeString(uri);
++	}
++
++	public static final Parcelable.Creator<Icon> CREATOR = new Parcelable.Creator<Icon>() {
++		public Icon createFromParcel(Parcel in) {
++			Icon icon = new Icon(in.readInt());
++			icon.resPackage = in.readString();
++			icon.resId = in.readInt();
++			icon.uri = in.readString();
++			return icon;
++		}
++
++		public Icon[] newArray(int size) { return new Icon[size]; }
++	};
+ }
 diff --git a/src/api-impl/android/graphics/drawable/LayerDrawable.java b/src/api-impl/android/graphics/drawable/LayerDrawable.java
 index cb4d5c9..6e1f63d 100644
 --- a/src/api-impl/android/graphics/drawable/LayerDrawable.java
@@ -3811,6 +4055,72 @@ index 9efeaa4..571d4a1 100644
  	}
  
  	public static interface OnFrameMetricsAvailableListener {}
+diff --git a/src/api-impl/android/view/WindowInsetsAnimation.java b/src/api-impl/android/view/WindowInsetsAnimation.java
+index 0c7f307..dbbb5b0 100644
+--- a/src/api-impl/android/view/WindowInsetsAnimation.java
++++ b/src/api-impl/android/view/WindowInsetsAnimation.java
+@@ -1,7 +1,58 @@
+ package android.view;
+ 
+-public class WindowInsetsAnimation {
+-	public static class Callback {
+-		public Callback(int dispatchMode) {}
++import android.graphics.Insets;
++import android.view.animation.Interpolator;
++import java.util.List;
++
++public final class WindowInsetsAnimation {
++
++	private final int typeMask;
++	private final Interpolator interpolator;
++	private final long durationMillis;
++	private float fraction;
++	private float alpha = 1f;
++
++	public WindowInsetsAnimation(int typeMask, Interpolator interpolator, long durationMillis) {
++		this.typeMask = typeMask;
++		this.interpolator = interpolator;
++		this.durationMillis = durationMillis;
++	}
++
++	public int getTypeMask() { return typeMask; }
++	public float getFraction() { return fraction; }
++	public void setFraction(float fraction) { this.fraction = fraction; }
++	public float getInterpolatedFraction() { return interpolator != null ? interpolator.getInterpolation(fraction) : fraction; }
++	public Interpolator getInterpolator() { return interpolator; }
++	public long getDurationMillis() { return durationMillis; }
++	public float getAlpha() { return alpha; }
++	public void setAlpha(float alpha) { this.alpha = alpha; }
++
++	public static final class Bounds {
++		private final Insets lowerBound;
++		private final Insets upperBound;
++
++		public Bounds(Insets lowerBound, Insets upperBound) {
++			this.lowerBound = lowerBound;
++			this.upperBound = upperBound;
++		}
++
++		public Insets getLowerBound() { return lowerBound; }
++		public Insets getUpperBound() { return upperBound; }
++		public Bounds inset(Insets insets) { return this; }
++	}
++
++	public abstract static class Callback {
++		public static final int DISPATCH_MODE_STOP = 0;
++		public static final int DISPATCH_MODE_CONTINUE_ON_SUBTREE = 1;
++
++		private final int dispatchMode;
++
++		public Callback(int dispatchMode) { this.dispatchMode = dispatchMode; }
++
++		public final int getDispatchMode() { return dispatchMode; }
++		public void onPrepare(WindowInsetsAnimation animation) {}
++		public Bounds onStart(WindowInsetsAnimation animation, Bounds bounds) { return bounds; }
++		public abstract WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> runningAnimations);
++		public void onEnd(WindowInsetsAnimation animation) {}
+ 	}
+ }
 diff --git a/src/api-impl/android/view/accessibility/AccessibilityEvent.java b/src/api-impl/android/view/accessibility/AccessibilityEvent.java
 new file mode 100644
 index 0000000..6bbd1ed
