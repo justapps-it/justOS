@@ -92,6 +92,37 @@ static void bind(const char *what, const char *at) {
     fprintf(stderr, "atl-run: bind %s: %s\n", what, strerror(errno));
 }
 
+/* ART takes the time zone's name from /etc/timezone, without which the apps
+ * keep to UTC: the tree gets the name the system's /etc/localtime links to
+ * (/usr/share/zoneinfo/Europe/Rome). */
+static void zone(const char *root) {
+    char link[PATH_MAX];
+    ssize_t len = readlink("/etc/localtime", link, sizeof link - 1);
+    if (len <= 0)
+        return;
+    link[len] = 0;
+    const char *name = strstr(link, "zoneinfo/");
+    if (!name || !name[9])
+        return;
+    name += 9;
+    char path[PATH_MAX], old[256] = "";
+    snprintf(path, sizeof path, "%s/etc/timezone", root);
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (!fgets(old, sizeof old, f))
+            old[0] = 0;
+        fclose(f);
+    }
+    old[strcspn(old, "\n")] = 0;
+    if (strcmp(old, name) == 0)
+        return;
+    f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "%s\n", name);
+        fclose(f);
+    }
+}
+
 int main(int argc, char **argv) {
     int i = 1;
     if (i + 1 < argc && strcmp(argv[i], "--root") == 0) {
@@ -138,6 +169,7 @@ int main(int argc, char **argv) {
         strcpy(apk, at);
     }
 
+    zone(root);
     if (chroot(root) != 0)
         die("chroot");
     if (chdir(cwd) != 0 && chdir("/") != 0)
@@ -171,6 +203,10 @@ int main(int argc, char **argv) {
      * /run/systemd/netif always says offline (F-Droid, NewPipe); the
      * netlink one reads the routes. */
     setenv("GIO_USE_NETWORK_MONITOR", "netlink", 0);
+
+    /* GSK's GL renderer draws big glyphs (a clock's digits) as white
+     * boxes; cairo draws them right. */
+    setenv("GSK_RENDERER", "cairo", 0);
 
     /* ATL's own options come after the app. */
     char **args = calloc(argc + 2, sizeof *args);
