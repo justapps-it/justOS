@@ -7,14 +7,43 @@ use crate::sync::IrqLock;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const FILE: &str = "sys:/system/settings";
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    Italian,
+    English,
+}
+
+impl Language {
+    pub const OPTIONS: [&'static str; 2] = ["Italiano", "English"];
+
+    pub fn text<'a>(self, italian: &'a str, english: &'a str) -> &'a str {
+        match self {
+            Self::Italian => italian,
+            Self::English => english,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        if index == 1 { Self::English } else { Self::Italian }
+    }
+}
+
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+pub fn language() -> Language {
+    Language::from_index(ENGLISH.load(Ordering::Relaxed) as usize)
+}
 
 #[derive(Clone)]
 pub struct Settings {
     pub name: String,
     pub layout: Layout,
+    pub language: Language,
     pub wallpaper: String,
     pub setup_done: bool,
     /// Screen resolution chosen by the user (needs a display driver).
@@ -92,6 +121,7 @@ impl Default for Settings {
         Settings {
             name: String::new(),
             layout: Layout::It,
+            language: Language::default(),
             wallpaper: String::from(super::res::WALLPAPERS[0].0),
             setup_done: false,
             resolution: None,
@@ -163,6 +193,7 @@ pub fn turn_theme() -> bool {
 
 /// What takes effect at once outside the settings.
 fn apply(s: &Settings) {
+    ENGLISH.store(s.language == Language::English, Ordering::Relaxed);
     justkit::color::set_light(light_now(s));
     super::apps::wine_theme(true);
     super::ui::set_contrast(s.contrast);
@@ -199,6 +230,7 @@ fn load() -> Settings {
         match k.trim() {
             "name" => s.name = String::from(v),
             "layout" => s.layout = if v == "us" { Layout::Us } else { Layout::It },
+            "language" => s.language = if v == "en" { Language::English } else { Language::Italian },
             "wallpaper" => s.wallpaper = String::from(v),
             "setup" => s.setup_done = v == "done",
             "resolution" => {
@@ -271,6 +303,7 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
         if s.startup_sound { "on" } else { "off" },
         s.lock_after
     );
+    text.push_str(s.language.text("language=it\n", "language=en\n"));
     if !s.password.is_empty() {
         text.push_str(&format!("password={}\n", s.password));
     }

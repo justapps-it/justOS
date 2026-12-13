@@ -18,12 +18,30 @@ const FOUND: u32 = 0x4DFC_D34D;
 const FOUND_NOW: u32 = 0xB3FC_D34D;
 /// Changes that can be undone, at most.
 const UNDO: usize = 200;
+/// Limit the memory used by each history, keeping the most recent change.
+const HISTORY_BYTES: usize = 8 * 1024 * 1024;
 
 /// The text as it was before a change, to go back to.
 struct Snap {
     text: Vec<char>,
     cursor: usize,
     anchor: Option<usize>,
+}
+
+fn push_snapshot(history: &mut Vec<Snap>, snap: Snap) {
+    let budget = HISTORY_BYTES.saturating_sub(snap.text.capacity() * core::mem::size_of::<char>());
+    let mut used = 0;
+    let keep = history
+        .iter()
+        .rev()
+        .take(UNDO - 1)
+        .take_while(|s| {
+            used += s.text.capacity() * core::mem::size_of::<char>();
+            used <= budget
+        })
+        .count();
+    history.drain(..history.len() - keep);
+    history.push(snap);
 }
 
 /// What the last change was, so that typing a word is one change.
@@ -108,16 +126,17 @@ impl TextArea {
     }
 
     pub fn set_text(&mut self, s: &str) {
+        self.lines = Vec::new();
+        self.marks = Vec::new();
+        self.undo.clear();
+        self.redo.clear();
         self.text = s.chars().filter(|&c| c != '\r').collect();
         self.cursor = 0;
         self.anchor = None;
         self.scroll = 0;
         self.layout_w = -1;
         self.dirty = false;
-        self.undo.clear();
-        self.redo.clear();
         self.last_edit = Edit::None;
-        self.marks.clear();
         self.found = None;
     }
 
@@ -131,13 +150,10 @@ impl TextArea {
     /// deleting) on and on is one change, until a space or a pause.
     fn remember(&mut self, kind: Edit) {
         let joined = kind != Edit::None && kind == self.last_edit && self.anchor.is_none();
-        if !joined {
-            if self.undo.len() >= UNDO {
-                self.undo.remove(0);
-            }
-            self.undo.push(Snap { text: self.text.clone(), cursor: self.cursor, anchor: self.anchor });
-        }
         self.redo.clear();
+        if !joined {
+            push_snapshot(&mut self.undo, Snap { text: self.text.clone(), cursor: self.cursor, anchor: self.anchor });
+        }
         self.last_edit = kind;
     }
 
@@ -146,9 +162,9 @@ impl TextArea {
         let Some(snap) = snap else { return false };
         let now = Snap { text: core::mem::replace(&mut self.text, snap.text), cursor: self.cursor, anchor: self.anchor };
         if from_undo {
-            self.redo.push(now);
+            push_snapshot(&mut self.redo, now);
         } else {
-            self.undo.push(now);
+            push_snapshot(&mut self.undo, now);
         }
         self.cursor = snap.cursor.min(self.text.len());
         self.anchor = snap.anchor.map(|a| a.min(self.text.len()));

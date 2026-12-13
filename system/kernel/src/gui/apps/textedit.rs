@@ -41,6 +41,7 @@ const RECENT: usize = 12;
 const MENU_ROW: i32 = 36;
 /// Where the recent files and the view are remembered.
 const STATE: &str = "sys:/home/.cache/editor";
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// The sizes of the text, from the smallest.
 const SIZES: [Font; 5] = [Font::Small, Font::Body, Font::Text16, Font::Text20, Font::Text24];
 /// Files whose lines are numbered (and kept indented) by themselves.
@@ -214,17 +215,33 @@ impl TextEdit {
     // ---- Files --------------------------------------------------------
 
     fn load(&mut self, path: &str) {
-        match fs::abs(path).and_then(|p| fs::read_file(&p)) {
-            Ok(bytes) => {
-                self.area.set_text(&String::from_utf8_lossy(&bytes));
-                self.path = Some(String::from(path));
-                self.note.clear();
-                self.remember(path);
-                self.apply_view();
-                self.refind();
+        let language = crate::gui::settings::language();
+        let bytes = match fs::abs(path).and_then(|p| fs::read_file_limited(&p, MAX_FILE_BYTES)) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                self.note = String::from(language.text("Il file supera il limite di 1 MiB dell’editor.", "The file exceeds the editor’s 1 MiB limit."));
+                return;
             }
-            Err(e) => self.note = format!("Non si può aprire: {e}"),
+            Err(e) => {
+                let message = language.text("Non si può aprire", "Could not open the file");
+                self.note = format!("{message}: {e}");
+                return;
+            }
+        };
+        let Ok(text) = core::str::from_utf8(&bytes) else {
+            self.note = String::from(language.text("Il file non è in formato testo UTF-8.", "The file is not UTF-8 text."));
+            return;
+        };
+        if bytes.iter().any(|b| b.is_ascii_control() && !matches!(*b, b'\t' | b'\r' | b'\n' | b'\x0c')) {
+            self.note = String::from(language.text("Il file contiene dati binari.", "The file contains binary data."));
+            return;
         }
+        self.area.set_text(text);
+        self.path = Some(String::from(path));
+        self.note.clear();
+        self.remember(path);
+        self.apply_view();
+        self.refind();
     }
 
     fn save_to(&mut self, path: &str) -> bool {
@@ -283,7 +300,9 @@ impl TextEdit {
             Some(p) => {
                 if self.area.dirty {
                     let p = p.clone();
-                    self.save_to(&p);
+                    if !self.save_to(&p) {
+                        return Action::Redraw;
+                    }
                 }
             }
         }
@@ -1058,7 +1077,7 @@ impl App for TextEdit {
     /// a text already, it opens in a window of its own.
     fn drop_files(&mut self, paths: &[String], _x: i32, _y: i32, _area: Rect) -> Option<Action> {
         let first = paths.iter().find(|p| fs::abs(p).is_ok_and(|p| fs::exists(&p) && !fs::is_dir(&p)))?;
-        if self.picker.is_none() && self.path.is_none() && !self.area.dirty && self.area.text().is_empty() {
+        if self.picker.is_none() && self.path.is_none() && !self.area.dirty && self.area.is_empty() {
             self.load(first);
             return Some(Action::Redraw);
         }

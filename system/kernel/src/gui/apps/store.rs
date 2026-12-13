@@ -139,6 +139,10 @@ impl Item {
         store::installed(self.id())
     }
 
+    fn bundled_browser(&self) -> bool {
+        self.id() == store::FIREFOX_ID && super::firefox_installed()
+    }
+
     fn matches(&self, q: &str) -> bool {
         let q = q.to_lowercase();
         self.name().to_lowercase().contains(&q)
@@ -159,7 +163,7 @@ impl Item {
             6 => cat == "Strumenti",
             7 => cat == "Internet",
             8 => self.platform() == Platform::Windows,
-            INSTALLED => self.installed().is_some(),
+            INSTALLED => self.installed().is_some() || self.bundled_browser(),
             _ => false,
         }
     }
@@ -407,6 +411,7 @@ impl Store {
                 ("Aggiorna", true)
             }
             Some(_) => ("Apri", false),
+            None if it.bundled_browser() => ("Apri", false),
             None => ("Ottieni", true),
         }
     }
@@ -438,6 +443,9 @@ impl Store {
         if let Some(p) = it.installed() {
             return if p.gui { Action::Spawn(store::program_path(&p)) } else { Action::Run(p.open.clone()) };
         }
+        if it.bundled_browser() {
+            return Action::Spawn(super::real_path(super::FIREFOX));
+        }
         match it {
             Item::Local(p) => match store::install(&p.id) {
                 Ok(_) => {
@@ -447,6 +455,13 @@ impl Store {
                 Err(e) => Action::Notify(p.name.clone(), format!("Installazione non riuscita: {e}"), "store"),
             },
             Item::Remote(a) => {
+                if (!a.deb.is_empty() || !a.tarball.is_empty()) && !super::is_file("sys:/usr/bin/dpkg") {
+                    return Action::Notify(
+                        a.name.clone(),
+                        String::from("Questa immagine non include il supporto per i pacchetti Debian. Usa l’immagine completa di justOS."),
+                        "store",
+                    );
+                }
                 if !crate::net::online() {
                     return Action::Notify(a.name.clone(), String::from("Serve una connessione a internet."), "store");
                 }

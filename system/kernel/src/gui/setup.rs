@@ -13,7 +13,7 @@
 
 use super::gfx::{Canvas, Rect};
 use super::res;
-use super::settings;
+use super::settings::{self, Language};
 use super::text::{self, Font};
 use super::ui::{self, Anim, Event, Looper, View};
 use super::Display;
@@ -80,6 +80,30 @@ const HEADS: [(&str, &str); STEPS] = [
     ("", ""),
 ];
 
+
+const HEADS_EN: [(&str, &str); STEPS] = [
+    ("", ""),
+    ("Choose a keyboard", "You can change it later in Settings."),
+    ("Network", "justOS looks for a network automatically."),
+    ("Your account", "Your name appears on the desktop. A password is optional."),
+    ("Device name", "This is how your computer appears on the network."),
+    ("Date and time", "Check that the clock is correct."),
+    ("Privacy and updates", "Choose what justOS can do automatically."),
+    ("Appearance", "Change the theme, size, dock and wallpaper."),
+    ("JustOS Link", "Pair your phone for files, notifications and calls."),
+    ("Choose profiles", "Pick any that apply. Apps install automatically."),
+    ("", ""),
+];
+
+const STEPS_EN: [&str; STEPS] =
+    ["Welcome", "Keyboard", "Network", "Account", "Device", "Date and time", "Privacy", "Appearance", "JustOS Link", "Profiles", "Finish"];
+
+const SWITCHES_EN: [(&str, &str); 3] = [
+    ("Automatic updates", "Apps update without asking each time."),
+    ("Startup sound", "Play a short sound when the desktop appears."),
+    ("Desktop widgets", "Show the greeting, calendar and system widgets."),
+];
+
 /// How an interface is doing, for the network page.
 #[derive(Clone, Copy, PartialEq)]
 enum Link {
@@ -100,6 +124,7 @@ struct Setup {
     trans: Option<(Anim, usize, i32)>,
     name: String,
     layout: Layout,
+    language: Language,
     test: String,
     password: String,
     confirm: String,
@@ -150,7 +175,7 @@ fn clock_now() -> [u64; 5] {
     [t.day, t.month, t.year, t.hour, t.min]
 }
 
-fn strength(p: &str) -> (&'static str, u32) {
+fn strength(p: &str, language: Language) -> (&'static str, u32) {
     let classes = [
         p.chars().any(|c| c.is_ascii_lowercase()),
         p.chars().any(|c| c.is_ascii_uppercase()),
@@ -162,23 +187,24 @@ fn strength(p: &str) -> (&'static str, u32) {
     .count();
     let n = p.chars().count();
     if n < 6 {
-        ("Password debole: più lunga è meglio", ui::RED)
+        (language.text("Password debole: più lunga è meglio", "Weak password. Try a longer one."), ui::RED)
     } else if n < 10 || classes < 2 {
-        ("Password discreta", ui::ORANGE)
+        (language.text("Password discreta", "Fair password"), ui::ORANGE)
     } else {
-        ("Password buona", ui::GREEN)
+        (language.text("Password buona", "Strong password"), ui::GREEN)
     }
 }
 
-fn net_rows() -> Vec<Row> {
+fn net_rows(language: Language) -> Vec<Row> {
     let mut rows = Vec::new();
     for (n, i) in crate::dev::net::list().into_iter().enumerate() {
         let card = crate::dev::get(i.device).map(|d| d.description()).unwrap_or_default();
-        let title = if card.is_empty() { format!("Rete cablata {}", n + 1) } else { format!("Rete cablata · {card}") };
+        let ethernet = language.text("Rete cablata", "Ethernet");
+        let title = if card.is_empty() { format!("{ethernet} {}", n + 1) } else { format!("{ethernet} · {card}") };
         let (detail, link) = match net::lease(i.index) {
-            Some(net::Lease::Bound(c)) => (format!("Connesso · indirizzo {} (DHCP)", c.ip), Link::Up),
-            Some(net::Lease::GaveUp) => (String::from("Nessuna risposta: il cavo è collegato?"), Link::Down),
-            _ => (String::from("Cerco la rete…"), Link::Asking),
+            Some(net::Lease::Bound(c)) => (format!("{} · {} (DHCP)", language.text("Connesso", "Connected"), c.ip), Link::Up),
+            Some(net::Lease::GaveUp) => (String::from(language.text("Nessuna risposta: il cavo è collegato?", "No response. Is the cable connected?")), Link::Down),
+            _ => (String::from(language.text("Cerco la rete…", "Looking for a network…")), Link::Asking),
         };
         rows.push(Row { title, detail, link });
     }
@@ -247,11 +273,11 @@ impl Setup {
 
     fn primary_label(&self) -> &'static str {
         match self.step {
-            WELCOME => "Iniziamo",
-            DONE => "Inizia",
-            NET if !net::online() => "Continua senza rete",
-            LINK if !matches!(self.oobe.link(), oobe::Link::Paired { .. }) => "Salta",
-            _ => "Avanti",
+            WELCOME => self.language.text("Iniziamo", "Get started"),
+            DONE => self.language.text("Inizia", "Finish"),
+            NET if !net::online() => self.language.text("Continua senza rete", "Continue offline"),
+            LINK if !matches!(self.oobe.link(), oobe::Link::Paired { .. }) => self.language.text("Salta", "Skip"),
+            _ => self.language.text("Avanti", "Next"),
         }
     }
 
@@ -263,6 +289,12 @@ impl Setup {
         }
     }
 
+    fn language_buttons(&self) -> [Rect; 2] {
+        let cx = self.cx();
+        let y = self.card().y + 310;
+        [Rect::new(cx - 160, y, 154, 38), Rect::new(cx + 6, y, 154, 38)]
+    }
+
     /// The pieces of step `step` that react to the pointer.
     fn parts(&self, step: usize) -> Vec<Rect> {
         let card = self.card();
@@ -270,13 +302,14 @@ impl Setup {
         let top = card.y + 142;
         let mut v = Vec::new();
         match step {
+            WELCOME => v.extend(self.language_buttons()),
             KEYS => {
                 v.push(Rect::new(cx - 236, top + 6, 228, 74));
                 v.push(Rect::new(cx + 8, top + 6, 228, 74));
                 v.push(Rect::new(cx - 190, top + 130, 380, 54));
             }
             NET => {
-                let n = net_rows().len().clamp(1, 3) as i32;
+                let n = net_rows(self.language).len().clamp(1, 3) as i32;
                 v.push(Rect::new(card.right() - 40 - 130, top + n * 70 + 2, 130, 38));
             }
             ACCOUNT => {
@@ -540,6 +573,7 @@ impl Setup {
             s.features = features;
             s.name = name;
             s.layout = layout;
+            s.language = self.language;
             s.wallpaper = String::from(wall);
             s.password = hash;
             s.pin = pin;
@@ -581,6 +615,13 @@ impl Setup {
             _ => {}
         }
         match self.step {
+            WELCOME if matches!(k.key, Key::Left | Key::Right | Key::Tab) => {
+                self.language = match k.key {
+                    Key::Left => Language::Italian,
+                    Key::Right => Language::English,
+                    _ => Language::from_index(usize::from(self.language == Language::Italian)),
+                };
+            }
             KEYS => match k.key {
                 Key::Left if self.test.is_empty() || k.alt => self.set_layout(Layout::It),
                 Key::Right if self.test.is_empty() || k.alt => self.set_layout(Layout::Us),
@@ -665,9 +706,10 @@ impl Setup {
         let hit = self.parts(self.step).iter().position(|r| r.contains(x, y));
         let Some(i) = hit else { return };
         match self.step {
+            WELCOME => self.language = Language::from_index(i),
             KEYS if i < 2 => self.set_layout(if i == 0 { Layout::It } else { Layout::Us }),
             NET => {
-                if Self::can_retry(&net_rows()) {
+                if Self::can_retry(&net_rows(self.language)) {
                     self.retry();
                 }
             }
@@ -839,7 +881,7 @@ impl Setup {
             let w = res::logo_width(h);
             res::draw_logo(c, cx - w / 2, card.y + 92, h);
         } else {
-            let (title, sub) = HEADS[step];
+            let (title, sub) = if self.language == Language::English { HEADS_EN[step] } else { HEADS[step] };
             text::draw_centered(c, Font::Title, cx, card.y + 34, title, ui::text());
             let sub = text::fit(Font::Body, sub, card.w - 60);
             text::draw_centered(c, Font::Body, cx, card.y + 92, &sub, ui::text_dim());
@@ -847,14 +889,12 @@ impl Setup {
         match step {
             WELCOME => {
                 let y = card.y + 176;
-                text::draw_centered(c, Font::Title, cx, y, "Benvenuto in justOS", ui::text());
-                text::draw_centered(c, Font::Body, cx, y + 64, "Prepariamo il computer in pochi passi.", ui::text_dim());
-                text::draw_centered(c, Font::Body, cx, y + 88, "Ci vuole meno di un minuto.", ui::text_dim());
-                // The language: Italian is the only one for now.
-                let pill = Rect::new(cx - 90, y + 134, 180, 34);
-                c.fill_round(pill, 17, ui::well());
-                c.stroke_round(pill, 17, 1, ui::line());
-                text::draw_centered(c, Font::Small, cx, pill.y + 9, "Lingua: Italiano", ui::text_dim());
+                text::draw_centered(c, Font::Title, cx, y, self.language.text("Benvenuto in justOS", "Welcome to justOS"), ui::text());
+                text::draw_centered(c, Font::Body, cx, y + 64, self.language.text("Prepariamo il computer in pochi passi.", "Let’s get your computer ready."), ui::text_dim());
+                text::draw_centered(c, Font::Body, cx, y + 88, self.language.text("Ci vuole meno di un minuto.", "It takes less than a minute."), ui::text_dim());
+                for (i, r) in parts.iter().enumerate() {
+                    ui::button(c, *r, Language::OPTIONS[i], self.language == Language::from_index(i), false);
+                }
             }
             KEYS => {
                 for i in 0..2 {
@@ -863,26 +903,26 @@ impl Setup {
                         c,
                         parts[i],
                         if i == 0 { "Italiano" } else { "English (US)" },
-                        if i == 0 { "Layout italiano" } else { "US layout" },
+                        if i == 0 { self.language.text("Layout italiano", "Italian layout") } else { "US layout" },
                         sel,
                     );
                 }
-                ui::caps(c, parts[2].x + 4, parts[2].y - 26, "Prova a scrivere qui", ui::text_faint());
-                ui::text_field(c, parts[2], &self.test, "Scrivi qualcosa", true);
+                ui::caps(c, parts[2].x + 4, parts[2].y - 26, self.language.text("Prova a scrivere qui", "Try typing here"), ui::text_faint());
+                ui::text_field(c, parts[2], &self.test, self.language.text("Scrivi qualcosa", "Type something"), true);
             }
             NET => self.draw_net(c, cx, top, card, &parts, ox),
             ACCOUNT => {
                 let dots = |s: &str| -> String { s.chars().map(|_| '•').collect() };
-                ui::text_field(c, parts[0], &self.name, "Il tuo nome", self.focus == 0);
-                ui::text_field(c, parts[1], &dots(&self.password), "Password (facoltativa)", self.focus == 1);
-                ui::text_field(c, parts[2], &dots(&self.confirm), "Ripeti la password", self.focus == 2);
+                ui::text_field(c, parts[0], &self.name, self.language.text("Il tuo nome", "Your name"), self.focus == 0);
+                ui::text_field(c, parts[1], &dots(&self.password), self.language.text("Password (facoltativa)", "Password (optional)"), self.focus == 1);
+                ui::text_field(c, parts[2], &dots(&self.confirm), self.language.text("Ripeti la password", "Repeat password"), self.focus == 2);
                 let y = parts[2].bottom() + 14;
                 let (msg, color) = if self.password.is_empty() && self.confirm.is_empty() {
-                    ("Senza password: chiunque può aprire il computer.", ui::text_faint())
+                    (self.language.text("Senza password: chiunque può aprire il computer.", "With no password, anyone can access this computer."), ui::text_faint())
                 } else if self.password != self.confirm {
-                    ("Le password non coincidono.", ui::RED)
+                    (self.language.text("Le password non coincidono.", "The passwords don’t match."), ui::RED)
                 } else {
-                    strength(&self.password)
+                    strength(&self.password, self.language)
                 };
                 text::draw_centered(c, Font::Small, cx, y, msg, color);
             }
@@ -892,7 +932,7 @@ impl Setup {
                 match host::problem(&self.device) {
                     Some(p) => text::draw_centered(c, Font::Small, cx, y, p, ui::RED),
                     None => {
-                        let line = format!("Nome in rete: {}", self.device.to_ascii_lowercase());
+                        let line = if self.language == Language::English { format!("Network name: {}", self.device.to_ascii_lowercase()) } else { format!("Nome in rete: {}", self.device.to_ascii_lowercase()) };
                         text::draw_centered(c, Font::Strong, cx, y, &line, ui::text());
                     }
                 }
@@ -901,7 +941,7 @@ impl Setup {
                     cx,
                     y + 44,
                     card.w - 140,
-                    "Lettere senza accenti, cifre e trattini. Lo vedono il router, gli altri computer e i programmi Linux.",
+                    self.language.text("Lettere senza accenti, cifre e trattini. Lo vedono il router, gli altri computer e i programmi Linux.", "Use unaccented letters, digits and hyphens. Your router, other computers and Linux apps can see this name."),
                     ui::text_dim(),
                 );
             }
@@ -909,11 +949,15 @@ impl Setup {
                 let [d, mo, y, h, mi] = self.clock;
                 let now = format!("{d:02}/{mo:02}/{y}   {h:02}:{mi:02}");
                 text::draw_centered(c, Font::Title, cx, top - 6, &now, ui::text());
-                const LABELS: [&str; 5] = ["Giorno", "Mese", "Anno", "Ore", "Minuti"];
+                let labels = if self.language == Language::English {
+                    ["Day", "Month", "Year", "Hours", "Minutes"]
+                } else {
+                    ["Giorno", "Mese", "Anno", "Ore", "Minuti"]
+                };
                 for i in 0..5 {
                     let (up, down) = (parts[2 * i], parts[2 * i + 1]);
                     let focused = self.clock_focus == i;
-                    ui::caps(c, up.x + 4, up.y - 26, LABELS[i], ui::text_faint());
+                    ui::caps(c, up.x + 4, up.y - 26, labels[i], ui::text_faint());
                     ui::button(c, up, "+", false, false);
                     let val = Rect::new(up.x, up.bottom() + 6, up.w, down.y - up.bottom() - 12);
                     c.fill_round(val, 14, ui::well());
@@ -928,17 +972,21 @@ impl Setup {
                     cx,
                     top + 226,
                     card.w - 140,
-                    "justOS non ha ancora i fusi orari: l'orologio del computer è l'ora locale. Se è sbagliato, correggilo con + e -.",
+                    self.language.text(
+                        "Se l’orologio del computer è sbagliato, correggilo con + e -.",
+                        "If the computer’s clock is wrong, adjust it with + and -.",
+                    ),
                     ui::text_dim(),
                 );
             }
             PRIVACY => {
-                for (i, r) in parts.iter().enumerate() {
+                let switches = if self.language == Language::English { SWITCHES_EN } else { SWITCHES };
+                for (i, (r, (name, detail))) in parts.iter().zip(switches).enumerate() {
                     let focus = self.switch_focus == i;
                     c.fill_round(*r, 18, ui::well());
                     c.stroke_round(*r, 18, if focus { 2 } else { 1 }, if focus { ui::ACCENT } else { ui::line() });
-                    text::draw(c, Font::Strong, r.x + 20, r.y + 10, SWITCHES[i].0, ui::text());
-                    let sub = text::fit(Font::Small, SWITCHES[i].1, r.w - 110);
+                    text::draw(c, Font::Strong, r.x + 20, r.y + 10, name, ui::text());
+                    let sub = text::fit(Font::Small, detail, r.w - 110);
                     text::draw(c, Font::Small, r.x + 20, r.y + 36, &sub, ui::text_dim());
                     ui::toggle(c, Rect::new(r.right() - 76, r.y, 56, r.h), self.switches[i]);
                 }
@@ -947,7 +995,7 @@ impl Setup {
                     cx,
                     top + 228,
                     card.w - 140,
-                    "Le app del Negozio vedono solo la propria cartella: ti chiedono il permesso quando serve altro (Impostazioni, Privacy).",
+                    self.language.text("Le app del Negozio vedono solo la propria cartella: ti chiedono il permesso quando serve altro (Impostazioni, Privacy).", "Store apps can access their own folder and ask for permission when they need more. You can manage access in Settings under Privacy."),
                     ui::text_dim(),
                 );
             }
@@ -955,20 +1003,20 @@ impl Setup {
             LINK => self.draw_link(c, cx, top, card, ox),
             PROFILES => self.draw_profiles(c, cx, card, &parts),
             _ => {
-                let title = format!("Tutto pronto, {}!", self.name.trim());
+                let title = if self.language == Language::English { format!("You’re all set, {}!", self.name.trim()) } else { format!("Tutto pronto, {}!", self.name.trim()) };
                 let y = card.y + 168;
                 text::draw_centered(c, Font::Title, cx, y, &text::fit(Font::Title, &title, card.w - 60), ui::text());
                 let rows = [
-                    ("Dispositivo", self.device.clone()),
-                    ("Password", String::from(if self.password.is_empty() { "Nessuna" } else { "Impostata" })),
-                    ("Sfondo", String::from(res::WALLPAPERS[self.wall].1)),
-                    ("Tastiera", String::from(if self.layout == Layout::It { "Italiano" } else { "English (US)" })),
-                    ("Rete", String::from(if net::online() { "Connesso" } else { "Nessuna rete" })),
-                    ("Telefono", match self.oobe.link() {
+                    (self.language.text("Dispositivo", "Device"), self.device.clone()),
+                    ("Password", String::from(if self.password.is_empty() { self.language.text("Nessuna", "None") } else { self.language.text("Impostata", "Set") })),
+                    (self.language.text("Sfondo", "Wallpaper"), String::from(res::WALLPAPERS[self.wall].1)),
+                    (self.language.text("Tastiera", "Keyboard"), String::from(if self.layout == Layout::It { "Italiano" } else { "English (US)" })),
+                    (self.language.text("Rete", "Network"), String::from(if net::online() { self.language.text("Connesso", "Connected") } else { self.language.text("Nessuna rete", "No network") })),
+                    (self.language.text("Telefono", "Phone"), match self.oobe.link() {
                         oobe::Link::Paired { phone } => phone.clone(),
-                        _ => String::from("Non abbinato"),
+                        _ => String::from(self.language.text("Non abbinato", "Not paired")),
                     }),
-                    ("Profili", self.oobe.profiles().iter().filter(|p| self.oobe.is_chosen(&p.id)).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")),
+                    (self.language.text("Profili", "Profiles"), self.oobe.profiles().iter().filter(|p| self.oobe.is_chosen(&p.id)).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")),
                 ];
                 let mut ry = y + 70;
                 for (k, v) in rows {
@@ -998,18 +1046,18 @@ impl Setup {
             Scale::Large => 2,
         };
         let (g0, g1, g2) = (group(0, 3), group(3, 6), group(6, 8));
-        ui::caps(c, g0.x + 4, g0.y - 24, "Tema", ui::text_faint());
-        ui::segmented(c, g0, &["Scuro", "Chiaro", "Auto"], theme);
-        ui::caps(c, g1.x + 4, g1.y - 24, "Dimensioni", ui::text_faint());
-        ui::segmented(c, g1, &["Auto", "Normali", "Grandi"], scale);
-        ui::caps(c, g2.x + 4, g2.y - 24, "Barra", ui::text_faint());
+        ui::caps(c, g0.x + 4, g0.y - 24, self.language.text("Tema", "Theme"), ui::text_faint());
+        ui::segmented(c, g0, &[self.language.text("Scuro", "Dark"), self.language.text("Chiaro", "Light"), "Auto"], theme);
+        ui::caps(c, g1.x + 4, g1.y - 24, self.language.text("Dimensioni", "Size"), ui::text_faint());
+        ui::segmented(c, g1, &["Auto", self.language.text("Normali", "Normal"), self.language.text("Grandi", "Large")], scale);
+        ui::caps(c, g2.x + 4, g2.y - 24, self.language.text("Barra", "Dock"), ui::text_faint());
         let bar = usize::from(a.bar == BarMode::AutoHide);
-        ui::segmented(c, g2, &["Sempre visibile", "Si nasconde"], bar);
+        ui::segmented(c, g2, &[self.language.text("Sempre visibile", "Always visible"), self.language.text("Si nasconde", "Auto-hide")], bar);
         // What the bar choice means, right of it.
         let why = if bar == 0 {
-            "Resta in basso; le finestre si fermano sopra di lei."
+            self.language.text("Resta in basso; le finestre si fermano sopra di lei.", "Windows stop above the dock.")
         } else {
-            "Si fa da parte sotto una finestra: torna col puntatore in basso."
+            self.language.text("Si fa da parte sotto una finestra: torna col puntatore in basso.", "The dock hides behind windows. Move the pointer to the bottom to show it.")
         };
         let (lh, _) = text::metrics(Font::Small);
         let nx = g1.x;
@@ -1021,7 +1069,7 @@ impl Setup {
         }
         let thumbs = &parts[8..];
         if let Some(first) = thumbs.first() {
-            let label = format!("Sfondo · {}", res::WALLPAPERS[self.wall].1);
+            let label = if self.language == Language::English { format!("Wallpaper · {}", res::WALLPAPERS[self.wall].1) } else { format!("Sfondo · {}", res::WALLPAPERS[self.wall].1) };
             ui::caps(c, first.x + 4, first.y - 24, &label, ui::text_faint());
         }
         for (i, o) in thumbs.iter().enumerate() {
@@ -1040,26 +1088,26 @@ impl Setup {
             oobe::Link::Offline => (
                 "wifi-off",
                 ui::ORANGE,
-                String::from("Nessuna rete"),
-                String::from("Il telefono cerca il computer nella rete di casa: collega il cavo, poi torna qui."),
+                String::from(self.language.text("Nessuna rete", "No network")),
+                String::from(self.language.text("Il telefono cerca il computer nella rete di casa: collega il cavo, poi torna qui.", "Connect this computer to your home network, then return here to pair your phone.")),
             ),
             oobe::Link::Code { phone, .. } => (
                 "smartphone",
                 ui::ACCENT,
-                format!("Scrivi questo codice su «{phone}»"),
-                String::from("Così il telefono sa che è proprio questo computer."),
+                if self.language == Language::English { format!("Enter this code on {phone}") } else { format!("Scrivi questo codice su «{phone}»") },
+                String::from(self.language.text("Così il telefono sa che è proprio questo computer.", "The code confirms that this is the computer you want to pair.")),
             ),
             oobe::Link::Paired { phone } => (
                 "circle-check",
                 ui::GREEN,
-                format!("Abbinato a «{phone}»"),
-                String::from("File, notifiche e chiamate del telefono arrivano qui."),
+                if self.language == Language::English { format!("Paired with {phone}") } else { format!("Abbinato a «{phone}»") },
+                String::from(self.language.text("File, notifiche e chiamate del telefono arrivano qui.", "Files, notifications and calls from your phone appear here.")),
             ),
             _ => (
                 "smartphone",
                 ui::text(),
-                String::from("Apri JustOS Link sul telefono"),
-                format!("Tocca «{}» nell'elenco dei computer: qui compare un codice.", self.device),
+                String::from(self.language.text("Apri JustOS Link sul telefono", "Open JustOS Link on your phone")),
+                if self.language == Language::English { format!("Tap {} in the computer list to show a code.", self.device) } else { format!("Tocca «{}» nell'elenco dei computer: qui compare un codice.", self.device) },
             ),
         };
         ui::glyph(c, icon, 34, cx - 17, r.y + 24, color);
@@ -1073,13 +1121,13 @@ impl Setup {
         } else {
             self.note(c, cx, r.y + 112, r.w - 80, &sub, ui::text_dim());
         }
-        self.note(c, cx, r.bottom() + 18, card.w - 120, "Puoi farlo anche dopo, dalle Impostazioni.", ui::text_faint());
+        self.note(c, cx, r.bottom() + 18, card.w - 120, self.language.text("Puoi farlo anche dopo, dalle Impostazioni.", "You can also do this later in Settings."), ui::text_faint());
     }
 
     fn draw_profiles(&self, c: &mut Canvas, cx: i32, card: Rect, parts: &[Rect]) {
         let profiles = self.oobe.profiles();
         if profiles.is_empty() {
-            let msg = "Non trovo i profili sul disco: c'è solo il sistema di base.";
+            let msg = self.language.text("Non trovo i profili sul disco: c'è solo il sistema di base.", "No profiles were found on disk. The base system is available.");
             self.note(c, cx, card.y + 170, card.w - 120, msg, ui::text_dim());
             return;
         }
@@ -1094,23 +1142,23 @@ impl Setup {
             let sub = text::fit(Font::Small, &p.summary, r.w - 190);
             text::draw(c, Font::Small, r.x + 66, r.y + 40, &sub, ui::text_dim());
             if p.required {
-                text::draw_right(c, Font::Small, r.right() - 22, r.y + (r.h - lh) / 2, "Sempre incluso", ui::text_faint());
+                text::draw_right(c, Font::Small, r.right() - 22, r.y + (r.h - lh) / 2, self.language.text("Sempre incluso", "Always included"), ui::text_faint());
             } else {
                 ui::toggle(c, Rect::new(r.right() - 76, r.y, 56, r.h), on);
             }
         }
         let y = parts.last().map_or(card.y + 170, |r| r.bottom() + 16);
         let line = match self.todo {
-            0 => String::from("Niente da scaricare: è già tutto sul computer."),
-            1 => String::from("1 programma si installerà da solo, in sottofondo."),
-            n => format!("{n} programmi si installeranno da soli, in sottofondo."),
+            0 => String::from(self.language.text("Niente da scaricare: è già tutto sul computer.", "Everything is already on this computer.")),
+            1 => String::from(self.language.text("1 programma si installerà da solo, in sottofondo.", "One app will install in the background.")),
+            n => if self.language == Language::English { format!("{n} apps will install in the background.") } else { format!("{n} programmi si installeranno da soli, in sottofondo.") },
         };
-        let line = if self.todo > 0 && !self.online { format!("{line} Appena c'è la rete.") } else { line };
+        let line = if self.todo > 0 && !self.online { if self.language == Language::English { format!("{line} They’ll start when you’re online.") } else { format!("{line} Appena c'è la rete.") } } else { line };
         self.note(c, cx, y, card.w - 100, &line, ui::text_dim());
     }
 
     fn draw_net(&self, c: &mut Canvas, cx: i32, top: i32, card: Rect, parts: &[Rect], ox: i32) {
-        let rows = net_rows();
+        let rows = net_rows(self.language);
         let n = rows.len().clamp(1, 3) as i32;
         let (x, w) = (card.x + 40 + ox, card.w - 80);
         if rows.is_empty() {
@@ -1118,8 +1166,8 @@ impl Setup {
             c.fill_round(r, 18, ui::well());
             c.stroke_round(r, 18, 1, ui::line());
             c.fill_circle(r.x + 28, r.y + 31, 7, ui::RED);
-            text::draw(c, Font::Strong, r.x + 52, r.y + 10, "Nessuna scheda di rete", ui::text());
-            text::draw(c, Font::Small, r.x + 52, r.y + 36, "Manca il driver, oppure il computer non ne ha una.", ui::text_dim());
+            text::draw(c, Font::Strong, r.x + 52, r.y + 10, self.language.text("Nessuna scheda di rete", "No network adapter detected"), ui::text());
+            text::draw(c, Font::Small, r.x + 52, r.y + 36, self.language.text("Manca il driver, oppure il computer non ne ha una.", "The adapter may need a driver."), ui::text_dim());
         }
         for (i, row) in rows.iter().take(3).enumerate() {
             let r = Rect::new(x, top + i as i32 * 70, w, 62);
@@ -1137,23 +1185,30 @@ impl Setup {
         let y = top + n * 70 + 10;
         let up = rows.iter().any(|r| r.link == Link::Up);
         let (line, color) = if !up {
-            ("Nessuna connessione", ui::text_dim())
+            (self.language.text("Nessuna connessione", "No connection"), ui::text_dim())
         } else {
             match CHECK.load(Ordering::Acquire) {
-                2 => ("Internet funziona", ui::GREEN),
-                3 => ("Rete locale soltanto", ui::ORANGE),
-                _ => ("Controllo Internet…", ui::text_dim()),
+                2 => (self.language.text("Internet funziona", "Connected to the internet"), ui::GREEN),
+                3 => (self.language.text("Rete locale soltanto", "Local network only"), ui::ORANGE),
+                _ => (self.language.text("Controllo Internet…", "Checking internet access…"), ui::text_dim()),
             }
         };
         text::draw(c, Font::Strong, x + 4, y, line, color);
         if Self::can_retry(&rows) {
-            ui::button(c, parts[0], "Riprova", false, false);
+            ui::button(c, parts[0], self.language.text("Riprova", "Retry"), false, false);
         }
         let mut ny = y + 36;
         if !up {
-            ny = self.note(c, cx, ny, card.w - 100, "Il Wi-Fi non è ancora supportato: collega un cavo di rete.", ui::text_dim());
+            ny = self.note(
+                c, cx, ny, card.w - 100,
+                self.language.text(
+                    "Collega un cavo di rete o configura il Wi-Fi più tardi nelle Impostazioni, se la scheda è supportata.",
+                    "Connect an Ethernet cable or set up Wi-Fi later in Settings if your adapter is supported.",
+                ),
+                ui::text_dim(),
+            );
         }
-        self.note(c, cx, ny, card.w - 100, "Puoi continuare anche senza rete: la colleghi più tardi.", ui::text_faint());
+        self.note(c, cx, ny, card.w - 100, self.language.text("Puoi continuare anche senza rete: la colleghi più tardi.", "You can continue offline and connect later."), ui::text_faint());
     }
 
     /// The sidebar: the justOS mark and name, the steps as a just UI
@@ -1163,7 +1218,7 @@ impl Setup {
     fn draw_sidebar(&self, c: &mut Canvas) {
         let f = self.frame();
         res::draw_logo(c, f.x + 26, f.y + 50, 30);
-        ui::caps(c, f.x + 26, f.y + SIDE_TOP - 26, "Configurazione", ui::text_faint());
+        ui::caps(c, f.x + 26, f.y + SIDE_TOP - 26, self.language.text("Configurazione", "Setup"), ui::text_faint());
         let k = ui::kit();
         let (mx, my) = self.mouse;
         for (i, (name, icon)) in Step::ALL.iter().map(|s| s.label()).enumerate() {
@@ -1172,12 +1227,13 @@ impl Setup {
             let done = i < self.step;
             let icon = if done { "circle-check" } else { icon };
             let hover = done && r.contains(mx, my);
+            let name = self.language.text(name, STEPS_EN[i]);
             k.segment(c, r, radii, name, ui::symbol(icon), i == self.step, hover, i > self.step, false);
         }
         // How far along: the bar fills step by step.
         let side = self.side_panel();
         let y = f.bottom() - 58;
-        let line = format!("Passo {} di {}", self.step + 1, STEPS);
+        let line = if self.language == Language::English { format!("Step {} of {}", self.step + 1, STEPS) } else { format!("Passo {} di {}", self.step + 1, STEPS) };
         text::draw(c, Font::Small, f.x + 26, y, &line, ui::text_dim());
         let pct = format!("{}%", self.step * 100 / (STEPS - 1));
         text::draw_right(c, Font::Small, side.right() - 26, y, &pct, ui::text_faint());
@@ -1194,7 +1250,7 @@ impl Setup {
         let (primary, back) = self.buttons();
         let (mx, my) = self.mouse;
         if let Some(b) = back {
-            ui::button(c, b, "Indietro", false, b.contains(mx, my));
+            ui::button(c, b, self.language.text("Indietro", "Back"), false, b.contains(mx, my));
         }
         if self.can_go_on() {
             ui::button(c, primary, self.primary_label(), true, primary.contains(mx, my));
@@ -1261,6 +1317,7 @@ pub fn run(d: &mut Display) {
         trans: None,
         name: s.name.clone(),
         layout: s.layout,
+        language: s.language,
         test: String::new(),
         password: String::new(),
         confirm: String::new(),

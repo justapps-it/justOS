@@ -777,6 +777,18 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     fs.read_all(id)
 }
 
+/// Reads a file only if it fits within `limit` bytes. The size check and
+/// read share the volume lock so a concurrent write cannot bypass the limit.
+pub fn read_file_limited(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
+    let v = vol(path)?;
+    let mut fs = v.fs.lock();
+    let id = find(&v, &mut fs, &path.inner, Follow::Yes)?;
+    if fs.node(id)?.size > limit {
+        return Ok(None);
+    }
+    fs.read_all(id).map(Some)
+}
+
 pub fn write_file(path: &Path, data: &[u8]) -> Result<()> {
     let v = vol(path)?;
     let mut fs = v.fs.lock();
