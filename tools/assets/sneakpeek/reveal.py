@@ -6,7 +6,7 @@ Fast frames get real motion blur (average of several sub-frames).
 
 Usage: python3 tools/assets/sneakpeek/reveal.py [out.mp4]
 Env:   BAR=1 (show the dynamic bar growing into the dock; off by default)
-       CAPTION="line one|line two"  URL=justos.dev  WALL=enrosadira  CYCLES=2
+       CAPTION="line one|line two"  URL=justos.dev  WALL=enrosadira  CYCLES=4
        FRAMES=0.2,1.5  (write those frames as PNG and stop)
 """
 import io, json, math, os, subprocess, sys, tempfile
@@ -21,7 +21,7 @@ import qoi  # noqa: E402
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "justos-icons-reveal.mp4")
 W, H, FPS = 1080, 1920, 60
-CYCLE, CYCLES = 4.0, int(os.environ.get("CYCLES", "2"))
+CYCLE, CYCLES = 4.0, int(os.environ.get("CYCLES", "4"))  # 4 x 4 s = 16 s
 ICON_DIR = os.path.join(ROOT, "tools/assets/src/ticly-sequoia")
 GRID = ["files", "calendar", "photos", "music", "store",
         "notes", "settings", "terminal", "calculator", "clock",
