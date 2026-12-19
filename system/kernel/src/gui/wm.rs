@@ -106,6 +106,9 @@ pub enum Action {
     /// Open a file with a built-in app other than its usual one ("Apri
     /// con"): the app's id and the file.
     OpenWith(&'static str, String),
+    /// Open a file with a Windows program that registered its kind: the
+    /// kind's ProgID (as Wine's `start /ProgIDOpen` takes it) and the file.
+    OpenWithWine(String, String),
 }
 
 /// An open window, as the activity monitor lists it.

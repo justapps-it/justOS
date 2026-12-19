@@ -166,6 +166,11 @@ enum MenuAct {
     FolderOpen,
     FolderPin,
     FolderUnpin,
+    /// The menu of a Windows program in the launchpad: open it, uninstall
+    /// it (`Desktop::entry_menu`); and uninstall from its dock icon.
+    EntryOpen,
+    EntryUninstall,
+    DockUninstall,
     /// Item `2` of menu `1` of window `0`'s title row, with its symbol.
     App(u32, u8, u8, &'static str),
     /// The "Finestra" menu every window has.
@@ -207,6 +212,8 @@ impl MenuAct {
             MenuAct::FolderOpen => "folder-open",
             MenuAct::FolderPin => "pin",
             MenuAct::FolderUnpin => "pin-off",
+            MenuAct::EntryOpen => "external-link",
+            MenuAct::EntryUninstall | MenuAct::DockUninstall => "trash-2",
             MenuAct::App(.., icon) => icon,
             MenuAct::WinMinimize(_) => "chevron-down",
             MenuAct::WinFull(_) => "maximize-2",
@@ -1608,6 +1615,12 @@ impl Desktop {
     }
 
     fn notify(&mut self, l: &mut Looper, title: String, body: String, icon: String) {
+        self.notify_link(l, title, body, icon, None);
+    }
+
+    /// [`Desktop::notify`] with a button on the full notification: its
+    /// label and the address it opens.
+    fn notify_link(&mut self, l: &mut Looper, title: String, body: String, icon: String, link: Option<(String, String)>) {
         let (clock, _) = clock_strings();
         if self.history.len() >= 30 {
             self.history.remove(0);
@@ -1621,7 +1634,7 @@ impl Desktop {
         }
         // It comes out of the bar (with "Non disturbare" the bar only says
         // one came).
-        self.shell_notify(l, title, body, icon);
+        self.shell_notify_link(l, title, body, icon, link);
     }
 
     fn act(&mut self, l: &mut Looper, from: Option<u32>, action: Action) {
@@ -1640,6 +1653,11 @@ impl Desktop {
             Action::OpenFile(path) => {
                 damage_window(self, l);
                 self.open_file(l, &path);
+            }
+            Action::OpenWithWine(progid, path) => {
+                damage_window(self, l);
+                let o = apps::wine_open_with(&progid, &path);
+                self.run_opener(l, o);
             }
             Action::OpenWith(id, path) => {
                 damage_window(self, l);
@@ -1683,6 +1701,19 @@ impl Desktop {
 
     fn open_file(&mut self, l: &mut Looper, path: &str) {
         match apps::for_file(path) {
+            // A folder: in Files.
+            apps::Opener::None if fs::abs(path).is_ok_and(|p| fs::is_dir(&p)) => self.show_in_files(l, path),
+            apps::Opener::None => {
+                let name = String::from(path.rsplit('/').next().unwrap_or(path));
+                self.notify(l, name, String::from("Nessuna app può aprire questo tipo di file."), String::from("file"));
+            }
+            o => self.run_opener(l, o),
+        }
+    }
+
+    /// Does what an opener says (`Opener::None` does nothing).
+    fn run_opener(&mut self, l: &mut Looper, o: apps::Opener) {
+        match o {
             apps::Opener::App(app) => {
                 self.open(l, app, false);
             }
@@ -1705,12 +1736,7 @@ impl Desktop {
                     self.notify(l, String::from("Installazione"), String::from("Memoria insufficiente."), String::from("store"));
                 }
             }
-            // A folder: in Files.
-            apps::Opener::None if fs::abs(path).is_ok_and(|p| fs::is_dir(&p)) => self.show_in_files(l, path),
-            apps::Opener::None => {
-                let name = String::from(path.rsplit('/').next().unwrap_or(path));
-                self.notify(l, name, String::from("Nessuna app può aprire questo tipo di file."), String::from("file"));
-            }
+            apps::Opener::None => {}
         }
     }
 
@@ -1830,7 +1856,13 @@ impl Desktop {
             let _ = crate::user::wait(pid);
             if crashed(code) {
                 self.crashed.push(pid);
-                self.notify(l, name.clone(), format!("«{name}» si è chiuso per un errore."), icon);
+                let status = code as u32;
+                let body = match crash_hint(status) {
+                    Some(hint) => format!("«{name}» si è chiuso per un errore: {hint}."),
+                    None => format!("«{name}» si è chiuso per un errore."),
+                };
+                let link = (String::from("Segnala"), wine_report_url(&name, status));
+                self.notify_link(l, name.clone(), body, icon, Some(link));
             }
         }
     }
@@ -1971,6 +2003,13 @@ impl Desktop {
             }
             MenuAct::TrashEmpty => self.empty_trash(l),
             MenuAct::FolderOpen | MenuAct::FolderPin | MenuAct::FolderUnpin => self.folder_menu_act(l, act),
+            MenuAct::EntryOpen | MenuAct::EntryUninstall => self.entry_menu_act(l, act),
+            MenuAct::DockUninstall => {
+                if let Some(Launch::Spawn(lnk)) = self.dock_menu.take().and_then(|item| item.launch) {
+                    let o = apps::wine_uninstall(&lnk);
+                    self.run_opener(l, o);
+                }
+            }
             MenuAct::Store => self.open_id(l, "store"),
             MenuAct::Activity => self.open_id(l, "monitor"),
             MenuAct::Overview => self.open_overview(l),
@@ -2064,6 +2103,10 @@ impl Desktop {
             }
             if !wins.is_empty() {
                 menu.push((String::from("Chiudi"), Some(MenuAct::DockClose)));
+            }
+            if matches!(&item.launch, Some(Launch::Spawn(p)) if apps::winapps::is_link(p)) {
+                line(&mut menu);
+                menu.push((String::from("Disinstalla…"), Some(MenuAct::DockUninstall)));
             }
             line(&mut menu);
             menu.push((String::from("Impostazioni del dock…"), Some(MenuAct::DockSettings)));
@@ -3250,6 +3293,51 @@ static WINE_WATCH: crate::sync::IrqLock<Vec<(u32, String, String)>> = crate::syn
 /// NTSTATUS, 0xC.......; a page fault is 0xC0000005) when it crashed.
 /// 0xC000013A is Ctrl+C. The status is a 32-bit number that may come
 /// sign-extended; one stopped by a signal (-128 - n) is not a crash.
+/// What an NTSTATUS a Windows program ended with means, in a few words,
+/// for the ones that say something to the person.
+fn crash_hint(status: u32) -> Option<&'static str> {
+    Some(match status {
+        0xC000_0135 => "manca una DLL (forse il runtime di Visual C++ o di .NET)",
+        0xC000_007B => "una DLL è per l'architettura sbagliata",
+        0xC000_001D => "un'istruzione del processore che non c'è",
+        0xC000_00FD => "lo stack è finito",
+        0xC000_0005 => "accesso a memoria non valida",
+        0xC000_0374 => "memoria rovinata",
+        0xC000_0409 => "il programma ha visto la sua memoria rovinata e si è fermato",
+        _ => return None,
+    })
+}
+
+/// Text for an address's query: letters, digits and `-_.~` as they are,
+/// the rest as `%XX` of its UTF-8 bytes.
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The page for reporting a Windows program that crashed: the project's
+/// form for Windows programs (`.github/ISSUE_TEMPLATE/windows-app.yml`)
+/// with the program, justOS's version and the exit code filled in.
+fn wine_report_url(file: &str, status: u32) -> String {
+    let fields = [
+        ("template", String::from("windows-app.yml")),
+        ("title", format!("[Windows] {file}")),
+        ("program", String::from(file)),
+        ("status", String::from("Si chiude per un errore")),
+        ("justos-version", String::from(crate::VERSION)),
+        ("log", format!("Codice d'uscita 0x{status:08X}")),
+    ];
+    let query: Vec<String> = fields.iter().map(|(k, v)| format!("{k}={}", url_encode(v))).collect();
+    format!("https://github.com/justapps-it/justOS/issues/new?{}", query.join("&"))
+}
+
 fn crashed(code: i64) -> bool {
     let status = code as u32;
     (0xC000_0000..=0xCFFF_FFFF).contains(&status) && status != 0xC000_013A

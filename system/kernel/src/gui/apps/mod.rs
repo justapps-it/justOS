@@ -810,6 +810,115 @@ fn install_msi(path: &str, dos: &str, cwd: String, file: &str) -> Opener {
     Opener::Tell(String::from(file), alloc::format!("Installo «{file}»…"), icon)
 }
 
+/// Opens the file at `path` with the Windows program that registered the
+/// kind `progid` (through `start /ProgIDOpen`, as Wine's own menus do).
+pub fn wine_open_with(progid: &str, path: &str) -> Opener {
+    let file = String::from(path.rsplit('/').next().unwrap_or(path));
+    let icon = String::from("file-exe");
+    if !has_wine() {
+        return Opener::Tell(file, String::from("Per aprirlo serve Wine, che non è in questo sistema."), icon);
+    }
+    let Some(p) = fs::abs(path).ok().filter(|p| p.volume == "sys") else {
+        return Opener::Tell(file, String::from("I programmi Windows aprono solo i file del disco di sistema."), icon);
+    };
+    if winprep::needed().is_some() {
+        return Opener::Tell(file, String::from("Wine si sta preparando: riprova tra poco."), icon);
+    }
+    wine_theme(false);
+    let stem = file.rsplit_once('.').map_or(file.as_str(), |(s, _)| s);
+    Opener::Start(Start {
+        program: String::from(WINE),
+        args: alloc::format!("start /wait /ProgIDOpen {} {}", quote(progid), quote(&p.inner)),
+        cwd: alloc::format!("{}", p.parent()),
+        terminal: false,
+        key: String::from(path),
+        name: String::from(stem),
+        icon: Some(super::window::icon_for("wine64")),
+        note: Some(String::from("Si apre con Wine…")),
+        fail: Some(String::from("Wine non è riuscito ad aprirlo.")),
+        slow: false,
+        env: wine_env(),
+    })
+}
+
+/// Set while a Windows program uninstalls (one at a time, as installs).
+static UNINSTALL_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Uninstalls the Windows program of shortcut `lnk` (a launcher entry of
+/// `winapps`): its own uninstaller, found by `winapps::uninstaller`, else
+/// Wine's "Installazione applicazioni" panel, where it can be picked. Runs
+/// in a thread that says when the program is gone.
+pub fn wine_uninstall(lnk: &str) -> Opener {
+    use core::sync::atomic::Ordering;
+    let icon = String::from("file-exe");
+    let name = winapps::find(lnk).map(|p| p.name).unwrap_or_else(|| {
+        let file = lnk.rsplit('/').next().unwrap_or(lnk);
+        String::from(file.rsplit_once('.').map_or(file, |(s, _)| s))
+    });
+    if !has_wine() {
+        return Opener::Tell(name, String::from("Per disinstallarlo serve Wine, che non è in questo sistema."), icon);
+    }
+    if winprep::needed().is_some() {
+        return Opener::Tell(name, String::from("Wine si sta preparando: riprova tra poco."), icon);
+    }
+    if UNINSTALL_BUSY.swap(true, Ordering::SeqCst) {
+        return Opener::Tell(name, String::from("Un'altra disinstallazione è ancora in corso."), icon);
+    }
+    let (args, own) = match winapps::uninstaller(lnk) {
+        Some(u) => (msi_remove(&u.args), true),
+        None => (String::from("uninstaller"), false),
+    };
+    let cwd = fs::abs(lnk).map(|p| p.parent().to_string()).unwrap_or_else(|_| String::from("sys:/"));
+    let (key, prog) = (String::from(lnk), name.clone());
+    wine_theme(false);
+    let spawned = crate::task::spawn("uninstall", move || {
+        winapps::announce();
+        let code = fs::abs(WINE).ok().zip(fs::abs(&cwd).ok()).and_then(|(w, c)| crate::user::spawn_env(&w, &args, c, wine_env()).ok()).and_then(crate::user::wait);
+        // An uninstaller often starts a copy of itself and returns: wait
+        // for Wine's programs to end before looking.
+        for _ in 0..30 {
+            crate::task::sleep_ms(2000);
+            if winapps::find(&key).is_none() || !crate::user::processes().iter().any(|p| p.name.starts_with("wine") && p.name != "wineserver") {
+                break;
+            }
+        }
+        winapps::announce();
+        if winapps::find(&key).is_none() {
+            crate::gui::notify(&prog, "Disinstallato.", "file-exe");
+        } else if own {
+            match code {
+                Some(0) | None => crate::gui::notify(&prog, "Il programma è ancora installato.", "file-exe"),
+                Some(c) => crate::gui::notify(&prog, &alloc::format!("La disinstallazione non è riuscita (codice {c})."), "file-exe"),
+            }
+        }
+        UNINSTALL_BUSY.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_none() {
+        UNINSTALL_BUSY.store(false, Ordering::SeqCst);
+        return Opener::Tell(name, String::from("Memoria insufficiente."), icon);
+    }
+    let text = if own {
+        alloc::format!("Disinstallo «{name}»…")
+    } else {
+        String::from("Non trovo il suo programma di disinstallazione: sceglilo nell'elenco di Wine.")
+    };
+    Opener::Tell(name, text, icon)
+}
+
+/// `MsiExec.exe /I{…}` in the registry opens the package's repair page:
+/// `/X{…}` removes it.
+fn msi_remove(cmd: &str) -> String {
+    let lower = cmd.to_ascii_lowercase();
+    if lower.trim_start_matches('"').starts_with("msiexec") {
+        if let Some(i) = lower.find("/i{").or_else(|| lower.find("/i {")) {
+            let mut s = String::from(cmd);
+            s.replace_range(i..i + 2, "/X");
+            return s;
+        }
+    }
+    String::from(cmd)
+}
+
 /// A Windows file: through Wine when the system has it; else a program
 /// through `winrun` (with a window of its own: no terminal), and the rest
 /// cannot open.

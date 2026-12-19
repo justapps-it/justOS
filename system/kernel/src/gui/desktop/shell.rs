@@ -379,6 +379,8 @@ pub(super) enum Part {
     Note,
     /// The full notification's countdown with its X.
     NoteClose,
+    /// The full notification's button, when it has one ("Segnala").
+    NoteLink,
     /// The player's heart and its button to send the sound elsewhere.
     Like,
     Cast,
@@ -422,6 +424,9 @@ pub(super) struct Note {
     icon: String,
     /// The app it is from ("justOS" when it is not an app's).
     app: String,
+    /// A button on the full notification: its label and the address it
+    /// opens.
+    link: Option<(String, String)>,
 }
 
 /// The song loaded in a window (see [`wm::Live::Music`]).
@@ -554,6 +559,8 @@ pub(super) struct Shell {
     card_press: Option<(usize, i32, i32)>,
     /// The folder whose menu is open (a right click on its card).
     menu_folder: Option<String>,
+    /// The shortcut of the Windows program whose launchpad menu is open.
+    menu_entry: Option<String>,
     page: usize,
     found: Vec<apps::search::Found>,
     index: apps::search::Index,
@@ -620,7 +627,7 @@ pub(super) struct Shell {
 impl Shell {
     /// A launchpad folder's menu is open (it is drawn over the launchpad).
     pub(super) fn menu_folder_open(&self) -> bool {
-        self.menu_folder.is_some() && self.bar.state == BarState::Launch
+        (self.menu_folder.is_some() || self.menu_entry.is_some()) && self.bar.state == BarState::Launch
     }
 
     pub fn new(locked: bool, w: i32, h: i32) -> Shell {
@@ -638,6 +645,7 @@ impl Shell {
             folder_top: 0,
             card_press: None,
             menu_folder: None,
+            menu_entry: None,
             black: Tween::at(0.0, 500, LINEAR),
             painted: Cell::new(Rect::EMPTY),
             view_pics: core::cell::RefCell::new(Vec::new()),
@@ -957,6 +965,9 @@ impl Desktop {
             BarState::Hud => v.push((Part::Hud, Rect::new(52, 10, 288, 48))),
             BarState::Notify => {
                 v.push((Part::NoteClose, NOTE_CLOSE.grow(4)));
+                if let Some((label, _)) = self.sh.note.as_ref().and_then(|n| n.link.as_ref()) {
+                    v.push((Part::NoteLink, Self::note_link_rect(label)));
+                }
                 v.push((Part::Note, Rect::new(0, 0, 490, 92)));
             }
             BarState::Music => {
@@ -1196,6 +1207,10 @@ impl Desktop {
                 self.folder_menu(l, g, x, y);
                 true
             }
+            Some(Part::Cell(i)) => {
+                self.entry_menu(l, i, x, y);
+                true
+            }
             Some(_) => true,
             None => self.sh.bar.state == BarState::Launch || self.bar_rest().contains(x, y),
         }
@@ -1213,6 +1228,7 @@ impl Desktop {
         };
         let items = alloc::vec![("Apri", Some(MenuAct::FolderOpen)), ("", None), pin];
         self.sh.menu_folder = Some(name);
+        self.sh.menu_entry = None;
         let p = Popup::menu(x, y, items, self.main_mon());
         self.show_popup(l, p);
     }
@@ -1230,6 +1246,39 @@ impl Desktop {
                 self.pin_folder(l, &name);
             }
             MenuAct::FolderUnpin => self.unpin_folder(l, &name),
+            _ => {}
+        }
+        l.damage(self.screen());
+    }
+
+    /// The menu of a launchpad entry (a right click on it): a Windows
+    /// program's has "Disinstalla…"; the others have none.
+    fn entry_menu(&mut self, l: &mut Looper, i: usize, x: i32, y: i32) {
+        let Some(Launch::Spawn(lnk)) = self.sh.entries.get(i).map(|e| e.launch.clone()) else { return };
+        if !apps::winapps::is_link(&lnk) {
+            return;
+        }
+        let items = alloc::vec![("Apri", Some(MenuAct::EntryOpen)), ("", None), ("Disinstalla…", Some(MenuAct::EntryUninstall))];
+        self.sh.menu_entry = Some(lnk);
+        self.sh.menu_folder = None;
+        let p = Popup::menu(x, y, items, self.main_mon());
+        self.show_popup(l, p);
+    }
+
+    /// What a launchpad entry's menu chose.
+    pub(super) fn entry_menu_act(&mut self, l: &mut Looper, act: MenuAct) {
+        let Some(lnk) = self.sh.menu_entry.take() else { return };
+        match act {
+            MenuAct::EntryOpen => {
+                if let Some(i) = self.sh.entries.iter().position(|e| matches!(&e.launch, Launch::Spawn(p) if *p == lnk)) {
+                    self.lp_open(l, i);
+                }
+            }
+            MenuAct::EntryUninstall => {
+                self.go(l, BarState::Idle);
+                let o = apps::wine_uninstall(&lnk);
+                self.run_opener(l, o);
+            }
             _ => {}
         }
         l.damage(self.screen());
@@ -1736,6 +1785,12 @@ impl Desktop {
     /// A notification: it comes out of the bar (or waits for it), or with
     /// "Non disturbare" the bar only says that one came.
     pub(super) fn shell_notify(&mut self, l: &mut Looper, title: String, body: String, icon: String) {
+        self.shell_notify_link(l, title, body, icon, None);
+    }
+
+    /// [`Desktop::shell_notify`] with a button on the full notification
+    /// (its label, the address it opens).
+    pub(super) fn shell_notify_link(&mut self, l: &mut Looper, title: String, body: String, icon: String, link: Option<(String, String)>) {
         if self.quiet {
             self.transient(l, BarState::Silent, SILENT_MS);
             return;
@@ -1744,7 +1799,7 @@ impl Desktop {
         if self.sh.queue.len() >= 5 {
             self.sh.queue.pop_front();
         }
-        self.sh.queue.push_back(Note { title, body, icon, app: String::from(app) });
+        self.sh.queue.push_back(Note { title, body, icon, app: String::from(app), link });
         self.next_note(l);
     }
 
@@ -2343,6 +2398,13 @@ impl Desktop {
             }
             // The mini pill: the bar takes it in and becomes the
             // notification; a click on that puts it away.
+            Part::NoteLink => {
+                let url = self.sh.note.as_ref().and_then(|n| n.link.as_ref()).map(|(_, u)| u.clone());
+                self.go(l, BarState::Idle);
+                if let Some(url) = url {
+                    self.open_file(l, &url);
+                }
+            }
             Part::Note | Part::NoteClose if self.sh.bar.state == BarState::Notify => self.go(l, BarState::Idle),
             Part::NoteClose => {}
             Part::Like => {
@@ -4544,13 +4606,27 @@ impl Desktop {
         text::draw_right(c, Font::Strong15, o.0 + 400 - 24, o.1 + (68 - h) / 2, &format!("{value}"), th::t2());
     }
 
+    /// Where the full notification's button is, for its label.
+    fn note_link_rect(label: &str) -> Rect {
+        let w = text::width(Font::Strong15, label) + 32;
+        Rect::new(NOTE_CLOSE.x - 10 - w, NOTE_CLOSE.y, w, NOTE_CLOSE.h)
+    }
+
     fn draw_note(&self, c: &mut Canvas, o: (i32, i32)) {
         let Some(n) = &self.sh.note else { return };
         let ic = at(o, NOTE_ICON);
         res::draw_icon(c, &n.icon, ic.w, ic.x, ic.y);
         let x = ic.right() + 14;
         let close = at(o, NOTE_CLOSE);
-        let w = close.x - 12 - x;
+        // Its button, left of the X.
+        let link = n.link.as_ref().map(|(label, _)| (label, at(o, Self::note_link_rect(label))));
+        let w = link.as_ref().map_or(close.x, |(_, r)| r.x) - 12 - x;
+        if let Some((label, r)) = link {
+            let hot = self.sh.hover == Some(Part::NoteLink);
+            c.fill_round(r, r.h / 2, if hot { th::fill_h() } else { th::w(0x26FF_FFFF) });
+            let (lh, _) = text::metrics(Font::Strong15);
+            text::draw_centered(c, Font::Strong15, r.x + r.w / 2, r.y + (r.h - lh) / 2, label, th::white());
+        }
         let (h1, _) = text::metrics(Font::Label13);
         let (h2, _) = text::metrics(Font::Strong16);
         let (h3, _) = text::metrics(Font::Body);

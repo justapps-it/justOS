@@ -21,6 +21,7 @@ use crate::gui::text::{self, Font};
 use crate::gui::thumbs::{self, Thumb};
 use crate::gui::ui;
 use crate::gui::wm::{Action, App};
+use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -130,6 +131,8 @@ enum Do {
     Kind(Kind),
     /// "Apri con": a built-in app other than the file's usual one.
     OpenWith(&'static str),
+    /// "Apri con": a Windows program (its kind in `Files::wine_open`).
+    OpenWine(u8),
 }
 
 /// What a click on a selected item does once the button goes up without a
@@ -188,7 +191,9 @@ pub struct Files {
     drop_at: Option<Target>,
     scroll: i32,
     /// A menu from the right button: where, and its choices.
-    menu: Option<(Rect, Vec<(&'static str, Do)>)>,
+    menu: Option<(Rect, Vec<(Cow<'static, str>, Do)>)>,
+    /// The ProgIDs of the Windows programs the menu offers ("Apri con").
+    wine_open: Vec<String>,
     /// An item being renamed, and the name typed so far.
     renaming: Option<(usize, String)>,
     hover_menu: Option<usize>,
@@ -328,6 +333,7 @@ impl Files {
             drop_at: None,
             scroll: 0,
             menu: None,
+            wine_open: Vec::new(),
             renaming: None,
             hover_menu: None,
             hot: None,
@@ -593,6 +599,11 @@ impl Files {
             Do::OpenWith(id) => {
                 if let Some((i, _)) = selected {
                     return Action::OpenWith(id, format!("{}", self.path_of(&self.items[i])));
+                }
+            }
+            Do::OpenWine(k) => {
+                if let (Some((i, _)), Some(progid)) = (selected, self.wine_open.get(k as usize)) {
+                    return Action::OpenWithWine(progid.clone(), format!("{}", self.path_of(&self.items[i])));
                 }
             }
             Do::Rename => {
@@ -955,10 +966,11 @@ impl Files {
                     Do::Reveal => "folder-search",
                     Do::Kind(kind) => kind.icon(),
                     Do::OpenWith(_) => "app-window",
+                    Do::OpenWine(_) => "file-exe",
                 };
                 let mid = row.y + row.h / 2;
                 k.icon(c, icon, 16, row.x + 12, mid - 8, if danger { ui::DANGER_TEXT } else { ui::text_dim() });
-                k.text_mid(c, Font::Body, row.x + 38, mid, label, ink);
+                k.text_mid(c, Font::Body, row.x + 38, mid, label.as_ref(), ink);
                 // The kind searched now.
                 if matches!(act, Do::Kind(kind) if self.search.as_ref().is_some_and(|s| s.kind == *kind)) {
                     k.icon(c, "check", 16, row.right() - 28, mid - 8, ui::text());
@@ -1154,10 +1166,17 @@ impl Files {
         ui::segments(Rect::new(bar.x, bar.y, w, bar.h), n as usize)
     }
 
+    /// Opens the right button's menu at (`ax`, `ay`).
+    fn show_menu(&mut self, ax: i32, ay: i32, items: Vec<(Cow<'static, str>, Do)>, area: Rect) -> Action {
+        self.menu = Some((Self::menu_rect(ax, ay, items.len(), area), items));
+        self.hover_menu = None;
+        Action::Redraw
+    }
+
     /// The kind menu, under its button.
     fn kind_menu(&mut self, area: Rect) {
         let kb = self.kind_btn(area);
-        let items: Vec<(&'static str, Do)> = Kind::ALL.iter().map(|k| (k.label(), Do::Kind(*k))).collect();
+        let items: Vec<(Cow<'static, str>, Do)> = Kind::ALL.iter().map(|k| (Cow::Borrowed(k.label()), Do::Kind(*k))).collect();
         self.menu = Some((Self::menu_rect(kb.right() - 220, kb.bottom() + 6, items.len(), area), items));
         self.hover_menu = None;
     }
@@ -1634,10 +1653,16 @@ impl App for Files {
                 ]
             } else {
                 let path = format!("{}", self.path_of(&self.items[i]));
-                let mut v = alloc::vec![("Apri", Do::Open)];
-                v.extend(super::defaults::open_with(&path).into_iter().map(|(id, label)| (label, Do::OpenWith(id))));
-                v.extend([("Rinomina", Do::Rename), ("Sposta nel Cestino", Do::ToBin)]);
-                v
+                let mut v: Vec<(Cow<'static, str>, Do)> = alloc::vec![(Cow::Borrowed("Apri"), Do::Open)];
+                v.extend(super::defaults::open_with(&path).into_iter().map(|(id, label)| (Cow::Borrowed(label), Do::OpenWith(id))));
+                // Windows programs that registered the file's kind.
+                self.wine_open.clear();
+                for (k, o) in super::winapps::file_openers(&path).into_iter().take(4).enumerate() {
+                    v.push((Cow::Owned(format!("Apri con {}", o.name)), Do::OpenWine(k as u8)));
+                    self.wine_open.push(o.progid);
+                }
+                v.extend([(Cow::Borrowed("Rinomina"), Do::Rename), (Cow::Borrowed("Sposta nel Cestino"), Do::ToBin)]);
+                return self.show_menu(ax, ay, v, area);
             }
         } else if self.results() {
             self.select_none();
@@ -1651,9 +1676,8 @@ impl App for Files {
             self.select_none();
             alloc::vec![("Nuova cartella", Do::NewFolder)]
         };
-        self.menu = Some((Self::menu_rect(ax, ay, items.len(), area), items));
-        self.hover_menu = None;
-        Action::Redraw
+        let items = items.into_iter().map(|(l, d)| (Cow::Borrowed(l), d)).collect();
+        self.show_menu(ax, ay, items, area)
     }
     fn hover(&mut self, at: Option<(i32, i32)>, area: Rect) -> bool {
         let Some((r, items)) = &self.menu else {

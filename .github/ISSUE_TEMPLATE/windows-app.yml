@@ -1,0 +1,72 @@
+name: Programma Windows
+description: Segnala come va un programma Windows su justOS (Wine).
+title: "[Windows] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Grazie! Guarda prima l'[elenco dei programmi provati](https://github.com/justapps-it/justOS/blob/main/docs/programmi-windows.md).
+        Non incollare password, chiavi di licenza o dati personali.
+
+  - type: input
+    id: program
+    attributes:
+      label: Programma e versione
+      placeholder: "es. Notepad++ 8.9.9.1"
+    validations:
+      required: true
+
+  - type: input
+    id: source
+    attributes:
+      label: Da dove l'hai preso
+      description: Il sito ufficiale e il nome del file dell'installatore.
+      placeholder: "es. notepad-plus-plus.org, npp.8.9.9.1.Installer.x64.exe"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: status
+    attributes:
+      label: Fin dove arriva
+      options:
+        - Funziona (si installa, si apre e fa quello che serve)
+        - Si apre, ma qualcosa non va
+        - Si installa ma non si apre
+        - Non si installa
+        - Si chiude per un errore
+    validations:
+      required: true
+
+  - type: input
+    id: justos-version
+    attributes:
+      label: Versione di justOS
+      description: Da Impostazioni › Info, o `sysinfo` nel Terminale.
+    validations:
+      required: true
+
+  - type: input
+    id: machine
+    attributes:
+      label: Computer
+      description: Modello, oppure «QEMU» o il nome della macchina virtuale.
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: Cosa succede
+      description: Cosa hai fatto e cosa è successo (o cosa ti aspettavi).
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Giornale
+      description: Le righe `wine` o `fixme`/`err:` di `log 200` nel Terminale, o il codice d'uscita che dice la notifica.
+      render: text
+    validations:
+      required: false
