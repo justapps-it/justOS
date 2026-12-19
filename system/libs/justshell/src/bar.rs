@@ -14,6 +14,10 @@ pub const IDLE_H: f32 = 68.0;
 pub const DOCK_R: f32 = 22.0;
 
 pub const MORPH_MS: u32 = 600;
+/// The axis that leads a change of shape takes this much of `MORPH_MS`
+/// (percent), the other this much.
+const LEAD: u32 = 84;
+const LAG: u32 = 108;
 /// The dock making room for the capsule before the drop leaves it (and
 /// taking it back after the drop is in).
 pub const ROOM_MS: u32 = 420;
@@ -313,9 +317,20 @@ impl Bar {
         let (k, bottom) = placement(self.state, s.h, self.sw, self.sh);
         // Closing (back to the dock), the spring does not go past.
         let curve = if self.state == BarState::Idle { SETTLE } else { SPRING };
-        self.w.set_along(now, 0, s.w, curve);
-        self.h.set_along(now, 0, s.h, curve);
-        self.r.set_along(now, 0, s.r.min(s.w / 2.0).min(s.h / 2.0), curve);
+        // One axis leads, as liquid would: opening, the bar first widens
+        // and then drops its height into place; closing, it first lets the
+        // height go and then pulls its sides in. The corners follow the
+        // slower of the two, so they never get ahead of the sides.
+        let (w_ms, h_ms) = if s.h > self.h.value(now) + 0.5 {
+            (MORPH_MS * LEAD / 100, MORPH_MS * LAG / 100)
+        } else if s.h < self.h.value(now) - 0.5 {
+            (MORPH_MS * LAG / 100, MORPH_MS * LEAD / 100)
+        } else {
+            (MORPH_MS, MORPH_MS)
+        };
+        self.w.retime(now, 0, w_ms, s.w, curve);
+        self.h.retime(now, 0, h_ms, s.h, curve);
+        self.r.retime(now, 0, w_ms.max(h_ms), s.r.min(s.w / 2.0).min(s.h / 2.0), curve);
         self.bottom.set(now, bottom);
         self.dark.set(now, if self.state.is_dark() { 1.0 } else { 0.0 });
         // The song's capsule beside the dock, one step at a time, as a
@@ -657,6 +672,32 @@ mod tests {
         assert!(fabs(again.w - mid.w) < 0.01 && fabs(again.h - mid.h) < 0.01 && fabs(again.r - mid.r) < 0.01);
         let end = b.geometry(1200 + 2000);
         assert_eq!((end.w, end.h, end.r), (490.0, 92.0, 34.0));
+    }
+
+    #[test]
+    fn interrupted_morph_keeps_its_speed() {
+        // Each frame (16 ms) the shape moves about as much as the one
+        // before: no stop, no kick where it changes its mind.
+        let mut b = Bar::new(Idle, 1440.0, 1024.0);
+        b.go(Control, 1000);
+        // Where it would have gone in the next frame.
+        let on = b.geometry(1166).w - b.geometry(1150).w;
+        b.go(Notify, 1150);
+        let after = b.geometry(1166).w - b.geometry(1150).w;
+        assert!(on > 5.0 && fabs(after - on) < on * 0.35, "{on} then {after}");
+    }
+
+    #[test]
+    fn opening_widens_first_closing_lowers_first() {
+        let mut b = Bar::new(Idle, 1440.0, 1024.0);
+        b.go(Control, 1000);
+        let g = b.geometry(1150);
+        let s = b.shape_of(Control);
+        let part = |v: f32, from: f32, to: f32| (v - from) / (to - from);
+        assert!(part(g.w, 240.0, s.w) > part(g.h, 68.0, s.h), "{g:?}");
+        b.go(Idle, 3000);
+        let g = b.geometry(3150);
+        assert!(part(g.h, s.h, 68.0) > part(g.w, s.w, 240.0), "{g:?}");
     }
 
     #[test]

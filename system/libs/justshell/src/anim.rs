@@ -162,6 +162,12 @@ impl Drop {
 }
 
 /// A value moving from where it was towards a target along a curve.
+///
+/// Interrupted, it starts from the value shown now *and at the speed it had
+/// then*: a spring is let go from there with that speed (a real damped
+/// spring, solved exactly), a bezier takes the speed and loses it smoothly
+/// along its run. So a shape that changes its mind mid-way bends towards
+/// the new target instead of stopping dead and starting again.
 #[derive(Clone, Copy, Debug)]
 pub struct Tween {
     from: f32,
@@ -169,12 +175,33 @@ pub struct Tween {
     start: u64,
     ms: u32,
     curve: Curve,
+    /// The speed it was let go with, in units per whole run.
+    v0: f32,
 }
+
+/// Below this (units) the spring's tail is not worth drawing.
+const REST: f32 = 0.002;
 
 impl Tween {
     /// Resting at `v`; later moves take `ms` along `curve`.
     pub const fn at(v: f32, ms: u32, curve: Curve) -> Tween {
-        Tween { from: v, to: v, start: 0, ms, curve }
+        Tween { from: v, to: v, start: 0, ms, curve, v0: 0.0 }
+    }
+
+    /// Where it is `t` (0..1) of the way through its run.
+    fn at_t(&self, t: f32) -> f32 {
+        let c = &self.curve;
+        if c.omega > 0.0 {
+            // x'' + 2 zeta w x' + w^2 x = 0, x(0) = from - to, x'(0) = v0;
+            // what is left at the end taken out along the way.
+            let x = |t: f64| spring_off(c.zeta as f64, c.omega as f64, (self.from - self.to) as f64, self.v0 as f64, t);
+            let tt = t as f64;
+            return self.to + (x(tt) - x(1.0) * tt) as f32;
+        }
+        // The bezier, plus the speed it was let go with fading out: v0 t
+        // (1 - t)^2 starts at that speed and ends at rest, where it goes.
+        let m = 1.0 - t;
+        self.from + (self.to - self.from) * c.eval(t) + self.v0 * t * m * m
     }
 
     /// The value at time `now`.
@@ -185,8 +212,22 @@ impl Tween {
         if now <= self.start {
             return self.from;
         }
-        let t = (now - self.start) as f32 / self.ms as f32;
-        self.from + (self.to - self.from) * self.curve.eval(t)
+        self.at_t((now - self.start) as f32 / self.ms as f32)
+    }
+
+    /// How fast it moves at `now`, in units per ms.
+    pub fn velocity(&self, now: u64) -> f32 {
+        if self.ms == 0 || now <= self.start || now >= self.start + self.ms as u64 {
+            return 0.0;
+        }
+        let ms = self.ms as f32;
+        let t = (now - self.start) as f32 / ms;
+        let h = 0.5 / ms;
+        let (a, b) = ((t - h).max(0.0), (t + h).min(1.0));
+        if b <= a {
+            return 0.0;
+        }
+        (self.at_t(b) - self.at_t(a)) / ((b - a) * ms)
     }
 
     pub fn target(&self) -> f32 {
@@ -201,35 +242,35 @@ impl Tween {
 
     /// Like [`set`](Self::set), starting `delay` ms from now.
     pub fn set_after(&mut self, now: u64, delay: u32, to: f32) -> bool {
-        if to == self.to {
-            return false;
-        }
-        self.from = self.value(now);
-        self.to = to;
-        self.start = now + delay as u64;
-        true
+        let (ms, curve) = (self.ms, self.curve);
+        self.retime(now, delay, ms, to, curve)
     }
 
     /// Like [`set_after`](Self::set_after), taking `ms` this time (and
     /// from now on).
     pub fn set_timed(&mut self, now: u64, delay: u32, ms: u32, to: f32) -> bool {
-        if to == self.to {
-            return false;
-        }
-        self.from = self.value(now);
-        self.ms = ms;
-        self.to = to;
-        self.start = now + delay as u64;
-        true
+        let curve = self.curve;
+        self.retime(now, delay, ms, to, curve)
     }
 
     /// Like [`set_after`](Self::set_after), along `curve` this time (and
     /// from now on).
     pub fn set_along(&mut self, now: u64, delay: u32, to: f32, curve: Curve) -> bool {
+        let ms = self.ms;
+        self.retime(now, delay, ms, to, curve)
+    }
+
+    /// Towards `to`, `delay` ms from now, taking `ms` along `curve` (both
+    /// kept from now on); false if that was the target already.
+    pub fn retime(&mut self, now: u64, delay: u32, ms: u32, to: f32, curve: Curve) -> bool {
         if to == self.to {
             return false;
         }
+        // A wait holds it still: then it leaves at rest.
+        let v = if delay == 0 { self.velocity(now) } else { 0.0 };
         self.from = self.value(now);
+        self.v0 = v * ms as f32;
+        self.ms = ms;
         self.curve = curve;
         self.to = to;
         self.start = now + delay as u64;
@@ -240,15 +281,30 @@ impl Tween {
     pub fn jump(&mut self, v: f32) {
         self.from = v;
         self.to = v;
+        self.v0 = 0.0;
     }
 
     pub fn moving(&self, now: u64) -> bool {
-        self.from != self.to && now < self.start + self.ms as u64
+        (self.from != self.to || fabs(self.v0) > REST) && now < self.start + self.ms as u64
     }
 
     /// When it arrives.
     pub fn end(&self) -> u64 {
         self.start + self.ms as u64
+    }
+}
+
+/// A damped spring's offset from where it goes, `t` (in runs) after it was
+/// let go `x0` away at speed `v0`; `w` radians per run, damping `z`.
+fn spring_off(z: f64, w: f64, x0: f64, v0: f64, t: f64) -> f64 {
+    if z >= 1.0 {
+        // Critically damped: there as fast as it can, never past (unless
+        // thrown past).
+        justmath::exp(-w * t) * (x0 + (v0 + w * x0) * t)
+    } else {
+        let wd = w * justmath::sqrt(1.0 - z * z);
+        let b = (v0 + z * w * x0) / wd;
+        justmath::exp(-z * w * t) * (x0 * justmath::cos(wd * t) + b * justmath::sin(wd * t))
     }
 }
 
@@ -369,6 +425,46 @@ mod tests {
         assert_eq!(t.value(50), 1.0);
         assert!(fabs(t.value(180) - 0.5) < 1e-3);
         assert_eq!(t.value(280), 0.0);
+    }
+
+    #[test]
+    fn a_spring_from_rest_is_the_curve() {
+        let mut t = Tween::at(0.0, 600, SPRING);
+        t.set(0, 100.0);
+        for ms in (0..=600).step_by(25) {
+            let want = 100.0 * SPRING.eval(ms as f32 / 600.0);
+            assert!(fabs(t.value(ms) - want) < 0.05, "{ms}: {} vs {want}", t.value(ms));
+        }
+    }
+
+    #[test]
+    fn interrupted_keeps_its_speed() {
+        for c in [SPRING, SETTLE, EASE] {
+            let mut t = Tween::at(0.0, 600, c);
+            t.set(0, 100.0);
+            let (v, s) = (t.value(120), t.velocity(120));
+            assert!(s > 0.1, "{c:?} moving at {s}");
+            // Turned round: same place, same speed, then the other way.
+            t.set(120, -40.0);
+            assert!(fabs(t.value(120) - v) < 1e-3);
+            let s2 = t.velocity(121);
+            // A spring leaves at the speed it had; a bezier has its own
+            // start to add, but keeps the momentum it had.
+            if c.omega > 0.0 {
+                assert!(fabs(s2 - s) < s * 0.15 + 0.05, "{c:?}: {s} then {s2}");
+            } else {
+                let mut rest = Tween::at(v, 600, c);
+                rest.set(120, -40.0);
+                assert!(s2 > rest.velocity(121) + s * 0.8, "{c:?}: {s2}");
+            }
+            assert!(t.moving(400));
+            assert_eq!(t.value(720), -40.0);
+            assert!(!t.moving(720));
+            // No step anywhere along the way.
+            for ms in 121..720 {
+                assert!(fabs(t.value(ms + 1) - t.value(ms)) < 3.0, "{c:?} jumps at {ms}");
+            }
+        }
     }
 
     #[test]

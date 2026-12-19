@@ -275,6 +275,35 @@ fn focus(layer: &mut Canvas, a: f32) {
     }
 }
 
+/// How high a dock icon hops (units).
+const HOP: f32 = 8.0;
+
+/// A dock icon's hop at `t` (0..1 of it), in units up: thrown up and
+/// falling under gravity (a parabola, not straight lines), then a small
+/// rebound, as a ball landing.
+fn hop(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let (first, small) = (0.72, 0.22);
+    if t < first {
+        let u = t / first;
+        HOP * 4.0 * u * (1.0 - u)
+    } else {
+        let u = (t - first) / (1.0 - first);
+        HOP * small * 4.0 * u * (1.0 - u)
+    }
+}
+
+/// How far out of focus the bar's views are when they are faint (units).
+const FOCUS_BLUR: i32 = 6;
+
+/// How much of a view fading in or out (`alpha` 0..1) is sharp: none while
+/// it is faint, all of it well before it is there (smoothstep from 0.15
+/// to 0.85).
+fn focus_of(alpha: f32) -> f32 {
+    let t = ((alpha - 0.15) / 0.7).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn at(o: (i32, i32), r: Rect) -> Rect {
     r.offset(o.0, o.1)
 }
@@ -500,7 +529,7 @@ pub(super) struct Shell {
     /// The views fading in or out, each drawn once for its change of state
     /// (the state, when it changed, the picture), so that a frame of the
     /// fade only scales and blends a picture.
-    view_pics: core::cell::RefCell<Vec<(BarState, u64, Canvas)>>,
+    view_pics: core::cell::RefCell<Vec<(BarState, u64, Canvas, Canvas)>>,
     /// The control centre was drawn once, unseen, while nothing happened:
     /// the first drawing of its icons and letters is slow, and opening it
     /// the first time stalled.
@@ -3784,11 +3813,24 @@ impl Desktop {
             None => {
                 let mut layer = Canvas::new_layer_at(vw, vh, c.scale());
                 self.draw_view(&mut layer, f.state, (0, 0));
-                pics.push((f.state, when, layer));
+                // Out of focus: blurred once, at half the size (cheaper,
+                // and softer once scaled back up).
+                let (hw, hh) = ((vw / 2).max(1), (vh / 2).max(1));
+                let mut soft = Canvas::new_layer_at(hw, hh, c.scale());
+                soft.draw_scaled(&layer, Rect::new(0, 0, hw, hh), 255);
+                soft.blur(FOCUS_BLUR / 2);
+                pics.push((f.state, when, layer, soft));
                 pics.len() - 1
             }
         };
-        c.draw_scaled(&pics[i].2, dst, a);
+        // Faint, it is out of focus; it sharpens as it comes in (and
+        // blurs as it goes).
+        let sharp = focus_of(f.alpha);
+        let soft_a = (a as f32 * (1.0 - sharp)) as u32;
+        if soft_a > 0 {
+            c.draw_scaled(&pics[i].3, dst, soft_a);
+        }
+        c.draw_scaled(&pics[i].2, dst, (a as f32 * sharp) as u32);
     }
 
     fn draw_head(&self, c: &mut Canvas, s: BarState, g: Geometry, alpha: f32) -> Rect {
@@ -3926,9 +3968,9 @@ impl Desktop {
         // The wave: each icon grown and moved, its bottom on the dock's.
         let (sw, _) = self.swells(&lay, self.sh.wave.get());
         let big = round(TILE as f32 * ZOOM);
-        let icon = |c: &mut Canvas, name: &str, r: Rect, s: Swell, dy: i32| {
+        let icon = |c: &mut Canvas, name: &str, r: Rect, s: Swell, dy: f32| {
             let (x, y, size) = Self::swollen(r, s);
-            let (x, y) = (x + o.0 * 256, y + (o.1 + dy) * 256);
+            let (x, y) = (x + o.0 * 256, y + o.1 * 256 + (dy * 256.0) as i32);
             if size == TILE * 256 && x & 255 == 0 && y & 255 == 0 {
                 res::draw_icon(c, name, TILE, x >> 8, y >> 8);
             } else {
@@ -3937,7 +3979,7 @@ impl Desktop {
         };
         let dot_x = |r: Rect, s: Swell| o.0 + r.x + TILE / 2 - 2 + round(s.shift);
         // The Just button: the launchpad's tile, orange with the mark.
-        icon(c, "launcher", lay.logo, sw[0], 0);
+        icon(c, "launcher", lay.logo, sw[0], 0.0);
         if self.sh.bar.state == BarState::Launch {
             c.fill_round(Rect::new(dot_x(lay.logo, sw[0]), o.1 + DOCK_PAD + TILE + 3, 4, 4), 2, th::white());
         }
@@ -3949,17 +3991,17 @@ impl Desktop {
         let items = self.bar_items();
         for (i, r) in lay.apps.iter().enumerate() {
             let Some(item) = items.get(i) else { break };
-            let mut dy = 0;
+            let mut dy = 0.0;
             if let Some((kind, a)) = &self.bounce {
                 if *kind == item.kind {
-                    let t = a.t() as i32;
-                    dy = if t < 350 { -7 * t / 350 } else { -7 * (1000 - t) / 650 };
+                    dy = -hop(a.t() as f32 / 1000.0);
                 }
             }
-            // A program on its way hops until its first window comes.
+            // A program on its way hops until its first window comes: a
+            // ball thrown up again each time it lands.
             if self.starting.iter().any(|s| s.kind == item.kind) {
-                let t = (ms() % 650 * 1000 / 650) as i32;
-                dy = if t < 350 { -7 * t / 350 } else { -7 * (1000 - t) / 650 };
+                let u = (ms() % 650) as f32 / 650.0;
+                dy = -HOP * 4.0 * u * (1.0 - u);
             }
             icon(c, &item.icon, *r, sw[i + 1], dy);
             let open = item.kind != "trash" && self.windows.iter().any(|w| w.app.kind() == item.kind);

@@ -198,6 +198,8 @@ pub const MORPH: CubicBezier = CubicBezier::new(0.3, 1.04, 0.42, 1.0);
 
 **Interruzioni**: se arriva un nuovo `go()` a metà di un morph, la nuova animazione parte dal **valore corrente**, non dal target precedente. Niente salti.
 
+In justOS la forma usa una **molla vera** (`justshell::anim`, `SPRING`/`SETTLE`): interrotta, riparte dal valore corrente **e dalla velocità che aveva**, quindi piega verso il nuovo target senza fermarsi né dare scatti. Un asse guida: aprendo la barra si allarga prima e poi scende in altezza; chiudendo, l'altezza rientra prima dei lati (`LEAD`/`LAG` in `bar.rs`). Le viste della dock e del centro di controllo entrano ed escono sfocate (6 unità, copia sfocata a metà risoluzione calcolata una sola volta per transizione).
+
 ### Cross-fade dei contenuti
 
 Ogni stato ha la sua "vista", ancorata in basso al centro della barra e con dimensioni pari alla shape del suo stato:
