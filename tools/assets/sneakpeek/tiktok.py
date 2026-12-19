@@ -92,6 +92,11 @@ def ease_in(t):
     return t ** 3
 
 
+def ease_expo(t):
+    t = clamp(t)
+    return 1.0 if t >= 1 else 1 - 2 ** (-10 * t)
+
+
 def ease_io(t):
     t = clamp(t)
     return 4 * t ** 3 if t < .5 else 1 - (-2 * t + 2) ** 3 / 2
@@ -103,14 +108,14 @@ def spring(t, damp=8.0, freq=1.9):
     return 1 - math.exp(-damp * t) * math.cos(2 * math.pi * freq * t)
 
 
-def stepper(t, keys, dur=0.28):
+def stepper(t, keys, dur=0.28, ease=None):
     """keys: [(time, value)] -> value eased from the previous key at each time."""
     v = keys[0][1]
     for i in range(1, len(keys)):
         tk, val = keys[i]
         if t < tk:
             break
-        v = lerp(v, val, ease_io((t - tk) / dur))
+        v = lerp(v, val, (ease or ease_io)((t - tk) / dur))
     return v
 
 
@@ -162,7 +167,7 @@ def draw_tile(c, kind, x, y, s, color, alpha=1.0):
     if alpha < 1:
         im = im.copy()
         im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha)))
-    c.alpha_composite(im, (int(round(x - im.width / 2)), int(round(y - im.height / 2))))
+    place_sub(c, im, x - im.width / 2, y - im.height / 2)
 
 
 def mark_positions(cx, cy, s):
@@ -178,7 +183,7 @@ def paste(c, img, x, y, size, alpha=1.0, rot=0.0):
         im = im.rotate(rot, resample=Image.BICUBIC, expand=True)
     if alpha < 1:
         im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha)))
-    c.alpha_composite(im, (int(round(x - im.width / 2)), int(round(y - im.height / 2))))
+    place_sub(c, im, x - im.width / 2, y - im.height / 2)
 
 
 _font_cache = {}
@@ -195,7 +200,7 @@ def word_img(text, size, color):
     key = (text, size, color)
     if key not in _word_cache:
         f = font(size)
-        pad = 40
+        pad = 90  # room for the blur so it never gets clipped
         w = int(f.getlength(text)) + 2 * pad
         im = Image.new("RGBA", (w, size * 2 + 2 * pad), (0, 0, 0, 0))
         ImageDraw.Draw(im).text((pad, pad + size), text, font=f, fill=color + (255,), anchor="lm")
@@ -212,7 +217,16 @@ def draw_word(c, text, size, color, x_left, cy, alpha=1.0, blur=0.0, dy=0.0):
     if alpha < 1:
         im = im.copy()
         im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha)))
-    c.alpha_composite(im, (int(round(x_left - pad)), int(round(cy + dy - pad - size))))
+    place_sub(c, im, x_left - pad, cy + dy - pad - size)
+
+
+def place_sub(c, im, x, y):
+    """Composite at a fractional position so slow moves glide instead of stepping."""
+    ix, iy = math.floor(x), math.floor(y)
+    fx, fy = x - ix, y - iy
+    if fx > 0.01 or fy > 0.01:
+        im = im.transform((im.width + 1, im.height + 1), Image.AFFINE, (1, 0, -fx, 0, 1, -fy), Image.BILINEAR)
+    c.alpha_composite(im, (ix, iy))
 
 
 def text_w(words, size):
@@ -289,6 +303,7 @@ def warp(layer, rx, ry, scale, ox=0.0, oy=0.0):
 TEXT = 82
 PADX, PADY = 64, 118
 BR = 20  # bracket size
+LEAD = 0.14  # frame and layout start moving a little before each word lands
 
 
 class Line:
@@ -303,16 +318,16 @@ class Line:
         if t < self.t_in or t > self.t_out + 0.35:
             return
         ws = self.widths()
-        keys = [(self.words[0][2], ws[0])] + [(self.words[k][2], ws[k]) for k in range(1, len(ws))]
-        tw = stepper(t, keys, 0.22)
+        keys = [(self.words[0][2] - LEAD, ws[0])] + [(self.words[k][2] - LEAD, ws[k]) for k in range(1, len(ws))]
+        tw = stepper(t, keys, 0.6, ease_expo)
         x = CX - tw / 2
         f = font(TEXT)
-        out = ease_in((t - self.t_out) / 0.3)
+        out = ease_io((t - self.t_out) / 0.35)
         for w, col, tw_in in self.words:
             if t >= tw_in:
-                e = ease_out((t - tw_in) / 0.32)
-                draw_word(c, w, TEXT, col, x, cy, alpha=e * (1 - out),
-                          blur=18 * (1 - e) + 22 * out, dy=10 * (1 - e))
+                e = ease_expo((t - tw_in) / 0.7)
+                draw_word(c, w, TEXT, col, x, cy, alpha=clamp(e * 1.15) * (1 - out),
+                          blur=16 * (1 - e) + 18 * out, dy=22 * (1 - e) - 8 * out)
             x += f.getlength(w) + f.getlength(" ")
 
 
@@ -320,8 +335,8 @@ def bracket_rect_w(lines, t):
     keys = []
     for ln in lines:
         for k, wd in enumerate(ln.widths()):
-            keys.append((ln.words[k][2], wd))
-    return stepper(t, keys, 0.26) + 2 * PADX
+            keys.append((ln.words[k][2] - LEAD, wd))
+    return stepper(t, keys, 0.6, ease_expo) + 2 * PADX
 
 
 def bracket_corners(wd, cy=CY):
@@ -437,7 +452,7 @@ def scene_cuts(t):
     paste(c, ICONS[n], CX, CY - 60, 380 * s, rot=rot)
     # label + brackets around it
     fw = font(64).getlength(label(n))
-    e = ease_out(p / 0.2)
+    e = ease_expo(p / 0.35)
     draw_word(c, label(n), 64, INK, CX - fw / 2, CY + 230, alpha=e, blur=10 * (1 - e))
     half_w, top, bot = 290, CY - 300, CY + 330
     for i, (x, y) in enumerate([(CX - half_w, top), (CX + half_w, top), (CX - half_w, bot), (CX + half_w, bot)]):
@@ -495,9 +510,10 @@ def scene_dock(t):
         fw = text_w([(w, None) for w in ln_words], 92)
         xx = CX - fw / 2
         for j, w in enumerate(ln_words):
-            e = ease_out((lt - tin - j * 0.12) / 0.32)
-            out = ease_in((lt - 3.7) / 0.3)
-            draw_word(c, w, 92, cols[j], xx, cy, alpha=e * (1 - out), blur=18 * (1 - e) + 20 * out, dy=10 * (1 - e))
+            e = ease_expo((lt - tin - j * 0.12) / 0.7)
+            out = ease_io((lt - 3.6) / 0.4)
+            draw_word(c, w, 92, cols[j], xx, cy, alpha=clamp(e * 1.15) * (1 - out),
+                      blur=16 * (1 - e) + 18 * out, dy=22 * (1 - e) - 8 * out)
             xx += font(92).getlength(w) + font(92).getlength(" ")
     draw_cursor(c, mx, DOCK_Y + dy + 20 - 10 * math.sin(sweep * math.pi), 1.0, a)
     out = ease_in((lt - 3.65) / 0.35)
@@ -537,12 +553,12 @@ def scene_end(t):
         wl = mark_l + (480 - BANNER_MARK_L) * f
         wt = CY - LOGO_TILE * 1.04 + (236 - BANNER_MARK_T) * f
         wm = WORDMARK.resize((int(wm_w), int(WORDMARK.height * f)), Image.LANCZOS)
-        e = ease_out((t - 19.85) / 0.5)
+        e = ease_expo((t - 19.85) / 0.8)
         if e < 1:
             wm = wm.filter(ImageFilter.GaussianBlur(16 * (1 - e)))
             wm.putalpha(wm.getchannel("A").point(lambda v: int(v * e)))
-        c.alpha_composite(wm, (int(wl + 40 * (1 - e)), int(wt)))
-        e2 = ease_out((t - 20.35) / 0.4)
+        place_sub(c, wm, wl + 40 * (1 - e), wt)
+        e2 = ease_expo((t - 20.35) / 0.7)
         cap = "justos.dev"
         draw_word(c, cap, 40, (140, 140, 140), CX - font(40).getlength(cap) / 2, CY + 210,
                   alpha=e2, blur=8 * (1 - e2))
