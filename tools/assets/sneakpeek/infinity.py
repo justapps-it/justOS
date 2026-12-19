@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""9:16 "icon reveal" loop: a 5x4 grid of justOS icons that comes in zoomed
-and blurred, shrinks, then springs to size under a fixed caption. One cycle
-is 8 beats at 120 BPM, so it loops cleanly under most trending sounds.
+"""9:16 "icon reveal" loop: a 5x4 grid of justOS icons that drops in from a
+blurred close-up, springs past its size and settles, under a caption set in
+Allo, with justos.dev underneath. One cycle is 8 beats at 120 BPM.
+
+Rendering notes (why it looks smooth):
+  * one damped spring drives the whole zoom, so speed never jumps;
+  * every icon is drawn with a float affine transform from a mip level,
+    so size and position change continuously (no integer stepping);
+  * real motion blur: fast frames are the average of several sub-frames.
 
 Usage: python3 tools/assets/sneakpeek/infinity.py [out.mp4]
-Env:   CAPTION="line one|line two"   CYCLES=2
+Env:   CAPTION="line one|line two"  URL=justos.dev  CYCLES=2  FRAMES=0.1,0.5 (debug PNGs)
 """
 import math, os, subprocess, sys
 from multiprocessing import Pool
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
@@ -16,7 +23,9 @@ W, H, FPS = 1080, 1920, 60
 CYCLE = 4.0
 CYCLES = int(os.environ.get("CYCLES", "2"))
 CAPTION = os.environ.get("CAPTION", "A first look at the|new justOS icons").split("|")
-BOLD = "/usr/share/fonts/opentype/inter/InterDisplay-Bold.otf"
+URL = os.environ.get("URL", "justos.dev")
+ALLO = os.path.join(ROOT, "tools/assets/fonts/Allo.ttf")
+INK = (17, 17, 17)
 
 ICON_DIR = os.path.join(ROOT, "tools/assets/src/ticly-sequoia")
 GRID = ["files", "calendar", "photos", "music", "store",
@@ -24,116 +33,211 @@ GRID = ["files", "calendar", "photos", "music", "store",
         "paint", "magnifier", "recorder", "activity", "reminders",
         "info", "disks", "snipping", "text-editor", "emoji"]
 COLS, ROWS = 5, 4
-CELL, ICON = 186, 138
-CX, CY = W / 2, 1080           # grid centre
-ICONS = [Image.open(os.path.join(ICON_DIR, f"justos-{n}.png")).convert("RGBA") for n in GRID]
+CELL, ICON = 186, 140
+CX, CY = W / 2, 1050
 
 
+# --------------------------------------------------------------------------- icons + mips
+def build_mips(im):
+    mips, s = [], im.width
+    cur = im
+    while s >= 12:
+        mips.append(cur)
+        s = int(s * 0.8)
+        cur = im.resize((s, s), Image.LANCZOS)
+    return mips[::-1]  # small -> big
+
+
+MIPS = [build_mips(Image.open(os.path.join(ICON_DIR, f"justos-{n}.png")).convert("RGBA")) for n in GRID]
+
+
+def pick_mip(k, size):
+    for m in MIPS[k]:
+        if m.width >= size:
+            return m
+    return MIPS[k][-1]
+
+
+# --------------------------------------------------------------------------- motion
 def clamp(x, a=0.0, b=1.0):
     return max(a, min(b, x))
 
 
-def ease_out(t, p=3):
+def ease_expo(t):
     t = clamp(t)
-    return 1 - (1 - t) ** p
+    return 1.0 if t >= 1 else 1 - 2 ** (-10 * t)
 
 
-def spring(t, damp=7.5, freq=1.55):
-    if t <= 0:
-        return 0.0
-    return 1 - math.exp(-damp * t) * math.cos(2 * math.pi * freq * t)
+Z0 = 3.4          # start: camera close to the grid
+ZETA = 0.5        # damping: ~0.63 undershoot, ~1.06 overshoot
+PERIOD = 1.04     # s, damped period -> deepest point at ~0.52 s
+T0 = 0.06         # tiny white lead-in, like the reference
 
 
-# timing inside one cycle (seconds)
-T0, T_SMALL, T_UP = 0.08, 0.62, 0.70
-Z_BIG, Z_SMALL = 4.2, 0.5
+def spring_zoom(u):
+    """Damped spring from Z0 to 1, starting at rest. u = seconds since start."""
+    if u <= 0:
+        return Z0
+    wd = 2 * math.pi / PERIOD
+    wn = wd / math.sqrt(1 - ZETA ** 2)
+    a = ZETA * wn
+    return 1 + (Z0 - 1) * math.exp(-a * u) * (math.cos(wd * u) + a / wd * math.sin(wd * u))
 
 
-def zoom(lt):
-    """Grid scale and how far the zoom-in still is (1 = start, 0 = settled)."""
-    if lt < T_SMALL:
-        p = ease_out((lt - T0) / (T_SMALL - T0), 3)
-        return Z_BIG * (Z_SMALL / Z_BIG) ** p, 1 - p
-    if lt < T_UP:
-        return Z_SMALL, 0.0
-    return Z_SMALL + (1 - Z_SMALL) * spring(lt - T_UP), 0.0
+def icon_state(k, lt):
+    """Centre x, y, size, alpha, defocus blur for icon k at cycle time lt."""
+    r, c = divmod(k, COLS)
+    dx = (c - (COLS - 1) / 2) * CELL
+    dy = (r - (ROWS - 1) / 2) * CELL
+    d = math.hypot(dx, dy) / math.hypot(2 * CELL, 1.5 * CELL)   # 0 centre .. 1 corners
+    u = lt - T0 - 0.075 * d                                       # ripple: centre lands first
+    if u < 0:
+        return None
+    z = spring_zoom(u)
+    far = clamp((z - 1) / (Z0 - 1))                               # 1 at start, 0 once in place
+    spread = 1 + 0.55 * far * d                                   # outer icons trail further out
+    x = CX + dx * z * spread
+    y = CY + dy * z * spread
+    size = ICON * z * (1 + 0.25 * far * d)
+    alpha = ease_expo(u / 0.32)
+    blur = 22 * far ** 1.3 * min(z, 2.2) / 2.2 + 6 * far * d
+    return x, y, size, alpha, blur
 
 
-def caption_layer():
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    f = ImageFont.truetype(BOLD, 74)
-    y = CY - ROWS * CELL / 2 - 250
-    for i, line in enumerate(CAPTION):
-        d.text((W / 2, y + i * 88), line, font=f, fill=(0, 0, 0, 255), anchor="mm")
-    return layer
+def draw_icon(canvas, k, x, y, size, alpha, blur):
+    if size < 3 or alpha <= 0.003:
+        return
+    pad = int(math.ceil(blur * 2.6)) + 2
+    x0, y0 = x - size / 2 - pad, y - size / 2 - pad
+    X0, Y0 = math.floor(x0), math.floor(y0)
+    pw, ph = int(math.ceil(size)) + 2 * pad + 2, int(math.ceil(size)) + 2 * pad + 2
+    if X0 > W or Y0 > H or X0 + pw < 0 or Y0 + ph < 0:
+        return
+    src = pick_mip(k, size)
+    sc = size / src.width
+    ox, oy = X0 - (x - size / 2), Y0 - (y - size / 2)  # patch origin relative to icon top-left
+    patch = src.transform((pw, ph), Image.AFFINE, (1 / sc, 0, ox / sc, 0, 1 / sc, oy / sc), Image.BICUBIC)
+    if blur > 0.25:
+        patch = patch.filter(ImageFilter.GaussianBlur(blur))
+    if alpha < 0.999:
+        patch.putalpha(patch.getchannel("A").point(lambda v: int(v * alpha + 0.5)))
+    cx0, cy0 = max(0, -X0), max(0, -Y0)
+    cx1, cy1 = min(pw, W - X0), min(ph, H - Y0)
+    if cx1 > cx0 and cy1 > cy0:
+        canvas.alpha_composite(patch.crop((cx0, cy0, cx1, cy1)), (X0 + cx0, Y0 + cy0))
 
 
-CAPTION_IMG = caption_layer()
-_cache = {}
+# --------------------------------------------------------------------------- type (Allo)
+def allo(size, weight):
+    f = ImageFont.truetype(ALLO, size)
+    f.set_variation_by_axes([32, weight])  # opsz, wght
+    return f
 
 
-def icon_at(i, size):
-    key = (i, size)
-    if key not in _cache:
-        if len(_cache) > 600:
-            _cache.clear()
-        _cache[key] = ICONS[i].resize((size, size), Image.LANCZOS)
-    return _cache[key]
+def word_strip(text, f, tracking, color):
+    """Render a word with letter-spacing; returns (image, pad, width)."""
+    pad = 60
+    adv = [f.getlength(text[:i]) + i * tracking for i in range(len(text) + 1)]
+    w = adv[-1] - tracking
+    asc, desc = f.getmetrics()
+    im = Image.new("RGBA", (int(w) + 2 * pad, asc + desc + 2 * pad), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for i, ch in enumerate(text):
+        d.text((pad + adv[i], pad), ch, font=f, fill=color + (255,))
+    return im, pad, w
 
 
-def place(c, im, x, y):
-    """Composite with sub-pixel accuracy so slow moves don't jitter."""
-    ix, iy = math.floor(x - im.width / 2), math.floor(y - im.height / 2)
-    fx, fy = (x - im.width / 2) - ix, (y - im.height / 2) - iy
-    if fx > 0.02 or fy > 0.02:
-        im = im.transform((im.width + 1, im.height + 1), Image.AFFINE, (1, 0, -fx, 0, 1, -fy), Image.BILINEAR)
-    c.alpha_composite(im, (ix, iy)) if 0 <= ix and 0 <= iy and ix + im.width <= W and iy + im.height <= H \
-        else _clip_composite(c, im, ix, iy)
+CAP_SIZE, CAP_W = 80, 800
+CAP_FONT = allo(CAP_SIZE, CAP_W)
+CAP_TRACK = -0.02 * CAP_SIZE
+CAP_LINE = 92
+URL_FONT = allo(46, 600)
 
 
-def _clip_composite(c, im, ix, iy):
-    x0, y0 = max(0, -ix), max(0, -iy)
-    x1, y1 = min(im.width, W - ix), min(im.height, H - iy)
-    if x1 > x0 and y1 > y0:
-        c.alpha_composite(im.crop((x0, y0, x1, y1)), (ix + x0, iy + y0))
+def layout_caption():
+    words = []  # (img, pad, x, y, order)
+    top = CY - ROWS * CELL / 2 - 120 - CAP_LINE * len(CAPTION)
+    space = CAP_FONT.getlength(" ") + CAP_TRACK
+    n = 0
+    for li, line in enumerate(CAPTION):
+        strips = [word_strip(w, CAP_FONT, CAP_TRACK, INK) for w in line.split()]
+        total = sum(s[2] for s in strips) + space * (len(strips) - 1)
+        x = W / 2 - total / 2
+        for im, pad, w in strips:
+            words.append((im, pad, x, top + li * CAP_LINE, n))
+            x += w + space
+            n += 1
+    return words
+
+
+CAP_WORDS = layout_caption()
+URL_IMG = word_strip(URL, URL_FONT, -0.01 * 46, (120, 120, 120))
+URL_Y = CY + ROWS * CELL / 2 + 70
+
+
+def place(canvas, im, x, y, alpha=1.0, blur=0.0):
+    if alpha <= 0.003:
+        return
+    if blur > 0.25:
+        im = im.filter(ImageFilter.GaussianBlur(blur))
+    X, Y = math.floor(x), math.floor(y)
+    fx, fy = x - X, y - Y
+    if fx > 0.004 or fy > 0.004:
+        im = im.transform((im.width + 1, im.height + 1), Image.AFFINE, (1, 0, -fx, 0, 1, -fy), Image.BICUBIC)
+    if alpha < 0.999:
+        im = im.copy()
+        im.putalpha(im.getchannel("A").point(lambda v: int(v * alpha + 0.5)))
+    canvas.alpha_composite(im, (X, Y))
+
+
+def text_in(t, start, dur=0.9, rise=34, blur0=14):
+    e = ease_expo((t - start) / dur)
+    a = clamp((t - start) / (dur * 0.45))
+    return a * a * (3 - 2 * a), rise * (1 - e), blur0 * (1 - e)
+
+
+# --------------------------------------------------------------------------- frame
+def draw_scene(t):
+    lt = t % CYCLE
+    first = t < CYCLE
+    c = Image.new("RGBA", (W, H), (255, 255, 255, 255))
+    for k in range(len(GRID)):
+        s = icon_state(k, lt)
+        if s:
+            draw_icon(c, k, *s)
+    # caption + url enter once, then stay
+    for im, pad, x, y, n in CAP_WORDS:
+        if first:
+            a, dy, b = text_in(t, 0.10 + n * 0.06)
+        else:
+            a, dy, b = 1, 0, 0
+        place(c, im, x - pad, y - pad + dy, a, b)
+    im, pad, w = URL_IMG
+    a, dy, b = text_in(t, 0.95, 0.8, 18, 8) if first else (1, 0, 0)
+    place(c, im, W / 2 - w / 2 - pad, URL_Y - pad + dy, a, b)
+    return c
+
+
+def speed(lt):
+    """|d zoom/dt| of the centre icon, to decide how many motion-blur sub-frames."""
+    h = 1 / 240
+    return abs(spring_zoom(lt - T0 + h) - spring_zoom(lt - T0 - h)) / (2 * h)
+
+
+SHUTTER = 0.5 / FPS  # 180 degree shutter
 
 
 def frame(i):
     t = i / FPS
-    lt = t % CYCLE
-    c = Image.new("RGBA", (W, H), (255, 255, 255, 255))
-    z, rest = zoom(lt)
-    if lt >= T0:
-        for k, im in enumerate(ICONS):
-            r, col = divmod(k, COLS)
-            dx = (col - (COLS - 1) / 2) * CELL
-            dy = (r - (ROWS - 1) / 2) * CELL
-            dist = math.hypot(dx / CELL, dy / CELL) / 2.5          # 0 centre .. ~1 corners
-            spread = 1 + 0.9 * rest * dist                          # outer icons start further out
-            x = CX + dx * z * spread
-            y = CY + dy * z * spread
-            size = ICON * z * (1 + 0.35 * rest * dist)
-            if size < 4 or x + size < 0 or x - size > W or y + size < 0 or y - size > H:
-                continue
-            alpha = ease_out((lt - T0 - 0.06 * dist) / 0.3, 2)
-            blur = (34 * rest ** 1.6 + 10 * rest * dist) * min(z, 2.5) / 2.5
-            # a small trail of blur while it springs back up
-            if lt >= T_UP:
-                blur += 3.0 * max(0.0, 1 - (lt - T_UP) / 0.18)
-            pad = int(blur * 2.5) + 2
-            s = int(round(size))
-            base = icon_at(k, s)
-            if blur > 0.4:
-                canvas = Image.new("RGBA", (s + 2 * pad, s + 2 * pad), (0, 0, 0, 0))
-                canvas.paste(base, (pad, pad))
-                base = canvas.filter(ImageFilter.GaussianBlur(blur))
-            if alpha < 1:
-                base = base.copy()
-                base.putalpha(base.getchannel("A").point(lambda v, a=alpha: int(v * a)))
-            place(c, base, x, y)
-    c.alpha_composite(CAPTION_IMG)
-    return c.convert("RGB").tobytes()
+    v = speed(t % CYCLE)
+    n = 1 if v < 0.15 else min(10, 2 + int(v * 1.6))
+    if n == 1:
+        return draw_scene(t).convert("RGB").tobytes()
+    acc = np.zeros((H, W, 3), np.float32)
+    for j in range(n):
+        tj = t - SHUTTER / 2 + SHUTTER * (j + 0.5) / n
+        acc += np.asarray(draw_scene(tj).convert("RGB"), np.float32)
+    return (acc / n + 0.5).astype(np.uint8).tobytes()
 
 
 def main():
@@ -144,10 +248,10 @@ def main():
         return
     p = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                           "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow",
-                          "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT],
+                          "-crf", "14", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT],
                          stdin=subprocess.PIPE)
     with Pool() as pool:
-        for b in pool.imap(frame, range(n), chunksize=6):
+        for b in pool.imap(frame, range(n), chunksize=4):
             p.stdin.write(b)
     p.stdin.close()
     p.wait()
