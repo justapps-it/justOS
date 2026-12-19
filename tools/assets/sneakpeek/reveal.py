@@ -5,7 +5,8 @@ time, screenshots with Chromium (Playwright) and encodes with ffmpeg.
 Fast frames get real motion blur (average of several sub-frames).
 
 Usage: python3 tools/assets/sneakpeek/reveal.py [out.mp4]
-Env:   CAPTION="line one|line two"  URL=justos.dev  WALL=enrosadira  CYCLES=2
+Env:   BAR=1 (show the dynamic bar growing into the dock; off by default)
+       CAPTION="line one|line two"  URL=justos.dev  WALL=enrosadira  CYCLES=2
        FRAMES=0.2,1.5  (write those frames as PNG and stop)
 """
 import io, json, math, os, subprocess, sys, tempfile
@@ -24,8 +25,8 @@ CYCLE, CYCLES = 4.0, int(os.environ.get("CYCLES", "2"))
 ICON_DIR = os.path.join(ROOT, "tools/assets/src/ticly-sequoia")
 GRID = ["files", "calendar", "photos", "music", "store",
         "notes", "settings", "terminal", "calculator", "clock",
-        "paint", "magnifier", "recorder", "activity", "reminders",
-        "info", "disks", "snipping", "text-editor", "emoji"]
+        "link", "magnifier", "recorder", "activity", "reminders",
+        "info", "disks", "trash", "text-editor", "launcher"]
 DOCK = ["files", "text-editor", "notes", "calendar", "photos", "music", "settings"]
 
 # spring used by reveal.html (kept in sync) - only to pick motion-blur sub-frames
@@ -71,8 +72,9 @@ def main():
         "dock": [file_url(os.path.join(ICON_DIR, f"justos-{n}.png")) for n in DOCK],
         "grid": {"cols": 5, "rows": 4, "cell": cell, "icon": icon, "cx": W / 2, "cy": 930},
         "bar": {"k": 1.3, "w": 900, "bottomY": 1440},
-        "urlTop": 1500,
-        "t": {"icons": T_ICONS, "caption": 0.10, "bar": 0.95, "url": 1.7},
+        "showBar": os.environ.get("BAR", "0") == "1",
+        "urlTop": 1500 if os.environ.get("BAR", "0") == "1" else 1325,
+        "t": {"icons": T_ICONS, "caption": 0.10, "bar": 0.95, "url": 1.7 if os.environ.get("BAR", "0") == "1" else 1.15},
     }
     debug = os.environ.get("FRAMES")
     times = [float(x) for x in debug.split(",")] if debug else [i / FPS for i in range(int(CYCLE * CYCLES * FPS))]

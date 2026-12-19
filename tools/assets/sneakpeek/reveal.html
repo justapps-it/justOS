@@ -135,6 +135,7 @@ CFG.caption.forEach((line, li) => {
 const url = document.getElementById('url'); url.textContent = CFG.url;
 url.style.top = CFG.urlTop + 'px';
 
+if (!CFG.showBar) document.getElementById('bar').style.display = 'none';
 const K = CFG.bar.k, bar = document.getElementById('bar'), idle = document.getElementById('idle');
 const apps = document.getElementById('apps');
 const dockIcons = CFG.dock.map(src => { const im = new Image(); im.src = src; apps.appendChild(im); return im; });
