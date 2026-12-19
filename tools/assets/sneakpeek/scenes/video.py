@@ -6,7 +6,7 @@ draws one frame for a given time; Chromium (Playwright) screenshots it and
 ffmpeg encodes. Frames with fast motion get real motion blur: the average of
 several sub-frames, as many as the page asks for in subframes(t).
 
-Usage: python3 tools/assets/sneakpeek/scenes/video.py <bar|apps|theme> [out.mp4]
+Usage: python3 tools/assets/sneakpeek/scenes/video.py <pointer|bar|apps|theme> [out.mp4]
 Env:   FRAMES=1.0,2.5  write those frames as PNG and stop
        WALL=enrosadira  wallpaper (rootfs/system/gui/wallpapers)
 """
@@ -42,6 +42,8 @@ def lucide_table():
 
 
 SCENES = {
+    "pointer": dict(duration=16.0, caption=["The pointer", "becomes the edge."], captionTop=200, urlTop=1720,
+                    t={"caption": .10, "url": .9}),
     "bar": dict(duration=16.0, caption=["One bar.", "It becomes everything."], captionTop=330, urlTop=1350,
                 t={"caption": .10, "url": .9},
                 dock=[icon(n) for n in ["files", "notes", "calendar", "photos", "music", "store", "settings", "trash"]],
