@@ -9,7 +9,8 @@
 # timerfd and signalfd (init's main loop), edge-triggered epoll and short
 # sleeps (Firefox's event loop); one more the language programs get
 # (glibc's Italian locale, the translations of glibc and GTK); one more
-# the vector registers (AVX state across threads and in signal frames). Each is
+# the vector registers (AVX state across threads and in signal frames);
+# one more /dev/ntsync (Wine's NT semaphores, mutexes and events). Each is
 # skipped (and noted) when its compiler is missing. A web server on this
 # machine answers their requests at 10.0.2.2.
 #
@@ -34,7 +35,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 mkdir www && echo "hello from the host" > www/hello.txt
 (cd www && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) & PID=$!
 
-C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0; MX=0; JC=0
+C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0; MX=0; JC=0; NT=0
 if command -v musl-gcc >/dev/null 2>&1 && musl-gcc -static -O2 -o ct "$HERE/linux/threads-net.c" -lpthread 2>/dev/null; then
     strip ct; put ct ct && C=1
 fi
@@ -77,6 +78,9 @@ fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o lc "$HERE/linux/locale-test.c" 2>/dev/null; then
     strip lc; put lc lc && L=1
 fi
+if command -v gcc >/dev/null 2>&1 && gcc -O2 -o nt "$HERE/linux/ntsync-test.c" -lpthread 2>/dev/null; then
+    strip nt; put nt nt && NT=1
+fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o av "$HERE/linux/avx-test.c" -lpthread 2>/dev/null; then
     strip av; put av av && V=1
 fi
@@ -114,6 +118,7 @@ fi
     [ $T = 1 ] && { echo "./ft"; echo '@sleep 3'; }
     [ $L = 1 ] && { echo "./lc"; echo '@sleep 2'; }
     [ $V = 1 ] && { echo "./av"; echo '@sleep 4'; }
+    [ $NT = 1 ] && { echo "./nt"; echo '@sleep 3'; }
     if [ -n "${EXTRA:-}" ]; then
         for f in "$EXTRA"/*; do
             n=$(basename "$f"); put "$f" "$n"; echo "./$n --version"; echo '@sleep 3'
@@ -180,6 +185,14 @@ fi
         'lc: date=venerdì 20 novembre 2026' 'lc: error=File o directory non esistente' 'lc: gtk=A_nnulla Recenti'
     # With AVX (QEMU=... -cpu max, or KVM) it checks more; either way:
     [ $V = 1 ] && echo 'av: done ok'
+    # /dev/ntsync, as Linux's driver behaves (errno 22 EINVAL, 75
+    # EOVERFLOW, 110 ETIMEDOUT, 130 EOWNERDEAD).
+    [ $NT = 1 ] && printf '%s\n' 'nt: sem bad=22 wait=0 index=0 left=1 overflow=75 prev=0 empty=110 now=2' \
+        'nt: mutex bad=22 again=0 owner=123 count=3 other=110 notmine=1 prev=3 killed=0 dead=130,0,0 taken=130 after=0,456,1' \
+        'nt: event auto=0,110 set=0 manual=0,0 reset=1 pulse=0' 'nt: any ret=0 index=1 alert ret=0 index=2' \
+        'nt: all none=110 kept=1 owner=0 ret=0 index=0 sem=0 mutex=7,1 event=0 dup=22' \
+        'nt: woken release=0,0 pulse=0,0 all=0,0,1,0 alert=0,1 timeout=110,1' \
+        'nt: handoff ret=0 owner=11 count=1 abandoned=130 owner=12' 'nt: done'
 } > expect.txt
 
 STEP_WAIT=${STEP_WAIT:-2} "$HERE/test.sh" justos.img session.txt > out.txt 2>&1
@@ -192,5 +205,5 @@ done < expect.txt
 grep -q "unimplemented syscall\|stopped:" out.txt && grep "unimplemented syscall\|stopped:" out.txt | sed 's/^/  /' | head -5
 [ $STATUS -ne 0 ] && { echo "  the kernel stopped"; FAILED=1; }
 [ "${VERBOSE:-0}" = 1 ] && cat out.txt
-[ $FAILED = 0 ] && echo "  ok    linux ($(grep -c . expect.txt) checks, c=$C rust=$R go=$G glibc=$D binder=$B ashmem=$A mapshared=$M timerfd=$T locale=$L avx=$V)"
+[ $FAILED = 0 ] && echo "  ok    linux ($(grep -c . expect.txt) checks, c=$C rust=$R go=$G glibc=$D binder=$B ashmem=$A mapshared=$M timerfd=$T locale=$L avx=$V ntsync=$NT)"
 exit $FAILED

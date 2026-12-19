@@ -84,6 +84,10 @@ pub enum Kind {
     DmaBuf(Arc<super::drm::Bo>),
     /// A GPU fence (sync_file): readable once the work is done.
     Fence(Arc<super::drm::Fence>),
+    /// /dev/ntsync: a set of Windows synchronization objects.
+    Ntsync(Arc<super::ntsync::Device>),
+    /// A semaphore, mutex or event of such a set.
+    NtsyncObj(Arc<super::ntsync::Handle>),
 }
 
 pub struct Desc {
@@ -384,6 +388,10 @@ fn virtual_stat(text: &str, follow: bool) -> Option<Result<StatInfo, i64>> {
         let mode = if follow { 0o040555 } else { 0o120777 };
         return Some(Ok(StatInfo { mode, size: link.len() as u64, time: now, ino: 5, rdev: 0 }));
     }
+    if super::ntsync::is_node(text) {
+        let rdev = super::ntsync::RDEV;
+        return Some(Ok(StatInfo { mode: 0o020666, size: 0, time: now, ino: 2 + rdev, rdev }));
+    }
     if super::ashmem::device(text) {
         // The same numbers as an open region's (libcutils compares them).
         let rdev = super::ashmem::RDEV;
@@ -513,6 +521,7 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/dev/tty" | "/dev/console" | "/dev/stdin" | "/dev/stdout" | "/dev/stderr" => Some(Kind::Console),
         _ if super::binder::device(text).is_some() => super::binder::device(text).map(|ctx| Kind::Binder(super::binder::open(ctx))),
         _ if super::ashmem::device(text) => Some(Kind::Ashmem(super::ashmem::open())),
+        super::ntsync::NODE => Some(Kind::Ntsync(super::ntsync::open())),
         justdk::wlbridge::DEVICE => super::wayland::open_device().map(Kind::Wayland),
         t if t.starts_with("/dev/dri/") || t.starts_with("/sys/dev/char/226:") => super::drm::file(t),
         "/etc/resolv.conf" => {
@@ -917,6 +926,7 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
         // No DRM events are sent; buffers and fences are not read.
         Kind::Drm(_) => -err::EAGAIN,
         Kind::DmaBuf(_) | Kind::Fence(_) => -err::EINVAL,
+        Kind::Ntsync(_) | Kind::NtsyncObj(_) => -err::EINVAL,
         Kind::Ashmem(a) => a.read(buf),
         Kind::Timer(t) => t.read(d, buf),
         Kind::Signal(s) => s.read(d, buf),
@@ -1215,6 +1225,8 @@ pub fn stat_of_desc(d: &Desc) -> Result<StatInfo, i64> {
         Kind::Drm(_) => device(0o020666, super::drm::RDEV),
         Kind::DmaBuf(b) => Ok(StatInfo { mode: 0o100600, size: b.size(), time: crate::time::unix_now(), ino: Arc::as_ptr(b) as u64 >> 4, rdev: 0 }),
         Kind::Fence(_) => simple(0o100600),
+        Kind::Ntsync(_) => device(0o020666, super::ntsync::RDEV),
+        Kind::NtsyncObj(_) => simple(0o100600),
     }
 }
 
@@ -1618,6 +1630,8 @@ pub fn sys_readlinkat(dirfd: i32, path_ptr: u64, buf: u64, cap: u64) -> i64 {
                 Kind::Drm(_) => String::from(super::drm::NODE),
                 Kind::DmaBuf(_) => String::from("/dmabuf:"),
                 Kind::Fence(_) => String::from("anon_inode:sync_file"),
+                Kind::Ntsync(_) => String::from(super::ntsync::NODE),
+                Kind::NtsyncObj(_) => String::from("anon_inode:ntsync"),
                 _ => String::from("anon_inode:[justos]"),
             }) {
                 Some(s) => s,
@@ -1766,6 +1780,8 @@ pub fn sys_ioctl(fd: i32, req: u64, arg: u64) -> i64 {
             Kind::Ashmem(a) => super::ashmem::ioctl(a, req, arg),
             Kind::Wayland(b) => super::wayland::ioctl(b, req, arg),
             Kind::Drm(f) => super::drm::ioctl(f, req, arg),
+            Kind::Ntsync(n) => super::ntsync::ioctl(n, req, arg),
+            Kind::NtsyncObj(h) => super::ntsync::obj_ioctl(h, req, arg),
             _ => -err::ENOTTY,
         },
     }
@@ -1851,5 +1867,7 @@ pub fn kind_name(d: &Desc) -> &'static str {
         Kind::Drm(_) => "drm",
         Kind::DmaBuf(_) => "dmabuf",
         Kind::Fence(_) => "sync_file",
+        Kind::Ntsync(_) => "ntsync",
+        Kind::NtsyncObj(_) => "ntsync-obj",
     }
 }

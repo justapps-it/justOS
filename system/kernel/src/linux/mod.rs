@@ -31,6 +31,7 @@ mod inotify;
 mod itimer;
 pub mod mm;
 mod netlink;
+mod ntsync;
 pub mod ns;
 pub mod opener;
 mod poll;
@@ -108,6 +109,8 @@ pub mod err {
     pub const EISCONN: i64 = 106;
     pub const ENOTCONN: i64 = 107;
     pub const ETIMEDOUT: i64 = 110;
+    pub const EOVERFLOW: i64 = 75;
+    pub const EOWNERDEAD: i64 = 130;
     pub const ECONNREFUSED: i64 = 111;
     pub const EALREADY: i64 = 114;
     pub const EINPROGRESS: i64 = 115;
