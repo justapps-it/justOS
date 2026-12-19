@@ -291,6 +291,41 @@ notifica «nome.exe» si è chiuso per un errore (`check_wine` in
 `gui/desktop.rs`, dallo stato di uscita di Wine: un NTSTATUS di errore,
 0xC......., tranne 0xC000013A, la chiusura con Ctrl+C). Un programma chiuso
 normalmente non ne lascia; uno avviato dal terminale scrive l'errore lì.
+La notifica ha un link "Segnala": apre una issue già compilata (nome del
+programma, codice d'errore e un suggerimento, per esempio il runtime
+Visual C++ o .NET che spesso manca) con il modello
+`.github/ISSUE_TEMPLATE/windows-app.yml`. Come provare un programma e cosa
+scrivere è in `docs/programmi-windows.md`.
+
+**Disinstallare.** Un clic destro su un programma Windows nel Launchpad o
+nel dock mostra "Disinstalla…": la scrivania cerca il suo disinstallatore
+nel registro del prefisso (`Uninstall` in `system.reg`, per la cartella del
+programma o il nome) e lo avvia con Wine (`msiexec /I{…}` diventa `/X{…}`);
+se non lo trova apre l'elenco dei programmi di Wine (`uninstaller`). Finito,
+una notifica dice se il programma c'è ancora (`wine_uninstall` in
+`gui/apps/mod.rs`, `winapps::uninstaller`).
+
+**Apri con un programma Windows.** Wine scrive un file
+`wine-extension-<est>.desktop` per ogni tipo di file che un programma
+installato registra; il menu del clic destro dell'app File li legge e mostra
+"Apri con <programma>" (al più quattro), che avvia
+`wine start /ProgIDOpen <progid> <file>` (`winapps::file_openers`,
+`apps::wine_open_with`).
+
+**Icone nell'area di notifica.** Il driver Wayland di Wine non ha l'area di
+notifica dell'ospite: le icone (per esempio quella di Discord) stanno nella
+piccola finestra "systray" di `explorer.exe` di Wine, che si apre da sola
+alla prima icona (`ShowSystray`, acceso per impostazione predefinita).
+
+**Trascinare file.** Il driver Wayland di Wine (anche in Wine 11) non
+riceve ancora un trascinamento: un file si apre con "Apri con" o dal
+dialogo del programma.
+
+**Sincronizzazione (`/dev/ntsync`).** Il kernel ha il driver ntsync di
+Linux 6.14 (`linux/ntsync.rs`): semafori, mutex ed eventi NT con
+`WAIT_ANY`/`WAIT_ALL`, senza passare dal server di Wine. Wine 10 non lo usa;
+Wine 11 sì, da solo. Il piano per passare a Wine 11 è in `docs/wine11.md`;
+`make test-linux` prova il driver (`scripts/linux/ntsync-test.c`).
 
 Non ci sono ancora D-Bus (e quindi GVfs) e l'accessibilità; le
 impostazioni (GSettings) stanno in un file (vedi *Il selettore di file*
@@ -646,8 +681,9 @@ Vulkan. Controlla i colori che il programma rilegge da ciò che ha disegnato
 e quelli sullo schermo, nella finestra di justOS (`build/win3d-test/` tiene
 le schermate). Limiti: è tutto disegnato dal processore, quindi i giochi 3D
 recenti vanno lenti (in QEMU con 4 processori il triangolo fa circa 60
-fotogrammi al secondo a 256×256); il kernel non attiva ancora AVX (salva
-solo lo stato SSE), quindi llvmpipe lavora a 128 bit invece che a 256.
+fotogrammi al secondo a 256×256). Dove il processore ha XSAVE il kernel
+attiva AVX (e AVX-512), quindi llvmpipe lavora a 256 bit; su processori
+senza XSAVE resta a 128.
 
 **.NET e HTML: Wine Mono e Wine Gecko.** `tools/linux/wineaddons.sh` mette
 nell'immagine Wine Mono 9.4.0 e Wine Gecko 2.47.4 (a 64 e a 32 bit), le

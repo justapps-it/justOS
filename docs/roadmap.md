@@ -95,9 +95,8 @@ pixel. Driver video: `bochsvga`, `virtiogpu`, `vmsvga`, `cirrus` e il
 framebuffer UEFI, tutti senza accelerazione 3D. Per i programmi che
 vogliono il 3D c'è Mesa con llvmpipe (OpenGL) e lavapipe (Vulkan), che
 disegnano con il processore: bastano ai programmi Windows con Direct3D o
-OpenGL leggeri, non ai giochi recenti. Il kernel non attiva ancora AVX
-(salva solo lo stato SSE nei cambi di thread e nei segnali), quindi
-llvmpipe lavora a 128 bit.
+OpenGL leggeri, non ai giochi recenti. Il kernel attiva AVX e AVX-512
+dove il processore ha XSAVE, quindi llvmpipe lavora a 256 bit.
 
 ## 1. Grafica e desktop
 
@@ -160,7 +159,7 @@ chiamate `WIN_CREATE`/`WIN_PRESENT`/`WIN_EVENT`.
 | Permessi in stile mobile | ✅ nessuno di base; cartelle, dischi, fotocamera, microfono, posizione, rete, notifiche (`just.permissions`) |
 | Pacchetti Debian (`.deb`) | ✅ con le dipendenze dall'archivio di Debian, come `apt install ./file.deb`: indice firmato (RSA ed Ed25519, chiavi di `debian-archive-keyring`), file controllati con SHA-256; `deb get <nome>` nel Terminale (`kernel/src/apt.rs`, `libs/justdeb`) |
 | Programmi Linux (ELF) | ✅ statici e dinamici con la glibc di Debian, finestre Wayland, GTK 3, Firefox ESR; in italiano, con la localizzazione `it_IT.UTF-8` e le traduzioni (`kernel/src/linux`, `make test-linux`, `make test-gtk`) |
-| Programmi Windows (PE) | 🟡 Wine 10 per i programmi a 64 e a 32 bit, console e finestre, di serie nell'immagine di disco (doppio clic su un `.exe`); OpenGL, Direct3D 9/10/11/12 e Vulkan disegnati dal processore (Mesa llvmpipe e lavapipe, `make test-win3d`); .NET con Wine Mono e HTML con Wine Gecko; caratteri con le misure di quelli di Windows; provati 7-Zip, PuTTY, Notepad++. AVX e AVX-512 attivi nel kernel (XSAVE); manca l'accelerazione vera, che vuole una scheda video con driver 3D; `winrun` per i programmi semplici e nel CD live |
+| Programmi Windows (PE) | 🟡 Wine 10 per i programmi a 64 e a 32 bit, console e finestre, di serie nell'immagine di disco (doppio clic su un `.exe`); OpenGL, Direct3D 9/10/11/12 e Vulkan disegnati dal processore (Mesa llvmpipe e lavapipe, `make test-win3d`); .NET con Wine Mono e HTML con Wine Gecko; caratteri con le misure di quelli di Windows; provati 7-Zip, PuTTY, Notepad++. AVX e AVX-512 attivi nel kernel (XSAVE); driver `/dev/ntsync` pronto per Wine 11 (`docs/wine11.md`); disinstallazione dal Launchpad e "Apri con" per i tipi di file dei programmi Windows; elenco di compatibilità in `docs/programmi-windows.md`; manca l'accelerazione vera, che vuole una scheda video con driver 3D; `winrun` per i programmi semplici e nel CD live |
 | Android (DEX/APK) | 🟡 `dalvik`, programmi semplici anche con layout XML e risorse (`resources.arsc`); l'Android Translation Layer per le altre; driver binder e `/dev/ashmem` per il sistema Android vero (`kernel/src/linux/binder.rs`, `ashmem.rs`) |
 
 **Il browser.** justOS non ha un motore web suo: il browser è Firefox ESR,
