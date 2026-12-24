@@ -6296,5 +6296,14 @@ Received {} in Downloads
 Layout persiano
 Persian layout
 
-Persian
-Persian
+Tastiera persiana
+Persian keyboard
+
+Tastiera inglese
+English keyboard
+
+Ora scrivi in lettere latine: Alt+Maiusc torna al persiano
+You are typing Latin letters: Alt+Shift goes back to Persian
+
+Ora scrivi in persiano: Alt+Maiusc passa alle lettere latine
+You are typing Persian: Alt+Shift changes to Latin letters

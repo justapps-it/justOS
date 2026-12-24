@@ -299,7 +299,10 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     let _guard = UPDATE_LOCK.lock();
     let mut s = get();
     f(&mut s);
-    input::set_layout(s.layout);
+    // Only when it changes: else any setting would undo Alt+Shift.
+    if input::chosen_layout() != s.layout {
+        input::set_layout(s.layout);
+    }
     crate::dev::audio::set_volume(s.volume);
     let mut text = format!(
         "name={}\nlanguage={}\nlayout={}\nwallpaper={}\nsetup={}\nvolume={}\nstartup-sound={}\nlock-after={}\n",
@@ -418,7 +421,14 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// `password` with Latin digits: a PIN is the same whichever keyboard
+/// layout it is typed with.
+fn latin_digits(password: &str) -> String {
+    password.chars().map(justgfx::rtl::latin_digit).collect()
+}
+
 fn stretch(salt: &str, password: &str) -> String {
+    let password = latin_digits(password);
     let mut h = justtls::sha2::Sha256::new();
     h.update(salt.as_bytes());
     h.update(password.as_bytes());
@@ -458,6 +468,7 @@ pub fn set_password(password: &str) {
 
 /// The digits of a password that is a PIN (four to eight digits), else 0.
 pub fn pin_len(password: &str) -> u32 {
+    let password = latin_digits(password);
     let n = password.len();
     if (4..=8).contains(&n) && password.bytes().all(|b| b.is_ascii_digit()) {
         n as u32

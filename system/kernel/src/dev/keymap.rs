@@ -182,10 +182,11 @@ impl Layout {
 
     pub const ALL: [Layout; 4] = [Layout::Us, Layout::It, Layout::De, Layout::Fa];
 
-    /// The next layout in the Alt+Shift cycle (see `input::key`).
-    pub fn next(self) -> Layout {
-        let at = Layout::ALL.iter().position(|l| *l == self).unwrap_or(0);
-        Layout::ALL[(at + 1) % Layout::ALL.len()]
+    /// Does it type Latin letters? With one that does not, Alt+Shift goes
+    /// to the US layout and back (see `input::key`), and shortcuts are the
+    /// US layout's.
+    pub fn latin(self) -> bool {
+        self != Layout::Fa
     }
 }
 
@@ -271,17 +272,6 @@ mod tests {
         assert_eq!(translate(Layout::Fa, 0x04, false, false, true), Some('ش'));
         // AltGr on the number row gives the ASCII symbols.
         assert_eq!(translate(Layout::Fa, 0x1F, false, true, false), Some('@'));
-    }
-
-    #[test]
-    fn layout_cycle_visits_every_layout() {
-        assert_eq!(Layout::Us.next(), Layout::It);
-        assert_eq!(Layout::Fa.next(), Layout::Us);
-        let mut seen = Layout::Us;
-        for _ in 0..Layout::ALL.len() {
-            seen = seen.next();
-        }
-        assert_eq!(seen, Layout::Us);
     }
 
     #[test]

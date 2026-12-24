@@ -6299,5 +6299,14 @@ Ricevuto {} in Scaricati
 Layout persiano
 Persische Belegung
 
-Persian
-Persisch
+Tastiera persiana
+Persische Tastatur
+
+Tastiera inglese
+Englische Tastatur
+
+Ora scrivi in lettere latine: Alt+Maiusc torna al persiano
+Du schreibst lateinisch: Alt+Umschalt wechselt zu Persisch
+
+Ora scrivi in persiano: Alt+Maiusc passa alle lettere latine
+Du schreibst persisch: Alt+Umschalt wechselt zu lateinischen Buchstaben

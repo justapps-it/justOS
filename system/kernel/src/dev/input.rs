@@ -6,6 +6,7 @@ use crate::sync::IrqLock;
 use crate::task::WaitQueue;
 use alloc::collections::VecDeque;
 use justdk::{INPUT_BUTTON, INPUT_KEY, INPUT_REL, KEY_RELEASED};
+use justshell::wm::{SwitchKey, SwitchKeys};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -82,7 +83,11 @@ pub struct Pointer {
 }
 
 struct State {
+    /// The layout in use, and the one chosen in the settings: they differ
+    /// after Alt+Shift, for who writes with two alphabets.
     layout: Layout,
+    chosen: Layout,
+    switch_keys: SwitchKeys,
     lshift: bool,
     rshift: bool,
     lctrl: bool,
@@ -123,6 +128,8 @@ struct State {
 
 static STATE: IrqLock<State> = IrqLock::new(State {
     layout: Layout::Us,
+    chosen: Layout::Us,
+    switch_keys: SwitchKeys::new(),
     lshift: false,
     rshift: false,
     lctrl: false,
@@ -146,6 +153,9 @@ static STATE: IrqLock<State> = IrqLock::new(State {
     serial_len: 0,
     serial_held: false,
 });
+
+/// See [`take_switched`].
+static SWITCHED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 static WAITERS: WaitQueue = WaitQueue::new();
 
@@ -221,19 +231,18 @@ fn key(usage: u32, value: i32) {
             0x39 if value == justdk::KEY_PRESSED => s.caps = !s.caps,
             _ => {}
         }
-        // Alt+Shift cycles the keyboard layout. It lives here, below the
-        // GUI capture queue, so it also works in first-time setup and on
-        // the login screen: choosing Persian there can no longer lock the
-        // user out of Latin letters for a username, password or command.
-        // Left Alt only, so AltGr+Shift still types the layouts' symbols,
-        // and not with Ctrl or the logo key, which belong to other
-        // shortcuts (Ctrl+Alt+Shift+arrows moves windows). Only the press
-        // that completes the pair counts, so holding it does not spin.
-        if value == justdk::KEY_PRESSED && !s.logo && !s.lctrl && !s.rctrl {
-            let completes = (usage == 0xE2 && (s.lshift || s.rshift)) || (matches!(usage, 0xE1 | 0xE5) && s.alt);
-            if completes {
-                s.layout = s.layout.next();
-            }
+        // For who chose a layout without Latin letters, Alt+Shift goes to
+        // the US one and back. It lives here, below the interface's queue,
+        // so that it also works in the first setup and on the lock screen.
+        // The left Alt only: AltGr+Shift types symbols.
+        let which = match usage {
+            0xE2 => SwitchKey::Alt,
+            0xE1 | 0xE5 => SwitchKey::Shift,
+            _ => SwitchKey::Other,
+        };
+        if s.switch_keys.key(which, pressed) && !s.chosen.latin() {
+            s.layout = if s.layout == s.chosen { Layout::Us } else { s.chosen };
+            SWITCHED.store(true, core::sync::atomic::Ordering::Release);
         }
         let alone = s.super_key.key(matches!(usage, 0xE3 | 0xE7), pressed);
         if alone && s.capture && s.gui_queue.len() < QUEUE_MAX {
@@ -276,7 +285,12 @@ fn key(usage: u32, value: i32) {
             0x7F => Some(Key::Mute),
             0x80 => Some(Key::VolumeUp),
             0x81 => Some(Key::VolumeDown),
-            _ => keymap::translate(s.layout, usage, shift, s.altgr, s.caps).map(Key::Char),
+            _ => {
+                // Ctrl+C is Ctrl+C whatever alphabet the letters are of.
+                let shortcut = ctrl || s.alt || s.logo;
+                let layout = if shortcut && !s.layout.latin() { Layout::Us } else { s.layout };
+                keymap::translate(layout, usage, shift, s.altgr, s.caps).map(Key::Char)
+            }
         };
         if s.capture {
             if let Some(key) = key {
@@ -481,8 +495,20 @@ pub fn layout() -> Layout {
     STATE.lock().layout
 }
 
+/// The layout chosen, which Alt+Shift comes back to.
+pub fn chosen_layout() -> Layout {
+    STATE.lock().chosen
+}
+
 pub fn set_layout(layout: Layout) {
-    STATE.lock().layout = layout;
+    let mut s = STATE.lock();
+    s.layout = layout;
+    s.chosen = layout;
+}
+
+/// Alt+Shift changed the layout since the last look.
+pub fn take_switched() -> bool {
+    SWITCHED.swap(false, core::sync::atomic::Ordering::AcqRel)
 }
 
 /// Sends keyboard keys to the graphical interface instead of the terminal.
