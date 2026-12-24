@@ -20,6 +20,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 pub mod table8723d;
+pub mod table8821a;
 pub mod table8821c;
 pub mod table8822b;
 pub mod table8822c;
@@ -375,7 +376,19 @@ impl Cond {
 
 /// Walks a table of (address, value) pairs, giving each pair whose
 /// condition holds to `f`.
-pub fn walk(table: &[u32], c: Cond, mut f: impl FnMut(u32, u32)) {
+pub fn walk(table: &[u32], c: Cond, f: impl FnMut(u32, u32)) {
+    walk_with(table, |tile| c.matches(tile), f)
+}
+
+/// The same for the RTL8821A, whose tables were written for the older
+/// vendor driver (rtw_parse_tbl_phy_cond with cond2): cut, package and
+/// bus as usual; a tile naming no external amplifier matches whatever its
+/// Bluetooth bit says, one naming any never does, as the 8821A has none.
+pub fn walk_8821a(table: &[u32], c: Cond, f: impl FnMut(u32, u32)) {
+    walk_with(table, |tile| Cond { rfe: tile as u8, ..c }.matches(tile) && tile & 0x0f == 0, f)
+}
+
+fn walk_with(table: &[u32], matches: impl Fn(u32) -> bool, mut f: impl FnMut(u32, u32)) {
     let mut pos = 0u32;
     let mut matched = true;
     let mut skipped = false;
@@ -391,7 +404,7 @@ pub fn walk(table: &[u32], c: Cond, mut f: impl FnMut(u32, u32)) {
             }
         } else if a & (1 << 30) != 0 {
             if !skipped {
-                matched = c.matches(pos);
+                matched = matches(pos);
                 skipped = matched;
             } else {
                 matched = false;
@@ -2229,6 +2242,24 @@ mod tests {
         let f = fw_parse_11n(&b).unwrap();
         assert_eq!((f.count, f.version, f.sections[0]), (1, 48, (32, b.len() - 32, 0)));
         assert!(fw_parse(&b).is_err() || b[1] == 0x23);
+    }
+
+    #[test]
+    fn rtl8821a_conditions() {
+        // IF with the Bluetooth bit only, then ELSE: the first branch holds.
+        let t = [0x8000_0210, 0, 0x4000_0000, 0, 1, 11, 0xa000_0000, 0, 2, 22, 0xb000_0000, 0];
+        let mut got = alloc::vec::Vec::new();
+        walk_8821a(&t, Cond::new(0, 0, 0).bus(true), |a, _| got.push(a));
+        assert_eq!(got, [1]);
+        // A tile naming an external amplifier never holds.
+        let mut t2 = t;
+        t2[0] = 0x8000_0201;
+        got.clear();
+        walk_8821a(&t2, Cond::new(0, 0, 0).bus(true), |a, _| got.push(a));
+        assert_eq!(got, [2]);
+        let mut n = 0;
+        walk_8821a(&table8821a::RF_A, Cond::new(0, 0, 0).bus(true), |_, _| n += 1);
+        assert!(n > 100, "{n}");
     }
 
     #[test]
