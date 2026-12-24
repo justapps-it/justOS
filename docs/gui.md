@@ -81,6 +81,9 @@ Presa a modello da macOS:
   il suo menu (*Apri* o *Mostra*, *Nuova finestra*, le sue finestre,
   *Rimuovi dal dock* / *Mantieni nel dock*, *Chiudi*; per il Cestino *Apri*
   e *Svuota cestino*). Le app tenute stanno nelle impostazioni (`dock`).
+  **Trascinando un'icona** la si sposta: le altre le fanno posto, si rilascia
+  dove deve stare (Esc la rimette dov'era) e l'ordine resta. Un'app aperta ma
+  non tenuta, spostata, resta nel dock; il Cestino sta sempre in fondo.
 - **Centro di controllo** (clic sullo stato): sopra la barra una pillola con
   il nome dell'account, un gruppo di due pulsanti, *Controlli* e
   *Notifiche* (con il numero delle notifiche non ancora viste), e un

@@ -422,6 +422,8 @@ enum Drag {
     Seek,
     /// The player's volume.
     MVol,
+    /// An icon of the dock (`Shell::dock_held`).
+    Dock,
 }
 
 /// Files carried with the pointer out of a window, until the button goes up.
@@ -689,6 +691,12 @@ impl Desktop {
 
     fn dock_items(&self) -> Vec<DockItem> {
         let mut v: Vec<DockItem> = self.pinned.clone();
+        // One being moved is where it would go.
+        if let Some((item, before)) = self.dock_moving() {
+            v.retain(|d| d.pin != item.pin);
+            let at = before.and_then(|b| v.iter().position(|d| d.pin == b)).unwrap_or(v.len());
+            v.insert(at, item.clone());
+        }
         // Running apps that are not pinned (a built-in one can be kept in
         // the dock from its menu).
         for w in &self.windows {
@@ -2402,6 +2410,11 @@ impl Desktop {
             }
             return;
         }
+        if matches!(self.drag, Some(Drag::Dock)) && k.key == Key::Escape {
+            self.drag = None;
+            self.dock_drop(l, false);
+            return;
+        }
         if self.cheat.is_some() && !self.sh.locked {
             self.close_cheat(l);
             if matches!(k.key, Key::Escape | Key::Super) {
@@ -2666,7 +2679,7 @@ impl Desktop {
                     }
                     return;
                 }
-                Some(Drag::Volume | Drag::Brightness | Drag::Hud | Drag::Seek | Drag::MVol) => {
+                Some(Drag::Volume | Drag::Brightness | Drag::Hud | Drag::Seek | Drag::MVol | Drag::Dock) => {
                     self.slide(l, x, y);
                     return;
                 }
@@ -2860,6 +2873,11 @@ impl Desktop {
     fn released(&mut self, l: &mut Looper) {
         if self.snip.is_some() {
             return self.snip_release(l);
+        }
+        if matches!(self.drag, Some(Drag::Dock)) {
+            self.drag = None;
+            self.dock_drop(l, true);
+            return;
         }
         if self.overview.is_some() {
             self.overview_release(l);
