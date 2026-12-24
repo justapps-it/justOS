@@ -38,6 +38,7 @@ pub mod mm;
 mod netlink;
 pub mod nouveau;
 pub mod ns;
+mod ntsync;
 pub mod opener;
 mod poll;
 mod ptrace;
@@ -120,6 +121,7 @@ pub mod err {
     pub const ENOTCONN: i64 = 107;
     pub const ETIME: i64 = 62;
     pub const ETIMEDOUT: i64 = 110;
+    pub const EOWNERDEAD: i64 = 130;
     pub const ECONNREFUSED: i64 = 111;
     pub const EALREADY: i64 = 114;
     pub const EINPROGRESS: i64 = 115;
@@ -156,6 +158,8 @@ pub fn errno(e: JustError) -> i64 {
 pub struct LinuxState {
     /// Open descriptors and their close-on-exec flag.
     pub fds: BTreeMap<i32, (Arc<fd::Desc>, bool)>,
+    /// The numbers below this one are all in use.
+    pub fd_low: i32,
     pub brk_start: u64,
     pub brk_cur: u64,
     pub mmap_next: u64,
@@ -189,6 +193,7 @@ impl LinuxState {
         }
         LinuxState {
             fds,
+            fd_low: 0,
             brk_start: BRK_BASE,
             brk_cur: BRK_BASE,
             mmap_next: mm::MMAP_BASE,
@@ -257,6 +262,7 @@ pub fn fork_state(child: u32, tid: task::Tid) {
     let mut states = STATES.lock();
     let copy = states.get(&pid).map(|st| LinuxState {
         fds: st.fds.clone(),
+        fd_low: st.fd_low,
         brk_start: st.brk_start,
         brk_cur: st.brk_cur,
         mmap_next: st.mmap_next,
@@ -1589,7 +1595,7 @@ fn reset_for_exec() {
     let me = task::current_tid();
     let closed: Vec<(Arc<fd::Desc>, bool)> = with_state(|st| {
         let gone: Vec<i32> = st.fds.iter().filter(|(_, (_, cloexec))| *cloexec).map(|(&fd, _)| fd).collect();
-        let closed = gone.iter().filter_map(|fd| st.fds.remove(fd)).collect();
+        let closed = gone.iter().filter_map(|&fd| fd::take_out(st, fd)).collect();
         st.vmas = mm::new_map();
         st.images.clear();
         st.mmap_next = mm::MMAP_BASE;

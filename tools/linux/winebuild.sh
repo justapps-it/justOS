@@ -112,8 +112,9 @@ if [ ! -d "$BUILT" ]; then
     echo "winebuild: building Wine $VERSION with $n patches (log: $LOG)"
     # No debugging information: it would go from the image anyway
     # (pestrip.py), and takes four times the room and more time.
+    # /dev/ntsync's header is a patch's (server-ntsync-header).
     # shellcheck disable=SC2086
-    (cd "$BUILD" && ../src/configure $OPTIONS CC="${C}gcc" \
+    (cd "$BUILD" && ../src/configure $OPTIONS ac_cv_header_linux_ntsync_h=yes CC="${C}gcc" \
         x86_64_CC="${C}x86_64-w64-mingw32-gcc" x86_64_CXX="${C}x86_64-w64-mingw32-g++" \
         i386_CC="${C}i686-w64-mingw32-gcc" i386_CXX="${C}i686-w64-mingw32-g++" \
         CFLAGS=-O2 CROSSCFLAGS=-O2 > "$LOG" 2>&1 &&

@@ -72,6 +72,10 @@ pub enum Kind {
     Binder(Arc<super::binder::Open>),
     /// /dev/ashmem: a region of Android's shared memory.
     Ashmem(Arc<super::ashmem::Ashmem>),
+    /// /dev/ntsync: Windows's semaphores, mutexes and events, and one of
+    /// them.
+    NtSync(Arc<super::ntsync::World>),
+    NtObject(Arc<super::ntsync::Object>),
     /// timerfd_create.
     Timer(Arc<super::timerfd::TimerFd>),
     /// signalfd.
@@ -185,8 +189,10 @@ pub const MAX_OPEN: i32 = 65536;
 pub fn install_from(d: Arc<Desc>, cloexec: bool, min: i32) -> i64 {
     with_state(|st| {
         // The first gap in the numbers in use from `min` on (walking the
-        // map in order, not looking each number up).
-        let mut fd = min.max(0);
+        // map in order, not looking each number up), past those known to be
+        // in use: wineserver has thousands.
+        let from_low = min <= st.fd_low;
+        let mut fd = min.max(st.fd_low);
         for &used in st.fds.range(fd..).map(|(k, _)| k) {
             if used != fd {
                 break;
@@ -197,6 +203,9 @@ pub fn install_from(d: Arc<Desc>, cloexec: bool, min: i32) -> i64 {
             return -err::EMFILE;
         }
         st.fds.insert(fd, (d, cloexec));
+        if from_low {
+            st.fd_low = fd + 1;
+        }
         fd as i64
     })
 }
@@ -254,9 +263,15 @@ pub fn place_of(fd: i32) -> Result<Option<Path>, i64> {
     }
 }
 
+/// Takes descriptor `fd` away; the caller drops it outside the state lock
+/// (closing a socket talks to the network).
+pub fn take_out(st: &mut super::LinuxState, fd: i32) -> Option<(Arc<Desc>, bool)> {
+    st.fd_low = st.fd_low.min(fd.max(0));
+    st.fds.remove(&fd)
+}
+
 pub fn sys_close(fd: i32) -> i64 {
-    // Dropped outside the state lock: closing a socket talks to the network.
-    let d = with_state(|st| st.fds.remove(&fd));
+    let d = with_state(|st| take_out(st, fd));
     match d {
         Some((d, _)) => {
             super::locks::closed(&d);
@@ -285,7 +300,7 @@ pub fn sys_close_range(first: u32, last: u32, flags: u32) -> i64 {
             return Vec::new();
         }
         let fds: Vec<i32> = st.fds.range(lo..=hi).map(|(&fd, _)| fd).collect();
-        fds.iter().filter_map(|fd| st.fds.remove(fd)).collect()
+        fds.iter().filter_map(|&fd| take_out(st, fd)).collect()
     });
     // Dropped outside the state lock, as in close.
     for (d, _) in &closed {
@@ -312,7 +327,7 @@ pub fn sys_dup3(old: i32, new: i32, flags: u32) -> i64 {
     if old == new {
         return if flags == u32::MAX { new as i64 } else { -err::EINVAL };
     }
-    if !(0..4096).contains(&new) {
+    if !(0..MAX_OPEN).contains(&new) {
         return -err::EBADF;
     }
     // dup2 (flags u32::MAX) never marks the copy close-on-exec: programs
@@ -444,7 +459,7 @@ fn virtual_dir(text: &str) -> Option<Vec<(String, bool)>> {
         if let Ok(real) = linux_path("/dev").and_then(|p| fs::list_dir(&p).map_err(|e| -errno(user::fs_error(e)))) {
             v.extend(real.into_iter().map(|(e, st)| (e.name, st.kind == justfs::Kind::Dir)));
         }
-        let mut made = entries(&["full", "null", "random", "tty", "urandom", "zero"], false);
+        let mut made = entries(&["full", "ntsync", "null", "random", "tty", "urandom", "zero"], false);
         made.retain(|(n, _)| virtual_file(&alloc::format!("/dev/{n}")).is_some());
         made.extend(super::v4l2::nodes().map(|n| (n, false)));
         if super::drm::dir("/dev/dri").is_some() {
@@ -664,6 +679,7 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/dev/tty" | "/dev/console" | "/dev/stdin" | "/dev/stdout" | "/dev/stderr" => Some(Kind::Console),
         _ if super::binder::device(text).is_some() => super::binder::device(text).map(|ctx| Kind::Binder(super::binder::open(ctx))),
         _ if super::ashmem::device(text) => Some(Kind::Ashmem(super::ashmem::open())),
+        super::ntsync::NODE => Some(Kind::NtSync(super::ntsync::open())),
         justdk::wlbridge::DEVICE => super::wayland::open_device().map(Kind::Wayland),
         t if t.starts_with("/dev/dri/") || t.starts_with("/sys/dev/char/226:") => super::drm::file(t),
         t if t.starts_with("/sys/class/video4linux/") || t.starts_with("/sys/dev/char/81:") => super::v4l2::sys_file(t).and_then(data),
@@ -1111,6 +1127,7 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
         Kind::Timer(t) => t.read(d, buf),
         Kind::Signal(s) => s.read(d, buf),
         Kind::PipeWrite(_) | Kind::Epoll(_) => -err::EBADF,
+        Kind::NtSync(_) | Kind::NtObject(_) => -err::EINVAL,
     }
 }
 
@@ -1420,7 +1437,8 @@ pub fn stat_of_desc(d: &Desc) -> Result<StatInfo, i64> {
         Kind::Random => device(0o020666, 0x109),
         Kind::PipeRead(_) | Kind::PipeWrite(_) => simple(0o010600),
         Kind::Socket(_) | Kind::Unix(_) | Kind::Netlink(_) => simple(0o140777),
-        Kind::Event(_) | Kind::Epoll(_) | Kind::Inotify(_) | Kind::Timer(_) | Kind::Signal(_) | Kind::Pid(_) => simple(0o100600),
+        Kind::Event(_) | Kind::Epoll(_) | Kind::Inotify(_) | Kind::Timer(_) | Kind::Signal(_) | Kind::Pid(_) | Kind::NtObject(_) => simple(0o100600),
+        Kind::NtSync(_) => device(0o020666, super::ntsync::RDEV),
         Kind::Binder(_) => device(0o020666, BINDER_RDEV),
         Kind::Ashmem(_) => device(0o020666, super::ashmem::RDEV),
         Kind::Wayland(_) => device(0o020600, 0x0a3f),
@@ -1846,6 +1864,8 @@ pub fn sys_readlinkat(dirfd: i32, path_ptr: u64, buf: u64, cap: u64) -> i64 {
                 Kind::File { path, .. } | Kind::Dir { path, .. } => super::seen_path(path),
                 Kind::Memfd { shm, .. } => shm.name.clone(),
                 Kind::Ashmem(_) => String::from("/dev/ashmem"),
+                Kind::NtSync(_) => String::from(super::ntsync::NODE),
+                Kind::NtObject(_) => String::from("anon_inode:ntsync"),
                 Kind::Drm(_) => String::from(super::drm::NODE),
                 Kind::I915(_) => String::from(super::i915::NODE),
                 Kind::Amdgpu(_) => String::from(super::amdgpu::NODE),
@@ -1994,6 +2014,8 @@ pub fn sys_ioctl(fd: i32, req: u64, arg: u64) -> i64 {
             Kind::Console => super::tty::ioctl(req, arg),
             Kind::Binder(b) => super::binder::ioctl(b, req, arg, d.nonblocking()),
             Kind::Ashmem(a) => super::ashmem::ioctl(a, req, arg),
+            Kind::NtSync(w) => super::ntsync::ioctl(w, req, arg),
+            Kind::NtObject(o) => super::ntsync::object_ioctl(o, req, arg),
             Kind::Wayland(b) => super::wayland::ioctl(b, req, arg),
             Kind::Drm(f) => super::drm::ioctl(f, req, arg),
             Kind::I915(f) => super::i915::ioctl(f, req, arg),
@@ -2092,6 +2114,7 @@ pub fn kind_name(d: &Desc) -> &'static str {
         Kind::Inotify(_) => "inotify",
         Kind::Binder(_) => "binder",
         Kind::Ashmem(_) => "ashmem",
+        Kind::NtSync(_) | Kind::NtObject(_) => "ntsync",
         Kind::Timer(_) => "timerfd",
         Kind::Signal(_) => "signalfd",
         Kind::Pid(_) => "pidfd",

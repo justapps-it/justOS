@@ -7,7 +7,8 @@
 # binder driver (its IPC) with two processes, /dev/ashmem (its shared
 # memory) and shared mappings of files (its property areas); one more
 # timerfd and signalfd (init's main loop), edge-triggered epoll and short
-# sleeps (Firefox's event loop); one more the language programs get
+# sleeps (Firefox's event loop); one more /dev/ntsync, how Wine's programs
+# wait for each other; one more the language programs get
 # (glibc's Italian locale, the translations of glibc and GTK); one more
 # the vector registers (AVX state across threads and in signal frames); one
 # more the DRM interfaces of the AMD, Intel and NVIDIA GPUs (amdgpu, i915,
@@ -36,7 +37,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 mkdir www && echo "hello from the host" > www/hello.txt
 (cd www && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) & PID=$!
 
-C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0; MX=0; JC=0; DG=0
+C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0; MX=0; JC=0; DG=0; NT=0
 if command -v musl-gcc >/dev/null 2>&1 && musl-gcc -static -O2 -o ct "$HERE/linux/threads-net.c" -lpthread 2>/dev/null; then
     strip ct; put ct ct && C=1
 fi
@@ -75,6 +76,9 @@ if command -v gcc >/dev/null 2>&1 && gcc -O2 -o ms "$HERE/linux/mapshared-test.c
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o ft "$HERE/linux/fdtimer-test.c" 2>/dev/null; then
     strip ft; put ft ft && T=1
+fi
+if command -v gcc >/dev/null 2>&1 && gcc -O2 -o nt "$HERE/linux/ntsync-test.c" -lpthread 2>/dev/null; then
+    strip nt; put nt nt && NT=1
 fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o lc "$HERE/linux/locale-test.c" 2>/dev/null; then
     strip lc; put lc lc && L=1
@@ -118,6 +122,7 @@ fi
     [ $P2 = 1 ] && { echo "./p2"; echo '@sleep 1'; }
     [ $M = 1 ] && { echo "./ms"; echo '@sleep 2'; }
     [ $T = 1 ] && { echo "./ft"; echo '@sleep 3'; }
+    [ $NT = 1 ] && { echo "./nt"; echo '@sleep 5'; }
     [ $L = 1 ] && { echo "./lc"; echo '@sleep 2'; }
     [ $V = 1 ] && { echo "./av"; echo '@sleep 4'; }
     if [ -n "${EXTRA:-}" ]; then
@@ -185,6 +190,13 @@ fi
         'tf: periodic more=1 quiet=1 abs=1 late=1' 'sf: chld epoll=1 size=128 signo=17 status=7 pidok=1' \
         'sf: usr1 signo=10 code=0 pidok=1' 'sf: done usr2=1 left=1 back=1' \
         'et: eventfd first=1 again=0 level=2 more=1 mod=1 pipe=1,0,1' 'ns: short sleeps wait=1 select=1'
+    [ $NT = 1 ] && printf '%s\n' 'nt: sem bad=22 state=2/3 over=-75 release=2 waits=0,0,0,-110 state=0/3 other=-22,-25' \
+        'nt: mutex bad=22 waits=0,0,-110 state=1/2 notmine=1 unlock=0:2 kill=-22,-1,1 left=0/0!130 next=-101 then=2/1' \
+        'nt: event waits=0,-110 set=0,1 waits=1,1 state=1/1 pulse=1 reset=0 waits=-110' \
+        'nt: all taken=-110 sem=2/3 twice=-22 got=0 sem=1/3 mutex=2/2 none=-110 foreign=-22 many=-22' \
+        'nt: woken any=1 event=0/0 half=0/1 all=0 after=1/3,0/0,5/1 alert=2 first=7/1 killed=-100 then=0' \
+        'nt: late=-110 time=1 signal=-4 wall=110 time=1' \
+        'nt: process=0 apart=-22 link=anon_inode:ntsync device=1 cloexec=1' 'nt: done rounds=1'
     # The image's Linux tree has the default English locale (LINUX_LOCALES),
     # so the program gets it; without it LANG would be C.UTF-8.
     [ $L = 1 ] && printf '%s\n' 'lc: LANG=en_US.UTF-8 set=en_US.UTF-8' 'lc: codeset=UTF-8 number=1,234,567.89' \
@@ -204,5 +216,5 @@ done < expect.txt
 grep -q "unimplemented syscall\|stopped:" out.txt && grep "unimplemented syscall\|stopped:" out.txt | sed 's/^/  /' | head -5
 [ $STATUS -ne 0 ] && { echo "  the kernel stopped"; FAILED=1; }
 [ "${VERBOSE:-0}" = 1 ] && cat out.txt
-[ $FAILED = 0 ] && echo "  ok    linux ($(grep -c . expect.txt) checks, c=$C rust=$R go=$G glibc=$D binder=$B ashmem=$A mapshared=$M timerfd=$T locale=$L avx=$V)"
+[ $FAILED = 0 ] && echo "  ok    linux ($(grep -c . expect.txt) checks, c=$C rust=$R go=$G glibc=$D binder=$B ashmem=$A mapshared=$M timerfd=$T ntsync=$NT locale=$L avx=$V)"
 exit $FAILED
