@@ -13,7 +13,7 @@ use rtw88_hw::{self as hw, reg};
 
 /// The register and bits of each rate's transmit power index: CCK 1-11M,
 /// OFDM 6-54M, MCS0-7 (rtw8723x_txagc).
-const TXAGC: [(u16, u32); 20] = [
+pub(crate) const TXAGC: [(u16, u32); 20] = [
     (0x0e08, 0x0000_ff00),
     (0x086c, 0x0000_ff00),
     (0x086c, 0x00ff_0000),
@@ -181,7 +181,7 @@ impl Dev {
 
     /// The radio's LC tank calibration: transmit paused, RF 0x18 bit 15
     /// up until the radio drops it (rtw8723x_lck).
-    fn lck_8723d(&self) {
+    pub(crate) fn lck_8723d(&self) {
         let ctx = self.r8(0x0d03);
         let cont = ctx & 0x70 != 0;
         if cont {

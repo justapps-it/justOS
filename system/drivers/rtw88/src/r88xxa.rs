@@ -132,16 +132,16 @@ impl Dev {
 
     /// The list of buffer pages: those of the queues in a chain that ends,
     /// the reserved ones in a ring (rtw88xxa_llt_init).
-    fn llt_88xxa(&self) -> Res<()> {
-        let b = self.fifo.boundary;
+    pub(crate) fn llt_88xxa(&self) -> Res<()> {
+        let (b, end) = (self.fifo.boundary, self.fifo.txff_pages - 1);
         for p in 0..b - 1 {
             self.llt_write(p, p + 1)?;
         }
         self.llt_write(b - 1, 0xff)?;
-        for p in b..255 {
+        for p in b..end {
             self.llt_write(p, p + 1)?;
         }
-        self.llt_write(255, b)
+        self.llt_write(end, b)
     }
 
     // -- MAC ------------------------------------------------------------------

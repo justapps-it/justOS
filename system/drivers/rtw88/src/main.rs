@@ -51,6 +51,7 @@ use justdrv::{DeviceInfo, Mmio, Pci, Status, BUS_USB, E_IO, E_NODEV, E_NOMEM, RE
 use rtw88_hw::{self as lib, Chip};
 
 mod hw;
+mod r8188e;
 mod r8723d;
 mod r8822b;
 mod r8822c;
