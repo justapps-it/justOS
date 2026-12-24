@@ -27,9 +27,12 @@ serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/wc.log | grep -a 'level' | 
 wait 6
 serial ./sh -c "echo etwerrors; grep -a -i -E ':etw:.*(error|fail|warn)' /home/wc.log | cut -c1-600 | head -n 120"
 wait 10
-serial ./sh -c "echo etwlast; grep -a -E ':(etw|dcomp|dxgi):' /home/wc.log | sed 's/:fixme:/:fxm:/' | cut -c1-290 | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|EnumAdapters|GetDesc|trace_argument|InputCoreLifted' | tail -n 520"
+serial ./sh -c "echo etwlast; grep -a -E ':(etw|dcomp|dxgi):' /home/wc.log | sed 's/:fixme:/:fxm:/' | cut -c1-290 | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|EnumAdapters|GetDesc|trace_argument|InputCoreLifted' | tail -n 60"
 wait 20
-serial ./sh -c "echo graphics; grep -a -E ':(d3d11|d2d|dxgi|d3dcompiler):' /home/wc.log | grep -a -E ':d3dcompiler:|D3D11C|CreateDevice|warn|err|fixme|:d2d:' | sed 's/:fixme:/:fxm:/' | grep -a -v -E 'IsCurrent|AddRef|Release|CheckFormatS|DXGID3D10|D3D11Core|context_inner_Query' | cut -c1-230 | uniq | head -n 300"
+# The first frame, from the surface it is drawn on to the end.
+serial ./sh -c "echo frame; sed -n '/surface_create /,/surface_EndDraw/p' /home/wc.log | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|EnumAdapters|GetDesc|trace_argument|InputCoreLifted|:d3dcompiler:|CheckFormatS|GetImmediate|GetPrivateData|SetPrivateData' | sed 's/:fixme:/:fxm:/' | cut -c1-260 | uniq | tail -n 420; echo frame-ended"
+wait 25
+serial ./sh -c "echo graphics; grep -a -E ':(d3d11|d2d|dxgi|d3dcompiler):' /home/wc.log | grep -a -E ':d3dcompiler:.*(Link |err|fxm|fixme)|D3D11C|CreateDevice|warn|err|fixme|:d2d:' | sed 's/:fixme:/:fxm:/' | grep -a -v -E 'IsCurrent|AddRef|Release|CheckFormatS|DXGID3D10|D3D11Core|context_inner_Query' | cut -c1-230 | uniq | head -n 120"
 wait 12
 serial ./sh -c "echo wclog; grep -a -v -E 'winediag|init_peb|find_builtin|AlpcGetHeaderSize|AlpcGetMessageAttribute|AlpcInitializeMess|GetCurrentProcessorNumberEx|EtwEventSetInformation' /home/wc.log | sed 's/:fixme:/:fxm:/' | uniq | grep -v trace_argument | tail -n 60 | cut -c1-210"
 wait 20
