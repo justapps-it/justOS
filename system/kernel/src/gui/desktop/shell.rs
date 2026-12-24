@@ -15,9 +15,11 @@
 use super::*;
 use crate::gui::apps::prompt;
 use crate::gui::icons;
+use crate::linux::wayland::tray;
 use crate::sandbox::Choice;
 use alloc::collections::VecDeque;
 use core::sync::atomic::{AtomicU32, Ordering};
+use justdk::wlbridge as wb;
 use justgfx::gfx::even;
 use justshell::anim::{Drop, Tween, DROP_MS, EASE, LINEAR, SPRING};
 use justshell::bar::{self as jbar, Bar, BarState, Geometry, ViewFade, CHARGE_MS, DOWNLOAD_MS, HUD_MS, NOTIFY_MS, SILENT_MS};
@@ -231,6 +233,11 @@ const SEP_GAP: i32 = 12;
 /// The status button: a wide squircle as tall as the tiles, with the
 /// battery round its edge.
 const STATUS_W: i32 = 96;
+/// The tray's icons, before the status: their size, the room between two,
+/// and how many go one under the other.
+const TRAY_ICON: i32 = 22;
+const TRAY_GAP: i32 = 6;
+const TRAY_ROWS: i32 = 2;
 const RING_W: i32 = 3;
 /// The lines between the dock's groups, white at 16%.
 /// The rings' track, white at 15%.
@@ -363,6 +370,8 @@ pub(super) enum Part {
     Logo,
     App(usize),
     NowPlaying,
+    /// An icon of the tray: a program that goes on with no window.
+    Tray(usize),
     Status,
     /// The arrow that sends the password.
     Submit,
@@ -467,6 +476,7 @@ pub(super) struct IdleLayout {
     seps: [i32; 2],
     apps: Vec<Rect>,
     np: Option<Rect>,
+    tray: Vec<Rect>,
     status: Rect,
     icons: Vec<(&'static str, i32, u32)>,
     /// What the content needs (the bar is never narrower than its shape).
@@ -503,10 +513,29 @@ struct Swell {
     shift: f32,
 }
 
+/// An icon of the tray, with its picture as big as the dock shows it.
+struct TrayIcon {
+    icon: tray::Icon,
+    picture: Canvas,
+}
+
+impl TrayIcon {
+    fn new(icon: tray::Icon) -> TrayIcon {
+        let picture = icon.picture.scaled_at(TRAY_ICON, TRAY_ICON, crate::gui::scale());
+        TrayIcon { icon, picture }
+    }
+}
+
 pub(super) struct Shell {
     pub bar: Bar,
     /// The dock's wave (moved on as it is drawn).
     wave: Cell<Wave>,
+    /// The icons of programs that go on with no window, and
+    /// [`tray::changes`] when they were taken.
+    tray: Vec<TrayIcon>,
+    tray_seen: u64,
+    /// When an icon of the tray was last pressed (ms; 0: never).
+    tray_pressed: u64,
     /// The dim over the desktop, the launchpad's veil, the dark screen of
     /// the power flow (0..1).
     dim: Tween,
@@ -729,6 +758,9 @@ impl Shell {
             notes_top: 0,
             unseen: 0,
             wave: Cell::new(Wave::default()),
+            tray: Vec::new(),
+            tray_seen: 0,
+            tray_pressed: 0,
             ending: None,
         }
     }
@@ -806,8 +838,11 @@ impl Desktop {
         let icons = self.status_icons();
         let icons_w = icons.iter().map(|i| i.1).sum::<i32>() + 12 * (icons.len() as i32 - 1);
         let status_w = STATUS_W.max(icons_w + 36);
-        // The Just button, a line, the apps, a line, the status.
-        let fixed = DOCK_PAD + TILE + 2 * (SEP_GAP * 2 + 1) + status_w + DOCK_PAD;
+        // The Just button, a line, the apps, a line, the tray, the status.
+        let rows = TRAY_ROWS.min(self.sh.tray.len() as i32).max(1);
+        let columns = (self.sh.tray.len() as i32 + rows - 1) / rows;
+        let tray_w = if columns > 0 { columns * (TRAY_ICON + TRAY_GAP) - TRAY_GAP + SEP_GAP } else { 0 };
+        let fixed = DOCK_PAD + TILE + 2 * (SEP_GAP * 2 + 1) + tray_w + status_w + DOCK_PAD;
         let m = self.main_mon();
         // Beside the song's capsule the two shrink to fit (the bar's
         // scale): the dock keeps all its icons.
@@ -821,8 +856,11 @@ impl Desktop {
         let x0 = logo.right() + SEP_GAP * 2 + 1;
         let apps = (0..n).map(|i| Rect::new(x0 + i as i32 * step, DOCK_PAD, TILE, TILE)).collect();
         let status = Rect::new(w - DOCK_PAD - status_w, DOCK_PAD, status_w, TILE);
-        let seps = [logo.right() + SEP_GAP, status.x - SEP_GAP - 1];
-        IdleLayout { logo, seps, apps, np: None, status, icons, need }
+        let step = TRAY_ICON + TRAY_GAP;
+        let (x0, y0) = (status.x - tray_w, DOCK_PAD + (TILE - rows * step + TRAY_GAP) / 2);
+        let tray = (0..self.sh.tray.len() as i32).map(|i| Rect::new(x0 + i / rows * step, y0 + i % rows * step, TRAY_ICON, TRAY_ICON)).collect();
+        let seps = [logo.right() + SEP_GAP, x0 - SEP_GAP - 1];
+        IdleLayout { logo, seps, apps, np: None, tray, status, icons, need }
     }
 
     /// The dock icon of window kind `kind` at rest, on the screen (the
@@ -898,6 +936,9 @@ impl Desktop {
                     v.push((Part::NowPlaying, np));
                 }
                 let st = round(sw[sw.len() - 1].shift);
+                for (i, r) in lay.tray.iter().enumerate() {
+                    v.push((Part::Tray(i), r.grow(TRAY_GAP / 2).offset(st, 0)));
+                }
                 v.push((Part::Status, lay.status.offset(st, 0)));
             }
             BarState::Lock => v.push((Part::Field, Rect::new(0, 0, jbar::LOCK_W as i32, 64))),
@@ -1222,9 +1263,61 @@ impl Desktop {
                 self.folder_menu(l, g, x, y);
                 true
             }
+            Some(Part::Tray(i)) => {
+                self.tray_press(i, wb::BTN_RIGHT, 1);
+                true
+            }
             Some(_) => true,
             None => self.sh.bar.state == BarState::Launch || self.bar_rest().contains(x, y),
         }
+    }
+
+    /// Follows the tray's icons.
+    fn sync_tray(&mut self, l: &mut Looper) {
+        let changes = tray::changes();
+        if changes == self.sh.tray_seen {
+            return;
+        }
+        self.sh.tray_seen = changes;
+        self.sh.tray = tray::icons().into_iter().map(TrayIcon::new).collect();
+        self.sync_idle(l);
+        self.damage_bar(l);
+    }
+
+    /// A press on icon `i` of the tray, the `clicks`th in a row: its program
+    /// hears of it, just over the dock, where its menu then opens.
+    fn tray_press(&mut self, i: usize, button: u64, clicks: u64) {
+        let r = self.part_rect(Part::Tray(i)).unwrap_or(self.bar_rest());
+        let y = self.bar_rest().y - 6;
+        let Some(t) = self.sh.tray.get(i) else { return };
+        t.icon.press(button, clicks, r.x + r.w / 2, y);
+        self.sh.tray_pressed = crate::time::uptime_ms();
+    }
+
+    /// Was an icon of the tray pressed just now? Its program may bring a
+    /// window to the front then.
+    pub(super) fn tray_pressed_lately(&self) -> bool {
+        self.sh.tray_pressed != 0 && crate::time::uptime_ms() - self.sh.tray_pressed < 5000
+    }
+
+    /// Over the dock: what the tray's icon under the pointer is.
+    fn draw_tray_tip(&self, c: &mut Canvas) -> Rect {
+        let Some(Part::Tray(i)) = self.sh.hover.filter(|_| self.sh.bar.state == BarState::Idle) else { return Rect::EMPTY };
+        let (Some(t), Some(r)) = (self.sh.tray.get(i), self.part_rect(Part::Tray(i))) else { return Rect::EMPTY };
+        let tip = t.icon.tip.split(['\r', '\n']).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · ");
+        if tip.is_empty() {
+            return Rect::EMPTY;
+        }
+        // The program's own words, as they are.
+        let tip = text::fit(Font::Label13, &tip, 320);
+        let (h, _) = text::metrics(Font::Label13);
+        let w = justlang::raw(|| text::width(Font::Label13, &tip)) + 24;
+        let m = self.main_mon();
+        let x = (r.x + r.w / 2 - w / 2).clamp(m.x + 8, (m.right() - w - 8).max(m.x + 8));
+        let at = Rect::new(x, self.bar_rest().y - h - 14 - 8, w, h + 14);
+        self.bar_glass(c, at, at.h / 2, 255);
+        justlang::raw(|| text::draw(c, Font::Label13, at.x + 12, at.y + 7, &tip, th::white()));
+        at.grow(40).offset(0, 14)
     }
 
     /// A folder's menu (a right click on its card): open it, put it on the
@@ -2174,7 +2267,7 @@ impl Desktop {
     // Input
 
     /// A press: true if the bar (or what it opened) took it.
-    pub(super) fn shell_press(&mut self, l: &mut Looper, x: i32, y: i32) -> bool {
+    pub(super) fn shell_press(&mut self, l: &mut Looper, x: i32, y: i32, double: bool) -> bool {
         if self.sh.ending.is_some() {
             return true;
         }
@@ -2191,6 +2284,9 @@ impl Desktop {
             return true;
         }
         if let Some(p) = self.part_at(x, y) {
+            if let Part::Tray(i) = p {
+                self.tray_press(i, wb::BTN_LEFT, 1 + double as u64);
+            }
             self.press_part(l, p, x, y);
             return true;
         }
@@ -2233,6 +2329,8 @@ impl Desktop {
                 }
             }
             Part::NowPlaying => self.go(l, BarState::Music),
+            // [`shell_press`](Self::shell_press) saw to it.
+            Part::Tray(_) => {}
             Part::Status => {
                 self.refresh_lists();
                 self.go(l, BarState::Control);
@@ -2994,6 +3092,7 @@ impl Desktop {
 
     pub(super) fn shell_tick(&mut self, l: &mut Looper) {
         self.drop_watch(l);
+        self.sync_tray(l);
         if crate::acpi::kbdlight::take_changed() {
             self.show_hud(l, Level::Keyboard);
         }
@@ -3603,6 +3702,7 @@ impl Desktop {
         }
         self.paint_view(c, inn, g);
         c.set_clip(saved);
+        painted = painted.union(&self.draw_tray_tip(c));
         // Like drops of water: the notification's pill and the song's
         // capsule leave the dock (and come back to it) through a neck that
         // thins until it snaps.
@@ -3969,9 +4069,18 @@ impl Desktop {
                 c.fill_round(Rect::new(dot_x(*r, sw[i + 1]), o.1 + DOCK_PAD + TILE + 3, 4, 4), 2, th::white());
             }
         }
+        let end = round(sw[n - 1].shift);
+        for (i, r) in lay.tray.iter().enumerate() {
+            let Some(t) = self.sh.tray.get(i) else { break };
+            let r = at(o, *r).offset(end, 0);
+            if hover == Some(Part::Tray(i)) {
+                c.fill_squircle(r.grow(TRAY_GAP / 2), even(8), th::fill_h());
+            }
+            c.draw_image(&t.picture, r.x, r.y, 255);
+        }
         // The status: Wi-Fi and the volume in a wide squircle, the battery
         // round its edge (white, red when low, green charging).
-        let sr = at(o, lay.status).offset(round(sw[n - 1].shift), 0);
+        let sr = at(o, lay.status).offset(end, 0);
         let rr = even(TILE_R);
         let bg = if self.sh.bar.state.is_cc() {
             th::w(0x2EFF_FFFF)

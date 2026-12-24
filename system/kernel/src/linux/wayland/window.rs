@@ -12,6 +12,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use justdk::syscall::{MOD_ALT, MOD_CTRL, MOD_SHIFT};
 use justdk::wlbridge::{self as wb, Event};
 
@@ -35,6 +36,12 @@ pub struct Win {
     pub parent: u64,
     /// Where it is to go over its parent ([`App::take_place`]).
     pub place: Option<(i32, i32)>,
+    /// Where the program put it itself ([`App::take_move_to`]), and the
+    /// number of that request (the last one's, answered or not).
+    pub move_to: Option<(i32, i32)>,
+    pub move_serial: u64,
+    /// The program brought it to the front ([`App::take_raise`]).
+    pub raise_asked: bool,
     /// The process that made it (0: not known).
     pub pid: u32,
     /// It draws a title row of its own ([`App::own_title`]).
@@ -116,20 +123,37 @@ pub fn open(win: Arc<Mutex<Win>>, bridge: Weak<Bridge>, icon: String) {
     crate::dev::input::wake_gui_soon();
 }
 
+/// A program moved its window or brought it to the front: the desktop
+/// looks at once, not with its next tick.
+static WISHES: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn wish() {
+    WISHES.store(true, Ordering::Release);
+    crate::dev::input::wake_gui_soon();
+}
+
+pub fn wishes() -> bool {
+    WISHES.load(Ordering::Acquire)
+}
+
+pub fn take_wishes() -> bool {
+    wishes() && WISHES.swap(false, Ordering::AcqRel)
+}
+
 /// New windows for the desktop to open.
 pub fn take_new() -> Vec<Box<dyn App>> {
     let list = core::mem::take(&mut *NEW.lock());
     list.into_iter()
         .map(|o| {
             let kind = crate::gui::window::intern(&o.icon);
-            Box::new(WlWindow { kind, icon: o.icon, win: o.win, bridge: o.bridge, seen: u64::MAX, inside: false, button: 0 })
+            Box::new(WlWindow { kind, icon: o.icon, win: o.win, bridge: o.bridge, seen: u64::MAX, inside: false, button: 0, at: None })
                 as Box<dyn App>
         })
         .collect()
 }
 
 /// The modifiers held now, as `MOD_*` bits.
-fn held() -> u64 {
+pub(super) fn held() -> u64 {
     let (ctrl, alt, shift) = crate::dev::input::mods();
     (if ctrl { MOD_CTRL } else { 0 }) | (if alt { MOD_ALT } else { 0 }) | (if shift { MOD_SHIFT } else { 0 })
 }
@@ -146,6 +170,8 @@ struct WlWindow {
     inside: bool,
     /// The button held since a press on the content.
     button: u64,
+    /// Where the program was last told its content is on the screen.
+    at: Option<(i32, i32)>,
 }
 
 impl WlWindow {
@@ -311,8 +337,9 @@ impl App for WlWindow {
             return;
         }
         self.push(wb::EV_CLOSE, 0, 0);
-        // A program that stays on once the user closes its window (in the
-        // tray, or stuck) is stopped when it has no other window left.
+        // A program that stays on once the user closes its window (stuck)
+        // is stopped when it has no other window left, unless it has an
+        // icon in the tray to come back from.
         if pid == 0 {
             return;
         }
@@ -325,7 +352,7 @@ impl App for WlWindow {
                     s.pid == pid && !s.ended
                 })
             });
-            if !others && crate::user::alive(pid) {
+            if !others && crate::user::alive(pid) && !super::tray::has(&crate::user::name_of(pid)) {
                 crate::info!("wayland", "process {pid} still running with no window: stopped");
                 crate::user::kill(pid);
             }
@@ -387,6 +414,39 @@ impl App for WlWindow {
 
     fn parent(&self) -> u64 {
         self.win.lock().parent
+    }
+
+    fn origin(&self, body: Rect) -> (i32, i32) {
+        let (l, t, _, _) = self.win.lock().inset;
+        (body.x - l, body.y - t)
+    }
+
+    fn placed(&mut self, body: Rect) {
+        let at = self.origin(body);
+        if self.at != Some(at) {
+            self.at = Some(at);
+            if let Some(bridge) = self.bridge.upgrade() {
+                let (handle, c) = {
+                    let w = self.win.lock();
+                    (w.handle, w.move_serial)
+                };
+                bridge.push(Event { handle, kind: wb::EV_MOVED, a: at.0 as i64 as u64, b: at.1 as i64 as u64, c });
+            }
+        }
+    }
+
+    fn take_move_to(&mut self) -> Option<(i32, i32)> {
+        let to = self.win.lock().move_to.take()?;
+        self.at = None;
+        Some(to)
+    }
+
+    fn take_raise(&mut self) -> bool {
+        core::mem::take(&mut self.win.lock().raise_asked)
+    }
+
+    fn pressed_beside(&mut self) {
+        self.push(wb::EV_CANCEL, 0, 0);
     }
 }
 

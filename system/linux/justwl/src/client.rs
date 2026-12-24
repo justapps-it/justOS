@@ -74,6 +74,8 @@ struct Win {
     parent: u64,
     /// A title row of the program's own ([`own_title`]).
     own_title: bool,
+    /// It is a sheet of the desktop's, with no frame ([`Top::spot`]).
+    sheet: bool,
     /// What the desktop was told last.
     sent: (String, bool, u64, bool),
 }
@@ -93,6 +95,7 @@ impl Win {
             ended: false,
             parent,
             own_title: false,
+            sheet: false,
         }))
     }
 
@@ -104,6 +107,9 @@ impl Win {
         if self.ended {
             bridge::close(self.handle);
             self.handle = 0;
+            return;
+        }
+        if self.sheet {
             return;
         }
         if self.sent.0 != self.title {
@@ -177,6 +183,8 @@ enum Iface {
     DmabufFeedback,
     DmabufParams,
     Placement,
+    Tray,
+    TrayIcon,
 }
 
 /// The globals, by name (index + 1), with the versions offered.
@@ -195,7 +203,10 @@ const GLOBALS: &[(&str, u32, Iface)] = &[
     ("zwp_relative_pointer_manager_v1", 1, Iface::RelManager),
     // Ours: Wine tells which window an owned one belongs to, and where it
     // goes over it (tools/linux/wine/winewayland-placement.patch).
-    ("justos_placement_v1", 1, Iface::Placement),
+    ("justos_placement_v1", 2, Iface::Placement),
+    // Ours too: the icons of Windows's notification area, next to the dock's
+    // status (tools/linux/wine/winewayland-tray.patch).
+    ("justos_tray_v1", 1, Iface::Tray),
     // Only offered with a GPU's render node (render_node()).
     ("zwp_linux_dmabuf_v1", 4, Iface::Dmabuf),
 ];
@@ -349,6 +360,52 @@ struct Top {
     /// window can draw a title row of its own.
     owner: u32,
     at: Option<(i32, i32)>,
+    /// A window without a frame, at a place of its own on the screen, and
+    /// whether it takes the keys: the menu of a tray icon, a notice in the
+    /// corner. It is a sheet of the desktop's, not a window.
+    spot: Option<((i32, i32), bool)>,
+    /// Where the window's content is on the screen, once the desktop said.
+    screen: Option<(i32, i32)>,
+}
+
+/// A sheet of the desktop's ([`wb::SHEET`]): a popup, or a floating
+/// subsurface of a Windows program (a menu, a tip), with what is on it. It
+/// is shown whole where it is, out of its window too.
+struct Sheet {
+    handle: u64,
+    /// The desktop was told: its window, its place there and how it takes
+    /// the pointer.
+    told: (u64, (i32, i32), u64),
+    frame: Canvas,
+    /// What changed since its last frame (window units; empty: only that
+    /// the client committed something).
+    dirty: Option<Rect>,
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        bridge::close(self.handle);
+    }
+}
+
+/// An icon of the tray ([`wb::TRAY`]).
+#[derive(Default)]
+struct TrayIcon {
+    handle: u64,
+    /// The program's file name, and what it says of itself.
+    program: String,
+    tip: String,
+    /// Its picture: pixels, and how many in a row.
+    px: Vec<u32>,
+    w: i32,
+    /// The desktop was not told of the last change yet.
+    changed: bool,
+}
+
+impl Drop for TrayIcon {
+    fn drop(&mut self) {
+        bridge::tray_close(self.handle);
+    }
 }
 
 /// A toplevel's minimised state ([`Top::iconic`]).
@@ -387,6 +444,8 @@ struct Sub {
     parent: u32,
     x: i32,
     y: i32,
+    /// A window of its own to its program (a menu, a tip): a sheet.
+    float: bool,
 }
 
 enum Role {
@@ -539,6 +598,10 @@ struct Client {
     out: Out,
     objs: BTreeMap<u32, Obj>,
     surfs: BTreeMap<u32, Surface>,
+    /// The popups and floating subsurfaces shown, by their surface.
+    sheets: BTreeMap<u32, Sheet>,
+    /// The icons in the tray, by their object.
+    icons: BTreeMap<u32, TrayIcon>,
     inbox: Arc<Inbox>,
     serial: u32,
     keymap: keymap::Keymap,
@@ -551,6 +614,13 @@ struct Client {
     held: u64,
     /// Frame callbacks of surfaces on no window: when to answer them.
     timers: Vec<(u64, u32)>,
+    /// The toplevel that lost the focus on the desktop, and when the client
+    /// is told: at once, or not at all, if another of its windows gets it.
+    unfocus: Option<(u64, u32)>,
+    /// The buttons held since a press on one of its surfaces, and whether
+    /// the pointer is on none of them now: the one pressed has it still.
+    buttons: Vec<u32>,
+    outside: bool,
     clip: Clip,
     dead: bool,
 }
@@ -573,6 +643,9 @@ struct Clip {
 
 /// Text types a data source may offer, the best first; ours are all UTF-8.
 const TEXT_TYPES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
+/// How long after a window lost the focus its client is told, if no other
+/// window of its got it (ms): the desktop tells both within a frame.
+const UNFOCUS_MS: u64 = 60;
 /// How long a transfer of the clipboard's text may take (ms).
 const CLIP_TIME: u64 = 5000;
 
@@ -599,6 +672,8 @@ fn client(sock: UnixStream, pid: u32, inbox: Arc<Inbox>, name: &str) -> Client {
         out: Out::default(),
         objs,
         surfs: BTreeMap::new(),
+        sheets: BTreeMap::new(),
+        icons: BTreeMap::new(),
         inbox,
         serial: 0,
         keymap: keymap::Keymap::default(),
@@ -607,6 +682,9 @@ fn client(sock: UnixStream, pid: u32, inbox: Arc<Inbox>, name: &str) -> Client {
         mods: 0,
         held: 0,
         timers: Vec::new(),
+        unfocus: None,
+        buttons: Vec::new(),
+        outside: false,
         clip: Clip { told: 0, source: None, own: Arc::new(AtomicU64::new(0)), text: Arc::new(String::new()), next_id: 0xff00_0000 },
         dead: false,
     }
@@ -617,7 +695,7 @@ impl Client {
         crate::debug!("client {} connected", self.pid);
         let mut checked = crate::sys::uptime_ms();
         loop {
-            let wait = match self.timers.iter().map(|t| t.0).min() {
+            let wait = match self.timers.iter().map(|t| t.0).chain(self.unfocus.map(|u| u.0)).min() {
                 Some(t) => t.saturating_sub(crate::sys::uptime_ms()).clamp(1, 1000),
                 None => 1000,
             };
@@ -649,6 +727,8 @@ impl Client {
             self.sync_clip();
             self.fire_timers();
             self.sync_windows();
+            self.sync_sheets();
+            self.sync_icons();
             self.flush();
             if !open || self.dead {
                 break;
@@ -879,7 +959,7 @@ impl Client {
                 }
                 self.add(id, Iface::Subsurface, 1, Data::Surface(surf));
                 if let Some(s) = self.surfs.get_mut(&surf) {
-                    s.role = Role::Sub(Sub { parent, x: 0, y: 0 });
+                    s.role = Role::Sub(Sub { parent, x: 0, y: 0, float: false });
                 }
                 if let Some(p) = self.surfs.get_mut(&parent) {
                     p.stack.push(surf);
@@ -1061,7 +1141,42 @@ impl Client {
                 let at = (op == 0).then(|| (a.int(), a.int()));
                 self.place_owned(surf, owner, at);
             }
+            // detach: the subsurface is a window of its own.
+            (Iface::Placement, 2) => {
+                let surf = a.uint();
+                if let Some(Surface { role: Role::Sub(b), .. }) = self.surfs.get_mut(&surf) {
+                    b.float = true;
+                }
+            }
+            // spot: the toplevel has no frame, and a place on the screen.
+            (Iface::Placement, 3) => {
+                let (surf, x, y, keys) = (a.uint(), a.int(), a.int(), a.uint());
+                self.place_on_screen(surf, (x, y), keys != 0);
+            }
+            // move: the program put its window at a place of the screen.
+            (Iface::Placement, 4) => {
+                let (surf, x, y, serial) = (a.uint(), a.int(), a.int(), a.uint());
+                if let Some(s) = self.surfs.get(&surf) {
+                    let (gx, gy) = s.geometry_offset();
+                    bridge::move_to(self.handle_of(surf), (x + gx, y + gy), serial);
+                }
+            }
+            // raise: it brought it to the front.
+            (Iface::Placement, 5) => {
+                let surf = a.uint();
+                bridge::raise(self.handle_of(surf));
+            }
             (Iface::Placement, _) => {}
+            // justos_tray_v1.create_icon
+            (Iface::Tray, 0) => {
+                let (id, program) = (a.uint(), a.text());
+                self.add(id, Iface::TrayIcon, 1, Data::None);
+                let mut icon = TrayIcon::default();
+                (icon.program, icon.changed) = (program, true);
+                self.icons.insert(id, icon);
+            }
+            (Iface::Tray, _) => {}
+            (Iface::TrayIcon, _) => self.tray_icon_request(obj, op, a),
             (Iface::DecoManager, 0) => self.destroyed(obj),
             (Iface::DecoManager, 1) => {
                 let (id, top) = (a.uint(), a.uint());
@@ -1266,6 +1381,7 @@ impl Client {
                     self.compose(t, None);
                 }
             }
+            // A sheet follows once these requests are all read.
             1 => {
                 let (x, y) = (a.int(), a.int());
                 if let Some(Surface { role: Role::Sub(b), .. }) = self.surfs.get_mut(&surf) {
@@ -1319,6 +1435,8 @@ impl Client {
                     parent: 0,
                     owner: 0,
                     at: None,
+                    spot: None,
+                    screen: None,
                 });
             }
             2 => {
@@ -1501,6 +1619,55 @@ impl Client {
             let mut w = w.lock();
             (w.parent, w.sent.2) = (parent, parent);
             bridge::place(w.handle, parent, at);
+        }
+    }
+
+    /// Toplevel `surf` of a Windows program is a sheet, at `at` of the
+    /// screen; with `keys`, it has the keyboard until the user turns to
+    /// something else.
+    fn place_on_screen(&mut self, surf: u32, at: (i32, i32), keys: bool) {
+        let Some(Surface { role: Role::Top(t), .. }) = self.surfs.get_mut(&surf) else { return };
+        t.spot = Some((at, keys));
+        if let Some(w) = t.win.as_ref().map(|w| w.lock()).filter(|w| w.sheet) {
+            bridge::sheet(w.handle, &self.inbox, surf, 0, at, sheet_input(keys));
+        }
+    }
+
+    fn tray_icon_request(&mut self, obj: u32, op: u16, a: &mut Args<'_>) {
+        if op == 0 {
+            self.icons.remove(&obj);
+            return self.destroyed(obj);
+        }
+        let Some(icon) = self.icons.get_mut(&obj) else { return };
+        match op {
+            // set_image: a copy, the buffer is the client's again.
+            1 => {
+                let b = a.uint();
+                if let Some(Data::Buffer(buf)) = self.objs.get(&b).map(|o| &o.data) {
+                    let mut s = Surface::new(0);
+                    import(&mut s, buf, Rect::EMPTY);
+                    (icon.px, icon.w, icon.changed) = (s.px, s.pw, true);
+                    self.out.event(b, 0);
+                }
+            }
+            2 => (icon.tip, icon.changed) = (a.text(), true),
+            // notify
+            3 => {
+                let (title, text) = (a.text(), a.text());
+                self.sync_icons();
+                if let Some(icon) = self.icons.get(&obj) {
+                    bridge::tray_note(icon.handle, &title, &text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Tells the desktop of the tray icons that changed.
+    fn sync_icons(&mut self) {
+        for (&id, i) in self.icons.iter_mut().filter(|(_, i)| i.changed) {
+            i.changed = false;
+            i.handle = bridge::tray(i.handle, &self.inbox, id, &i.program, &i.tip, &i.px, i.w);
         }
     }
 
@@ -1724,7 +1891,9 @@ impl Client {
         let mut framed = false;
         if self.windows && dirty.is_some() {
             let s = self.surfs.get_mut(&id).unwrap();
-            let nc = windows_frame(s);
+            // What is on a sheet is the program's to the edge.
+            let sheet = matches!(&s.role, Role::Top(Top { spot: Some(_), .. }));
+            let nc = if sheet { None } else { windows_frame(s) };
             if let Role::Top(t) = &mut s.role {
                 framed = t.nc != nc;
                 t.nc = nc;
@@ -1756,22 +1925,33 @@ impl Client {
         match (root, shown) {
             (Some(t), Some(_)) => {
                 let full = changed || !matches!(self.surfs.get(&id).map(|s| &s.role), Some(Role::Top(_)) | Some(Role::Sub(_)));
-                if full {
-                    self.compose(t, None);
-                } else if let Some(d) = dirty_units {
-                    let (ox, oy) = self.origin(id, 0);
-                    self.compose(t, Some(Rect::new(d.x + ox, d.y + oy, d.w, d.h)));
+                let (ox, oy) = self.origin(id, 0);
+                let part = match dirty_units {
+                    _ if full => None,
+                    Some(d) => Some(Rect::new(d.x + ox, d.y + oy, d.w, d.h)),
+                    None => Some(Rect::EMPTY),
+                };
+                let on = self.shown_on(id);
+                if on == t {
+                    self.compose(t, part);
+                } else if let Some(s) = self.sheets.get_mut(&on) {
+                    let all = Rect::new(-2 * MAX_W, -2 * MAX_H, 4 * MAX_W, 4 * MAX_H);
+                    let part = part.unwrap_or(all);
+                    s.dirty = Some(s.dirty.map_or(part, |d| d.union(&part)));
                 } else {
-                    self.compose(t, Some(Rect::EMPTY));
+                    self.drawn_soon(id);
                 }
             }
-            _ => {
-                // Not on the screen: answer its frame callbacks soon.
-                let at = crate::sys::uptime_ms() + 16;
-                let frames = core::mem::take(&mut self.surfs.get_mut(&id).unwrap().frames);
-                self.timers.extend(frames.into_iter().map(|cb| (at, cb)));
-            }
+            _ => self.drawn_soon(id),
         }
+    }
+
+    /// Surface `id` is not on the screen (or not yet): its frame callbacks
+    /// are answered soon.
+    fn drawn_soon(&mut self, id: u32) {
+        let at = crate::sys::uptime_ms() + 16;
+        let frames = core::mem::take(&mut self.surfs.get_mut(&id).unwrap().frames);
+        self.timers.extend(frames.into_iter().map(|cb| (at, cb)));
     }
 
     fn commit_toplevel(&mut self, id: u32, _changed: bool, _dirty: Option<Rect>) {
@@ -1809,7 +1989,7 @@ impl Client {
     fn grow(&mut self, id: u32) {
         let now = self.window_size(id);
         let Some(Surface { role: Role::Top(t), mapped: true, .. }) = self.surfs.get_mut(&id) else { return };
-        let Some(win) = &t.win else { return };
+        let Some(win) = t.win.as_ref().filter(|_| t.spot.is_none()) else { return };
         let was = core::mem::replace(&mut t.was, now);
         let still = t.iconic == Iconic::No && !t.maximized && !iconic_size(now.0, now.1);
         if still && grows_itself(was, now, t.asked, crate::sys::uptime_ms().saturating_sub(t.asked_at)) {
@@ -1847,18 +2027,30 @@ impl Client {
             return;
         }
         let parent = self.handle_of(parent);
+        let spot = match self.surfs.get(&id).map(|s| &s.role) {
+            Some(Role::Top(t)) => t.spot,
+            _ => None,
+        };
         // A Windows program installed from the launcher has its own icon.
-        let handle = bridge::create(&self.inbox, id, self.pid, w, h, parent, &title, &app_id, at);
+        let handle = match spot {
+            Some((at, keys)) => bridge::sheet(0, &self.inbox, id, 0, at, sheet_input(keys)),
+            None => bridge::create(&self.inbox, id, self.pid, w, h, parent, &title, &app_id, at),
+        };
         if handle == 0 {
             return;
         }
         let win = Win::new(title.clone(), w, h, handle, parent);
+        win.lock().sheet = spot.is_some();
         if let Some(Surface { role: Role::Top(t), .. }) = self.surfs.get_mut(&id) {
             t.win = Some(win.clone());
             // It started minimised.
             if t.iconic != Iconic::No {
                 bridge::request_minimize(handle, true);
             }
+        }
+        if spot.is_some() {
+            self.compose(id, None);
+            return crate::info!("sheet {w}x{h} at {:?} of process {}", spot.map(|s| s.0), self.pid);
         }
         self.adopt(id, handle);
         self.update_resizable(id);
@@ -1992,27 +2184,80 @@ impl Client {
 
     /// Where a popup goes, relative to its parent's window geometry: as its
     /// positioner says, then moved (flipped, slid, shrunk, as it allows) to
-    /// stay inside the window.
+    /// stay on the monitor its window is on.
     fn place(&self, parent: u32, p: &Positioner) -> Rect {
         let (ox, oy) = self.geometry_origin(parent, 0);
-        let (ww, wh) = match self.root(parent).and_then(|t| self.surfs.get(&t)) {
+        let (size, screen) = match self.root(parent).and_then(|t| self.surfs.get(&t)) {
             Some(Surface { role: Role::Top(t), .. }) => match &t.win {
-                Some(w) => w.lock().area,
-                None => self.window_size(parent),
+                Some(w) => (w.lock().area, t.screen.or(t.spot.map(|s| s.0))),
+                None => (self.window_size(parent), None),
             },
-            _ => (MAX_W, MAX_H),
+            _ => ((MAX_W, MAX_H), None),
         };
-        let bounds = Rect::new(-ox, -oy, ww, wh);
+        let bounds = match screen {
+            Some((x, y)) => {
+                let m = monitor_of(Rect::new(x, y, size.0, size.1), &screens());
+                Rect::new(m.x - x - ox, m.y - y - oy, m.w, m.h)
+            }
+            // The desktop has not said where the window is yet: inside it.
+            None => Rect::new(-ox, -oy, size.0, size.1),
+        };
         place(p, bounds)
+    }
+
+    /// Is `id` shown as a sheet, over its window?
+    fn floats(&self, id: u32) -> bool {
+        matches!(self.surfs.get(&id).map(|s| &s.role), Some(Role::Popup(_) | Role::Sub(Sub { float: true, .. })))
+    }
+
+    /// What surface `id` is drawn on: a sheet's surface, or its toplevel.
+    fn shown_on(&self, mut id: u32) -> u32 {
+        for _ in 0..32 {
+            match self.surfs.get(&id).map(|s| &s.role) {
+                Some(Role::Sub(b)) if !b.float => id = b.parent,
+                _ => break,
+            }
+        }
+        id
+    }
+
+    /// What floats over toplevel `t`: its popups and the floating
+    /// subsurfaces, bottom to top.
+    fn floating(&self, t: u32) -> Vec<u32> {
+        let Some(Surface { role: Role::Top(top), .. }) = self.surfs.get(&t) else { return Vec::new() };
+        let mut found = top.popups.clone();
+        let mut look = vec![t];
+        while let Some(id) = look.pop() {
+            for &c in self.surfs.get(&id).map_or(&[][..], |s| &s.stack).iter().filter(|&&c| c != id) {
+                if self.floats(c) {
+                    found.push(c);
+                }
+                look.push(c);
+            }
+        }
+        found
+    }
+
+    /// The part of its window that `id` takes, with the subsurfaces on it
+    /// (window units; also out of the window).
+    fn reach(&self, id: u32, depth: u32) -> Rect {
+        let Some(s) = self.surfs.get(&id).filter(|_| depth < 32) else { return Rect::EMPTY };
+        let mut r = Rect::EMPTY;
+        if s.mapped {
+            let ((x, y), (w, h)) = (self.origin(id, 0), s.size());
+            r = Rect::new(x, y, w, h);
+        }
+        for &c in s.stack.iter().filter(|&&c| c != id && !self.floats(c)) {
+            r = r.union(&self.reach(c, depth + 1));
+        }
+        r
     }
 
     /// The surface at (x, y) of a window, and the point on it.
     fn hit(&self, t: u32, x: i32, y: i32) -> Option<(u32, i32, i32)> {
-        if let Some(Surface { role: Role::Top(top), .. }) = self.surfs.get(&t) {
-            for &p in top.popups.iter().rev() {
-                if let Some(h) = self.hit_tree(p, x, y, 0) {
-                    return Some(h);
-                }
+        for &f in self.floating(t).iter().rev() {
+            if let Some(h) = self.hit_tree(f, x, y, 0) {
+                return Some(h);
             }
         }
         self.hit_tree(t, x, y, 0)
@@ -2025,6 +2270,9 @@ impl Client {
         }
         for &c in s.stack.iter().rev() {
             if c != id {
+                if self.floats(c) {
+                    continue;
+                }
                 if let Some(h) = self.hit_tree(c, x, y, depth + 1) {
                     return Some(h);
                 }
@@ -2054,7 +2302,6 @@ impl Client {
         let Some(s @ Surface { role: Role::Top(top), .. }) = self.surfs.get(&t) else { return };
         let Some(win) = top.win.clone() else { return };
         let k = s.pixel_scale().clamp(1, gfx::MAX_SCALE);
-        let popups = top.popups.clone();
         let mut win = win.lock();
         let mut dirty = dirty;
         if win.frame.w != w || win.frame.h != h || win.frame.scale() != k {
@@ -2062,18 +2309,14 @@ impl Client {
             dirty = None;
         }
         win.size = (w, h);
+        if win.sheet {
+            win.area = (w, h);
+        }
         let full = Rect::new(0, 0, win.frame.pixel_width(), win.frame.pixel_height());
         let clip = dirty.map_or(full, |d| Rect::new(d.x * k, d.y * k, d.w * k, d.h * k).intersect(&full));
         if !clip.is_empty() {
-            let pw = win.frame.pixel_width();
-            for y in clip.y..clip.bottom() {
-                let row = (y * pw) as usize;
-                win.frame.px[row + clip.x as usize..row + clip.right() as usize].fill(0);
-            }
-            self.paint(t, &mut win.frame, clip, 0);
-            for p in popups {
-                self.paint(p, &mut win.frame, clip, 0);
-            }
+            clear(&mut win.frame, clip);
+            self.paint(t, &mut win.frame, clip, (0, 0), 0);
         }
         win.generation += 1;
         let (pw, ph) = (win.frame.pixel_width(), win.frame.pixel_height());
@@ -2081,20 +2324,83 @@ impl Client {
         bridge::present(win.handle, &win.frame.px, pw, ph, k, (d.x, d.y, d.w, d.h));
     }
 
-    /// Draws a surface and its subsurfaces, in their order.
-    fn paint(&self, id: u32, frame: &mut Canvas, clip: Rect, depth: u32) {
+    /// Draws a surface and its subsurfaces, in their order, in a frame whose
+    /// corner is at `from` of the window. What floats has a frame of its own.
+    fn paint(&self, id: u32, frame: &mut Canvas, clip: Rect, from: (i32, i32), depth: u32) {
         let Some(s) = self.surfs.get(&id) else { return };
         if depth > 32 {
             return;
         }
         for &c in &s.stack {
             if c != id {
-                self.paint(c, frame, clip, depth + 1);
+                if !self.floats(c) {
+                    self.paint(c, frame, clip, from, depth + 1);
+                }
             } else if s.mapped && !(depth > 0 && self.windows && shadow(s)) {
                 let (x, y) = self.origin(id, 0);
-                blit(frame, clip, s, x, y);
+                blit(frame, clip, s, x - from.0, y - from.1);
             }
         }
+    }
+
+    /// Shows what floats over the windows as it is now, each on a sheet, and
+    /// takes the sheets away of what is gone.
+    fn sync_sheets(&mut self) {
+        let mut now: Vec<(u32, u64)> = Vec::new();
+        for (&t, s) in &self.surfs {
+            let Role::Top(Top { win: Some(w), .. }) = &s.role else { continue };
+            // On a sheet itself (the menu of a tray icon): no window has it.
+            let handle = w.lock().handle;
+            if handle != 0 {
+                now.extend(self.floating(t).into_iter().map(|f| (f, handle)));
+            }
+        }
+        now.retain(|&(f, _)| !self.reach(f, 0).is_empty() && !(self.windows && self.surfs.get(&f).is_some_and(shadow)));
+        self.sheets.retain(|id, _| now.iter().any(|n| n.0 == *id));
+        for (id, parent) in now {
+            self.show_sheet(id, parent);
+        }
+    }
+
+    fn show_sheet(&mut self, id: u32, parent: u64) {
+        let at = self.reach(id, 0);
+        let (w, h) = (at.w.clamp(1, MAX_W), at.h.clamp(1, MAX_H));
+        let Some(s) = self.surfs.get(&id) else { return };
+        let k = s.pixel_scale().clamp(1, gfx::MAX_SCALE);
+        // An input region with nothing in it: the pointer goes through.
+        let blind = s.input.as_ref().is_some_and(|r| r.0.iter().all(|(add, r)| !add || r.is_empty()));
+        let told = (parent, (at.x, at.y), if blind { wb::SHEET_BLIND } else { wb::SHEET_POINTER });
+        let mut sheet = match self.sheets.remove(&id) {
+            Some(mut s) => {
+                if s.told != told {
+                    s.told = told;
+                    bridge::sheet(s.handle, &self.inbox, id, told.0, told.1, told.2);
+                }
+                s
+            }
+            None => {
+                let handle = bridge::sheet(0, &self.inbox, id, told.0, told.1, told.2);
+                if handle == 0 {
+                    return;
+                }
+                Sheet { handle, told, frame: Canvas::new_layer(1, 1), dirty: Some(at) }
+            }
+        };
+        if (sheet.frame.w, sheet.frame.h, sheet.frame.scale()) != (w, h, k) {
+            sheet.frame = Canvas::new_layer_at(w, h, k);
+            sheet.dirty = Some(at);
+        }
+        if let Some(d) = sheet.dirty.take() {
+            let full = Rect::new(0, 0, w * k, h * k);
+            let clip = Rect::new((d.x - at.x) * k, (d.y - at.y) * k, d.w * k, d.h * k).intersect(&full);
+            if !clip.is_empty() {
+                clear(&mut sheet.frame, clip);
+                self.paint(id, &mut sheet.frame, clip, (at.x, at.y), 0);
+            }
+            let clip = if clip.is_empty() { Rect::EMPTY } else { clip };
+            bridge::present(sheet.handle, &sheet.frame.px, w * k, h * k, k, (clip.x, clip.y, clip.w, clip.h));
+        }
+        self.sheets.insert(id, sheet);
     }
 
     // ------------------------------------------------------------------------
@@ -2106,13 +2412,31 @@ impl Client {
         // in an event is a protocol error for libwayland, and Wine then ends
         // the program with exit code 1 (the .NET installer AutoCAD runs
         // "failed" so, after installing everything).
+        match ev {
+            Input::Drawn if self.sheets.contains_key(&t) => return self.drawn(t),
+            Input::Tray(button, clicks, x, y) => {
+                if self.icons.contains_key(&t) {
+                    self.out.event(t, 0).uint(button).uint(clicks).int(x).int(y);
+                }
+                return;
+            }
+            _ => {}
+        }
         if !matches!(self.surfs.get(&t).map(|s| &s.role), Some(Role::Top(_))) {
             return;
         }
         let time = now();
         match ev {
             Input::Motion(x, y) => {
-                let hit = self.hit(t, x, y);
+                let mut hit = self.hit(t, x, y);
+                self.outside = false;
+                if let Some((s, _)) = self.pointer.filter(|_| hit.is_none() && !self.buttons.is_empty()) {
+                    // Dragged out of everything (text being selected): the
+                    // surface that was pressed goes on hearing of it.
+                    let (ox, oy) = self.origin(s, 0);
+                    hit = Some((s, x - ox, y - oy));
+                    self.outside = true;
+                }
                 let serial = self.next_serial();
                 let pointers = self.objects_of(Iface::Pointer);
                 match (self.pointer, hit) {
@@ -2140,17 +2464,9 @@ impl Client {
                 }
                 self.pointer_frame(&pointers);
             }
-            Input::Leave => {
-                if let Some((o, _)) = self.pointer.take() {
-                    let serial = self.next_serial();
-                    let pointers = self.objects_of(Iface::Pointer);
-                    for &(p, _) in &pointers {
-                        self.out.event(p, 1).uint(serial).object(o);
-                    }
-                    self.pointer_frame(&pointers);
-                }
-            }
+            Input::Leave => self.pointer_leaves(),
             Input::Button(b, down) => {
+                self.buttons.retain(|&x| x != b);
                 let in_popup = self.pointer.is_some_and(|(s, _)| self.in_popup(s));
                 if down && !in_popup && self.grabbing(t) {
                     // A click beside an open menu closes it.
@@ -2166,6 +2482,11 @@ impl Client {
                     self.out.event(p, 3).uint(serial).uint(time).uint(b).uint(down as u32);
                 }
                 self.pointer_frame(&pointers);
+                if down {
+                    self.buttons.push(b);
+                } else if self.outside && self.buttons.is_empty() {
+                    self.pointer_leaves();
+                }
             }
             Input::Scroll(lines, cols) => {
                 if self.pointer.is_none() {
@@ -2205,9 +2526,17 @@ impl Client {
                 // already (its dialog, raised over it).
                 if on {
                     let target = self.keyboard_target(t);
+                    self.unfocus = None;
                     self.focus_keyboard(Some(target));
-                } else if self.keyboard.is_some_and(|k| self.root(k).is_none_or(|r| r == t)) {
-                    self.focus_keyboard(None);
+                } else if self.has_keys(t) {
+                    // The client is told a little later: had it another
+                    // window that gets them, it would think that the user
+                    // left it (a game would pause for its own dialog).
+                    self.unfocus = Some((crate::sys::uptime_ms() + UNFOCUS_MS, t));
+                }
+                // The user turned to something else: open menus go.
+                if !on && self.grabbing(t) {
+                    self.dismiss_popups(t);
                 }
                 if let Some(Surface { role: Role::Top(top), .. }) = self.surfs.get(&t) {
                     if top.xdg.sent {
@@ -2230,8 +2559,27 @@ impl Client {
                 if before != (w, h) || self.window_size(t) != (w, h) {
                     self.reconfigure(t);
                 }
-                // Popups may need to move to stay inside.
                 self.compose(t, None);
+            }
+            Input::Moved(x, y, serial) => {
+                let Some(s) = self.surfs.get_mut(&t) else { return };
+                let (gx, gy) = s.geometry_offset();
+                if let Role::Top(top) = &mut s.role {
+                    top.screen = Some((x, y));
+                }
+                for (p, v) in self.objects_of(Iface::Placement) {
+                    if v >= 2 {
+                        self.out.event(p, 0).object(t).int(x - gx).int(y - gy).uint(serial);
+                    }
+                }
+            }
+            Input::Cancel => {
+                self.dismiss_popups(t);
+                for (p, v) in self.objects_of(Iface::Placement) {
+                    if v >= 2 {
+                        self.out.event(p, 1).object(t);
+                    }
+                }
             }
             Input::Relative(dx, dy) => {
                 if self.pointer.is_none() {
@@ -2245,6 +2593,7 @@ impl Client {
                 self.pointer_frame(&pointers);
             }
             Input::Drawn => self.drawn(t),
+            Input::Tray(..) => {}
             // Back from the dock: active, which a Windows program takes
             // as its restore.
             Input::Restore => {
@@ -2490,7 +2839,12 @@ impl Client {
 
     /// The desktop showed window `t`: its frame callbacks are answered.
     fn drawn(&mut self, t: u32) {
-        let ids: Vec<u32> = self.surfs.keys().copied().filter(|&s| self.root(s) == Some(t)).collect();
+        // On it, or on nothing any more (a popup that went).
+        let mine = |s: u32| match self.shown_on(s) {
+            on if on == t => true,
+            on => self.root(s) == Some(t) && !self.sheets.contains_key(&on),
+        };
+        let ids: Vec<u32> = self.surfs.keys().copied().filter(|&s| mine(s)).collect();
         let time = now();
         for s in ids {
             let frames = core::mem::take(&mut self.surfs.get_mut(&s).unwrap().frames);
@@ -2515,6 +2869,29 @@ impl Client {
         for cb in due {
             self.done(cb, time);
         }
+        if let Some((_, w)) = self.unfocus.filter(|u| u.0 <= t) {
+            self.unfocus = None;
+            if self.has_keys(w) {
+                self.focus_keyboard(None);
+            }
+        }
+    }
+
+    /// Does toplevel `t`, or a menu of its, have the keys?
+    fn has_keys(&self, t: u32) -> bool {
+        self.keyboard.is_some_and(|k| self.root(k).is_none_or(|r| r == t))
+    }
+
+    fn pointer_leaves(&mut self) {
+        self.buttons.clear();
+        self.outside = false;
+        let Some((o, _)) = self.pointer.take() else { return };
+        let serial = self.next_serial();
+        let pointers = self.objects_of(Iface::Pointer);
+        for &(p, _) in &pointers {
+            self.out.event(p, 1).uint(serial).object(o);
+        }
+        self.pointer_frame(&pointers);
     }
 }
 
@@ -2858,6 +3235,34 @@ fn blit(frame: &mut Canvas, clip: Rect, s: &Surface, x: i32, y: i32) {
     }
 }
 
+fn sheet_input(keys: bool) -> u64 {
+    if keys {
+        wb::SHEET_KEYS
+    } else {
+        wb::SHEET_POINTER
+    }
+}
+
+/// Empties a part (pixels) of a frame.
+fn clear(frame: &mut Canvas, part: Rect) {
+    let pw = frame.pixel_width();
+    for y in part.y..part.bottom() {
+        let row = (y * pw) as usize;
+        frame.px[row + part.x as usize..row + part.right() as usize].fill(0);
+    }
+}
+
+/// The monitor most of `r` is on (the primary if it is on none).
+fn monitor_of(r: Rect, monitors: &[Rect]) -> Rect {
+    let shared = |m: &Rect| {
+        let i = m.intersect(&r);
+        i.w.max(0) as i64 * i.h.max(0) as i64
+    };
+    let most = monitors.iter().map(shared).max().unwrap_or(0);
+    let found = monitors.iter().find(|m| shared(m) == most);
+    found.copied().unwrap_or(Rect::new(0, 0, MAX_W, MAX_H))
+}
+
 /// xdg_positioner's anchors and gravities: none, top, bottom, left, right,
 /// top left, bottom left, top right, bottom right.
 fn edge_point(r: Rect, e: u32) -> (i32, i32) {
@@ -3042,6 +3447,8 @@ mod tests {
             parent: 0,
             owner: 0,
             at: None,
+            spot: None,
+            screen: None,
         });
         assert_eq!(windows_frame(&s), None);
     }
@@ -3095,12 +3502,198 @@ mod tests {
         c.sync_windows();
         send(&mut c, 5, 0, &[20, 10, 300, 250]);
         c.sync_windows();
-        let calls = bridge::CALLS.lock().unwrap().clone();
+        let calls = bridge::calls();
         let made: Vec<_> = calls.iter().filter(|c| c.0 == wb::CREATE).map(|c| (c.1[3], c.1[7])).collect();
         assert_eq!(made, [(0, wb::NO_PLACE), (1, 40 | (-80i32 as u32 as u64) << 32), (1, wb::NO_PLACE)]);
         let moved: Vec<_> = calls.iter().filter(|c| c.0 == wb::PLACE).map(|c| (c.1[0], c.1[1], c.1[2])).collect();
         assert_eq!(moved, [(2, 1, 300 | 250 << 32)]);
         assert!(calls.iter().all(|c| c.0 != wb::PARENT), "still its owner's");
+    }
+
+    /// A Wine client with the globals the tests use: 3 the compositor, 4
+    /// xdg_wm_base, 5 justOS's placement, 6 wl_subcompositor, 7 a pointer
+    /// and 8 a keyboard.
+    fn wine() -> Client {
+        bridge::open_test();
+        let mut c = client(UnixStream::pair().unwrap().0, 1, Inbox::new().unwrap(), "wine64");
+        c.bind(3, Iface::Compositor, 4);
+        c.bind(4, Iface::WmBase, 1);
+        c.bind(5, Iface::Placement, 2);
+        c.bind(6, Iface::Subcompositor, 1);
+        c.add(7, Iface::Pointer, 7, Data::None);
+        c.add(8, Iface::Keyboard, 7, Data::None);
+        c
+    }
+
+    /// The events sent since the last call: object, opcode, arguments.
+    fn events(c: &mut Client) -> Vec<(u32, u16, Vec<i32>)> {
+        let data = core::mem::take(&mut c.out.data);
+        c.out.fds.clear();
+        let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        let (mut at, mut all) = (0, Vec::new());
+        while at < data.len() {
+            let (obj, head) = (word(at), word(at + 4));
+            let len = (head >> 16) as usize;
+            all.push((obj, head as u16, (at + 8..at + len).step_by(4).map(|a| word(a) as i32).collect()));
+            at += len;
+        }
+        all
+    }
+
+    /// A subsurface `id` of `parent`, `w` x `h` of colour `px` at `at`.
+    fn sub(c: &mut Client, id: u32, parent: u32, at: (i32, i32), size: (i32, i32), px: u32) {
+        send(c, 3, 0, &[id]);
+        send(c, 6, 1, &[id + 1, id, parent]);
+        send(c, id + 1, 1, &[at.0 as u32, at.1 as u32]);
+        let s = c.surfs.get_mut(&id).unwrap();
+        (s.pw, s.ph) = size;
+        s.px = vec![px; (size.0 * size.1) as usize];
+        s.mapped = true;
+    }
+
+    fn at(x: i32, y: i32) -> u64 {
+        x as u32 as u64 | (y as u32 as u64) << 32
+    }
+
+    #[test]
+    fn menus_reach_out_of_their_window() {
+        use justdk::wlbridge as wb;
+        let mut c = wine();
+        toplevel(&mut c, 10);
+        show(&mut c, 10);
+        // One inside the window, as a picture of Direct3D's; a menu.
+        sub(&mut c, 20, 10, (10, 10), (20, 20), 0xff00_ff00);
+        sub(&mut c, 30, 10, (150, 80), (120, 90), 0xffff_0000);
+        send(&mut c, 5, 2, &[30]);
+        c.compose(10, None);
+        c.sync_sheets();
+        let calls = bridge::calls();
+        let sheets: Vec<_> = calls.iter().filter(|c| c.0 == wb::SHEET).map(|c| c.1).collect();
+        assert_eq!(sheets, [[0, 1, at(150, 80), wb::SHEET_POINTER, 0, 0, 0, 0]]);
+        let shown: Vec<_> = calls.iter().filter(|c| c.0 == wb::PRESENT && c.1[0] == 101).map(|c| (c.1[2], c.1[3])).collect();
+        assert_eq!(shown, [(120, 90)]);
+        let Some(Surface { role: Role::Top(Top { win: Some(w), .. }), .. }) = c.surfs.get(&10) else { panic!() };
+        let w = w.lock();
+        assert_eq!((w.frame.px[15 * 200 + 15], w.frame.px[90 * 200 + 160]), (0xff00_ff00, 0xffff_ffff));
+        drop(w);
+        // The pointer on it, past the window's edge; back in the window.
+        c.input(10, Input::Motion(230, 130));
+        c.input(10, Input::Motion(5, 5));
+        let moves: Vec<_> = events(&mut c).into_iter().filter(|e| e.0 == 7 && e.1 == 0).map(|e| e.2[1..].to_vec()).collect();
+        assert_eq!(moves, [vec![30, 80 * 256, 50 * 256], vec![10, 5 * 256, 5 * 256]]);
+        // It moves; then it goes.
+        send(&mut c, 31, 1, &[-20i32 as u32, 100]);
+        c.sync_sheets();
+        assert_eq!(bridge::calls().last().unwrap().1[..4], [101, 1, at(-20, 100), wb::SHEET_POINTER]);
+        send(&mut c, 31, 0, &[]);
+        c.sync_sheets();
+        assert_eq!(bridge::calls().iter().filter(|c| c.0 == wb::CLOSE).map(|c| c.1[0]).collect::<Vec<_>>(), [101]);
+    }
+
+    #[test]
+    fn windows_at_a_place_of_the_screen() {
+        use justdk::wlbridge as wb;
+        let mut c = wine();
+        toplevel(&mut c, 10);
+        send(&mut c, 5, 3, &[10, 900, 500, 1]);
+        show(&mut c, 10);
+        send(&mut c, 5, 3, &[10, 910, 500, 1]);
+        let calls = bridge::calls();
+        assert!(calls.iter().all(|c| c.0 != wb::CREATE), "it is no window");
+        let sheets: Vec<_> = calls.iter().filter(|c| c.0 == wb::SHEET).map(|c| c.1[..4].to_vec()).collect();
+        assert_eq!(sheets, [[0, 0, at(900, 500), wb::SHEET_KEYS], [101, 0, at(910, 500), wb::SHEET_KEYS]]);
+        c.input(10, Input::Focus(true, 0));
+        assert_eq!(c.keyboard, Some(10));
+    }
+
+    #[test]
+    fn windows_moved_by_their_program() {
+        use justdk::wlbridge as wb;
+        let mut c = wine();
+        toplevel(&mut c, 10);
+        show(&mut c, 10);
+        c.input(10, Input::Moved(40, 30, 0));
+        send(&mut c, 5, 4, &[10, 300, -20i32 as u32, 7]);
+        send(&mut c, 5, 5, &[10]);
+        c.input(10, Input::Moved(300, 0, 7));
+        let told: Vec<_> = events(&mut c).into_iter().filter(|e| e.0 == 5).map(|e| (e.1, e.2)).collect();
+        assert_eq!(told, [(0, vec![10, 40, 30, 0]), (0, vec![10, 300, 0, 7])]);
+        let calls = bridge::calls();
+        assert!(calls.contains(&(wb::MOVE_TO, [1, at(300, -20), 7, 0, 0, 0, 0, 0])));
+        assert!(calls.contains(&(wb::RAISE, [1, 0, 0, 0, 0, 0, 0, 0])));
+    }
+
+    #[test]
+    fn focus_between_windows_of_one_program() {
+        let mut c = wine();
+        for id in [10, 20] {
+            toplevel(&mut c, id);
+            show(&mut c, id);
+        }
+        c.input(10, Input::Focus(true, 0));
+        events(&mut c);
+        let keys = |c: &mut Client| events(c).into_iter().filter(|e| e.0 == 8 && e.1 < 3).map(|e| (e.1, e.2[1])).collect::<Vec<_>>();
+        c.input(10, Input::Focus(false, 0));
+        c.fire_timers();
+        assert_eq!(keys(&mut c), [], "not told yet");
+        c.input(20, Input::Focus(true, 0));
+        assert_eq!(keys(&mut c), [(2, 10), (1, 20)]);
+        // Now to a window of another program.
+        c.input(20, Input::Focus(false, 0));
+        c.unfocus.as_mut().unwrap().0 = 0;
+        c.fire_timers();
+        assert_eq!(keys(&mut c), [(2, 20)]);
+    }
+
+    #[test]
+    fn dragging_out_of_a_window() {
+        let mut c = wine();
+        toplevel(&mut c, 10);
+        show(&mut c, 10);
+        c.input(10, Input::Motion(100, 50));
+        c.input(10, Input::Button(0x110, true));
+        events(&mut c);
+        c.input(10, Input::Motion(100, 180));
+        c.input(10, Input::Button(0x110, false));
+        let told: Vec<_> = events(&mut c).into_iter().filter(|e| e.0 == 7 && e.1 != 5).map(|e| e.1).collect();
+        assert_eq!(told, [2, 3, 1], "moved, let go, left");
+        c.input(10, Input::Motion(100, 180));
+        assert_eq!(c.pointer, None);
+    }
+
+    #[test]
+    fn tray_icons() {
+        use justdk::wlbridge as wb;
+        let mut c = wine();
+        c.bind(9, Iface::Tray, 1);
+        let text = |s: &str| {
+            let mut b = s.as_bytes().to_vec();
+            b.push(0);
+            let n = b.len() as u32;
+            b.resize(b.len().div_ceil(4) * 4, 0);
+            core::iter::once(n).chain(b.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap()))).collect::<Vec<u32>>()
+        };
+        send(&mut c, 9, 0, &[&[40], &text("discord.exe")[..]].concat());
+        send(&mut c, 40, 2, &text("Discord"));
+        c.sync_icons();
+        c.sync_icons();
+        send(&mut c, 40, 3, &[text("Ciao"), text("Un messaggio")].concat());
+        c.input(40, Input::Tray(0x111, 1, 600, 700));
+        assert_eq!(events(&mut c), [(40, 0, vec![0x111, 1, 600, 700])]);
+        send(&mut c, 40, 0, &[]);
+        let calls: Vec<_> = bridge::calls().iter().map(|c| (c.0, c.1[0], c.1[5])).collect();
+        assert_eq!(calls, [(wb::TRAY, 0, 7 | 11 << 32), (wb::TRAY_NOTE, 101, 0), (wb::TRAY_CLOSE, 101, 0)]);
+    }
+
+    #[test]
+    fn menus_stay_on_their_monitor() {
+        let two = [Rect::new(0, 0, 1280, 800), Rect::new(1280, 0, 1920, 1080)];
+        assert_eq!(monitor_of(Rect::new(1200, 100, 400, 300), &two), two[1]);
+        assert_eq!(monitor_of(Rect::new(900, 100, 400, 300), &two), two[0]);
+        assert_eq!(monitor_of(Rect::new(-900, 100, 400, 300), &two), two[0]);
+        // A menu below the last line of a window at the bottom goes up.
+        let p = Positioner { w: 100, h: 200, anchor: Rect::new(10, 280, 80, 20), edge: 6, gravity: 8, adjust: 8, ..Positioner::default() };
+        assert_eq!(place(&p, Rect::new(-100, -450, 1280, 800)), Rect::new(10, 80, 100, 200));
     }
 
     #[test]

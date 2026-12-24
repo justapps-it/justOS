@@ -31,10 +31,12 @@ use core::cell::Cell;
 
 mod backdrop;
 mod keys;
+mod sheets;
 mod snip;
 mod shell;
 use backdrop::Backdrop;
 use keys::{draw_cheat, Cheat};
+use sheets::Sheets;
 pub(super) mod widgets;
 mod appwidget;
 use justshell::anim::{EASE, SPRING};
@@ -414,6 +416,8 @@ enum Drag {
     Resize(u32, wm::Handle, wm::R, i32, i32),
     /// A press on a window's content: moves go to the app.
     Body(u32),
+    /// A press on a sheet of no window's (a menu of the tray's).
+    Sheet(u64),
     /// The bar's sliders: the control centre's, the volume or brightness
     /// bar, the song's position.
     Volume,
@@ -567,6 +571,8 @@ struct Desktop {
     /// The wallpaper with the windows at rest on it, as one picture.
     backdrop: Backdrop,
     windows: Vec<Window>,
+    /// What programs show with no frame: their menus and tips.
+    sheets: Sheets,
     next_id: u32,
     drag: Option<Drag>,
     popup: Option<Popup>,
@@ -794,6 +800,9 @@ impl Desktop {
     }
 
     fn focused(&self) -> Option<u32> {
+        if self.sheets.has_keys() {
+            return None;
+        }
         self.windows.iter().rev().find(|w| w.shown(self.space) && !w.app.floating()).map(|w| w.id)
     }
 
@@ -852,6 +861,46 @@ impl Desktop {
             }
             l.damage_over(self.clock_zone());
         }
+    }
+
+    /// What programs did with their windows by themselves: moved them (one
+    /// with a title row of its own that it drags), brought them to the
+    /// front (started again, or from its tray icon).
+    fn window_wishes(&mut self, l: &mut Looper) {
+        let area = self.screen();
+        let moved: Vec<(u32, (i32, i32))> =
+            self.windows.iter_mut().filter_map(|w| w.app.take_move_to().map(|at| (w.id, at))).collect();
+        for (id, at) in moved {
+            let held = match self.drag {
+                Some(Drag::Move(d, ..) | Drag::Resize(d, ..)) => d == id,
+                _ => false,
+            };
+            let Some(w) = self.window_mut(id) else { continue };
+            if !held && !w.zoomed() && !w.minimized && w.snapped.is_none() {
+                let before = w.bounds();
+                let now = w.app.origin(w.body());
+                w.rect.x = (w.rect.x + at.0 - now.0).clamp(area.x - w.rect.w + 80, area.right() - 80);
+                w.rect.y = (w.rect.y + at.1 - now.1).clamp(0, area.bottom() - 60);
+                l.damage_over(before.union(&w.bounds()));
+            }
+            let body = w.body();
+            w.app.placed(body);
+        }
+        let raised: Vec<u32> = self.windows.iter_mut().filter_map(|w| w.app.take_raise().then_some(w.id)).collect();
+        for id in raised {
+            if self.focused() != Some(id) && self.may_raise() {
+                self.raise(l, id);
+            }
+        }
+    }
+
+    /// May a Windows program bring its window to the front? Not over what
+    /// the user is doing elsewhere: when one of them is in front, after a
+    /// press on a tray icon, or while a program is starting (the one open
+    /// already shows itself in its place).
+    fn may_raise(&self) -> bool {
+        let front = self.focused().and_then(|id| self.window(id)).and_then(|w| w.app.pid());
+        front.is_none_or(|p| crate::user::name_of(p).starts_with("wine")) || !self.starting.is_empty() || self.tray_pressed_lately()
     }
 
     // ------------------------------------------------------------------
@@ -2307,13 +2356,18 @@ impl Desktop {
             }
             return;
         }
+        self.press_beside_sheets(l, x, y);
         // The bar, and what it opened (the launchpad, the control centre,
         // the player): a press outside closes those.
-        if self.shell_press(l, x, y) {
+        if self.shell_press(l, x, y, double) {
             return;
         }
         // Arranging the widgets: its buttons and the gallery are on top.
         if self.desk_press_over(l, x, y) {
+            return;
+        }
+        // Menus and tips of programs are over the windows.
+        if self.sheet_press(l, x, y, double) {
             return;
         }
         let covered = self.clock_covered();
@@ -2474,6 +2528,9 @@ impl Desktop {
         }
         if self.shell_key(l, k) {
             return;
+        }
+        if self.sheets.has_keys() {
+            return self.sheet_key(k);
         }
         // The overview, and the desktop beside: with the logo key as in
         // Windows, F3 as on a Mac, Ctrl+Alt+Page Up/Down.
@@ -2666,6 +2723,10 @@ impl Desktop {
                     }
                     return;
                 }
+                Some(Drag::Sheet(h)) => {
+                    self.sheet_drag(h, x, y);
+                    return;
+                }
                 Some(Drag::Volume | Drag::Brightness | Drag::Hud | Drag::Seek | Drag::MVol) => {
                     self.slide(l, x, y);
                     return;
@@ -2690,9 +2751,13 @@ impl Desktop {
         if self.sh.bar.state == BarState::Launch {
             return;
         }
-        // Window buttons light up; the app under the pointer hears of it.
-        let under =
+        // Window buttons light up; the app under the pointer hears of it,
+        // also when a menu of its window is there.
+        let sheet = self.sheet_at(x, y);
+        self.sheet_hover(sheet, x, y);
+        let window =
             self.windows.iter().rev().filter(|w| w.shown(self.space) && !self.moving(w.id)).find(|w| w.rect.contains(x, y)).map(|w| w.id);
+        let under = sheet.map_or(window, |s| s.1);
         if self.hovered != under {
             if let Some(old) = self.hovered.and_then(|id| self.windows.iter_mut().find(|w| w.id == id)) {
                 let body = old.body();
@@ -2704,18 +2769,18 @@ impl Desktop {
             self.hovered = under;
         }
         if let Some(win) = under.and_then(|id| self.windows.iter_mut().find(|w| w.id == id)) {
-            let btn = win.buttons().iter().position(|b| b.contains(x, y));
+            let btn = win.buttons().iter().position(|b| sheet.is_none() && b.contains(x, y));
             if btn != win.hover {
                 win.hover = btn;
                 l.damage(ui::with_shadow(win.title_rect()));
             }
-            let hot = win.menu_rects().iter().position(|r| r.contains(x, y));
+            let hot = win.menu_rects().iter().position(|r| sheet.is_none() && r.contains(x, y));
             if hot != win.menu_hot {
                 win.menu_hot = hot;
                 l.damage(ui::with_shadow(win.title_rect()));
             }
             let body = win.body();
-            let at = if body.contains(x, y) { Some((x - body.x, y - body.y)) } else { None };
+            let at = if sheet.is_some() || body.contains(x, y) { Some((x - body.x, y - body.y)) } else { None };
             if win.app.hover(at, body) {
                 l.damage(body);
             }
@@ -2884,6 +2949,7 @@ impl Desktop {
                     self.act(l, Some(id), action);
                 }
             }
+            Some(Drag::Sheet(h)) => self.sheet_release(h),
             Some(Drag::Move(id, ..)) => {
                 if let Some(zone) = self.snap_preview.take() {
                     l.damage_over(zone.grow(4));
@@ -3350,6 +3416,8 @@ impl View for Desktop {
             || (!self.starting.is_empty() && !self.sh.bar.hidden())
             || self.shell_animating()
             || self.windows.iter().any(|w| w.shown(self.space) && w.app.animating())
+            || self.sheets.stale()
+            || crate::linux::wayland::wishes()
             || self.overview.as_ref().is_some_and(|o| !o.settled || o.closing || o.held.is_some())
             || self.space_hud.is_some()
             || self.swipe.as_ref().is_some_and(|s| s.settle.is_some())
@@ -3369,7 +3437,18 @@ impl View for Desktop {
     fn event(&mut self, l: &mut Looper, ev: Event) -> bool {
         let pointer = matches!(ev, Event::Move { .. } | Event::Press { .. } | Event::Release);
         let was = self.mouse;
+        let pressed = matches!(ev, Event::Press { .. });
         let quit = self.handle(l, ev);
+        if crate::linux::wayland::take_wishes() {
+            self.window_wishes(l);
+        }
+        self.sync_sheets(l);
+        if pressed {
+            self.cancel_menus(match self.drag {
+                Some(Drag::Body(id)) => Some(id),
+                _ => None,
+            });
+        }
         if pointer {
             self.pointer_shape(l, was);
         }
@@ -3419,7 +3498,8 @@ impl Desktop {
                     .iter()
                     .rev()
                     .filter(|w| w.shown(self.space) && !self.moving(w.id))
-                    .find_map(|w| w.hit(x, y));
+                    .find_map(|w| w.hit(x, y))
+                    .filter(|_| self.sheet_at(x, y).is_none());
                 match hit {
                     Some(Hit::Edge(handle)) => Shape::Resize { handle, dir: (0, 0) },
                     _ => Shape::Arrow,
@@ -3452,8 +3532,8 @@ impl Desktop {
         if self.sh.locked {
             // The keypad, the keys, the clock: nothing else.
             match ev {
-                Event::Press { x, y, .. } => {
-                    self.shell_press(l, x, y);
+                Event::Press { x, y, double } => {
+                    self.shell_press(l, x, y, double);
                 }
                 Event::Move { x, y, .. } => {
                     self.mouse = (x, y);
@@ -3482,9 +3562,10 @@ impl Desktop {
                 if self.overview.is_some() || self.sh.ending.is_some() {
                     return false;
                 }
+                self.press_beside_sheets(l, x, y);
                 // The bar: an app's icon (or the bin's) has its menu, the
                 // mark the system's.
-                if self.shell_menu(l, x, y) {
+                if self.shell_menu(l, x, y) || self.sheet_menu(l, x, y) {
                     return false;
                 }
                 let on_window = self
@@ -3494,6 +3575,7 @@ impl Desktop {
                     .filter(|w| w.shown(self.space) && !self.moving(w.id))
                     .find(|w| w.rect.contains(x, y))
                     .map(|w| w.id);
+                self.cancel_menus(on_window.filter(|&id| self.window(id).is_some_and(|w| w.body().contains(x, y))));
                 if let Some(id) = on_window {
                     if let Some(win) = self.window_mut(id) {
                         let b = win.body();
@@ -3529,7 +3611,7 @@ impl Desktop {
                 if self.shell_wheel(l, lines) {
                     return false;
                 }
-                if self.overview.is_some() {
+                if self.overview.is_some() || self.sheet_wheel(lines, 0) {
                     return false;
                 }
                 let space = self.space;
@@ -3541,7 +3623,7 @@ impl Desktop {
             }
             Event::HWheel { cols } => {
                 let (x, y) = self.mouse;
-                if self.overview.is_some() {
+                if self.overview.is_some() || self.sheet_wheel(0, cols) {
                     return false;
                 }
                 let space = self.space;
@@ -3594,6 +3676,10 @@ impl Desktop {
                     if ticked && !w.minimized {
                         let body = w.body();
                         l.damage(w.app.changed(body).map_or(body, |r| r.intersect(&body)));
+                    }
+                    if w.shown(self.space) {
+                        let body = w.body();
+                        w.app.placed(body);
                     }
                     let before = w.bounds();
                     if w.fit_title() {
@@ -3898,6 +3984,7 @@ impl Desktop {
                 f.last = f.last.union(&dst.grow(2));
             }
         }
+        self.draw_sheets(c, r);
         self.draw_dim(c);
         if !self.clock_covered() && r.overlaps(&self.clock_zone()) {
             self.draw_clock(c);
@@ -4002,6 +4089,7 @@ pub fn run(d: &mut Display) {
         blur,
         backdrop: Backdrop::default(),
         windows: Vec::new(),
+        sheets: Sheets::default(),
         next_id: 1,
         drag: None,
         popup: None,

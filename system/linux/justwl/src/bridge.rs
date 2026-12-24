@@ -28,6 +28,14 @@ pub enum Input {
     Relative(i32, i32),
     /// The window, minimised, came back.
     Restore,
+    /// Its content is at (x, y) of the screen now; the last move of the
+    /// client's own that counts in it.
+    Moved(i32, i32, u32),
+    /// A press beside the window while a menu of its is open.
+    Cancel,
+    /// A press on a tray icon: the button, how many in a row, and where on
+    /// the screen.
+    Tray(u32, u32, i32, i32),
 }
 
 /// Input of all the windows of one client: the dispatcher fills it and
@@ -69,7 +77,8 @@ impl Inbox {
 
 pub struct Bridge {
     dev: File,
-    /// Each window's client and toplevel surface.
+    /// Each window's client and toplevel surface (a sheet's surface, a
+    /// tray icon's object).
     owners: Mutex<BTreeMap<u64, (std::sync::Weak<Inbox>, u32)>>,
 }
 
@@ -102,15 +111,39 @@ pub fn open_test() {
     BRIDGE.get_or_init(|| Bridge { dev: File::open("/dev/null").unwrap(), owners: Mutex::new(BTreeMap::new()) });
 }
 
-/// What the tests' desktop was asked; windows get the handles 1, 2...
 #[cfg(test)]
-pub static CALLS: Mutex<Vec<(u64, [u64; 8])>> = Mutex::new(Vec::new());
+thread_local! {
+    static CALLS: std::cell::RefCell<Vec<(u64, [u64; 8])>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
+/// What the desktop of this test was asked so far.
+#[cfg(test)]
+pub fn calls() -> Vec<(u64, [u64; 8])> {
+    CALLS.with_borrow(|c| c.clone())
+}
+
+/// The tests' desktop: a monitor of 1280 x 800; windows get the handles 1,
+/// 2..., sheets and icons 101, 102...
 #[cfg(test)]
 fn call(req: u64, w: &mut [u64; 8]) -> i64 {
-    let mut calls = CALLS.lock().unwrap();
+    let mut calls = calls();
     calls.push((req, *w));
-    if req == wb::CREATE { calls.iter().filter(|c| c.0 == req).count() as i64 } else { 0 }
+    CALLS.with_borrow_mut(|c| c.push((req, *w)));
+    let made = |new: fn(&&(u64, [u64; 8])) -> bool| calls.iter().filter(new).count() as i64;
+    match req {
+        wb::CREATE => made(|c| c.0 == wb::CREATE),
+        wb::SHEET | wb::TRAY if w[0] == 0 => 100 + made(|c| matches!(c.0, wb::SHEET | wb::TRAY) && c.1[0] == 0),
+        wb::SHEET | wb::TRAY => w[0] as i64,
+        wb::INFO => {
+            *w = [1, 1200, 700, 1, 0, 0, 0, 0];
+            0
+        }
+        wb::MONITOR => {
+            *w = [0, 0, 1280, 800, 0, 0, 0, 0];
+            0
+        }
+        _ => 0,
+    }
 }
 
 /// Reads events for as long as the device is open.
@@ -155,6 +188,9 @@ fn route(e: Event) {
         wb::EV_CLOSE => Input::Close,
         wb::EV_RELATIVE => Input::Relative(a, b),
         wb::EV_RESTORE => Input::Restore,
+        wb::EV_MOVED => Input::Moved(a, b, e.c as u32),
+        wb::EV_CANCEL => Input::Cancel,
+        wb::EV_TRAY => Input::Tray(e.a as u32, e.b as u32, e.c as u32 as i32, (e.c >> 32) as u32 as i32),
         _ => return,
     };
     inbox.push(surface, ev);
@@ -253,6 +289,71 @@ pub fn close(h: u64) {
     if h != 0 {
         get().owners.lock().unwrap_or_else(|e| e.into_inner()).remove(&h);
         call(wb::CLOSE, &mut [h, 0, 0, 0, 0, 0, 0, 0]);
+    }
+}
+
+/// The program moved window `h` itself: its content goes to `at` of the
+/// screen ([`wb::MOVE_TO`]).
+pub fn move_to(h: u64, at: (i32, i32), serial: u32) {
+    if h != 0 {
+        call(wb::MOVE_TO, &mut [h, place_word(Some(at)), serial as u64, 0, 0, 0, 0, 0]);
+    }
+}
+
+/// The program brought window `h` to the front itself.
+pub fn raise(h: u64) {
+    if h != 0 {
+        call(wb::RAISE, &mut [h, 0, 0, 0, 0, 0, 0, 0]);
+    }
+}
+
+/// Sheet `h` (0: a new one, for surface `surface` of the client with
+/// `inbox`), at `at` of window `parent`'s content (0: of the screen); `input`
+/// is one of `wb::SHEET_*`. Its handle (0 if the desktop said no).
+pub fn sheet(h: u64, inbox: &Arc<Inbox>, surface: u32, parent: u64, at: (i32, i32), input: u64) -> u64 {
+    let r = call(wb::SHEET, &mut [h, parent, place_word(Some(at)), input, 0, 0, 0, 0]);
+    if r <= 0 {
+        if h == 0 {
+            eprintln!("justwl: no sheet ({r})");
+        }
+        return h;
+    }
+    if h == 0 {
+        get().owners.lock().unwrap_or_else(|e| e.into_inner()).insert(r as u64, (Arc::downgrade(inbox), surface));
+    }
+    r as u64
+}
+
+/// Tray icon `h` (0: a new one, for object `icon` of the client with
+/// `inbox`) of `program`, with its tip and its picture `w` pixels wide.
+/// Its handle (0 if the desktop said no).
+pub fn tray(h: u64, inbox: &Arc<Inbox>, icon: u32, program: &str, tip: &str, px: &[u32], w: i32) -> u64 {
+    let rows = if w > 0 { px.len() as u64 / w as u64 } else { 0 };
+    let picture = if rows > 0 { px.as_ptr() as u64 } else { 0 };
+    let lens = tip.len() as u64 | (program.len() as u64) << 32;
+    let r = call(wb::TRAY, &mut [h, picture, w as u64, rows, tip.as_ptr() as u64, lens, program.as_ptr() as u64, 0]);
+    if r <= 0 {
+        eprintln!("justwl: no tray icon for {program} ({r})");
+        return h;
+    }
+    if h == 0 {
+        get().owners.lock().unwrap_or_else(|e| e.into_inner()).insert(r as u64, (Arc::downgrade(inbox), icon));
+    }
+    r as u64
+}
+
+pub fn tray_close(h: u64) {
+    if h != 0 {
+        get().owners.lock().unwrap_or_else(|e| e.into_inner()).remove(&h);
+        call(wb::TRAY_CLOSE, &mut [h, 0, 0, 0, 0, 0, 0, 0]);
+    }
+}
+
+/// A notification of the program of tray icon `h`.
+pub fn tray_note(h: u64, title: &str, text: &str) {
+    if h != 0 {
+        let lens = title.len() as u64 | (text.len() as u64) << 32;
+        call(wb::TRAY_NOTE, &mut [h, title.as_ptr() as u64, lens, text.as_ptr() as u64, 0, 0, 0, 0]);
     }
 }
 

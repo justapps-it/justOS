@@ -13,9 +13,11 @@
 //! (pointer, keys, size, focus, close). The desktop shows each window
 //! ([`window`]) with justOS's frame, like every other.
 
+pub mod sheet;
+pub mod tray;
 mod window;
 
-pub use window::take_new;
+pub use window::{take_new, take_wishes, wishes};
 
 use super::err;
 use super::fd::{self, Desc};
@@ -173,6 +175,8 @@ impl Drop for Bridge {
         for w in self.wins.lock().iter() {
             w.lock().ended = true;
         }
+        tray::close(self);
+        sheet::close_all(self);
         crate::dev::input::wake_gui_soon();
     }
 }
@@ -222,6 +226,23 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
                 win.parent = if w[1] == w[0] { 0 } else { w[1] };
                 win.place = place(w[2]);
                 crate::dev::input::wake_gui_soon();
+                0
+            }
+            None => -err::ENOENT,
+        },
+        wb::MOVE_TO => match b.win(w[0]) {
+            Some(win) => {
+                let mut win = win.lock();
+                (win.move_to, win.move_serial) = (Some(unpack(w[1])), w[2]);
+                window::wish();
+                0
+            }
+            None => -err::ENOENT,
+        },
+        wb::RAISE => match b.win(w[0]) {
+            Some(win) => {
+                win.lock().raise_asked = true;
+                window::wish();
                 0
             }
             None => -err::ENOENT,
@@ -279,6 +300,7 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
             }
             None => -err::ENOENT,
         },
+        wb::CLOSE if sheet::close(w[0]) => 0,
         wb::CLOSE => {
             let gone = {
                 let mut wins = b.wins.lock();
@@ -352,6 +374,8 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
                 Err(e) => e,
             }
         }
+        wb::TRAY | wb::TRAY_CLOSE | wb::TRAY_NOTE => tray::ioctl(b, req, &w),
+        wb::SHEET => sheet::set(b, &w),
         _ => -err::ENOTTY,
     };
     if r >= 0 && matches!(req, wb::INFO | wb::MONITOR | wb::CLIP_GET | wb::CLIP_SET) {
@@ -406,6 +430,9 @@ fn create(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
         own_title: false,
         move_asked: false,
         minimize_asked: None,
+        move_to: None,
+        move_serial: 0,
+        raise_asked: false,
         refit: false,
         resize_to: None,
         grown: None,
@@ -420,59 +447,100 @@ fn create(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
 
 /// A place over the parent, as the bridge has it ([`wb::PLACE`]).
 fn place(v: u64) -> Option<(i32, i32)> {
-    (v != wb::NO_PLACE).then_some((v as u32 as i32, (v >> 32) as u32 as i32))
+    (v != wb::NO_PLACE).then(|| unpack(v))
 }
 
-/// A new frame: the dirty rows copied from the compositor's memory.
-fn present(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
-    let Some(win) = b.win(w[0]) else { return -err::ENOENT };
+/// Two signed numbers in a word: `x | y << 32`.
+fn unpack(v: u64) -> (i32, i32) {
+    (v as u32 as i32, (v >> 32) as u32 as i32)
+}
+
+/// What changed of a frame, copied out of the compositor's memory.
+struct Patch {
+    /// The frame's size (units) and pixels per unit.
+    size: (i32, i32),
+    scale: i32,
+    /// The part that changed (pixels), and its pixels.
+    part: Rect,
+    px: Vec<u32>,
+}
+
+/// Reads what a [`wb::PRESENT`] gives: all of the frame when it has another
+/// size than `frame`, else its dirty part.
+fn read_patch(w: &[u64; 8], frame: impl FnOnce() -> (i32, i32, i32)) -> Result<Patch, i64> {
     let (ptr, pw, ph, k) = (w[1], w[2] as i64, w[3] as i64, (w[4] as i32).clamp(1, MAX_SCALE));
     let kk = k as i64;
     let (cw, ch) = (pw / kk, ph / kk);
     if cw < 1 || ch < 1 || cw > MAX_W as i64 || ch > MAX_H as i64 || pw % kk != 0 || ph % kk != 0 {
-        return -err::EINVAL;
+        return Err(-err::EINVAL);
     }
     let (pw, ph, cw, ch) = (pw as i32, ph as i32, cw as i32, ch as i32);
-    let unpack = |v: u64| (v as u32 as i32, (v >> 32) as u32 as i32);
     let (dx, dy) = unpack(w[5]);
     let (dw, dh) = unpack(w[6]);
     // Which rows: all of them when the size changes.
     let mut r = Rect::new(dx, dy, dw.max(0), dh.max(0));
-    {
-        let f = &win.lock().frame;
-        if f.w != cw || f.h != ch || f.scale() != k {
-            r = Rect::new(0, 0, pw, ph);
-        }
+    if frame() != (cw, ch, k) {
+        r = Rect::new(0, 0, pw, ph);
     }
     let r = r.intersect(&Rect::new(0, 0, pw, ph));
-    // Copied out first, with no lock held: reading the compositor's memory
-    // may fault pages in, and the desktop locks the window to draw it.
+    // Copied out with no lock held: reading the compositor's memory may
+    // fault pages in, and the desktop locks the window to draw it.
     let mut px: Vec<u32> = Vec::new();
     if !r.is_empty() {
         px.reserve_exact(r.w as usize * r.h as usize);
         for y in r.y..r.bottom() {
             let at = ptr + ((y as u64 * pw as u64) + r.x as u64) * 4;
-            let src = match super::user_bytes(at, r.w as u64 * 4) {
-                Ok(s) => s,
-                Err(e) => return e,
-            };
+            let src = super::user_bytes(at, r.w as u64 * 4)?;
             px.extend(src.as_chunks::<4>().0.iter().map(|p| u32::from_le_bytes(*p)));
         }
     }
-    let mut win = win.lock();
-    if win.frame.w != cw || win.frame.h != ch || win.frame.scale() != k {
-        win.frame = Canvas::new_layer_at(cw, ch, k);
+    Ok(Patch { size: (cw, ch), scale: k, part: r, px })
+}
+
+fn shape(f: &Canvas) -> (i32, i32, i32) {
+    (f.w, f.h, f.scale())
+}
+
+impl Patch {
+    fn apply(&self, frame: &mut Canvas) {
+        let (w, h) = self.size;
+        if shape(frame) != (w, h, self.scale) {
+            *frame = Canvas::new_layer_at(w, h, self.scale);
+        }
+        let stride = frame.pixel_width();
+        for (i, row) in self.px.chunks_exact(self.part.w.max(1) as usize).enumerate() {
+            let at = ((self.part.y + i as i32) * stride + self.part.x) as usize;
+            frame.px[at..at + row.len()].copy_from_slice(row);
+        }
     }
-    win.size = (cw, ch);
+}
+
+/// A new frame of a window or of a sheet.
+fn present(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
+    if let Some(s) = sheet::find(w[0]) {
+        let p = match read_patch(w, || shape(&s.lock().frame)) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let mut s = s.lock();
+        p.apply(&mut s.frame);
+        s.drawn = true;
+        s.generation += 1;
+        sheet::changed();
+        return 0;
+    }
+    let Some(win) = b.win(w[0]) else { return -err::ENOENT };
+    let p = match read_patch(w, || shape(&win.lock().frame)) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let mut win = win.lock();
+    p.apply(&mut win.frame);
+    win.size = p.size;
     if win.refit && !iconic(win.size) {
         win.refit = false;
         win.resize_to = Some(win.size);
         crate::dev::input::wake_gui_soon();
-    }
-    let stride = win.frame.pixel_width();
-    for (i, row) in px.chunks_exact(r.w.max(1) as usize).enumerate() {
-        let at = ((r.y + i as i32) * stride + r.x) as usize;
-        win.frame.px[at..at + row.len()].copy_from_slice(row);
     }
     let inset = if win.own_title { window::margins(&win.frame) } else { (0, 0, 0, 0) };
     // New margins count once the program has drawn them in a few frames

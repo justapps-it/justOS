@@ -459,6 +459,27 @@ pub trait App {
     fn take_place(&mut self) -> Option<(i32, i32)> {
         None
     }
+    /// Where the content of a program's window starts on the screen, the
+    /// window's content area being `body`: its edges that the frame leaves
+    /// out come before.
+    fn origin(&self, body: Rect) -> (i32, i32) {
+        (body.x, body.y)
+    }
+    /// The content area is at `body` of the screen (told ten times a second
+    /// while the window is shown).
+    fn placed(&mut self, _body: Rect) {}
+    /// Where the program put its window itself: the place its content is to
+    /// start at ([`origin`](Self::origin)). Asked once; [`placed`](Self::placed)
+    /// follows, whatever became of it.
+    fn take_move_to(&mut self) -> Option<(i32, i32)> {
+        None
+    }
+    /// The program brought its window to the front itself. Asked once.
+    fn take_raise(&mut self) -> bool {
+        false
+    }
+    /// A press beside the window, while a menu of its is open.
+    fn pressed_beside(&mut self) {}
     /// A window that floats over all the others and never takes the focus
     /// (the keyboard on the screen): a click on it leaves the keys going
     /// to the window in front, and it is on every desktop.

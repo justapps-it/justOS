@@ -82,6 +82,41 @@ pub const NO_PLACE: u64 = 0x8000_0000_8000_0000;
 /// `[handle, width, height]`: the program made its window's content this
 /// size by itself (units).
 pub const RESIZE: u64 = 0x4a57_0011;
+/// `[icon, pixels ptr, width, height, tip ptr, tip len | program len << 32,
+/// program ptr]` -> the icon's handle: an icon next to the dock's status, of
+/// a program that goes on with no window open (Discord, Steam). `icon` 0
+/// makes one, else that one changes. The picture is `width` x `height`
+/// pixels of 0xAARRGGBB (none: the one it has stays); `tip` says what it is;
+/// `program` is its file name ("discord.exe").
+pub const TRAY: u64 = 0x4a57_0012;
+/// `[icon]`: the icon goes.
+pub const TRAY_CLOSE: u64 = 0x4a57_0013;
+/// `[icon, title ptr, title len | text len << 32, text ptr]`: a notification
+/// of the program of that icon.
+pub const TRAY_NOTE: u64 = 0x4a57_0014;
+/// `[sheet, parent, x | y << 32, input]` -> the sheet's handle: something a
+/// program shows with no frame round it (a menu, the list of a box, a tip, a
+/// notice in the corner). `sheet` 0 makes one, else that one changes. Its
+/// top left corner is at x, y (units, signed): from the corner of window
+/// `parent`'s content, to which it belongs (the pointer on it is that
+/// window's, at the place it has there, out of its content too), or, when
+/// `parent` is 0, from the screen's (the pointer on it is the sheet's).
+/// `input` is [`SHEET_BLIND`], [`SHEET_POINTER`] or [`SHEET_KEYS`]. Its
+/// frames come with [`PRESENT`]; it goes with [`CLOSE`].
+pub const SHEET: u64 = 0x4a57_0015;
+/// The pointer goes through the sheet, or is taken by it.
+pub const SHEET_BLIND: u64 = 0;
+pub const SHEET_POINTER: u64 = 1;
+/// A menu at a place of its own (a tray icon's): the keys are its as well,
+/// until the user presses somewhere else ([`EV_FOCUS`] says so).
+pub const SHEET_KEYS: u64 = 2;
+/// `[handle, x | y << 32, serial]`: the program moved its window by itself:
+/// its content is to start at x, y of the screen (units, signed), as
+/// [`EV_MOVED`] says it. That event answers with the serial, also when the
+/// desktop kept the window where it was or put it a little aside.
+pub const MOVE_TO: u64 = 0x4a57_0016;
+/// `[handle]`: the program brought its window to the front by itself.
+pub const RAISE: u64 = 0x4a57_0017;
 pub const POINTER_FREE: u64 = 0;
 pub const POINTER_LOCKED: u64 = 1;
 pub const POINTER_CONFINED: u64 = 2;
@@ -137,6 +172,15 @@ pub const EV_CLOSE: u64 = 9;
 pub const EV_RELATIVE: u64 = 10;
 /// The window, minimised, came back (from the dock or the taskbar).
 pub const EV_RESTORE: u64 = 11;
+/// A press on a tray icon: a is the button (evdev), b how many in a row (2:
+/// a double click), c where on the screen (`x | y << 32`, units).
+pub const EV_TRAY: u64 = 12;
+/// The window's content is at (a, b) of the screen now (units, signed); c
+/// is the serial of the last [`MOVE_TO`] that counts in it (0: none).
+pub const EV_MOVED: u64 = 13;
+/// A press beside the window, that it does not hear of, while a menu or
+/// another sheet of its is open: those go.
+pub const EV_CANCEL: u64 = 14;
 
 /// evdev button codes.
 pub const BTN_LEFT: u64 = 0x110;
