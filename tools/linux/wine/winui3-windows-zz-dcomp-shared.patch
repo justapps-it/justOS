@@ -363,7 +363,7 @@ diff --git a/dlls/dcomp/shared.c b/dlls/dcomp/shared.c
 new file mode 100644
 --- /dev/null
 +++ b/dlls/dcomp/shared.c
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,335 @@
 +/*
 + * What the Windows App SDK's own compositor shares with this one
 + *
@@ -538,11 +538,13 @@ new file mode 100644
 +};
 +
 +static struct list commit_events = LIST_INIT(commit_events);
++static LONG64 commit_count;     /* the number of the last commit, of any device */
 +
 +void shared_device_committed(IUnknown *device)
 +{
 +    struct commit_event *e;
 +
++    InterlockedIncrement64(&commit_count);
 +    EnterCriticalSection(&dcomp_cs);
 +    LIST_FOR_EACH_ENTRY(e, &commit_events, struct commit_event, entry) if (e->device == device) SetEvent(e->event);
 +    LeaveCriticalSection(&dcomp_cs);
@@ -604,12 +606,19 @@ new file mode 100644
 +    }
 +    if (said < 600 && InterlockedIncrement(&said)) FIXME("%s method %u (%#Ix, %#Ix, %#Ix, %#Ix, %#Ix, %#Ix).\n", shared->name, method, args[0], args[1], args[2], args[3], args[4], args[5]);
 +    for (i = 0; i < 4 && said < 600; ++i) trace_argument(i, args[i]);
-+    /* Batches of commits, asked for as WinUI's compositor starts: whether they
-+     * are over. A commit here is over when it returns. */
-+    if (!strcmp(shared->name, "device") && method == 46 && args[0] >= 0x10000
-+            && !IsBadWritePtr((void *)args[0], sizeof(void *)))
-+        return probe_create(device, &IID_IUnknown, 0, "batch query", (void **)args[0]);
-+    if (!strcmp(shared->name, "batch query")) return S_OK;
++    /* The number of the last commit, and of the last one that is over: WinUI's
++     * compositor asks for the first after each commit and for the second before
++     * each frame. A commit here is over when it returns. */
++    if (!strcmp(shared->name, "device") && (method == 45 || method == 46) && args[0] >= 0x10000
++            && !(args[0] & 7) && !IsBadWritePtr((void *)args[0], sizeof(UINT64)))
++    {
++        *(UINT64 *)args[0] = InterlockedCompareExchange64(&commit_count, 0, 0);
++        return S_OK;
++    }
++
++    /* Called with nothing around what a WinUI title bar draws and commits, which
++     * gives up when it fails. */
++    if (!strcmp(shared->name, "commits") && method == 3) return S_OK;
 +
 +    if (!strcmp(shared->name, "commits") && args[0] && args[0] < 0x10000 && !(args[0] & 3))
 +    {
