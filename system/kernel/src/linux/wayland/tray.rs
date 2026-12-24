@@ -47,9 +47,9 @@ fn changed() {
     crate::dev::input::wake_gui_soon();
 }
 
-/// Has the program that runs as `name` (cut as process names are) an icon?
-pub fn has(name: &str) -> bool {
-    !name.is_empty() && ICONS.lock().iter().any(|i| i.program.starts_with(&name.to_ascii_lowercase()))
+/// Is there any?
+pub fn any() -> bool {
+    !ICONS.lock().is_empty()
 }
 
 impl Icon {

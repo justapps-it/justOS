@@ -1339,6 +1339,23 @@ int main(int argc, char **argv) {
         unlink("xb"), rmdir("xd");
     }
 
+    /* The first 8 GiB are free: Wine's preloader takes them for Windows's
+       programs before anything else is loaded. The program, its heap and
+       the libraries are above. */
+    {
+        fflush(stdout);
+        pid_t c = fork();
+        if (c == 0) {
+            const unsigned long low = 0x10000, top = 0x200000000;
+            void *at = mmap((void *)low, top - low, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+            printf("dt: low 8g free=%d code=%d heap=%d libs=%d\n", at == (void *)low, (unsigned long)main > top,
+                   (unsigned long)sbrk(0) > top, (unsigned long)dlsym(RTLD_DEFAULT, "getpid") > top);
+            fflush(stdout);
+            _exit(0);
+        }
+        reap(c);
+    }
+
     /* Locks keep other programs out: flock between two openings (shared
        ones go together), record locks between processes, by range, gone when
        any descriptor of the file closes; an open file's own (OFD); a wait

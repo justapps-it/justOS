@@ -896,11 +896,11 @@ impl Desktop {
 
     /// May a Windows program bring its window to the front? Not over what
     /// the user is doing elsewhere: when one of them is in front, after a
-    /// press on a tray icon, or while a program is starting (the one open
-    /// already shows itself in its place).
+    /// press on a tray icon or on a notice, or while a program is starting
+    /// (the one open already shows itself in its place).
     fn may_raise(&self) -> bool {
         let front = self.focused().and_then(|id| self.window(id)).and_then(|w| w.app.pid());
-        front.is_none_or(|p| crate::user::name_of(p).starts_with("wine")) || !self.starting.is_empty() || self.tray_pressed_lately()
+        front.is_none_or(|p| crate::user::name_of(p).starts_with("wine")) || !self.starting.is_empty() || self.called_lately()
     }
 
     // ------------------------------------------------------------------

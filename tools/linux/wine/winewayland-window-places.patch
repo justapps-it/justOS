@@ -1,0 +1,919 @@
+winewayland-window-places
+
+Windows know where they are on the screen, and may be where they like: the
+desktop tells each its place and moves it where its program puts it (a window
+with a title bar of its own, dragged by the program); menus, lists and tips
+reach out of the window they belong to, a tray icon's menu and the notices in
+the corner have a place of their own; a program's menus go when the user
+presses elsewhere; one that brings its window to the front is shown.
+(justos-placement-v1.xml version 2.)
+
+diff --git a/dlls/winewayland.drv/justos-placement-v1.xml b/dlls/winewayland.drv/justos-placement-v1.xml
+index a6d333c..ec420c3 100644
+--- a/dlls/winewayland.drv/justos-placement-v1.xml
++++ b/dlls/winewayland.drv/justos-placement-v1.xml
+@@ -2,13 +2,21 @@
+ <protocol name="justos_placement_v1">
+ 
+   <copyright>
+-    Part of justOS: which window a toplevel belongs to, and where it goes.
++    Part of justOS: which window another belongs to, and where they go.
+   </copyright>
+ 
+-  <interface name="justos_placement_v1" version="1">
+-    <description summary="owned windows">
++  <interface name="justos_placement_v1" version="2">
++    <description summary="where windows are and what they belong to">
+       A window that belongs to another (an owned window of Windows) stays
+       above it and is minimized with it, on justOS's desktop.
++
++      Programs of Windows know where on the screen their windows are, put
++      them elsewhere by themselves, and open menus and notices with no
++      frame, which reach out of the window they belong to or have none.
++
++      Places are in units of the compositor's space, the one wl_output and
++      xdg_output have the monitors in. A window's is that of the top left
++      corner of its surface.
+     </description>
+ 
+     <request name="place">
+@@ -29,5 +37,64 @@
+       <arg name="surface" type="object" interface="wl_surface"/>
+       <arg name="owner" type="object" interface="wl_surface"/>
+     </request>
++
++    <request name="detach" since="2">
++      <description summary="a subsurface that reaches out of its window">
++        The subsurface of surface is a menu, a list or a tip: it is shown
++        whole, over the windows, also where it leaves the one it belongs to.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++
++    <request name="spot" since="2">
++      <description summary="a toplevel without a frame, at a place of the screen">
++        The toplevel of surface belongs to no window that is shown: the menu
++        of a tray icon, a notice in the corner. Asked before its first
++        commit, and again to move it. With keys other than 0 it takes the
++        keyboard until the user presses beside it.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++      <arg name="keys" type="uint"/>
++    </request>
++
++    <request name="move" since="2">
++      <description summary="the program moved its window">
++        The compositor answers with a moved event, with this serial.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++      <arg name="serial" type="uint"/>
++    </request>
++
++    <request name="raise" since="2">
++      <description summary="the program brought its window to the front">
++        It comes to the front, back from the dock if it is minimized. The
++        compositor may not do it, while the user is busy elsewhere.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++
++    <event name="moved" since="2">
++      <description summary="where a window is">
++        Sent when the window opens, when the user moves it and after every
++        move request. The serial is that of the last one that counts here
++        (0: none).
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++      <arg name="serial" type="uint"/>
++    </event>
++
++    <event name="cancel" since="2">
++      <description summary="the user pressed beside the window's menus">
++        On something of the desktop's own, which takes no focus. In Windows
++        that would, and what is open goes.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </event>
+   </interface>
+ </protocol>
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index 8567c3c..f0a1475 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -161,7 +161,9 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+     else if (strcmp(interface, "justos_placement_v1") == 0)
+     {
+         process_wayland.justos_placement_v1 =
+-            wl_registry_bind(registry, id, &justos_placement_v1_interface, 1);
++            wl_registry_bind(registry, id, &justos_placement_v1_interface,
++                             version < 2 ? version : 2);
++        justos_placement_v1_add_listener(process_wayland.justos_placement_v1, &placement_listener, NULL);
+     }
+     else if (strcmp(interface, "justos_tray_v1") == 0)
+     {
+diff --git a/dlls/winewayland.drv/wayland_keyboard.c b/dlls/winewayland.drv/wayland_keyboard.c
+index 5154e03..5bfa5a1 100644
+--- a/dlls/winewayland.drv/wayland_keyboard.c
++++ b/dlls/winewayland.drv/wayland_keyboard.c
+@@ -695,7 +695,7 @@ static void release_all_keys(HWND hwnd)
+  *          Keyboard handling
+  */
+ 
+-static HWND wayland_keyboard_get_focused_hwnd(void)
++HWND wayland_keyboard_get_focused_hwnd(void)
+ {
+     struct wayland_keyboard *keyboard = &process_wayland.keyboard;
+     HWND hwnd;
+@@ -782,6 +782,10 @@ static void keyboard_handle_keymap(void *data, struct wl_keyboard *wl_keyboard,
+     xkb_keymap_unref(xkb_keymap);
+ }
+ 
++/* The window the keyboard left, among the events being handled. Only the
++ * thread that reads them uses it. */
++static HWND lost_focus_hwnd;
++
+ static void keyboard_handle_enter(void *private, struct wl_keyboard *wl_keyboard,
+                                   uint32_t serial, struct wl_surface *wl_surface,
+                                   struct wl_array *keys)
+@@ -803,6 +807,7 @@ static void keyboard_handle_enter(void *private, struct wl_keyboard *wl_keyboard
+     pthread_mutex_lock(&keyboard->mutex);
+     keyboard->focused_hwnd = hwnd;
+     pthread_mutex_unlock(&keyboard->mutex);
++    lost_focus_hwnd = NULL;
+ 
+     NtUserPostMessage(keyboard->focused_hwnd, WM_INPUTLANGCHANGEREQUEST, 0 /*FIXME*/,
+                       (LPARAM)keyboard_hkl);
+@@ -846,7 +851,22 @@ static void keyboard_handle_leave(void *data, struct wl_keyboard *wl_keyboard,
+      * and for any key repetition to stop. */
+     release_all_keys(hwnd);
+ 
+-    /* FIXME: update foreground window as well */
++    /* Its window is not the foreground one any more, unless another of the
++     * process gets the keyboard now: see wayland_keyboard_check_focus. */
++    lost_focus_hwnd = hwnd;
++}
++
++/***********************************************************************
++ *           wayland_keyboard_check_focus
++ *
++ * After the events that came together: if the keyboard left a window and
++ * went to no other of the process, its thread sees to it.
++ */
++void wayland_keyboard_check_focus(void)
++{
++    if (!lost_focus_hwnd) return;
++    NtUserPostMessage(lost_focus_hwnd, WM_WAYLAND_LOST_FOCUS, 0, 0);
++    lost_focus_hwnd = NULL;
+ }
+ 
+ static void send_right_control(HWND hwnd, uint32_t state)
+@@ -873,6 +893,12 @@ static void keyboard_handle_key(void *data, struct wl_keyboard *wl_keyboard,
+ 
+     TRACE_(key)("serial=%u hwnd=%p key=%d scan=%#x state=%#x\n", serial, hwnd, key, scan, state);
+ 
++    /* justOS: its program closed what was in front, or gave the foreground
++     * away, and nobody else took it. */
++    if (state == WL_KEYBOARD_KEY_STATE_PRESSED && has_justos_placement() &&
++        NtUserGetForegroundWindow() == NtUserGetDesktopWindow())
++        NtUserPostMessage(hwnd, WM_WAYLAND_SET_FOREGROUND, 0, 0);
++
+     /* NOTE: Windows normally sends VK_CONTROL + VK_MENU only if the layout has KLLF_ALTGR */
+     if (key == KEY_RIGHTALT) send_right_control(hwnd, state);
+ 
+diff --git a/dlls/winewayland.drv/wayland_pointer.c b/dlls/winewayland.drv/wayland_pointer.c
+index 0c190a9..1db30e8 100644
+--- a/dlls/winewayland.drv/wayland_pointer.c
++++ b/dlls/winewayland.drv/wayland_pointer.c
+@@ -125,8 +125,9 @@ static HWND wayland_pointer_get_focused_hwnd(void)
+ static void pointer_handle_motion_internal(wl_fixed_t sx, wl_fixed_t sy)
+ {
+     INPUT input = {0};
+-    RECT *window_rect;
++    RECT rect;
+     HWND hwnd;
++    BOOL pressed;
+     POINT screen = { wl_fixed_to_double(sx), wl_fixed_to_double(sy) };
+     struct wayland_surface *surface;
+     struct wayland_win_data *data;
+@@ -139,20 +140,36 @@ static void pointer_handle_motion_internal(wl_fixed_t sx, wl_fixed_t sy)
+         return;
+     }
+ 
+-    window_rect = &surface->window.rect;
++    rect = surface->window.rect;
++    if (surface->real.known && surface->real.sent != surface->real.acked)
++    {
++        /* The program moved its window, but the pointer was still counted
++         * from where it was: a window that follows the pointer would shake. */
++        POINT real = map_point_from_surface(surface, surface->real.pos);
++        OffsetRect(&rect, real.x - rect.left, real.y - rect.top);
++    }
+ 
+     screen = map_point_from_surface(surface, screen);
+-    screen.x += window_rect->left;
+-    screen.y += window_rect->top;
+-    /* Sometimes, due to rounding, we may end up with pointer coordinates
+-     * slightly outside the target window, so bring them within bounds. */
+-    if (screen.x >= window_rect->right) screen.x = window_rect->right - 1;
+-    else if (screen.x < window_rect->left) screen.x = window_rect->left;
+-    if (screen.y >= window_rect->bottom) screen.y = window_rect->bottom - 1;
+-    else if (screen.y < window_rect->top) screen.y = window_rect->top;
++    screen.x += rect.left;
++    screen.y += rect.top;
+ 
+     wayland_win_data_release(data);
+ 
++    /* Dragged with a button down, it may be anywhere on the screen. */
++    pthread_mutex_lock(&process_wayland.pointer.mutex);
++    pressed = !!process_wayland.pointer.button_serial;
++    pthread_mutex_unlock(&process_wayland.pointer.mutex);
++
++    /* Sometimes, due to rounding, we may end up with pointer coordinates
++     * slightly outside the target window, so bring them within bounds. */
++    if (!pressed)
++    {
++        if (screen.x >= rect.right) screen.x = rect.right - 1;
++        else if (screen.x < rect.left) screen.x = rect.left;
++        if (screen.y >= rect.bottom) screen.y = rect.bottom - 1;
++        else if (screen.y < rect.top) screen.y = rect.top;
++    }
++
+     input.type = INPUT_MOUSE;
+     input.mi.dx = screen.x;
+     input.mi.dy = screen.y;
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index dd3af9d..9c006a9 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -260,6 +260,11 @@ void wp_fractional_scale_handle_scale(void* user_data,
+         surface->processing.serial = 1;
+         surface->processing.processed = TRUE;
+     }
++    else if (surface->spot && surface->xdg_toplevel)
++    {
++        POINT pos = { surface->window.rect.left, surface->window.rect.top };
++        wayland_surface_set_spot(surface, map_point_to_surface(surface, pos));
++    }
+ 
+     wayland_win_data_release(data);
+ 
+@@ -414,19 +419,104 @@ static void wayland_surface_init_fractional_scale(struct wayland_surface *surfac
+         surface->hwnd);
+ }
+ 
++/**********************************************************************
++ *          wayland_surface_set_spot
++ *
++ * Puts a toplevel without a frame at a place of the screen, in the
++ * compositor's units.
++ */
++void wayland_surface_set_spot(struct wayland_surface *surface, POINT pos)
++{
++    if (surface->spot && surface->placed.x == pos.x && surface->placed.y == pos.y) return;
++
++    if (!surface->spot)
++    {
++        /* The menu of a tray icon has the keyboard, for the program is not
++         * in front: that is how it hears of a press elsewhere. A notice
++         * has not. */
++        surface->spot = TRUE;
++        surface->spot_keys = !wayland_keyboard_get_focused_hwnd() &&
++                             is_current_process_window(NtUserGetForegroundWindow());
++    }
++    surface->placed.x = pos.x;
++    surface->placed.y = pos.y;
++
++    TRACE("hwnd=%p pos=%d,%d keys=%d\n", surface->hwnd, (int)pos.x, (int)pos.y, surface->spot_keys);
++    justos_placement_v1_spot(process_wayland.justos_placement_v1, surface->wl_surface,
++                             pos.x, pos.y, surface->spot_keys);
++}
++
++/**********************************************************************
++ *          wayland_surface_move
++ *
++ * Asks for a window to go to a place of the screen, in the compositor's
++ * units.
++ */
++void wayland_surface_move(struct wayland_surface *surface, POINT pos)
++{
++    surface->real.asked = pos;
++    surface->real.asked_from = surface->real.pos;
++
++    TRACE("hwnd=%p pos=%d,%d serial=%u\n", surface->hwnd, (int)pos.x, (int)pos.y, surface->real.sent + 1);
++    justos_placement_v1_move(process_wayland.justos_placement_v1, surface->wl_surface,
++                             pos.x, pos.y, ++surface->real.sent);
++}
++
++static void placement_handle_moved(void *user_data, struct justos_placement_v1 *justos_placement_v1,
++                                   struct wl_surface *wl_surface, int32_t x, int32_t y, uint32_t serial)
++{
++    struct wayland_surface *surface;
++    struct wayland_win_data *data;
++    BOOL should_post = FALSE;
++    HWND hwnd;
++
++    if (!wl_surface) return;
++    hwnd = wl_surface_get_user_data(wl_surface);
++
++    TRACE("hwnd=%p pos=%d,%d serial=%u\n", hwnd, x, y, serial);
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    if ((surface = data->wayland_surface) && surface->wl_surface == wl_surface)
++    {
++        surface->real.known = TRUE;
++        surface->real.pos.x = x;
++        surface->real.pos.y = y;
++        surface->real.acked = serial;
++        /* The answer to an earlier move than the last: another follows. */
++        if (serial == surface->real.sent && !surface->real.posted)
++            should_post = surface->real.posted = TRUE;
++    }
++    wayland_win_data_release(data);
++
++    if (should_post) NtUserPostMessage(hwnd, WM_WAYLAND_MOVED, 0, 0);
++}
++
++static void placement_handle_cancel(void *user_data, struct justos_placement_v1 *justos_placement_v1,
++                                    struct wl_surface *wl_surface)
++{
++    if (wl_surface) NtUserPostMessage(wl_surface_get_user_data(wl_surface), WM_WAYLAND_CANCEL, 0, 0);
++}
++
++const struct justos_placement_v1_listener placement_listener =
++{
++    placement_handle_moved,
++    placement_handle_cancel,
++};
++
+ /**********************************************************************
+  *          wayland_surface_make_toplevel
+  *
+- * Gives the toplevel role to a plain wayland surface.
++ * Gives the toplevel role to a plain wayland surface. One with a spot has
++ * no frame, and that place on the screen (in the compositor's units).
+  */
+-void wayland_surface_make_toplevel(struct wayland_surface *surface)
++void wayland_surface_make_toplevel(struct wayland_surface *surface, const POINT *spot)
+ {
+     WCHAR text[1024];
+ 
+-    TRACE("surface=%p\n", surface);
++    TRACE("surface=%p spot=%s\n", surface, wine_dbgstr_point(spot));
+ 
+     assert(!surface->role || surface->role == WAYLAND_SURFACE_ROLE_TOPLEVEL);
+-    if (surface->xdg_surface && surface->xdg_toplevel) return;
++    if (surface->xdg_surface && surface->xdg_toplevel && surface->spot == !!spot) return;
+ 
+     wayland_surface_clear_role(surface);
+     surface->role = WAYLAND_SURFACE_ROLE_TOPLEVEL;
+@@ -449,6 +539,8 @@ void wayland_surface_make_toplevel(struct wayland_surface *surface)
+ 
+     wayland_surface_assign_icon(surface);
+ 
++    if (spot) wayland_surface_set_spot(surface, *spot);
++
+     wayland_surface_init_fractional_scale(surface, 1.0);
+ 
+     wl_surface_commit(surface->wl_surface);
+@@ -464,10 +556,11 @@ err:
+ /**********************************************************************
+  *          wayland_surface_make_subsurface
+  *
+- * Gives the subsurface role to a plain wayland surface.
++ * Gives the subsurface role to a plain wayland surface. A floating one (a
++ * menu) reaches out of its owner.
+  */
+ void wayland_surface_make_subsurface(struct wayland_surface *surface,
+-                                     struct wayland_surface *owner)
++                                     struct wayland_surface *owner, BOOL floating)
+ {
+     assert(!surface->role || surface->role == WAYLAND_SURFACE_ROLE_SUBSURFACE);
+     if (surface->wl_subsurface && surface->owner_hwnd == owner->hwnd) return;
+@@ -495,6 +588,8 @@ void wayland_surface_make_subsurface(struct wayland_surface *surface,
+     /* Present contents independently of the owner surface. */
+     wl_subsurface_set_desync(surface->wl_subsurface);
+ 
++    if (floating) justos_placement_v1_detach(process_wayland.justos_placement_v1, surface->wl_surface);
++
+     wl_display_flush(process_wayland.wl_display);
+ 
+     return;
+@@ -559,6 +654,7 @@ void wayland_surface_clear_role(struct wayland_surface *surface)
+         }
+ 
+         surface->owner_hwnd = NULL;
++        surface->below_hwnd = NULL;
+         break;
+     }
+ 
+@@ -567,6 +663,8 @@ void wayland_surface_clear_role(struct wayland_surface *surface)
+     memset(&surface->processing, 0, sizeof(surface->processing));
+     memset(&surface->current, 0, sizeof(surface->current));
+     memset(&surface->placed, 0, sizeof(surface->placed));
++    memset(&surface->real, 0, sizeof(surface->real));
++    surface->spot = surface->spot_keys = FALSE;
+ 
+     /* Ensure no buffer is attached, otherwise future role assignments may fail. */
+     wl_surface_attach(surface->wl_surface, NULL, 0, 0);
+@@ -882,6 +980,25 @@ static BOOL wayland_surface_reconfigure_xdg(struct wayland_surface *surface, REC
+     return TRUE;
+ }
+ 
++/* A menu goes over the one that opened it, a tip over its menu: above the
++ * window of the same owner that Wine has right below. */
++static BOOL place_above_sibling(struct wayland_surface *surface)
++{
++    struct wayland_surface *sibling;
++    struct wayland_win_data *data;
++    BOOL ret = FALSE;
++
++    if (!surface->below_hwnd || !(data = wayland_win_data_get(surface->below_hwnd))) return FALSE;
++    if ((sibling = data->wayland_surface) && sibling->role == WAYLAND_SURFACE_ROLE_SUBSURFACE &&
++        sibling->wl_subsurface && sibling->owner_hwnd == surface->owner_hwnd)
++    {
++        wl_subsurface_place_above(surface->wl_subsurface, sibling->wl_surface);
++        ret = TRUE;
++    }
++    wayland_win_data_release(data);
++    return ret;
++}
++
+ /**********************************************************************
+  *          wayland_surface_reconfigure_subsurface
+  *
+@@ -906,7 +1023,9 @@ static void wayland_surface_reconfigure_subsurface(struct wayland_surface *surfa
+         TRACE("hwnd=%p rect=%s\n", surface->hwnd, wine_dbgstr_rect(&rect));
+ 
+         wl_subsurface_set_position(surface->wl_subsurface, rect.left, rect.top);
+-        if (owner_data->client_surface && owner_data->client_surface->wl_subsurface)
++        if (place_above_sibling(surface))
++            TRACE("hwnd=%p above=%p\n", surface->hwnd, surface->below_hwnd);
++        else if (owner_data->client_surface && owner_data->client_surface->wl_subsurface)
+             wl_subsurface_place_above(surface->wl_subsurface, owner_data->client_surface->wl_surface);
+         else
+             wl_subsurface_place_above(surface->wl_subsurface, owner_surface->wl_surface);
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 649996d..557149e 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -73,6 +73,9 @@ enum wayland_window_message
+     WM_WAYLAND_INIT_DISPLAY_DEVICES = WM_WINE_FIRST_DRIVER_MSG,
+     WM_WAYLAND_CONFIGURE,
+     WM_WAYLAND_SET_FOREGROUND,
++    WM_WAYLAND_MOVED,
++    WM_WAYLAND_LOST_FOCUS,
++    WM_WAYLAND_CANCEL,
+ };
+ 
+ enum wayland_surface_config_state
+@@ -303,6 +306,8 @@ struct wayland_surface
+         {
+             struct wl_subsurface *wl_subsurface;
+             HWND owner_hwnd;
++            /* The window of the same owner that is right below this one. */
++            HWND below_hwnd;
+         };
+     };
+     struct wp_alpha_modifier_surface_v1 *wp_alpha_modifier_surface_v1;
+@@ -318,6 +323,19 @@ struct wayland_surface
+         BOOL center;
+         int x, y;
+     } placed;
++    /* A toplevel with no frame, at its place on the screen (placed), and if
++     * it takes the keyboard. */
++    BOOL spot, spot_keys;
++    /* Where the compositor has the window, in its units, and what the
++     * program asked for: a move is under way until its serial comes back. */
++    struct
++    {
++        BOOL known;
++        BOOL posted;
++        POINT pos;
++        POINT asked, asked_from;
++        uint32_t sent, acked;
++    } real;
+     struct wayland_window_config window;
+     int content_width, content_height;
+     HCURSOR hcursor;
+@@ -344,11 +362,15 @@ void wayland_output_use_xdg_extension(struct wayland_output *output);
+ extern const struct wp_color_manager_v1_listener color_manager_listener;
+ void color_management_init(void);
+ 
++extern const struct justos_placement_v1_listener placement_listener;
++
+ struct wayland_surface *wayland_surface_create(HWND hwnd);
+ void wayland_surface_destroy(struct wayland_surface *surface);
+-void wayland_surface_make_toplevel(struct wayland_surface *surface);
++void wayland_surface_make_toplevel(struct wayland_surface *surface, const POINT *spot);
++void wayland_surface_set_spot(struct wayland_surface *surface, POINT pos);
++void wayland_surface_move(struct wayland_surface *surface, POINT pos);
+ void wayland_surface_make_subsurface(struct wayland_surface *surface,
+-                                     struct wayland_surface *parent);
++                                     struct wayland_surface *parent, BOOL floating);
+ void wayland_surface_clear_role(struct wayland_surface *surface);
+ void wayland_surface_attach_shm(struct wayland_surface *surface,
+                                 struct wayland_shm_buffer *shm_buffer,
+@@ -358,6 +380,7 @@ BOOL wayland_surface_config_is_compatible(struct wayland_surface_config *conf, R
+                                           enum wayland_surface_config_state state);
+ RECT map_rect_to_surface(struct wayland_surface *surface, RECT rect);
+ POINT map_point_to_surface(struct wayland_surface *surface, POINT point);
++POINT map_point_from_surface(struct wayland_surface *surface, POINT point);
+ RECT map_rect_from_surface(struct wayland_surface *surface, RECT rect);
+ POINT map_point_from_surface(struct wayland_surface *surface, POINT point);
+ void wayland_client_surface_attach(struct wayland_client_surface *client, HWND toplevel, const RECT *rect);
+@@ -405,6 +428,8 @@ struct wayland_win_data
+     BOOL resizeable;
+     BOOL managed;
+     BOOL layered_attribs_set;
++    /* The window is being put where the compositor has it. */
++    int moving;
+ };
+ 
+ struct wayland_win_data *wayland_win_data_get(HWND hwnd);
+@@ -415,6 +440,8 @@ void set_client_surface(HWND hwnd, struct wayland_client_surface *client);
+ BOOL set_window_surface_contents(HWND hwnd, struct wayland_shm_buffer *shm_buffer, HRGN damage_region);
+ struct wayland_shm_buffer *get_window_surface_contents(HWND hwnd);
+ void wayland_window_init(void);
++BOOL has_justos_placement(void);
++BOOL is_current_process_window(HWND hwnd);
+ 
+ /**********************************************************************
+  *          Wayland Keyboard
+@@ -422,6 +449,8 @@ void wayland_window_init(void);
+ 
+ void wayland_keyboard_init(struct wl_keyboard *wl_keyboard);
+ void wayland_keyboard_deinit(void);
++void wayland_keyboard_check_focus(void);
++HWND wayland_keyboard_get_focused_hwnd(void);
+ const KBDTABLES *WAYLAND_KbdLayerDescriptor(HKL hkl);
+ void WAYLAND_ReleaseKbdTables(const KBDTABLES *);
+ void activate_keyboard_hkl(HWND hwnd, BOOL ime);
+@@ -471,6 +500,7 @@ RGNDATA *get_region_data(HRGN region);
+  *          USER driver functions
+  */
+ 
++void WAYLAND_ActivateWindow(HWND hwnd, HWND previous);
+ void WAYLAND_CleanupIcons(HWND hwnd);
+ LRESULT WAYLAND_ClipboardWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+ BOOL WAYLAND_ClipCursor(const RECT *clip, BOOL reset);
+diff --git a/dlls/winewayland.drv/waylanddrv_main.c b/dlls/winewayland.drv/waylanddrv_main.c
+index 92cf8e4..cb0d027 100644
+--- a/dlls/winewayland.drv/waylanddrv_main.c
++++ b/dlls/winewayland.drv/waylanddrv_main.c
+@@ -34,6 +34,7 @@ char *process_name = NULL;
+ 
+ static const struct user_driver_funcs waylanddrv_funcs =
+ {
++    .pActivateWindow = WAYLAND_ActivateWindow,
+     .pCleanupIcons = WAYLAND_CleanupIcons,
+     .pClipboardWindowProc = WAYLAND_ClipboardWindowProc,
+     .pClipCursor = WAYLAND_ClipCursor,
+@@ -110,7 +111,7 @@ static NTSTATUS waylanddrv_unix_read_events(void *arg)
+ {
+     while (wl_display_dispatch_queue(process_wayland.wl_display,
+                                      process_wayland.wl_event_queue) != -1)
+-        continue;
++        wayland_keyboard_check_focus();
+     /* This function only returns on a fatal error, e.g., if our connection
+      * to the Wayland server is lost. */
+     return STATUS_UNSUCCESSFUL;
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 85d8c37..423dbbd 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -172,7 +172,8 @@ static void reapply_cursor_clipping(void)
+     NtUserSetThreadDpiAwarenessContext(context);
+ }
+ 
+-static BOOL wayland_win_data_create_wayland_surface(struct wayland_win_data *data, struct wayland_surface *owner_surface)
++static BOOL wayland_win_data_create_wayland_surface(struct wayland_win_data *data, struct wayland_surface *owner_surface,
++                                                    BOOL floating)
+ {
+     struct wayland_surface *surface;
+     enum wayland_surface_role role;
+@@ -219,10 +220,16 @@ static BOOL wayland_win_data_create_wayland_surface(struct wayland_win_data *dat
+         wayland_surface_clear_role(surface);
+         break;
+     case WAYLAND_SURFACE_ROLE_TOPLEVEL:
+-        wayland_surface_make_toplevel(surface);
++        if (floating)
++        {
++            POINT spot = { data->rects.visible.left, data->rects.visible.top };
++            spot = map_point_to_surface(surface, spot);
++            wayland_surface_make_toplevel(surface, &spot);
++        }
++        else wayland_surface_make_toplevel(surface, NULL);
+         break;
+     case WAYLAND_SURFACE_ROLE_SUBSURFACE:
+-        wayland_surface_make_subsurface(surface, owner_surface);
++        wayland_surface_make_subsurface(surface, owner_surface, floating);
+         break;
+     }
+ 
+@@ -399,6 +406,67 @@ static BOOL is_window_managed(HWND hwnd, UINT swp_flags, BOOL fullscreen)
+     return FALSE;
+ }
+ 
++/***********************************************************************
++ *           has_justos_placement
++ *
++ * On justOS windows know where they are, and may leave the one they belong to.
++ */
++BOOL has_justos_placement(void)
++{
++    return process_wayland.justos_placement_v1 &&
++           justos_placement_v1_get_version(process_wayland.justos_placement_v1) >= 2;
++}
++
++BOOL is_current_process_window(HWND hwnd)
++{
++    DWORD pid = 0;
++
++    return hwnd && hwnd != NtUserGetDesktopWindow() && NtUserGetWindowThread(hwnd, &pid) &&
++           pid == GetCurrentProcessId();
++}
++
++/* A notice, or a tool over everything, that never takes the focus and has
++ * nothing of Windows's round it. Programs made with Electron give theirs the
++ * style of a window with a frame. */
++static BOOL is_notice(HWND hwnd, HWND owner, const struct window_rects *rects)
++{
++    static const DWORD notice = WS_EX_NOACTIVATE | WS_EX_TOPMOST;
++
++    return !owner && (NtUserGetWindowLongW(hwnd, GWL_EXSTYLE) & notice) == notice &&
++           !(NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD) &&
++           rects->client.top - rects->window.top <= 1 && rects->client.left - rects->window.left <= 1;
++}
++
++/* Can a menu go over this one? Not if it is hidden or minimized. */
++static BOOL is_surface_shown(struct wayland_surface *surface)
++{
++    if (!surface || surface->window.minimized) return FALSE;
++    if (surface->role == WAYLAND_SURFACE_ROLE_SUBSURFACE) return !!surface->wl_subsurface;
++    return wayland_surface_is_toplevel(surface);
++}
++
++/* The window of the same owner that is right below this one. */
++static HWND get_window_below(HWND hwnd, HWND owner)
++{
++    HWND *list, below = NULL;
++    BOOL found = FALSE;
++    UINT i;
++
++    if (!(list = build_hwnd_list())) return NULL;
++    for (i = 0; list[i] != HWND_BOTTOM && !below; i++)
++    {
++        HWND other;
++
++        if (list[i] == hwnd) found = TRUE;
++        else if (list[i] == owner) break;
++        else if (found && (other = NtUserGetWindowRelative(list[i], GW_OWNER)) &&
++                 NtUserGetAncestor(other, GA_ROOT) == owner && NtUserIsWindowVisible(list[i]))
++            below = list[i];
++    }
++    free(list);
++    return below;
++}
++
+ /***********************************************************************
+  *           WAYLAND_DestroyWindow
+  */
+@@ -450,8 +518,9 @@ static void wayland_win_data_place(struct wayland_win_data *data, HWND owner, BO
+     }
+     if (surface->placed.owner == owner)
+     {
+-        /* A dialog stays where it is once it's open. */
+-        if (surface->placed.center || center) goto done;
++        /* A dialog stays where it is once it's open. Any window the
++         * compositor told the place of is moved (wayland_win_data_move). */
++        if (surface->placed.center || center || surface->real.known) goto done;
+         if (surface->placed.x == pos.x && surface->placed.y == pos.y) goto done;
+     }
+     surface->placed.owner = owner;
+@@ -469,6 +538,121 @@ done:
+     wayland_win_data_release(owner_data);
+ }
+ 
++/* Whether the window is neither minimized nor covers the screen: the
++ * compositor has the place of one that is. */
++static BOOL is_surface_restored(struct wayland_surface *surface)
++{
++    return surface && !surface->window.minimized &&
++           !(surface->window.state & (WAYLAND_SURFACE_CONFIG_STATE_MAXIMIZED | WAYLAND_SURFACE_CONFIG_STATE_FULLSCREEN));
++}
++
++/* The program moved its window by itself, one with a title bar of its own
++ * that it drags, say: the compositor puts it there. */
++static void wayland_win_data_move(struct wayland_win_data *data)
++{
++    struct wayland_surface *surface = data->wayland_surface;
++    POINT pos = { data->rects.visible.left, data->rects.visible.top }, *expected;
++
++    if (!surface->real.known || data->moving || !is_surface_restored(surface)) return;
++    pos = map_point_to_surface(surface, pos);
++    expected = surface->real.sent != surface->real.acked ? &surface->real.asked : &surface->real.pos;
++    if (pos.x != expected->x || pos.y != expected->y) wayland_surface_move(surface, pos);
++}
++
++/* Puts the window where the compositor has it: programs place their menus
++ * and their other windows by that, and see where the pointer is. */
++static void wayland_sync_window_position(HWND hwnd)
++{
++    static const UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
++    struct wayland_surface *surface;
++    struct wayland_win_data *data;
++    POINT pos;
++    RECT rect;
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    if ((surface = data->wayland_surface)) surface->real.posted = FALSE;
++    if (!surface || !surface->real.known || surface->real.sent != surface->real.acked ||
++        surface->window.minimized || data->is_fullscreen)
++        goto done;
++
++    pos.x = data->rects.visible.left;
++    pos.y = data->rects.visible.top;
++    pos = map_point_to_surface(surface, pos);
++    if (pos.x == surface->real.pos.x && pos.y == surface->real.pos.y) goto done;
++
++    pos = map_point_from_surface(surface, surface->real.pos);
++    rect = data->rects.window;
++    OffsetRect(&rect, pos.x - data->rects.visible.left, pos.y - data->rects.visible.top);
++    data->moving++;
++    wayland_win_data_release(data);
++
++    TRACE("hwnd=%p rect=%s\n", hwnd, wine_dbgstr_rect(&rect));
++    NtUserSetRawWindowPos(hwnd, rect, flags, FALSE);
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    data->moving--;
++
++    /* The program may want it elsewhere (one that sticks to the edges of the
++     * screen). It is asked for once: the compositor has the last word. */
++    if ((surface = data->wayland_surface) && surface->real.known && is_surface_restored(surface) &&
++        !data->moving && surface->real.sent == surface->real.acked)
++    {
++        pos.x = data->rects.visible.left;
++        pos.y = data->rects.visible.top;
++        pos = map_point_to_surface(surface, pos);
++        if ((abs(pos.x - surface->real.pos.x) > 1 || abs(pos.y - surface->real.pos.y) > 1) &&
++            (pos.x != surface->real.asked.x || pos.y != surface->real.asked.y ||
++             surface->real.pos.x != surface->real.asked_from.x || surface->real.pos.y != surface->real.asked_from.y))
++        {
++            wayland_surface_move(surface, pos);
++            wl_display_flush(process_wayland.wl_display);
++        }
++    }
++done:
++    wayland_win_data_release(data);
++}
++
++/* The keyboard is at no window of the process any more, or the user pressed
++ * on the desktop's own (cancel), which leaves it here: menus and lists go,
++ * as they do when another program comes to the front in Windows. */
++static void wayland_window_lost_focus(HWND hwnd, BOOL cancel)
++{
++    HWND foreground;
++
++    if (!cancel && wayland_keyboard_get_focused_hwnd()) return;
++
++    NtUserEndMenu();
++    if (!(NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZE)) send_message(hwnd, WM_CANCELMODE, 0, 0);
++
++    /* The messages above may have changed it. */
++    foreground = NtUserGetForegroundWindow();
++    if (!is_current_process_window(foreground)) return;
++    TRACE("hwnd=%p foreground=%p cancel=%d\n", hwnd, foreground, cancel);
++    NtUserSetForegroundWindowInternal(NtUserGetDesktopWindow());
++    if (cancel) NtUserSetForegroundWindowInternal(foreground);
++}
++
++/***********************************************************************
++ *           WAYLAND_ActivateWindow
++ */
++void WAYLAND_ActivateWindow(HWND hwnd, HWND previous)
++{
++    struct wayland_surface *surface;
++    struct wayland_win_data *data;
++
++    /* One that has the keyboard is in front. */
++    if (!has_justos_placement() || wayland_keyboard_get_focused_hwnd() == hwnd) return;
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    if ((surface = data->wayland_surface) && wayland_surface_is_toplevel(surface) && !surface->spot)
++    {
++        TRACE("hwnd=%p previous=%p\n", hwnd, previous);
++        justos_placement_v1_raise(process_wayland.justos_placement_v1, surface->wl_surface);
++        wl_display_flush(process_wayland.wl_display);
++    }
++    wayland_win_data_release(data);
++}
++
+ /***********************************************************************
+  *           WAYLAND_WindowPosChanged
+  */
+@@ -479,15 +663,23 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     struct wayland_surface *owner_surface;
+     struct wayland_win_data *data, *owner_data;
+     BOOL managed, fullscreen = swp_flags & WINE_SWP_FULLSCREEN;
+-    HWND window_owner = NtUserGetWindowRelative(hwnd, GW_OWNER);
+-    BOOL modal;
++    HWND window_owner = NtUserGetWindowRelative(hwnd, GW_OWNER), below = NULL;
++    BOOL modal, floating, minimized, moved;
+ 
+     TRACE("hwnd %p new_rects %s after %p flags %08x\n", hwnd, debugstr_window_rects(new_rects), insert_after, swp_flags);
+ 
+     /* Get the managed state with win_data unlocked, as is_window_managed
+      * may need to query win_data information about other HWNDs and thus
+      * acquire the lock itself internally. */
+-    if (!(managed = is_window_managed(hwnd, swp_flags, fullscreen)) && surface) owner = owner_hint;
++    managed = is_window_managed(hwnd, swp_flags, fullscreen) &&
++              (fullscreen || !has_justos_placement() || !is_notice(hwnd, window_owner, new_rects));
++    if (!managed && surface) owner = owner_hint;
++
++    /* justOS: a menu, a list or a tip reaches out of the window it goes over,
++     * or has none. */
++    if ((floating = !managed && surface && has_justos_placement() &&
++                    NtUserGetAncestor(hwnd, GA_PARENT) == NtUserGetDesktopWindow()) && owner)
++        below = get_window_below(hwnd, owner);
+ 
+     if (window_owner) window_owner = NtUserGetAncestor(window_owner, GA_ROOT);
+     modal = window_owner && (NtUserGetWindowLongW(window_owner, GWL_STYLE) & WS_DISABLED);
+@@ -495,7 +687,13 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     if (!(data = wayland_win_data_get(hwnd))) return;
+     owner_data = owner && owner != hwnd ? wayland_win_data_get(owner) : NULL;
+     owner_surface = owner_data ? owner_data->wayland_surface : NULL;
++    if (floating && (!is_surface_shown(owner_surface) ||
++                     (!window_owner && (NtUserGetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST))))
++        owner_surface = NULL;
+ 
++    minimized = data->wayland_surface && data->wayland_surface->window.minimized;
++    moved = is_surface_restored(data->wayland_surface) &&
++            (data->rects.visible.left != new_rects->visible.left || data->rects.visible.top != new_rects->visible.top);
+     data->rects = *new_rects;
+     data->is_fullscreen = fullscreen;
+     data->resizeable = swp_flags & WINE_SWP_RESIZABLE;
+@@ -509,9 +707,25 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+             data->wayland_surface = NULL;
+         }
+     }
+-    else if (wayland_win_data_create_wayland_surface(data, owner_surface))
++    else if (wayland_win_data_create_wayland_surface(data, owner_surface, floating))
+     {
+-        wayland_win_data_place(data, window_owner, modal);
++        struct wayland_surface *surface = data->wayland_surface;
++
++        if (surface->role == WAYLAND_SURFACE_ROLE_SUBSURFACE) surface->below_hwnd = below;
++        else if (surface->spot)
++        {
++            POINT spot = { new_rects->visible.left, new_rects->visible.top };
++            wayland_surface_set_spot(surface, map_point_to_surface(surface, spot));
++        }
++        else
++        {
++            wayland_win_data_place(data, window_owner, modal);
++            if (moved || minimized) wayland_win_data_move(data);
++            /* The program brought it back by itself (from its tray icon). */
++            if (minimized && !surface->window.minimized && has_justos_placement() &&
++                wayland_surface_is_toplevel(surface))
++                justos_placement_v1_raise(process_wayland.justos_placement_v1, surface->wl_surface);
++        }
+         wayland_win_data_update_wayland_state(data);
+     }
+ 
+@@ -660,6 +874,9 @@ static void wayland_configure_window(HWND hwnd)
+     }
+ 
+     NtUserSetRawWindowPos(hwnd, rect, flags, FALSE);
++
++    /* Its state changed, and with it who has its place. */
++    wayland_sync_window_position(hwnd);
+ }
+ 
+ /**********************************************************************
+@@ -676,7 +893,18 @@ LRESULT WAYLAND_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+         wayland_configure_window(hwnd);
+         return 0;
+     case WM_WAYLAND_SET_FOREGROUND:
+-        NtUserSetForegroundWindowInternal(hwnd);
++        /* The keyboard may be at another window by now. */
++        if (wayland_keyboard_get_focused_hwnd() == hwnd || !has_justos_placement())
++            NtUserSetForegroundWindowInternal(hwnd);
++        return 0;
++    case WM_WAYLAND_MOVED:
++        wayland_sync_window_position(hwnd);
++        return 0;
++    case WM_WAYLAND_LOST_FOCUS:
++        wayland_window_lost_focus(hwnd, FALSE);
++        return 0;
++    case WM_WAYLAND_CANCEL:
++        wayland_window_lost_focus(hwnd, TRUE);
+         return 0;
+     default:
+         FIXME("got window msg %x hwnd %p wp %lx lp %lx\n", msg, hwnd, (long)wp, lp);

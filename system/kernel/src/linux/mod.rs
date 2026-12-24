@@ -775,8 +775,11 @@ fn interpreter(elf: &[u8]) -> Option<String> {
     })
 }
 
-/// Where a program built as a PIE goes (its lowest page).
-const PIE_BASE: u64 = 0x10_0000;
+/// Where a program built as a PIE goes (its lowest page), its heap after it:
+/// above the mmap area, where Linux puts it (without randomising). The low
+/// addresses stay free: Wine takes the first 8 GiB for Windows's programs
+/// before anything else, and its preloader, a PIE itself, was in there.
+const PIE_BASE: u64 = 0x5555_5555_4000;
 /// Where the dynamic loader goes: above the mmap area, below the stack.
 const INTERP_BASE: u64 = 0x7000_0000_0000;
 

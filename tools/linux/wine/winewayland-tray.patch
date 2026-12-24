@@ -1,0 +1,510 @@
+winewayland-tray
+
+The icons of the notification area (Shell_NotifyIcon) go next to the status of
+justOS's dock, with their tip, notifications and clicks (justos-tray-v1.xml).
+With another compositor explorer.exe keeps its own.
+
+diff --git a/dlls/winewayland.drv/Makefile.in b/dlls/winewayland.drv/Makefile.in
+index f8a9ce7..1a4194e 100644
+--- a/dlls/winewayland.drv/Makefile.in
++++ b/dlls/winewayland.drv/Makefile.in
+@@ -14,6 +14,7 @@ SOURCES = \
+ 	dllmain.c \
+ 	fractional-scale-v1.xml \
+ 	justos-placement-v1.xml \
++	justos-tray-v1.xml \
+ 	opengl.c \
+ 	pointer-constraints-unstable-v1.xml \
+ 	pointer-warp-v1.xml \
+@@ -27,6 +28,7 @@ SOURCES = \
+ 	wayland_output.c \
+ 	wayland_pointer.c \
+ 	wayland_surface.c \
++	wayland_systray.c \
+ 	wayland_text_input.c \
+ 	waylanddrv_main.c \
+ 	window.c \
+diff --git a/dlls/winewayland.drv/justos-tray-v1.xml b/dlls/winewayland.drv/justos-tray-v1.xml
+new file mode 100644
+index 0000000..360c438
+--- /dev/null
++++ b/dlls/winewayland.drv/justos-tray-v1.xml
+@@ -0,0 +1,63 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="justos_tray_v1">
++
++  <copyright>
++    Part of justOS: the icons of Windows's notification area.
++  </copyright>
++
++  <interface name="justos_tray_v1" version="1">
++    <description summary="icons of programs that go on without a window">
++      A program that stays on with its window closed (a chat, a download)
++      has an icon next to the status of justOS's dock.
++    </description>
++
++    <request name="create_icon">
++      <description summary="a new icon">
++        The icon of a program, given by its file name ("discord.exe").
++      </description>
++      <arg name="id" type="new_id" interface="justos_tray_icon_v1"/>
++      <arg name="program" type="string"/>
++    </request>
++  </interface>
++
++  <interface name="justos_tray_icon_v1" version="1">
++    <description summary="an icon">
++      It is shown until it is destroyed.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="take the icon away"/>
++    </request>
++
++    <request name="set_image">
++      <description summary="its picture">
++        A buffer of wl_shm's. The compositor copies it before it looks at
++        the next request.
++      </description>
++      <arg name="buffer" type="object" interface="wl_buffer"/>
++    </request>
++
++    <request name="set_tip">
++      <description summary="what it is, shown with the pointer on it"/>
++      <arg name="tip" type="string"/>
++    </request>
++
++    <request name="notify">
++      <description summary="show a notification of the program"/>
++      <arg name="title" type="string"/>
++      <arg name="text" type="string"/>
++    </request>
++
++    <event name="press">
++      <description summary="the user pressed it">
++        A press and its release, with a button (its code in Linux's
++        input-event-codes.h), how many in a row there were, and where on
++        the screen: its menu goes there.
++      </description>
++      <arg name="button" type="uint"/>
++      <arg name="clicks" type="uint"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++    </event>
++  </interface>
++</protocol>
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index d8326fc..8567c3c 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -163,6 +163,11 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+         process_wayland.justos_placement_v1 =
+             wl_registry_bind(registry, id, &justos_placement_v1_interface, 1);
+     }
++    else if (strcmp(interface, "justos_tray_v1") == 0)
++    {
++        process_wayland.justos_tray_v1 =
++            wl_registry_bind(registry, id, &justos_tray_v1_interface, 1);
++    }
+     else if (strcmp(interface, "wl_subcompositor") == 0)
+     {
+         process_wayland.wl_subcompositor =
+diff --git a/dlls/winewayland.drv/wayland_systray.c b/dlls/winewayland.drv/wayland_systray.c
+new file mode 100644
+index 0000000..54bc1e2
+--- /dev/null
++++ b/dlls/winewayland.drv/wayland_systray.c
+@@ -0,0 +1,343 @@
++/*
++ * Wayland notification area icons
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#if 0
++#pragma makedep unix
++#endif
++
++#include "config.h"
++
++#include <linux/input.h>
++#undef SW_MAX /* Also defined in winuser.rh */
++#include <math.h>
++#include <stdlib.h>
++
++#include "waylanddrv.h"
++
++#include "winternl.h"
++#include "shellapi.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(systray);
++
++/* Icons are made and changed by the thread of explorer.exe that programs
++ * send them to, and pressed in the one that reads Wayland's events. */
++struct tray_icon
++{
++    struct list entry;
++    HWND owner;
++    UINT id;
++    UINT callback_message;
++    UINT version;
++    DWORD state;
++    WCHAR tip[128];
++    struct wayland_shm_buffer *image;
++    struct justos_tray_icon_v1 *justos_tray_icon_v1; /* NULL while hidden */
++};
++
++static struct list icon_list = LIST_INIT(icon_list);
++static pthread_mutex_t icon_mutex = PTHREAD_MUTEX_INITIALIZER;
++
++static struct tray_icon *get_icon(HWND owner, UINT id)
++{
++    struct tray_icon *icon;
++
++    LIST_FOR_EACH_ENTRY(icon, &icon_list, struct tray_icon, entry)
++        if (icon->owner == owner && icon->id == id) return icon;
++    return NULL;
++}
++
++static char *strdupWtoU8(const WCHAR *str)
++{
++    DWORD size, len = (lstrlenW(str) + 1) * sizeof(WCHAR);
++    char *ret;
++
++    if (RtlUnicodeToUTF8N(NULL, 0, &size, str, len) || !(ret = malloc(size))) return NULL;
++    RtlUnicodeToUTF8N(ret, size, &size, str, len);
++    return ret;
++}
++
++/* The file name of the program a window belongs to. */
++static char *get_window_program(HWND hwnd)
++{
++    WCHAR buffer[1024], *name, *p;
++    SYSTEM_PROCESS_ID_INFORMATION info = {0};
++    DWORD pid = 0;
++
++    if (!NtUserGetWindowThread(hwnd, &pid)) return NULL;
++    info.ProcessId = pid;
++    info.ImageName.Buffer = buffer;
++    info.ImageName.MaximumLength = sizeof(buffer);
++    if (NtQuerySystemInformation(SystemProcessIdInformation, &info, sizeof(info), NULL)) return NULL;
++    name = (p = wcsrchr(buffer, '\\')) ? p + 1 : buffer;
++    for (p = name; *p; p++) *p = RtlDowncaseUnicodeChar(*p);
++    return strdupWtoU8(name);
++}
++
++static void delete_icon(struct tray_icon *icon)
++{
++    TRACE("hwnd=%p id=%#x\n", icon->owner, icon->id);
++
++    if (icon->justos_tray_icon_v1) justos_tray_icon_v1_destroy(icon->justos_tray_icon_v1);
++    if (icon->image) wayland_shm_buffer_unref(icon->image);
++    list_remove(&icon->entry);
++    free(icon);
++}
++
++/* Sends a message about an icon to its window. */
++static BOOL notify_owner(const struct tray_icon *icon, UINT msg, POINT pos)
++{
++    WPARAM wparam = icon->id;
++    LPARAM lparam = msg;
++
++    if (icon->version >= NOTIFYICON_VERSION_4)
++    {
++        wparam = MAKEWPARAM(pos.x, pos.y);
++        lparam = MAKELPARAM(msg, icon->id);
++    }
++
++    TRACE("msg=%#x hwnd=%p id=%#x\n", msg, icon->owner, icon->id);
++    return NtUserMessageCall(icon->owner, icon->callback_message, wparam, lparam,
++                             NULL, NtUserSendNotifyMessage, FALSE) ||
++           RtlGetLastWin32Error() != ERROR_INVALID_WINDOW_HANDLE;
++}
++
++/* Pixels of the Windows desktop per unit of the compositor's. */
++static double get_desktop_scale(void)
++{
++    struct wayland_output *output;
++    double scale = 1.0;
++
++    /* Windows are drawn a pixel per unit without it. */
++    if (!process_wayland.wp_fractional_scale_manager_v1) return scale;
++
++    pthread_mutex_lock(&process_wayland.output_mutex);
++    wl_list_for_each(output, &process_wayland.output_list, link)
++    {
++        if (!output->current.current_mode || output->current.logical_w <= 0) continue;
++        scale = (double)output->current.current_mode->width / output->current.logical_w;
++        break;
++    }
++    pthread_mutex_unlock(&process_wayland.output_mutex);
++    return scale;
++}
++
++static void tray_icon_handle_press(void *user_data, struct justos_tray_icon_v1 *justos_tray_icon_v1,
++                                   uint32_t button, uint32_t clicks, int32_t x, int32_t y)
++{
++    double scale = get_desktop_scale();
++    struct tray_icon *icon, press = {0};
++    INPUT input = {0};
++    POINT pos;
++    UINT msg;
++
++    pthread_mutex_lock(&icon_mutex);
++    LIST_FOR_EACH_ENTRY(icon, &icon_list, struct tray_icon, entry)
++    {
++        if (icon->justos_tray_icon_v1 != justos_tray_icon_v1) continue;
++        press = *icon;
++        break;
++    }
++    pthread_mutex_unlock(&icon_mutex);
++
++    if (!press.owner) return;
++
++    switch (button)
++    {
++    case BTN_LEFT: msg = WM_LBUTTONDOWN; break;
++    case BTN_RIGHT: msg = WM_RBUTTONDOWN; break;
++    case BTN_MIDDLE: msg = WM_MBUTTONDOWN; break;
++    default: return;
++    }
++
++    /* Programs ask where the pointer is to put their menu there: it has to be
++     * there before they hear of the press. */
++    pos.x = round(x * scale);
++    pos.y = round(y * scale);
++    input.type = INPUT_MOUSE;
++    input.mi.dx = pos.x;
++    input.mi.dy = pos.y;
++    input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE_NOCOALESCE;
++    NtUserSendHardwareInput(0, 0, &input, 0);
++
++    /* A double click is a second press after a whole first one. */
++    if (!notify_owner(&press, clicks % 2 ? msg : msg + WM_LBUTTONDBLCLK - WM_LBUTTONDOWN, pos))
++    {
++        WARN("window %p is gone, removing its icon %#x\n", press.owner, press.id);
++        WAYLAND_CleanupIcons(press.owner);
++        return;
++    }
++    notify_owner(&press, msg + WM_LBUTTONUP - WM_LBUTTONDOWN, pos);
++    if (!press.version) return;
++    if (msg == WM_LBUTTONDOWN) notify_owner(&press, NIN_SELECT, pos);
++    if (msg == WM_RBUTTONDOWN) notify_owner(&press, WM_CONTEXTMENU, pos);
++}
++
++static const struct justos_tray_icon_v1_listener tray_icon_listener =
++{
++    tray_icon_handle_press
++};
++
++static void set_icon_tip(struct tray_icon *icon)
++{
++    char *tip;
++
++    if (!(tip = strdupWtoU8(icon->tip))) return;
++    justos_tray_icon_v1_set_tip(icon->justos_tray_icon_v1, tip);
++    free(tip);
++}
++
++static void show_icon(struct tray_icon *icon)
++{
++    char *program = get_window_program(icon->owner);
++
++    icon->justos_tray_icon_v1 =
++        justos_tray_v1_create_icon(process_wayland.justos_tray_v1, program ? program : "");
++    free(program);
++    if (!icon->justos_tray_icon_v1) return;
++    justos_tray_icon_v1_add_listener(icon->justos_tray_icon_v1, &tray_icon_listener, NULL);
++    if (icon->image) justos_tray_icon_v1_set_image(icon->justos_tray_icon_v1, icon->image->wl_buffer);
++    set_icon_tip(icon);
++}
++
++static struct wayland_shm_buffer *create_icon_image(HICON handle)
++{
++    struct wayland_shm_buffer *image = NULL;
++    ICONINFO info = {0};
++    HDC hdc;
++
++    if (!handle || !NtUserGetIconInfo(handle, &info, NULL, NULL, NULL, 0)) return NULL;
++    if (info.hbmColor && (hdc = NtGdiCreateCompatibleDC(0)))
++    {
++        image = wayland_shm_buffer_from_color_bitmaps(hdc, info.hbmColor, info.hbmMask, FALSE);
++        NtGdiDeleteObjectApp(hdc);
++    }
++    if (info.hbmColor) NtGdiDeleteObjectApp(info.hbmColor);
++    if (info.hbmMask) NtGdiDeleteObjectApp(info.hbmMask);
++    return image;
++}
++
++static void modify_icon(struct tray_icon *icon, const NOTIFYICONDATAW *data)
++{
++    struct wayland_shm_buffer *image;
++
++    TRACE("hwnd=%p id=%#x flags=%#x\n", data->hWnd, data->uID, data->uFlags);
++
++    if (data->uFlags & NIF_MESSAGE) icon->callback_message = data->uCallbackMessage;
++
++    if ((data->uFlags & NIF_ICON) && (image = create_icon_image(data->hIcon)))
++    {
++        if (icon->image) wayland_shm_buffer_unref(icon->image);
++        icon->image = image;
++        if (icon->justos_tray_icon_v1)
++            justos_tray_icon_v1_set_image(icon->justos_tray_icon_v1, image->wl_buffer);
++    }
++
++    if (data->uFlags & NIF_TIP)
++    {
++        lstrcpynW(icon->tip, data->szTip, ARRAY_SIZE(icon->tip));
++        if (icon->justos_tray_icon_v1) set_icon_tip(icon);
++    }
++
++    if (data->uFlags & NIF_STATE)
++        icon->state = (icon->state & ~data->dwStateMask) | (data->dwState & data->dwStateMask);
++
++    if (!(icon->state & NIS_HIDDEN) && !icon->justos_tray_icon_v1) show_icon(icon);
++    else if ((icon->state & NIS_HIDDEN) && icon->justos_tray_icon_v1)
++    {
++        justos_tray_icon_v1_destroy(icon->justos_tray_icon_v1);
++        icon->justos_tray_icon_v1 = NULL;
++    }
++
++    /* A balloon: the desktop's notification. */
++    if ((data->uFlags & NIF_INFO) && data->szInfo[0] && icon->justos_tray_icon_v1)
++    {
++        char *title = strdupWtoU8(data->szInfoTitle), *text = strdupWtoU8(data->szInfo);
++
++        if (title && text) justos_tray_icon_v1_notify(icon->justos_tray_icon_v1, title, text);
++        free(title);
++        free(text);
++    }
++}
++
++/***********************************************************************
++ *           WAYLAND_NotifyIcon
++ */
++LRESULT WAYLAND_NotifyIcon(HWND hwnd, UINT msg, NOTIFYICONDATAW *data)
++{
++    struct tray_icon *icon;
++    LRESULT ret = TRUE;
++
++    TRACE("hwnd=%p msg=%#x\n", hwnd, msg);
++
++    /* Without a place for them on the desktop, explorer.exe has its own. */
++    if (!process_wayland.justos_tray_v1) return -1;
++
++    pthread_mutex_lock(&icon_mutex);
++    icon = get_icon(data->hWnd, data->uID);
++    switch (msg)
++    {
++    case NIM_ADD:
++        if (icon || !(icon = calloc(1, sizeof(*icon))))
++        {
++            ret = FALSE;
++            break;
++        }
++        icon->owner = data->hWnd;
++        icon->id = data->uID;
++        list_add_tail(&icon_list, &icon->entry);
++        modify_icon(icon, data);
++        break;
++    case NIM_MODIFY:
++        if (icon) modify_icon(icon, data);
++        else ret = FALSE;
++        break;
++    case NIM_DELETE:
++        if (icon) delete_icon(icon);
++        else ret = FALSE;
++        break;
++    case NIM_SETVERSION:
++        if (icon) icon->version = data->uVersion;
++        else ret = FALSE;
++        break;
++    default:
++        FIXME("unhandled tray message %#x\n", msg);
++        ret = FALSE;
++        break;
++    }
++    pthread_mutex_unlock(&icon_mutex);
++
++    wl_display_flush(process_wayland.wl_display);
++    return ret;
++}
++
++/***********************************************************************
++ *           WAYLAND_CleanupIcons
++ */
++void WAYLAND_CleanupIcons(HWND hwnd)
++{
++    struct tray_icon *icon, *next;
++
++    pthread_mutex_lock(&icon_mutex);
++    LIST_FOR_EACH_ENTRY_SAFE(icon, next, &icon_list, struct tray_icon, entry)
++        if (icon->owner == hwnd) delete_icon(icon);
++    pthread_mutex_unlock(&icon_mutex);
++
++    wl_display_flush(process_wayland.wl_display);
++}
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index f7710c9..649996d 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -34,6 +34,7 @@
+ #include "relative-pointer-unstable-v1-client-protocol.h"
+ #include "text-input-unstable-v3-client-protocol.h"
+ #include "justos-placement-v1-client-protocol.h"
++#include "justos-tray-v1-client-protocol.h"
+ #include "viewporter-client-protocol.h"
+ #include "xdg-output-unstable-v1-client-protocol.h"
+ #include "xdg-shell-client-protocol.h"
+@@ -177,6 +178,7 @@ struct wayland
+     struct wl_shm *wl_shm;
+     struct wp_viewporter *wp_viewporter;
+     struct justos_placement_v1 *justos_placement_v1;
++    struct justos_tray_v1 *justos_tray_v1;
+     struct wl_subcompositor *wl_subcompositor;
+     struct wp_fractional_scale_manager_v1 *wp_fractional_scale_manager_v1;
+     struct zwp_pointer_constraints_v1 *zwp_pointer_constraints_v1;
+@@ -469,10 +471,12 @@ RGNDATA *get_region_data(HRGN region);
+  *          USER driver functions
+  */
+ 
++void WAYLAND_CleanupIcons(HWND hwnd);
+ LRESULT WAYLAND_ClipboardWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+ BOOL WAYLAND_ClipCursor(const RECT *clip, BOOL reset);
+ LRESULT WAYLAND_DesktopWindowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+ void WAYLAND_DestroyWindow(HWND hwnd);
++LRESULT WAYLAND_NotifyIcon(HWND hwnd, UINT msg, NOTIFYICONDATAW *data);
+ BOOL WAYLAND_SetIMECompositionRect(HWND hwnd, RECT rect);
+ void WAYLAND_SetCursor(HWND hwnd, HCURSOR hcursor);
+ BOOL WAYLAND_SetCursorPos(INT x, INT y);
+diff --git a/dlls/winewayland.drv/waylanddrv_main.c b/dlls/winewayland.drv/waylanddrv_main.c
+index 275a390..92cf8e4 100644
+--- a/dlls/winewayland.drv/waylanddrv_main.c
++++ b/dlls/winewayland.drv/waylanddrv_main.c
+@@ -34,10 +34,12 @@ char *process_name = NULL;
+ 
+ static const struct user_driver_funcs waylanddrv_funcs =
+ {
++    .pCleanupIcons = WAYLAND_CleanupIcons,
+     .pClipboardWindowProc = WAYLAND_ClipboardWindowProc,
+     .pClipCursor = WAYLAND_ClipCursor,
+     .pDesktopWindowProc = WAYLAND_DesktopWindowProc,
+     .pDestroyWindow = WAYLAND_DestroyWindow,
++    .pNotifyIcon = WAYLAND_NotifyIcon,
+     .pSetIMECompositionRect = WAYLAND_SetIMECompositionRect,
+     .pKbdLayerDescriptor = WAYLAND_KbdLayerDescriptor,
+     .pReleaseKbdTables = WAYLAND_ReleaseKbdTables,

@@ -1,0 +1,87 @@
+# What a Windows program shows out of its window (scripts/gui/src/menus.c):
+# the menu of its bar, the right button's, the list of a box, its icon near
+# the dock's status with a menu, a notice in the corner, the balloon; and a
+# window its program drags by itself.
+# download menus.exe cc:scripts/gui/src/menus.c
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial export WINEDEBUG=-all,err+all,+systray
+serial export WAYLAND_DEBUG=1
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\menus.exe' 2>/home/menus.log" &
+until 200 menus:open
+wait 6
+shot open
+find ff00fe
+# The bar's menu, longer than the window: one of its last lines.
+click @10 @-12
+wait 3
+shot file
+click @40 @330
+wait 2
+# The right button's; a press on the desktop closes it.
+right @280 @40
+wait 3
+shot right
+click 1400 600
+wait 2
+shot closed
+# The list of the box, and a line of it below the window.
+click @210 @102
+wait 2
+shot list
+click @60 @250
+wait 2
+# The program drags its window.
+drag @100 @30 @300 @-70
+wait 3
+shot dragged
+find ff00fe
+# Hidden, with its icon left; the icon's menu, closed by a press elsewhere.
+click @10 @-12
+wait 2
+key down
+key ret
+wait 3
+shot hidden
+find 00fe01
+right @6 @6
+wait 3
+shot tray
+click 1400 600
+wait 2
+shot untray
+# Its fourth line, by keyboard: a notice in the corner, that opens the window.
+right @6 @6
+wait 2
+key down
+key down
+key down
+key down
+key ret
+wait 3
+shot notice
+find 0102ff
+click @100 @40
+wait 4
+shot back
+find ff00fe
+click @10 @-12
+wait 2
+key down
+key down
+key down
+key ret
+wait 2
+shot balloon
+# What Wine and the compositor said to each other.
+serial ./sh -c "grep -a -E 'justos|systray|err:' /home/menus.log | cut -c1-180 | head -n 220; echo menus-finished"
+wait 12
+serial shutdown
+wait 30

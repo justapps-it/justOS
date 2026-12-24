@@ -151,9 +151,9 @@ impl Desktop {
         }
     }
 
-    /// After a press at (x, y): the menus of a window go when it did not
-    /// hear of it itself (on the desktop, the dock, its frame, another
-    /// window). `heard` is the window that did.
+    /// After a press: the menus of a window go when it did not hear of it
+    /// itself (on the desktop, the dock, its frame, another window). `heard`
+    /// is the window that did.
     pub(super) fn cancel_menus(&mut self, heard: Option<u32>) {
         let mut open: Vec<u32> = self.sheets.shown.iter().filter(|s| s.input == wb::SHEET_POINTER).filter_map(|s| s.of).collect();
         open.sort_unstable();
@@ -161,6 +161,14 @@ impl Desktop {
         for id in open.into_iter().filter(|&id| heard != Some(id)) {
             if let Some(w) = self.window_mut(id) {
                 w.app.pressed_beside();
+            }
+        }
+        // The ones on their own without the keys (a tray icon's, while its
+        // program has a window in front): only if no window heard, for the
+        // press on one, or the focus going to it, tells the program.
+        if heard.is_none() && !matches!(self.drag, Some(Drag::Sheet(_))) {
+            for s in self.sheets.shown.iter().filter(|s| s.of.is_none() && s.input == wb::SHEET_POINTER) {
+                s.sheet.lock().push(wb::EV_CANCEL, 0, 0);
             }
         }
     }
@@ -187,6 +195,8 @@ impl Desktop {
                 true
             }
             Some((h, None)) => {
+                // A press on a notice opens what it is about.
+                self.called();
                 self.sheets.motion(h, x, y);
                 self.sheets.push(h, wb::EV_BUTTON, wb::BTN_LEFT, 1);
                 self.drag = Some(Drag::Sheet(h));

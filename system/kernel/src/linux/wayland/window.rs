@@ -338,8 +338,9 @@ impl App for WlWindow {
         }
         self.push(wb::EV_CLOSE, 0, 0);
         // A program that stays on once the user closes its window (stuck)
-        // is stopped when it has no other window left, unless it has an
-        // icon in the tray to come back from.
+        // is stopped when it has no other window left. Not a Windows one
+        // while there is an icon in the tray: it comes back from there, and
+        // the icon may be of another process of the program (Steam's).
         if pid == 0 {
             return;
         }
@@ -352,7 +353,8 @@ impl App for WlWindow {
                     s.pid == pid && !s.ended
                 })
             });
-            if !others && crate::user::alive(pid) && !super::tray::has(&crate::user::name_of(pid)) {
+            let tray = super::tray::any() && crate::user::name_of(pid).starts_with("wine");
+            if !others && !tray && crate::user::alive(pid) {
                 crate::info!("wayland", "process {pid} still running with no window: stopped");
                 crate::user::kill(pid);
             }

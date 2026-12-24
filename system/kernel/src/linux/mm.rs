@@ -43,9 +43,10 @@ const MAP_32BIT: u32 = 0x40;
 const LOW_FROM: u64 = 0x4000_0000;
 const LOW_TO: u64 = 0x8000_0000;
 
-/// Where `mmap` looks for room when the program does not say.
+/// Where `mmap` looks for room when the program does not say: below where
+/// the program itself is ([`super::PIE_BASE`]).
 pub const MMAP_BASE: u64 = 0x2000_0000_0000;
-const MMAP_TOP: u64 = 0x6000_0000_0000;
+const MMAP_TOP: u64 = 0x5500_0000_0000;
 /// The main thread's stack may grow down to this size.
 pub const STACK_RESERVE: u64 = 8 * 1024 * 1024;
 

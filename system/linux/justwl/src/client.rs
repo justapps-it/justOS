@@ -185,6 +185,8 @@ enum Iface {
     Placement,
     Tray,
     TrayIcon,
+    XdgOutputs,
+    XdgOutput,
 }
 
 /// The globals, by name (index + 1), with the versions offered.
@@ -207,6 +209,8 @@ const GLOBALS: &[(&str, u32, Iface)] = &[
     // Ours too: the icons of Windows's notification area, next to the dock's
     // status (tools/linux/wine/winewayland-tray.patch).
     ("justos_tray_v1", 1, Iface::Tray),
+    // Where each monitor is in units (Wine goes by this, not by wl_output).
+    ("zxdg_output_manager_v1", 3, Iface::XdgOutputs),
     // Only offered with a GPU's render node (render_node()).
     ("zwp_linux_dmabuf_v1", 4, Iface::Dmabuf),
 ];
@@ -232,6 +236,12 @@ const DMABUF_FORMATS: [u32; 2] = [0x3432_5241, 0x3432_5258];
 /// The monitors in units, the primary first.
 fn screens() -> Vec<Rect> {
     bridge::monitors()
+}
+
+/// Monitor `i`; the primary if it is gone.
+fn monitor(i: usize) -> Rect {
+    let all = screens();
+    all.get(i).or(all.first()).copied().unwrap_or(Rect::new(0, 0, 1024, 768))
 }
 
 /// A region: rectangles added and taken away, in order.
@@ -285,6 +295,8 @@ enum Data {
     /// decoration belongs to.
     Surface(u32),
     Source(Vec<String>),
+    /// The monitor a wl_output is: 0 the primary.
+    Monitor(usize),
 }
 
 struct Obj {
@@ -894,7 +906,7 @@ impl Client {
                     (Some(&(_, max, kind)), _) => self.bind(id, kind, v.clamp(1, max)),
                     (None, Some(i)) => {
                         let v = v.clamp(1, 4);
-                        self.add(id, Iface::Output, v, Data::None);
+                        self.add(id, Iface::Output, v, Data::Monitor(i));
                         self.send_output(id, v, i);
                     }
                     (None, None) => self.error(obj, 0, "no such global"),
@@ -1167,6 +1179,13 @@ impl Client {
                 bridge::raise(self.handle_of(surf));
             }
             (Iface::Placement, _) => {}
+            // zxdg_output_manager_v1.get_xdg_output
+            (Iface::XdgOutputs, 1) => {
+                let (id, out) = (a.uint(), a.uint());
+                self.add(id, Iface::XdgOutput, ver, Data::None);
+                self.send_xdg_output(id, ver, out);
+            }
+            (Iface::XdgOutputs | Iface::XdgOutput, 0) => self.destroyed(obj),
             // justos_tray_v1.create_icon
             (Iface::Tray, 0) => {
                 let (id, program) = (a.uint(), a.text());
@@ -1224,7 +1243,10 @@ impl Client {
                     self.out.event(id, 1).string("seat0");
                 }
             }
-            Iface::Output => self.send_output(id, v, 0),
+            Iface::Output => {
+                self.add(id, kind, v, Data::Monitor(0));
+                self.send_output(id, v, 0);
+            }
             Iface::KdeManager => {
                 self.out.event(id, 0).uint(2); // default mode: the server's
             }
@@ -1257,11 +1279,11 @@ impl Client {
     }
 
     /// What wl_output `id` (of version `v`) says about monitor `i`: where
-    /// it is (in units), its size and its scale.
+    /// it is (in units), its size and its scale. Windows's programs draw a
+    /// pixel for each unit: to them that is what the monitor has.
     fn send_output(&mut self, id: u32, v: u32, i: usize) {
-        let k = bridge::info().scale;
-        let all = screens();
-        let r = all.get(i).or(all.first()).copied().unwrap_or(Rect::new(0, 0, 1024 / k, 768 / k));
+        let k = if self.windows { 1 } else { bridge::info().scale };
+        let r = monitor(i);
         let (pw, ph) = (r.w * k, r.h * k);
         // About 96 dots per inch at one pixel per unit.
         let (mw, mh) = (pw * 254 / 96 / 10 / k, ph * 254 / 96 / 10 / k);
@@ -1276,6 +1298,27 @@ impl Client {
         }
         if v >= 2 {
             self.out.event(id, 2);
+        }
+    }
+
+    /// The place and the size in units of the monitor wl_output `out` is.
+    fn send_xdg_output(&mut self, id: u32, v: u32, out: u32) {
+        let (i, out_v) = match self.objs.get(&out) {
+            Some(Obj { data: Data::Monitor(i), version, .. }) => (*i, *version),
+            _ => return,
+        };
+        let r = monitor(i);
+        self.out.event(id, 0).int(r.x).int(r.y);
+        self.out.event(id, 1).int(r.w).int(r.h);
+        if v >= 2 {
+            self.out.event(id, 3).string(&format!("justOS-{}", i + 1));
+            self.out.event(id, 4).string("justOS display");
+        }
+        // From version 3 on, that is all when the wl_output says so.
+        if v < 3 {
+            self.out.event(id, 2);
+        } else if out_v >= 2 {
+            self.out.event(out, 2);
         }
     }
 
@@ -3683,6 +3726,19 @@ mod tests {
         send(&mut c, 40, 0, &[]);
         let calls: Vec<_> = bridge::calls().iter().map(|c| (c.0, c.1[0], c.1[5])).collect();
         assert_eq!(calls, [(wb::TRAY, 0, 7 | 11 << 32), (wb::TRAY_NOTE, 101, 0), (wb::TRAY_CLOSE, 101, 0)]);
+    }
+
+    #[test]
+    fn monitors_in_units() {
+        let mut c = wine();
+        c.bind(20, Iface::Output, 2);
+        c.bind(21, Iface::XdgOutputs, 3);
+        events(&mut c);
+        send(&mut c, 21, 1, &[22, 20]);
+        let told: Vec<_> = events(&mut c).into_iter().map(|e| (e.0, e.1)).collect();
+        assert_eq!(told, [(22, 0), (22, 1), (22, 3), (22, 4), (20, 2)]);
+        send(&mut c, 22, 0, &[]);
+        assert!(!c.objs.contains_key(&22));
     }
 
     #[test]

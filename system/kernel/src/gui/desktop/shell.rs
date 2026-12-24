@@ -534,8 +534,9 @@ pub(super) struct Shell {
     /// [`tray::changes`] when they were taken.
     tray: Vec<TrayIcon>,
     tray_seen: u64,
-    /// When an icon of the tray was last pressed (ms; 0: never).
-    tray_pressed: u64,
+    /// When an icon of the tray, or a program's notice, was last pressed
+    /// (ms; 0: never).
+    called: u64,
     /// The dim over the desktop, the launchpad's veil, the dark screen of
     /// the power flow (0..1).
     dim: Tween,
@@ -760,7 +761,7 @@ impl Shell {
             wave: Cell::new(Wave::default()),
             tray: Vec::new(),
             tray_seen: 0,
-            tray_pressed: 0,
+            called: 0,
             ending: None,
         }
     }
@@ -1291,13 +1292,18 @@ impl Desktop {
         let y = self.bar_rest().y - 6;
         let Some(t) = self.sh.tray.get(i) else { return };
         t.icon.press(button, clicks, r.x + r.w / 2, y);
-        self.sh.tray_pressed = crate::time::uptime_ms();
+        self.called();
     }
 
-    /// Was an icon of the tray pressed just now? Its program may bring a
-    /// window to the front then.
-    pub(super) fn tray_pressed_lately(&self) -> bool {
-        self.sh.tray_pressed != 0 && crate::time::uptime_ms() - self.sh.tray_pressed < 5000
+    /// The user asked for a program without a window: its icon in the tray
+    /// or a notice of its own was pressed.
+    pub(super) fn called(&mut self) {
+        self.sh.called = crate::time::uptime_ms();
+    }
+
+    /// Was that just now? The program may bring a window to the front then.
+    pub(super) fn called_lately(&self) -> bool {
+        self.sh.called != 0 && crate::time::uptime_ms() - self.sh.called < 5000
     }
 
     /// Over the dock: what the tray's icon under the pointer is.
