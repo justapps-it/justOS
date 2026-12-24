@@ -204,7 +204,8 @@ Due famiglie.
 nome (`icon("wifi")`), con i nomi di lucide.dev; la tabella è
 `system/libs/arcc-core/src/ui/icons.rs`.
 - Un colore solo, di regola quello del testo accanto. Nelle righe (`row`)
-  no: l'icona è `#BBBBBB` (`ROW_ICON`) e la freccia è `faint()`.
+  no: l'icona è `row_icon()` (`#BBBBBB`, `#5C5C62` nel chiaro) e la freccia è
+  `faint()`.
 - Misure usate dai componenti: 16 nei campi, 18 nei pulsanti e nei gruppi, 20
   nelle righe, 26 nel pulsante galleggiante (`fab`), 13 nei tag.
 - Le cifre dell'orologio e qualche disegno della scrivania sono invece a pixel
@@ -277,30 +278,25 @@ confermare o cambiare.
 Punti in cui il codice o i documenti non sono d'accordo. Qui sono solo
 elencati: decide chi cura il design.
 
-1. **Icone delle righe nel tema chiaro.** `Kit::row_content` le disegna
-   sempre `#BBBBBB` (`ROW_ICON`): sul chiaro il contrasto è circa 1,8, ne
-   servono 3.
-2. **`well_pane` dei programmi** (`justui`) ha il bordo bianco fisso, quasi
-   invisibile nel tema chiaro; quella del kernel segue il tema.
-3. **Contrasto elevato solo nel sistema.** La chiamata `THEME` dice chiaro o
+1. **Contrasto elevato solo nel sistema.** La chiamata `THEME` dice chiaro o
    scuro, non il contrasto: le finestre dei programmi restano normali.
-4. **Tre arancioni.** `#FF5A1F` (logo, chiusura), `#FF5A14` (widget e barra),
+2. **Tre arancioni.** `#FF5A1F` (logo, chiusura), `#FF5A14` (widget e barra),
    `#FF6A14` (accento Arancione).
-5. **`ui::ORANGE` non è arancione** ma il giallo di `WARNING`, e
+3. **`ui::ORANGE` non è arancione** ma il giallo di `WARNING`, e
    `ORANGE_GRAD` è bianco: nomi rimasti da uno stile precedente.
-6. **Due tavolozze uguali**, in `gui/ui.rs` e in `justui`, da tenere pari a
+4. **Due tavolozze uguali**, in `gui/ui.rs` e in `justui`, da tenere pari a
    mano. Potrebbero stare in `justkit`.
-7. **`WINDOW_RADIUS` (18) non è usato**: le finestre hanno 26.
-8. **Barre laterali** da 196 a 280 unità, una misura per app.
-9. **`gui.md` da aggiornare**: la barra dinamica cambia forma in 600 ms (dice
+5. **`WINDOW_RADIUS` (18) non è usato**: le finestre hanno 26.
+6. **Barre laterali** da 196 a 280 unità, una misura per app.
+7. **`gui.md` da aggiornare**: la barra dinamica cambia forma in 600 ms (dice
    520) e la finestra si riduce in 380 (dice 450); la barra e i widget seguono
    il tema (dice che restano scuri); l'elemento scelto di un gruppo è vetro
    chiaro, non una pillola bianca. Anche il commento in testa a `gui/ui.rs`
    dice che il tema chiaro non c'è più.
-10. **Nessuna impostazione «riduci movimento»** trovata nelle Impostazioni.
-11. **Colori scritti a mano nelle app**: `#60A5FA`, `#A78BFA`, `#FB923C`,
+8. **Nessuna impostazione «riduci movimento»** trovata nelle Impostazioni.
+9. **Colori scritti a mano nelle app**: `#60A5FA`, `#A78BFA`, `#FB923C`,
     `#FF3B30`, `#EF4444`, `#DC2626`, `#34C759`, `#8E8E93`. Alcuni sono scelte
     dell'app (le tinte di Disegno), altri sono rossi e verdi di stato che non
     passano da `DANGER` e `SUCCESS`.
-12. **Il colore del marchio.** `BRAND` è viola (`#8652FF`) e segna il cursore
+10. **Il colore del marchio.** `BRAND` è viola (`#8652FF`) e segna il cursore
     della ricerca e alcune scelte della scrivania; il logo è arancione.

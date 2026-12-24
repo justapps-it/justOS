@@ -619,7 +619,7 @@ impl<'a> Kit<'a> {
         let mid = r.y + r.h / 2;
         let mut x = r.x + ROW_PAD_X;
         if let Some(ch) = row.icon {
-            self.glyph(c, ch, 20, x, mid - 10, ROW_ICON);
+            self.glyph(c, ch, 20, x, mid - 10, row_icon());
             x += 20 + 14;
         }
         let end = r.right() - ROW_PAD_X - reserve;
