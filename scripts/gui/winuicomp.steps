@@ -16,7 +16,7 @@ serial cd sys:/usr/bin
 serial ./sh -c "ls /home/wsdk/runtimes-framework/win-x64/native | tr '\n' ' '; cd /usr/lib/wine && WINEDEBUG=err+all,warn+module,+d2d ./wine64 'Z:\home\loadone.exe' 'Z:\home\wsdk\runtimes-framework\win-x64\native\dwmcorei.dll' 2>/home/one.log; echo onelog; grep -a -E 'd2d|Initialization of' /home/one.log | tail -n 40 | cut -c1-220; echo one-ended"
 until 100 one-ended
 wait 3
-serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,fixme+all,+dcomp,+dxgi,+d3d11,+d2d,+gdi,+etw ./wine64 'Z:\home\winuicomp.exe' 'Z:\home\wsdk\runtimes-framework\win-x64\native' 2>/home/wc.log >/home/wc.txt; cat /home/wc.txt; echo comp-ended=$?" &
+serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,fixme+all,+dcomp,+dxgi,+d3d11,+d2d,+etw ./wine64 'Z:\home\winuicomp.exe' 'Z:\home\wsdk\runtimes-framework\win-x64\native' 2>/home/wc.log >/home/wc.txt; cat /home/wc.txt; echo comp-ended=$?" &
 wait 25
 shot winuicomp
 wait 20
@@ -27,9 +27,9 @@ serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/wc.log | grep -a 'level' | 
 wait 6
 serial ./sh -c "echo etwerrors; grep -a -i -E ':etw:.*(error|fail|warn)' /home/wc.log | cut -c1-600 | head -n 120"
 wait 10
-serial ./sh -c "echo etwlast; grep -a -E ':(etw|dcomp|dxgi):' /home/wc.log | sed 's/:fixme:/:fxm:/' | cut -c1-290 | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|EnumAdapters|GetDesc|trace_argument|InputCoreLifted' | tail -n 650"
+serial ./sh -c "echo etwlast; grep -a -E ':(etw|dcomp|dxgi):' /home/wc.log | sed 's/:fixme:/:fxm:/' | cut -c1-290 | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|EnumAdapters|GetDesc|trace_argument|InputCoreLifted' | tail -n 520"
 wait 20
-serial ./sh -c "echo graphics; grep -a -E ':(d3d11|d2d|gdi|dxgi):' /home/wc.log | grep -a -E 'D3DKMT|D3D11C|CreateDevice|create|warn|err|fixme|init|FeatureSupport|CheckF|CreationFlags' | sed 's/:fixme:/:fxm:/' | grep -a -v -E 'IsCurrent|AddRef|Release' | cut -c1-230 | uniq | head -n 170"
+serial ./sh -c "echo graphics; grep -a -E ':(d3d11|d2d|dxgi):' /home/wc.log | grep -a -E 'D3D11C|CreateDevice|warn|err|fixme|:d2d:' | sed 's/:fixme:/:fxm:/' | grep -a -v -E 'IsCurrent|AddRef|Release|CheckFormatS|_unknown ' | cut -c1-230 | uniq | head -n 300"
 wait 12
 serial ./sh -c "echo wclog; grep -a -v -E 'winediag|init_peb|find_builtin|AlpcGetHeaderSize|AlpcGetMessageAttribute|AlpcInitializeMess|GetCurrentProcessorNumberEx|EtwEventSetInformation' /home/wc.log | sed 's/:fixme:/:fxm:/' | uniq | grep -v trace_argument | tail -n 60 | cut -c1-210"
 wait 20

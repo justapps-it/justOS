@@ -307,6 +307,8 @@
 #    behind the texts of Paint.NET's menus);
 #    newer/d2d1-zz-compositor.patch: an interface of the factory that the
 #    Windows App SDK's compositor (every WinUI 3 window) must find to start;
+#    newer/d2d1-zzz-compositor-device.patch: the Direct2D device that
+#    compositor asks that interface for, before it draws;
 #    newer/d2d1-shared-locks.patch: bitmaps of the locked pixels of a WIC
 #    bitmap (CreateSharedBitmap), with which Paint.NET draws its background;
 #
