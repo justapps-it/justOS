@@ -1,6 +1,7 @@
 windows.ui: Windows.UI.Internal.Input.InputSite, where the input of a composition input
 sink arrives. The Windows App SDK's input manager asks for the site of its sink, and
-the program ends without one: PowerToys' settings. What it calls on it is in the log.
+the program ends without one: PowerToys' settings. It then asks for the site's ActivationConfigurationInputObject. What it
+calls on them is in the log.
 
 diff --git a/dlls/windows.ui/Makefile.in b/dlls/windows.ui/Makefile.in
 --- a/dlls/windows.ui/Makefile.in
@@ -16,7 +17,7 @@ diff --git a/dlls/windows.ui/Makefile.in b/dlls/windows.ui/Makefile.in
 diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 --- a/dlls/windows.ui/classes.idl
 +++ b/dlls/windows.ui/classes.idl
-@@ -38,3 +38,27 @@
+@@ -38,3 +38,46 @@
  #include "windows.ui.core.idl"
  #include "windows.ui.input.idl"
  #include "windows.ui.viewmanagement.idl"
@@ -24,8 +25,18 @@ diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 +/* no public description */
 +namespace Windows.UI.Internal.Input
 +{
++    interface IActivationConfigurationInputObjectStatics;
 +    interface IInputSiteStatics;
++    runtimeclass ActivationConfigurationInputObject;
 +    runtimeclass InputSite;
++
++    [
++        exclusiveto(Windows.UI.Internal.Input.ActivationConfigurationInputObject),
++        uuid(4d239005-3c2a-41b1-9022-536bb9cf93b1)
++    ]
++    interface IActivationConfigurationInputObjectStatics : IInspectable
++    {
++    }
 +
 +    [
 +        exclusiveto(Windows.UI.Internal.Input.InputSite),
@@ -43,12 +54,21 @@ diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 +    runtimeclass InputSite
 +    {
 +    }
++
++    [
++        marshaling_behavior(agile),
++        static(Windows.UI.Internal.Input.IActivationConfigurationInputObjectStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass ActivationConfigurationInputObject
++    {
++    }
 +}
 diff --git a/dlls/windows.ui/inputsite.c b/dlls/windows.ui/inputsite.c
 new file mode 100644
 --- /dev/null
 +++ b/dlls/windows.ui/inputsite.c
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,192 @@
 +/* WinRT Windows.UI.Internal.Input.InputSite
 + *
 + * This library is free software; you can redistribute it and/or
@@ -73,7 +93,8 @@ new file mode 100644
 +
 +/* Where a composition input sink's input arrives. The class has no public
 + * description: Microsoft.InputStateManager asks for the site of the sink it made
-+ * and gives up without one. What it calls on it is said in the log, and works. */
++ * and gives up without one, and then for the object of that site that says when
++ * input activates its window. What it calls on them is said in the log, and works. */
 +
 +struct input_site
 +{
@@ -136,7 +157,7 @@ new file mode 100644
 +           debugstr_guid( &site->iid ), method, args[0], args[1], args[2], args[3], args[4] );
 +
 +    if (!site->statics) return S_OK;
-+    /* the sink, then where the site goes */
++    /* the sink or the site, then where the object goes */
 +    for (i = 1; i < 3; i++) if (is_empty_out( args[i] )) return input_site_create( FALSE, &IID_IUnknown, (void **)args[i] );
 +    return E_NOTIMPL;
 +}
@@ -243,11 +264,12 @@ new file mode 100644
 diff --git a/dlls/windows.ui/main.c b/dlls/windows.ui/main.c
 --- a/dlls/windows.ui/main.c
 +++ b/dlls/windows.ui/main.c
-@@ -62,6 +62,9 @@
+@@ -62,6 +62,10 @@
      if (!wcscmp( buffer, RuntimeClass_Windows_Devices_Input_KeyboardCapabilities ))
          IActivationFactory_QueryInterface( keyboardcapabilities_factory, &IID_IActivationFactory, (void **)factory );
  
-+    if (!wcscmp( buffer, L"Windows.UI.Internal.Input.InputSite" ))
++    if (!wcscmp( buffer, L"Windows.UI.Internal.Input.InputSite" )
++            || !wcscmp( buffer, L"Windows.UI.Internal.Input.ActivationConfigurationInputObject" ))
 +        IActivationFactory_QueryInterface( inputsite_factory, &IID_IActivationFactory, (void **)factory );
 +
      if (*factory) return S_OK;

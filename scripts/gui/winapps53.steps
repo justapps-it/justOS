@@ -30,7 +30,7 @@ serial cd sys:/usr/lib/wine
 wait 20
 serial cd sys:/usr/bin
 serial export WINEDEBUG=err+all,fixme+all,warn+module,+dcomp,+dxgi,+loaddll,+etw
-serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>/home/ptrun.log; echo ptrun-ended=$?" &
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>>/home/ptrun.log; echo ptrun-ended=$?" &
 wait 180
 shot powertoys
 serial cd sys:/usr/bin
@@ -52,7 +52,7 @@ serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/ptrun.log | grep -a 'level'
 wait 6
 serial ./sh -c "echo etwerrors; grep -a -i -E ':etw:.*(error|fail)' /home/ptrun.log | cut -c1-600 | head -n 150"
 wait 15
-serial ./sh -c "echo sites; grep -a -E ':(ui|win32u):' /home/ptrun.log | sed 's/:fixme:/:fxm:/' | cut -c1-240 | head -n 100"
+serial ./sh -c "echo sites; grep -a -E ':(ui|win32u):' /home/ptrun.log | sed 's/:fixme:/:fxm:/' | grep -a -v 'uisettings\|corewindow_static' | cut -c1-240 | head -n 100"
 wait 5
 # Everything the thread that fails did before.
 serial ./sh -c "grep -a -m1 'RaiseFailFastException code' /home/ptrun.log | cut -c1-5 | sed 's/^/^/' > /home/tid"
