@@ -403,27 +403,14 @@ impl<I: Io> Ath<I> {
         Ok(())
     }
 
-    /// Another 2.4 GHz channel without a reset (`ath9k_hw_channel_change`).
-    /// The caller has stopped receiving and sending.
+    /// Another 2.4 GHz channel, always through a whole reset: the fast change
+    /// of Linux leaves in the receive FIFO buffers whose fate the public
+    /// sources do not tell. The caller does the same as after [`Self::reset`].
     pub fn change_channel(&mut self, freq: u32) -> Res<()> {
-        self.io.write(a::AR_PHY_RFBUS_REQ, a::AR_PHY_RFBUS_REQ_EN);
-        if !wait(&self.io, a::AR_PHY_RFBUS_GRANT, a::AR_PHY_RFBUS_GRANT_EN, a::AR_PHY_RFBUS_GRANT_EN) {
-            return Err(Fail("the baseband does not stop for a channel change", freq));
-        }
-        self.set_channel_regs();
-        self.set_frequency(freq);
-        self.freq = freq;
-        self.set_power(freq);
-        self.set_delta_slope(freq);
-        self.spur_mitigate(freq);
-        self.init_bb();
-        let delay = self.io.read(a::AR_PHY_RX_DELAY) & a::AR_PHY_RX_DELAY_DELAY;
-        self.io.delay_us(delay / 10 + r::BASE_ACTIVATE_DELAY);
-        self.io.write(a::AR_PHY_RFBUS_REQ, 0);
+        // The noise floor belongs to the old channel.
+        self.freq = 0;
         self.nf.reset();
-        calib::load_nf(&self.io, &self.nf)?;
-        calib::start_nf(&self.io, true);
-        Ok(())
+        self.reset(freq)
     }
 
     /// The periodic calibration (`ar9003_hw_calibrate`), as

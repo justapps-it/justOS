@@ -10,6 +10,7 @@
 - **Realtek `rtw8922ae`**: RTL8922AE, `10ec:8922` e `10ec:892b`. Le calibrazioni della radio le fa il firmware e nessuno le ha viste riuscire: riporta le righe `calibration …` e `N of 6 calibration steps`. Interessano il registro (`rtw8922ae: stage N`: l'ultima riga dice fin dove è arrivato, `stage 15` quanti frame ha sentito) e se la scansione trova reti.
 - **MediaTek `mt7921e`**: MT7921 (`14c3:7961`, `14c3:0608`), MT7922 (`14c3:7922`, `14c3:0616`), MT7920 (`14c3:7920`) e MT7925 (`14c3:7925`, `14c3:0717`); chiavette USB MT7921U (`0e8d:7961`, `3574:6211`, `0846:9060`, `0846:9065`, `35bc:0107`) e MT7925U (`0e8d:7925`, `0846:9050`, `0846:9072`).
 - **MediaTek `mt76x2u`**: chiavette MT7612U, MT7632U e MT7662U (`0e8d:7612`, `0e8d:7632`, `0b05:1833`, `0846:9053`, `2357:0137`, gli altri in `system/drivers/mt76x2u/driver.manifest`). Scritto senza la chiavetta: interessano l'ultima riga `mt76x2u: stage N` e le righe `a calibration did not finish`.
+- **Atheros `ath9k`**: AR9285 (`168c:002b`), AR9287 (`168c:002e`) e AR9485 (`168c:0032`), solo 2,4 GHz e senza firmware; il completamento atteso è `stage 5`.
 - **Qualcomm Atheros `ath10k`**: QCA6174 e QCA6164 (`168c:003e`, `168c:0041`) e QCA9377 (`168c:0042`).
 - **Qualcomm `ath11k`**: QCA6390 (`17cb:1101`) e WCN6855 (`17cb:1103`). A differenza degli altri non ha girato nemmeno su un modello: è probabile che si fermi a una delle prime fasi, e la riga con il motivo è il dato che serve.
 - **Broadcom `brcmfmac`**: BCM43602 (MacBook Pro 2015), 4350, 4356, 4358, 43570, 4366, 4371 (`14e4:`, id nel README del driver). Ha girato solo con una scheda simulata; il firmware vero non è mai stato avviato, quindi le fasi 2 e 3 sono le prime da guardare.
@@ -40,7 +41,7 @@ Il dettaglio mostra vendor/device PCI, subsystem, revisione e driver associato. 
 log 200
 ```
 
-Cerca i prefissi `iwlwifi:`, `rtw88:`, `rtw8852be:`, `mt7921e:`, `mt76x2u:`, `ath10k:`, `ath11k:` o `brcmfmac:`. Il completamento atteso è `stage 6: Wi-Fi radio ... registered` per `brcmfmac`, `stage 10: Wi-Fi radio ... registered` per Intel e `stage 20: Wi-Fi radio ... registered` per `rtw8852be`, `stage 9: Wi-Fi radio ... registered` per `rtw88`, `mt7921e` e `ath10k`, `stage 8: Wi-Fi radio ... registered` per `ath11k`. Se il driver si ferma prima, conserva anche le righe `stage N failed` e quelle immediatamente precedenti. `wifi status` indica se è stata registrata una radio fisica; una radio simulata viene descritta come `test radio over net<N>`.
+Cerca i prefissi `iwlwifi:`, `rtw88:`, `rtw8852be:`, `mt7921e:`, `mt76x2u:`, `ath9k:`, `ath10k:`, `ath11k:` o `brcmfmac:`. Il completamento atteso è `stage 6: Wi-Fi radio ... registered` per `brcmfmac`, `stage 10: Wi-Fi radio ... registered` per Intel e `stage 20: Wi-Fi radio ... registered` per `rtw8852be`, `stage 9: Wi-Fi radio ... registered` per `rtw88`, `mt7921e` e `ath10k`, `stage 8: Wi-Fi radio ... registered` per `ath11k`. Se il driver si ferma prima, conserva anche le righe `stage N failed` e quelle immediatamente precedenti. `wifi status` indica se è stata registrata una radio fisica; una radio simulata viene descritta come `test radio over net<N>`.
 
 Altre righe utili da riportare:
 

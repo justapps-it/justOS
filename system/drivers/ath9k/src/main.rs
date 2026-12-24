@@ -1,5 +1,5 @@
-//! Atheros 802.11n PCIe Wi-Fi of the AR9002 family (AR9285, AR9287), not yet
-//! tried on hardware. No firmware file: the chip is driven through its
+//! Atheros 802.11n PCIe Wi-Fi of the AR9002 family (AR9285, AR9287) and of the
+//! AR9485, not yet tried on hardware. No firmware file: the chip is driven through its
 //! registers.
 //!
 //! The log says how far it got on a real card:
@@ -22,10 +22,15 @@ extern crate alloc;
 
 use alloc::string::String;
 use ath9k_hw::hw::{frequency, Ath};
-use ath9k_hw::{Chip, Io};
+use ath9k_hw::{ar9003, Chip, Io};
 use justdrv::{DeviceInfo, Mmio, Pci, Status, E_IO, E_NODEV, E_NOMEM, RES_MEMORY};
 
 mod radio;
+
+use radio::Card;
+
+/// The one card of the AR9003 family that is written.
+const AR9485: (u16, u16) = (0x168c, 0x0032);
 
 justdrv::driver! {
     name: "ath9k",
@@ -72,11 +77,36 @@ pub(crate) fn mac_text(m: &[u8]) -> String {
     s
 }
 
+/// Stage 2: the card, awake and identified, with its EEPROM read.
+fn attach(regs: Regs, chip: Option<Chip>, dev: &DeviceInfo) -> Option<Card> {
+    let failed = |f: ath9k_hw::Fail| justdrv::warn!("stage 2 failed: {} ({:#010x})", f.0, f.1);
+    let (text, card) = match chip {
+        Some(chip) => {
+            let a = Ath::attach(regs, chip).map_err(failed).ok()?;
+            let text = alloc::format!("{} revision {}, EEPROM version 14.{}", chip.name(), a.rev, a.eep.minor());
+            (text, Card::Ar9002(a))
+        }
+        None => {
+            let powersave = !ar9003::NO_PLL_POWERSAVE.contains(&(dev.subsystem_vendor, dev.subsystem));
+            let a = ar9003::hw::Ath::attach(regs, powersave).map_err(failed).ok()?;
+            (String::from("AR9485, calibration data restored"), Card::Ar9003(a))
+        }
+    };
+    let (tx, rx) = card.chains();
+    justdrv::info!("stage 2: {text}, MAC {}, {tx} transmit and {rx} receive chain(s)", mac_text(&card.mac()));
+    Some(card)
+}
+
 fn probe(dev: &DeviceInfo) -> Status {
-    let Some(chip) = Chip::from_pci(dev.vendor, dev.device) else { return E_NODEV };
+    let chip = Chip::from_pci(dev.vendor, dev.device);
+    let name = match chip {
+        Some(c) => c.name(),
+        None if (dev.vendor, dev.device) == AR9485 => "AR9485",
+        None => return E_NODEV,
+    };
     justdrv::info!(
         "stage 1: {} {:04x}:{:04x}, subsystem {:04x}:{:04x}",
-        chip.name(),
+        name,
         dev.vendor,
         dev.device,
         dev.subsystem_vendor,
@@ -97,29 +127,14 @@ fn probe(dev: &DeviceInfo) -> Status {
     }
     let Some(map) = Mmio::map(bar.base, BAR_SIZE) else { return E_NOMEM };
 
-    let mut ath = match Ath::attach(Regs(map), chip) {
-        Ok(a) => a,
-        Err(f) => {
-            justdrv::warn!("stage 2 failed: {} ({:#010x})", f.0, f.1);
-            return E_IO;
-        }
-    };
-    justdrv::info!(
-        "stage 2: {} revision {}, EEPROM version 14.{}, MAC {}, {} transmit and {} receive chain(s)",
-        chip.name(),
-        ath.rev,
-        ath.eep.minor(),
-        mac_text(&ath.mac),
-        ath.tx_chainmask.count_ones(),
-        ath.rx_chainmask.count_ones()
-    );
+    let Some(mut card) = attach(Regs(map), chip, dev) else { return E_IO };
 
     let Some(first) = frequency(1) else { return E_IO };
-    if let Err(f) = ath.reset(first) {
+    if let Err(f) = card.reset(first) {
         justdrv::warn!("stage 3 failed: {} ({:#010x})", f.0, f.1);
         return E_IO;
     }
     justdrv::info!("stage 3: reset and calibrated on channel 1");
 
-    radio::start(dev, ath)
+    radio::start(dev, card)
 }

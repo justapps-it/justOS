@@ -9,9 +9,11 @@
 use crate::{mac_text, Regs};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use ath9k_hw::ar9003;
 use ath9k_hw::hw::{frequency, Ath};
-use ath9k_hw::mac::{self, Desc, Series, DESC_WORDS, FCS};
+use ath9k_hw::mac::{self, RxStatus, Series, TxStatus, FCS};
 use ath9k_hw::rate::Control;
+use ath9k_hw::Res;
 use core::ffi::c_void;
 use core::sync::atomic::{fence, AtomicU32, Ordering};
 use justdrv::{
@@ -19,7 +21,7 @@ use justdrv::{
     WIFI_ONE_STREAM, WIFI_RX_AGG,
 };
 
-/// The 2.4 GHz channels; the AR9285 and AR9287 have no other band.
+/// The 2.4 GHz channels; the cards driven have no other band.
 static CHANNELS: [u8; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 
 const RX_COUNT: usize = 64;
@@ -27,11 +29,92 @@ const RX_COUNT: usize = 64;
 const RX_SIZE: usize = 3840;
 const BUFFER: usize = 4096;
 const TX_COUNT: usize = 32;
-const DESC_BYTES: usize = DESC_WORDS * 4;
+/// Room for either family's descriptor, aligned as the AR9003 wants.
+const DESC_BYTES: usize = 128;
+/// Entries of the AR9003 transmit status ring.
+const TXS_COUNT: usize = 64;
+/// The AR9003 writes the receive status in front of the frame.
+const RX_STATUS_BYTES: usize = ar9003::mac::RXS_WORDS * 4;
 /// ath9k's default noise floor (dBm), to which the reported RSSI is added.
 const NOISE_FLOOR: i32 = -95;
 /// A frame the hardware has not finished after this is given up.
 const TX_TIMEOUT_MS: u64 = 500;
+
+/// The two families, whose registers and descriptors differ.
+// There is one per card, so the unused bytes do not matter.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum Card {
+    Ar9002(Ath<Regs>),
+    Ar9003(ar9003::hw::Ath<Regs>),
+}
+
+/// The same expression on either family's `Ath`.
+macro_rules! each {
+    ($card:expr, $a:ident => $e:expr) => {
+        match $card {
+            Card::Ar9002($a) => $e,
+            Card::Ar9003($a) => $e,
+        }
+    };
+}
+
+impl Card {
+    fn io(&self) -> &Regs {
+        each!(self, a => &a.io)
+    }
+
+    fn ar9003(&self) -> bool {
+        matches!(self, Card::Ar9003(_))
+    }
+
+    pub(crate) fn mac(&self) -> [u8; 6] {
+        each!(self, a => a.mac)
+    }
+
+    fn tx_chainmask(&self) -> u8 {
+        each!(self, a => a.tx_chainmask)
+    }
+
+    /// How many transmit and receive chains.
+    pub(crate) fn chains(&self) -> (u32, u32) {
+        each!(self, a => (a.tx_chainmask.count_ones(), a.rx_chainmask.count_ones()))
+    }
+
+    fn rx_filter(&self) -> u32 {
+        each!(self, a => a.rx_filter)
+    }
+
+    fn killed(&self) -> bool {
+        each!(self, a => a.killed())
+    }
+
+    fn set_bssid(&mut self, bssid: [u8; 6], aid: u16) {
+        each!(self, a => a.set_bssid(bssid, aid))
+    }
+
+    pub(crate) fn reset(&mut self, freq: u32) -> Res<()> {
+        each!(self, a => a.reset(freq))
+    }
+
+    fn change_channel(&mut self, freq: u32) -> Res<()> {
+        each!(self, a => a.change_channel(freq))
+    }
+
+    fn periodic(&mut self, long: bool, iq: bool) -> Res<()> {
+        each!(self, a => a.periodic(long, iq))
+    }
+
+    fn stop_rx(&self) -> bool {
+        match self {
+            Card::Ar9002(a) => mac::stop_rx(&a.io),
+            Card::Ar9003(a) => ar9003::mac::stop_rx(&a.io),
+        }
+    }
+}
+
+fn below_4g(d: &Dma) -> bool {
+    d.phys() + d.len() as u64 <= 1 << 32
+}
 
 /// Descriptors and buffers, both reachable by 32-bit DMA.
 struct Ring {
@@ -42,7 +125,6 @@ struct Ring {
 impl Ring {
     fn new(count: usize) -> Option<Ring> {
         let ring = Ring { desc: Dma::new(count * DESC_BYTES)?, buf: Dma::new(count * BUFFER)? };
-        let below_4g = |d: &Dma| d.phys() + d.len() as u64 <= 1 << 32;
         (below_4g(&ring.desc) && below_4g(&ring.buf)).then_some(ring)
     }
 
@@ -54,7 +136,7 @@ impl Ring {
         (self.buf.phys() as usize + i * BUFFER) as u32
     }
 
-    fn put(&self, i: usize, d: &Desc) {
+    fn put(&self, i: usize, d: &[u32]) {
         for (w, &v) in d.iter().enumerate() {
             self.desc.write(i * DESC_BYTES + w * 4, v);
         }
@@ -64,7 +146,7 @@ impl Ring {
         self.desc.read(i * DESC_BYTES + w * 4)
     }
 
-    fn get(&self, i: usize) -> Desc {
+    fn get<const N: usize>(&self, i: usize) -> [u32; N] {
         core::array::from_fn(|w| self.word(i, w))
     }
 }
@@ -72,6 +154,8 @@ impl Ring {
 /// The receive descriptors form a chain that ends in a zero link. The last
 /// one processed stays out of the chain until the next is done, so that the
 /// hardware never reads a descriptor being rewritten.
+///
+/// The AR9003 has no chain: it takes the buffers, in order, from a FIFO.
 struct Rx {
     ring: Ring,
     head: usize,
@@ -98,7 +182,66 @@ impl Rx {
         fence(Ordering::SeqCst);
     }
 
-    /// The next received frame, without its FCS and padding, and its signal.
+    /// The frame in buffer `i`, `start` bytes into it, without its FCS and
+    /// padding, and its signal; nothing if it is bad or too long.
+    fn frame(&mut self, i: usize, start: usize, status: &RxStatus) -> Option<(Vec<u8>, i8)> {
+        let spilled = self.spilling;
+        self.spilling = status.more;
+        if !status.good || status.more || spilled || status.len <= FCS + 10 || status.len > RX_SIZE {
+            return None;
+        }
+        let at = i * BUFFER + start;
+        let mut f = self.ring.buf.as_slice()[at..at + status.len - FCS].to_vec();
+        let header = mac::header_len(u16::from_le_bytes([f[0], f[1]]));
+        let pad = mac::padding(header);
+        if pad != 0 && f.len() >= header + pad {
+            f.drain(header..header + pad);
+        }
+        Some((f, (NOISE_FLOOR + status.rssi as i32).clamp(-127, 0) as i8))
+    }
+
+    /// Gives buffer `i` to an AR9003, its status cleared.
+    fn give(&self, io: &Regs, i: usize) {
+        for w in 0..ar9003::mac::RXS_WORDS {
+            self.ring.buf.write(i * BUFFER + w * 4, 0u32);
+        }
+        fence(Ordering::SeqCst);
+        ar9003::mac::add_rx(io, self.ring.buf_phys(i), false);
+    }
+
+    /// All the buffers to an AR9003 just reset.
+    fn give_all(&mut self, io: &Regs) {
+        (self.head, self.spilling) = (0, false);
+        for i in 0..RX_COUNT {
+            self.give(io, i);
+        }
+    }
+
+    /// [`Self::next`] of the AR9003.
+    fn next_9003(&mut self, io: &Regs) -> Option<Option<(Vec<u8>, i8)>> {
+        let i = self.head;
+        let word = |w: usize| -> u32 { self.ring.buf.read(i * BUFFER + w * 4) };
+        // The word with the done bit is the last one written.
+        if word(ar9003::mac::RXS_WORDS - 1) & ar9003::regs::AR_RxDone == 0 {
+            return None;
+        }
+        fence(Ordering::SeqCst);
+        let words = core::array::from_fn(word);
+        let Some(status) = ar9003::mac::rx_status(&words) else {
+            // As Linux: a corrupt status costs this buffer and the next.
+            for k in [i, (i + 1) % RX_COUNT] {
+                self.give(io, k);
+            }
+            self.head = (i + 2) % RX_COUNT;
+            return Some(None);
+        };
+        let frame = self.frame(i, RX_STATUS_BYTES, &status);
+        self.give(io, i);
+        self.head = (i + 1) % RX_COUNT;
+        Some(frame)
+    }
+
+    /// The next received frame, if it was a good one.
     fn next(&mut self) -> Option<Option<(Vec<u8>, i8)>> {
         let i = self.head;
         // The status word with the done bit is the last one written.
@@ -107,20 +250,7 @@ impl Rx {
         }
         fence(Ordering::SeqCst);
         let status = mac::rx_status(&self.ring.get(i))?;
-        let mut frame = None;
-        let spilled = self.spilling;
-        self.spilling = status.more;
-        if status.good && !status.more && !spilled && status.len > FCS + 10 && status.len <= RX_SIZE {
-            let at = i * BUFFER;
-            let mut f = self.ring.buf.as_slice()[at..at + status.len - FCS].to_vec();
-            let header = mac::header_len(u16::from_le_bytes([f[0], f[1]]));
-            let pad = mac::padding(header);
-            if pad != 0 && f.len() >= header + pad {
-                f.drain(header..header + pad);
-            }
-            let rssi = (NOISE_FLOOR + status.rssi as i32).clamp(-127, 0) as i8;
-            frame = Some((f, rssi));
-        }
+        let frame = self.frame(i, 0, &status);
         // Put the previous one back at the end of the chain.
         if let Some(h) = self.held {
             self.empty(h);
@@ -136,6 +266,10 @@ impl Rx {
 
 struct Tx {
     ring: Ring,
+    /// Where the AR9003 writes the status of the frames, and the entry it
+    /// writes next.
+    status: Dma,
+    status_next: usize,
     /// What each queued slot was sent with, and whether the rate control
     /// should learn from it.
     slots: [Option<([Series; 4], bool)>; TX_COUNT],
@@ -152,6 +286,47 @@ impl Tx {
         self.slots = [None; TX_COUNT];
         (self.first, self.next, self.queued, self.since) = (0, 0, 0, None);
     }
+
+    /// An empty status ring for an AR9003 just reset.
+    fn reset_status(&mut self, io: &Regs) {
+        for w in 0..TXS_COUNT * ar9003::mac::TXS_WORDS {
+            self.status.write(w * 4, 0u32);
+        }
+        self.status_next = 0;
+        fence(Ordering::SeqCst);
+        ar9003::mac::set_status_ring(io, self.status.phys() as u32, TXS_COUNT);
+    }
+
+    /// The fate of the frame in the hardware, once known.
+    fn done(&mut self, ar9003: bool) -> Option<TxStatus> {
+        let i = self.first;
+        if !ar9003 {
+            if self.ring.word(i, 23) & ath9k_hw::regs::AR_TxDone == 0 {
+                return None;
+            }
+            fence(Ordering::SeqCst);
+            return mac::tx_status(&self.ring.get(i));
+        }
+        loop {
+            let at = self.status_next * ar9003::mac::TXS_WORDS * 4;
+            let word = |w: usize| -> u32 { self.status.read(at + w * 4) };
+            if word(ar9003::mac::TXS_WORDS - 1) & ar9003::regs::AR_TxDone == 0 {
+                return None;
+            }
+            fence(Ordering::SeqCst);
+            let status = ar9003::mac::tx_status(&core::array::from_fn(word));
+            for w in 0..ar9003::mac::TXS_WORDS {
+                self.status.write(at + w * 4, 0u32);
+            }
+            self.status_next = (self.status_next + 1) % TXS_COUNT;
+            // An entry that is not this frame's is skipped.
+            if let Some((id, status)) = status {
+                if id as usize == i {
+                    return Some(status);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -164,7 +339,7 @@ struct Counters {
 }
 
 struct State {
-    ath: Ath<Regs>,
+    card: Card,
     rx: Rx,
     tx: Tx,
     rate: Control,
@@ -179,19 +354,28 @@ struct State {
 
 impl State {
     fn start_receive(&mut self) {
-        self.rx.fill();
-        mac::start_rx(&self.ath.io, self.rx.ring.desc_phys(0));
-        mac::start_pcu(&self.ath.io, self.ath.rx_filter);
-        mac::enable_interrupts(&self.ath.io);
+        let io = self.card.io();
+        if self.card.ar9003() {
+            // The reset forgot both.
+            ar9003::mac::set_rx_size(io, RX_SIZE);
+            self.tx.reset_status(io);
+            ar9003::mac::start_rx(io);
+            self.rx.give_all(io);
+        } else {
+            self.rx.fill();
+            mac::start_rx(io, self.rx.ring.desc_phys(0));
+        }
+        mac::start_pcu(self.card.io(), self.card.rx_filter());
+        mac::enable_interrupts(self.card.io());
     }
 
     /// Stops both directions and forgets what was queued.
     fn stop(&mut self) {
-        mac::disable_interrupts(&self.ath.io);
-        if !mac::stop_tx(&self.ath.io) {
+        mac::disable_interrupts(self.card.io());
+        if !mac::stop_tx(self.card.io()) {
             justdrv::warn!("radio: the transmit queue did not stop");
         }
-        if !mac::stop_rx(&self.ath.io) {
+        if !self.card.stop_rx() {
             justdrv::warn!("radio: receive DMA did not stop");
         }
         self.tx.clear();
@@ -203,7 +387,7 @@ impl State {
         self.stats.resets += 1;
         self.stop();
         let Some(freq) = frequency(self.channel) else { return false };
-        match self.ath.reset(freq) {
+        match self.card.reset(freq) {
             Ok(()) => {
                 self.start_receive();
                 true
@@ -220,11 +404,7 @@ impl State {
     fn reap(&mut self) {
         while self.queued_in_hardware() {
             let i = self.tx.first;
-            if self.tx.ring.word(i, 23) & ath9k_hw::regs::AR_TxDone == 0 {
-                return;
-            }
-            fence(Ordering::SeqCst);
-            let Some(status) = mac::tx_status(&self.tx.ring.get(i)) else { return };
+            let Some(status) = self.tx.done(self.card.ar9003()) else { return };
             if let Some((series, learn)) = self.tx.slots[i].take() {
                 if learn {
                     self.rate.done(&series, status);
@@ -250,7 +430,11 @@ impl State {
     fn kick(&mut self) {
         if self.tx.since.is_none() && self.tx.queued > 0 {
             fence(Ordering::SeqCst);
-            mac::start_tx(&self.ath.io, self.tx.ring.desc_phys(self.tx.first));
+            let descriptor = self.tx.ring.desc_phys(self.tx.first);
+            match &self.card {
+                Card::Ar9002(a) => mac::start_tx(&a.io, descriptor),
+                Card::Ar9003(a) => ar9003::mac::start_tx(&a.io, descriptor),
+            }
             self.tx.since = Some(justdrv::time_ms());
         }
     }
@@ -277,9 +461,14 @@ impl State {
         let group = frame[4] & 1 != 0;
         let data = (fc >> 2) & 3 == 2;
         let series = if data && !group { self.rate.choose() } else { self.rate.slow() };
-        let chains = self.ath.tx_chainmask;
-        let d = mac::tx_descriptor(self.tx.ring.buf_phys(i), frame.len(), frame.len() + pad, &series, group, chains);
-        self.tx.ring.put(i, &d);
+        let chains = self.card.tx_chainmask();
+        let (at, len) = (self.tx.ring.buf_phys(i), frame.len());
+        if self.card.ar9003() {
+            let d = ar9003::mac::tx_descriptor(at, len, len + pad, &series, group, chains, i as u16);
+            self.tx.ring.put(i, &d);
+        } else {
+            self.tx.ring.put(i, &mac::tx_descriptor(at, len, len + pad, &series, group, chains));
+        }
         self.tx.slots[i] = Some((series, data && !group));
         self.tx.next = (i + 1) % TX_COUNT;
         self.tx.queued += 1;
@@ -294,13 +483,14 @@ impl State {
         if self.dead {
             return frames;
         }
-        if mac::acknowledge(&self.ath.io) {
+        if mac::acknowledge(self.card.io()) {
             self.reset("the bus reported an error");
             return frames;
         }
         // At most one turn of the ring at a time.
         for _ in 0..RX_COUNT {
-            let Some(frame) = self.rx.next() else { break };
+            let next = if self.card.ar9003() { self.rx.next_9003(self.card.io()) } else { self.rx.next() };
+            let Some(frame) = next else { break };
             if let Some((f, rssi)) = frame {
                 self.stats.received += 1;
                 if self.bssid.is_some() && f.get(10..16) == self.bssid.as_ref().map(|b| &b[..]) {
@@ -310,13 +500,15 @@ impl State {
             }
         }
         // The chain may have run out before the descriptors went back.
-        fence(Ordering::SeqCst);
-        mac::resume_rx(&self.ath.io);
+        if let Card::Ar9002(a) = &self.card {
+            fence(Ordering::SeqCst);
+            mac::resume_rx(&a.io);
+        }
         self.reap();
         if self.tx.since.is_some_and(|t| justdrv::time_ms().saturating_sub(t) > TX_TIMEOUT_MS) {
             self.reset("a frame was not sent");
         }
-        mac::enable_interrupts(&self.ath.io);
+        mac::enable_interrupts(self.card.io());
         frames
     }
 
@@ -335,7 +527,7 @@ impl State {
         });
         self.stop();
         self.channel = channel;
-        match self.ath.change_channel(freq) {
+        match self.card.change_channel(freq) {
             Ok(()) => {
                 self.start_receive();
                 OK
@@ -352,10 +544,10 @@ impl State {
     }
 
     fn link(&mut self, link: Option<&WifiLink>) -> Status {
-        let chains = self.ath.tx_chainmask.count_ones();
+        let chains = self.card.tx_chainmask().count_ones();
         let Some(l) = link else {
             self.bssid = None;
-            self.ath.set_bssid([0; 6], 0);
+            self.card.set_bssid([0; 6], 0);
             self.rate = Control::new(None, chains);
             justdrv::info!("link: left");
             return OK;
@@ -365,7 +557,7 @@ impl State {
             return s;
         }
         self.bssid = Some(l.bssid);
-        self.ath.set_bssid(l.bssid, l.aid);
+        self.card.set_bssid(l.bssid, l.aid);
         let mcs = (l.ht != 0).then(|| [l.ht_mcs[0], l.ht_mcs[1]]);
         self.rate = Control::new(mcs, chains);
         justdrv::info!(
@@ -398,7 +590,7 @@ impl Radio {
                 let frames = st.service();
                 if now - second >= 1000 && !st.dead {
                     second = now;
-                    let killed = st.ath.killed();
+                    let killed = st.card.killed();
                     if killed != st.killed {
                         justdrv::info!("radio: kill switch {}", if killed { "on" } else { "off" });
                         st.killed = killed;
@@ -408,7 +600,7 @@ impl Radio {
                         long = now;
                     }
                     // An I/Q measurement with each long calibration.
-                    if let Err(f) = st.ath.periodic(full, full) {
+                    if let Err(f) = st.card.periodic(full, full) {
                         justdrv::warn!("calibration: {} ({:#x})", f.0, f.1);
                         st.reset("calibration failed");
                     }
@@ -495,19 +687,23 @@ unsafe extern "C" fn c_worker(ctx: *mut c_void) {
 }
 
 /// Stages 4 and 5. Returns the radio number.
-pub(crate) fn start(dev: &DeviceInfo, ath: Ath<Regs>) -> Status {
+pub(crate) fn start(dev: &DeviceInfo, card: Card) -> Status {
     let (Some(rx), Some(tx)) = (Ring::new(RX_COUNT), Ring::new(TX_COUNT)) else {
         justdrv::warn!("stage 4 failed: no DMA memory below 4 GiB");
         return E_NOMEM;
     };
-    let mac_address = ath.mac;
-    let flags = WIFI_RX_AGG | if ath.tx_chainmask.count_ones() < 2 { WIFI_ONE_STREAM } else { 0 };
+    let Some(status) = Dma::new(TXS_COUNT * ar9003::mac::TXS_WORDS * 4).filter(below_4g) else {
+        justdrv::warn!("stage 4 failed: no DMA memory below 4 GiB");
+        return E_NOMEM;
+    };
+    let mac_address = card.mac();
+    let flags = WIFI_RX_AGG | if card.tx_chainmask().count_ones() < 2 { WIFI_ONE_STREAM } else { 0 };
     let Some(irq) = Mmio::map(dev.resources[0].base, crate::BAR_SIZE) else { return E_NOMEM };
-    let rate = Control::new(None, ath.tx_chainmask.count_ones());
+    let rate = Control::new(None, card.tx_chainmask().count_ones());
     let state = State {
-        ath,
+        card,
         rx: Rx { ring: rx, head: 0, tail: 0, held: None, spilling: false },
-        tx: Tx { ring: tx, slots: [None; TX_COUNT], first: 0, next: 0, queued: 0, since: None },
+        tx: Tx { ring: tx, status, status_next: 0, slots: [None; TX_COUNT], first: 0, next: 0, queued: 0, since: None },
         rate,
         channel: 1,
         bssid: None,
@@ -519,7 +715,7 @@ pub(crate) fn start(dev: &DeviceInfo, ath: Ath<Regs>) -> Status {
     let r: &'static Radio =
         Box::leak(Box::new(Radio { state: Mutex::new(state), irq: Regs(irq), wake: Event::new(), number: AtomicU32::new(u32::MAX) }));
     let ctx = r as *const Radio as *mut c_void;
-    // The legacy line: ath9k uses MSI only on the AR9003 chips.
+    // The legacy line: ath9k uses MSI only if told to.
     let attached = dev.irq != IRQ_NONE && justdrv::irq_attach(dev.id, dev.irq, c_irq, ctx) == OK;
     r.state.lock().start_receive();
     if justdrv::spawn("ath9k", c_worker, ctx) < 0 {
