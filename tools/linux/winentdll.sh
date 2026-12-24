@@ -188,6 +188,8 @@
 #    ask to hear when its window is covered (WinUI's compositor does both);
 #  - winui3-windows-zz-in-destroy.patch: a window that is being destroyed says so
 #    (the buttons of WinUI's title bar);
+#  - ntdll-zz-etw-log.patch: WINEDEBUG=+etw logs the events programs write of
+#    themselves;
 #  - d3d11-zz-creation-flags.patch: a graphics device says how it was made (WinUI
 #    asks before it draws);
 #  - winui3-windows-zz-point-dpi.patch: a point of the screen in another DPI
