@@ -136,6 +136,16 @@ pub fn dim() -> u32 {
     }
 }
 
+/// Icons of list rows ([`ROW_ICON`] / [`ROW_ICON_LIGHT`]).
+#[inline]
+pub fn row_icon() -> u32 {
+    if light() {
+        ROW_ICON_LIGHT
+    } else {
+        ROW_ICON
+    }
+}
+
 /// Secondary button text (#eee / #1d1d1f).
 #[inline]
 pub fn soft() -> u32 {
@@ -289,8 +299,9 @@ pub const BAR_TEXT_3: (u32, u32) = (rgba(255, 255, 255, 0xA0), black(60));
 /// Secondary button text (#eee) and the text of rows (#ccc).
 pub const SOFT: u32 = rgb(0xEEEEEE);
 pub const DIM: u32 = rgb(0xCCCCCC);
-/// Icons of list rows (#bbb).
+/// Icons of list rows (#bbb, and as much weaker than the text on light).
 pub const ROW_ICON: u32 = rgb(0xBBBBBB);
+pub const ROW_ICON_LIGHT: u32 = rgb(0x5C5C62);
 /// Text fields: black 45 %.
 pub const FIELD: u32 = black(45);
 /// The active pill of a ButtonGroup: white 16 %.
@@ -414,6 +425,10 @@ mod tests {
                     let c = contrast(text, over(pane, panel));
                     assert!(c >= 400, "light {light}: {text:08x} on a card {c}");
                 }
+                // An icon needs less than a text: 3.
+                let icon = pick((ROW_ICON, ROW_ICON_LIGHT));
+                let c = contrast(icon, over(pane, panel));
+                assert!(c >= 300, "light {light}: the icon of a row {c}");
             }
             let bar = over(pick(BAR_GLASS), behind);
             for text in [BAR_TEXT_2, BAR_TEXT_3] {

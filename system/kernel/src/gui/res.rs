@@ -77,6 +77,21 @@ pub fn load(progress: impl Fn(u32)) {
     progress(100);
 }
 
+/// Reads the letters of Persian and Arabic if a text has asked for them;
+/// true when they came, and what is on the screen must be drawn again.
+pub fn load_persian() -> bool {
+    if !justgfx::rtl::wanted() {
+        return false;
+    }
+    let file = |path: &str| read(&alloc::format!("sys:{path}"));
+    let done =
+        file(justkit::persian::PATH).is_some_and(|plain| justkit::persian::install(&plain, file(justkit::persian::SHARP_PATH).as_deref()));
+    if !done {
+        crate::warn!("gui", "no Persian letters in {DIR}");
+    }
+    done
+}
+
 /// Runs `f` with icon `name` at `size` units (if there is such an icon), at
 /// the screen's scale.
 pub fn with_icon<T>(name: &str, size: i32, f: impl FnOnce(&Canvas) -> T) -> Option<T> {

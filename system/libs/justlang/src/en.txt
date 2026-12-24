@@ -1592,8 +1592,8 @@ Copied
 Copia le informazioni
 Copy Information
 
-Scritto da zero, in Rust · © Matthias Peterlini
-Written from scratch, in Rust · © Matthias Peterlini
+Scritto da zero, in Rust · © just
+Written from scratch, in Rust · © just
 
 {} in tutto
 {} total
@@ -4424,8 +4424,8 @@ The disk justOS is running from ({}) isn't shown here. Connect another disk: it 
 Come installare justOS?
 How to install justOS?
 
-Su «{}» · {} · {}
-On “{}” · {} · {}
+Sul disco «{}» · {} · {}
+On the disk “{}” · {} · {}
 
 Accanto a quello che c'è
 Next to what's there
@@ -4673,14 +4673,14 @@ the disk is write-protected
 il disco ha settori da {} byte
 the disk has {}-byte sectors
 
-il disco non ha una partizione EFI: Windows non vi è installato in modalità UEFI
-the disk has no EFI partition: Windows isn't installed on it in UEFI mode
+il disco non ha una partizione EFI: quello che c'è non parte in modalità UEFI
+the disk has no EFI partition: what is on it does not start in UEFI mode
 
-sul disco non c'è spazio libero: fanne in Windows, riducendo C: con Gestione disco
-there's no free space on the disk: make some in Windows, shrinking C: with Disk Management
+sul disco non c'è spazio libero: creane riducendo una partizione (in Windows: Gestione disco, «Riduci volume»)
+there is no free space on the disk: make some by shrinking a partition (in Windows: Disk Management, "Shrink Volume")
 
-lo spazio libero sul disco è {}, ne servono almeno {}: fanne di più in Windows, riducendo C: con Gestione disco
-the disk has {} free, at least {} is needed: make more in Windows, shrinking C: with Disk Management
+lo spazio libero sul disco è {}, ne servono almeno {}: creane riducendo una partizione (in Windows: Gestione disco, «Riduci volume»)
+the free space on the disk is {}, at least {} is needed: make some by shrinking a partition (in Windows: Disk Management, "Shrink Volume")
 
 {} non è un disco su cui installare justOS
 {} isn't a disk to install justOS on
@@ -4688,8 +4688,8 @@ the disk has {} free, at least {} is needed: make more in Windows, shrinking C: 
 il codice di conferma per {} non è {}: il disco è cambiato o il codice è sbagliato
 the confirmation code for {} isn't {}: the disk has changed or the code is wrong
 
-per installare accanto a Windows justOS deve essere avviato in modalità UEFI (con il caricatore UEFI, che dà accesso alle voci di avvio del firmware)
-to install next to Windows, justOS must be started in UEFI mode (with the UEFI loader, which gives access to the firmware's boot entries)
+ora justOS è partito in modalità BIOS: riavvia e scegli la voce UEFI della chiavetta
+justOS has started in BIOS mode: restart and choose the UEFI entry of the USB stick
 
 la partizione EFI è sparita
 the EFI partition has disappeared
@@ -6292,3 +6292,39 @@ To get Firefox back: deb get firefox-esr in the Terminal
 
 Ricevuto {} in Scaricati
 Received {} in Downloads
+
+Layout persiano
+Persian layout
+
+Tastiera persiana
+Persian keyboard
+
+Tastiera inglese
+English keyboard
+
+Ora scrivi in lettere latine: Alt+Maiusc torna al persiano
+You are typing Latin letters: Alt+Shift goes back to Persian
+
+Ora scrivi in persiano: Alt+Maiusc passa alle lettere latine
+You are typing Persian: Alt+Shift changes to Latin letters
+
+il disco ha partizioni di vecchio tipo (MBR), non GPT
+the disk has old-style partitions (MBR), not GPT
+
+altri dati
+other data
+
+Accanto a quello che c'è: non si può
+Next to what is there: not possible
+
+Resta com'è: {}
+Stays as it is: {}
+
+justOS prende {} di spazio libero
+justOS takes {} of free space
+
+Linux (cifrato con LUKS)
+Linux (encrypted with LUKS)
+
+FreeBSD o Linux (ZFS)
+FreeBSD or Linux (ZFS)

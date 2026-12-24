@@ -1595,8 +1595,8 @@ Kopiert
 Copia le informazioni
 Informationen kopieren
 
-Scritto da zero, in Rust · © Matthias Peterlini
-Von Grund auf in Rust geschrieben · © Matthias Peterlini
+Scritto da zero, in Rust · © just
+Von Grund auf in Rust geschrieben · © just
 
 {} in tutto
 {} insgesamt
@@ -4427,8 +4427,8 @@ Das Laufwerk, von dem justOS läuft ({}), erscheint hier nicht. Schließe ein an
 Come installare justOS?
 Wie soll justOS installiert werden?
 
-Su «{}» · {} · {}
-Auf „{}“ · {} · {}
+Sul disco «{}» · {} · {}
+Auf dem Datenträger „{}“ · {} · {}
 
 Accanto a quello che c'è
 Neben dem Vorhandenen
@@ -4676,14 +4676,14 @@ das Laufwerk ist schreibgeschützt
 il disco ha settori da {} byte
 das Laufwerk hat Sektoren mit {} Byte
 
-il disco non ha una partizione EFI: Windows non vi è installato in modalità UEFI
-das Laufwerk hat keine EFI-Partition: Windows ist dort nicht im UEFI-Modus installiert
+il disco non ha una partizione EFI: quello che c'è non parte in modalità UEFI
+der Datenträger hat keine EFI-Partition: Was darauf ist, startet nicht im UEFI-Modus
 
-sul disco non c'è spazio libero: fanne in Windows, riducendo C: con Gestione disco
-kein freier Platz auf dem Laufwerk: schaffe welchen in Windows, indem du C: mit der Datenträgerverwaltung verkleinerst
+sul disco non c'è spazio libero: creane riducendo una partizione (in Windows: Gestione disco, «Riduci volume»)
+auf dem Datenträger ist kein freier Platz: Verkleinere eine Partition (in Windows: Datenträgerverwaltung, „Volume verkleinern“)
 
-lo spazio libero sul disco è {}, ne servono almeno {}: fanne di più in Windows, riducendo C: con Gestione disco
-freier Platz auf dem Laufwerk: {}, mindestens {} nötig: schaffe mehr in Windows, indem du C: mit der Datenträgerverwaltung verkleinerst
+lo spazio libero sul disco è {}, ne servono almeno {}: creane riducendo una partizione (in Windows: Gestione disco, «Riduci volume»)
+der freie Platz auf dem Datenträger ist {}, mindestens {} sind nötig: Verkleinere eine Partition (in Windows: Datenträgerverwaltung, „Volume verkleinern“)
 
 {} non è un disco su cui installare justOS
 {} ist kein Laufwerk für justOS
@@ -4691,8 +4691,8 @@ freier Platz auf dem Laufwerk: {}, mindestens {} nötig: schaffe mehr in Windows
 il codice di conferma per {} non è {}: il disco è cambiato o il codice è sbagliato
 der Bestätigungscode für {} ist nicht {}: das Laufwerk hat sich geändert oder der Code ist falsch
 
-per installare accanto a Windows justOS deve essere avviato in modalità UEFI (con il caricatore UEFI, che dà accesso alle voci di avvio del firmware)
-für die Installation neben Windows muss justOS im UEFI-Modus gestartet sein (mit dem UEFI-Bootloader, der Zugriff auf die Starteinträge der Firmware gibt)
+ora justOS è partito in modalità BIOS: riavvia e scegli la voce UEFI della chiavetta
+justOS ist im BIOS-Modus gestartet: Starte neu und wähle den UEFI-Eintrag des USB-Sticks
 
 la partizione EFI è sparita
 die EFI-Partition ist verschwunden
@@ -6295,3 +6295,39 @@ Um Firefox zurückzubekommen: deb get firefox-esr im Terminal
 
 Ricevuto {} in Scaricati
 {} in Downloads empfangen
+
+Layout persiano
+Persische Belegung
+
+Tastiera persiana
+Persische Tastatur
+
+Tastiera inglese
+Englische Tastatur
+
+Ora scrivi in lettere latine: Alt+Maiusc torna al persiano
+Du schreibst lateinisch: Alt+Umschalt wechselt zu Persisch
+
+Ora scrivi in persiano: Alt+Maiusc passa alle lettere latine
+Du schreibst persisch: Alt+Umschalt wechselt zu lateinischen Buchstaben
+
+il disco ha partizioni di vecchio tipo (MBR), non GPT
+der Datenträger hat Partitionen alter Art (MBR), nicht GPT
+
+altri dati
+andere Daten
+
+Accanto a quello che c'è: non si può
+Neben dem Vorhandenen: nicht möglich
+
+Resta com'è: {}
+Bleibt, wie es ist: {}
+
+justOS prende {} di spazio libero
+justOS nimmt {} freien Platz
+
+Linux (cifrato con LUKS)
+Linux (mit LUKS verschlüsselt)
+
+FreeBSD o Linux (ZFS)
+FreeBSD oder Linux (ZFS)

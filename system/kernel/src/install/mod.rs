@@ -232,6 +232,8 @@ pub struct Target {
     /// A GPT disk's largest free space, 1 MiB aligned (first unit,
     /// units, of 512 bytes): where justOS can go next to what is there.
     pub free: Option<(u64, u64)>,
+    /// Is its partition table a GPT (even a damaged one)?
+    pub gpt: bool,
 }
 
 impl Target {
@@ -249,6 +251,33 @@ impl Target {
             .iter()
             .map(|p| if p.label.is_empty() { format!("{} {}", p.kind, size_text(p.size)) } else { format!("{} «{}» {}", p.kind, p.label, size_text(p.size)) })
             .collect();
+        all.join(" · ")
+    }
+
+    /// What stays as it is when justOS goes next to it, with its size:
+    /// "Windows 180 GB · Linux 40 GB". The boot partition is not named.
+    pub fn kept_text(&self) -> String {
+        let mut owners: Vec<(&str, u64)> = Vec::new();
+        for p in &self.parts {
+            let owner = match p.kind.as_str() {
+                "EFI" => continue,
+                "NTFS" | "BitLocker" => "Windows",
+                k if k.starts_with("Windows") || k.starts_with("Microsoft") => "Windows",
+                "btrfs" | "XFS" | "F2FS" | "LVM" | "LUKS" | "swap Linux" => "Linux",
+                k if k.starts_with("Linux") => "Linux",
+                "APFS" | "HFS+" => "macOS",
+                "UFS" => "FreeBSD",
+                "ZFS" => "ZFS",
+                "RedSea" => "TempleOS",
+                "JustFS" => "justOS",
+                _ => "altri dati",
+            };
+            match owners.iter_mut().find(|(o, _)| *o == owner) {
+                Some((_, size)) => *size += p.size,
+                None => owners.push((owner, p.size)),
+            }
+        }
+        let all: Vec<String> = owners.iter().map(|(o, size)| format!("{} {}", justlang::tr(o), size_text(*size))).collect();
         all.join(" · ")
     }
 }
@@ -395,7 +424,8 @@ fn probe(p: &Disk) -> (&'static str, String) {
         let n = b[64..96].iter().position(|&c| c == 0).unwrap_or(32);
         ("JustFS", String::from_utf8_lossy(&b[64..64 + n]).into_owned())
     } else {
-        ("", String::new())
+        let foreign = justpart::volume::foreign(|at, buf| p.read(at / ss as u64, buf) == justdk::OK);
+        (foreign.map_or("", |f| f.name()), String::new())
     }
 }
 
@@ -417,6 +447,12 @@ fn contents(d: &Disk, parts: &[Part]) -> String {
             "NTFS" => add(String::from("Windows (NTFS)")),
             "BitLocker" => add(String::from("Windows (cifrato con BitLocker)")),
             "Linux (ext4)" | "swap Linux" | "Linux" | "Linux swap" => add(String::from("Linux")),
+            "btrfs" | "XFS" | "F2FS" | "LVM" => add(format!("Linux ({})", p.kind)),
+            "LUKS" => add(String::from("Linux (cifrato con LUKS)")),
+            "APFS" | "HFS+" => add(format!("macOS ({})", p.kind)),
+            "UFS" => add(String::from("FreeBSD (UFS)")),
+            "ZFS" => add(String::from("FreeBSD o Linux (ZFS)")),
+            "RedSea" => add(String::from("TempleOS (RedSea)")),
             "JustFS" if p.label == "System" => add(String::from("justOS")),
             "JustFS" => add(format!("dati di justOS («{}»)", p.label)),
             "EFI" | "Microsoft reserved" => {}
@@ -500,6 +536,7 @@ pub fn targets() -> Vec<Target> {
             problem,
             note,
             free: block::gpt_free(d).map(|(first, n)| (first * d.units_per_sector(), n * d.units_per_sector())),
+            gpt: block::is_gpt(d),
             disk: d.clone(),
         });
     }

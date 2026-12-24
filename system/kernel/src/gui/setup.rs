@@ -67,8 +67,12 @@ static CHECK: AtomicU8 = AtomicU8::new(0);
 
 /// The keyboard layouts: each by its own name, and a line in the
 /// interface's language.
-const KEY_LAYOUTS: [(Layout, &str, &str); 3] =
-    [(Layout::It, "Italiano", "Layout italiano"), (Layout::Us, "English", "US layout"), (Layout::De, "Deutsch", "Layout tedesco")];
+const KEY_LAYOUTS: [(Layout, &str, &str); 4] = [
+    (Layout::It, "Italiano", "Layout italiano"),
+    (Layout::Us, "English", "US layout"),
+    (Layout::De, "Deutsch", "Layout tedesco"),
+    (Layout::Fa, "فارسی", "Layout persiano"),
+];
 
 /// The titles and the line under them.
 const HEADS: [(&str, &str); STEPS] = [
@@ -285,8 +289,9 @@ impl Setup {
                 }
             }
             KEYS => {
+                let start = cx - (KEY_LAYOUTS.len() as i32 * 160 - 8) / 2;
                 for i in 0..KEY_LAYOUTS.len() as i32 {
-                    v.push(Rect::new(cx - 236 + i * 160, top + 6, 152, 74));
+                    v.push(Rect::new(start + i * 160, top + 6, 152, 74));
                 }
                 v.push(Rect::new(cx - 190, top + 130, 380, 54));
             }
@@ -593,6 +598,20 @@ impl Setup {
         CHECK.store(0, Ordering::Release);
     }
 
+    /// With a layout without Latin letters: which alphabet the keys write
+    /// now, and how to change it.
+    fn alphabet(c: &mut Canvas, cx: i32, y: i32) {
+        if input::chosen_layout().latin() {
+            return;
+        }
+        let s = if input::layout().latin() {
+            "Ora scrivi in lettere latine: Alt+Maiusc torna al persiano"
+        } else {
+            "Ora scrivi in persiano: Alt+Maiusc passa alle lettere latine"
+        };
+        text::draw_centered(c, Font::Small, cx, y, s, ui::text_faint());
+    }
+
     /// The text of the field with focus on the account page.
     fn account_field(&mut self) -> (&mut String, usize) {
         match self.focus {
@@ -787,6 +806,9 @@ impl View for Setup {
                 self.damage(l);
             }
             Event::Tick => {
+                if input::take_switched() {
+                    self.damage(l);
+                }
                 // The network and the clock change by themselves; Link
                 // answers the phone.
                 let on = net::online();
@@ -916,6 +938,7 @@ impl Setup {
                 let field = parts[KEY_LAYOUTS.len()];
                 ui::caps(c, field.x + 4, field.y - 26, "Prova a scrivere qui", ui::text_faint());
                 ui::text_field(c, field, &self.test, "Scrivi qualcosa", true);
+                Self::alphabet(c, cx, field.bottom() + 16);
             }
             NET => self.draw_net(c, cx, top, card, &parts, ox),
             ACCOUNT => {
@@ -932,6 +955,7 @@ impl Setup {
                     strength(&self.password)
                 };
                 text::draw_centered(c, Font::Small, cx, y, msg, color);
+                Self::alphabet(c, cx, y + 22);
             }
             DEVICE => {
                 ui::text_field(c, parts[0], &self.device, host::DEFAULT, true);

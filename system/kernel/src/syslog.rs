@@ -154,7 +154,7 @@ fn save(plain: &mut Plain, size: &mut u64) -> fs::Result<()> {
         }
         *size += text.len() as u64;
         if crate::console::panicked() {
-            fs::flush(&current);
+            let _ = fs::flush(&current);
         }
         SAVED.store(to, Ordering::Release);
     }

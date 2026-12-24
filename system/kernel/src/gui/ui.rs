@@ -16,8 +16,8 @@ use crate::dev::input::{self, KeyEvent};
 // just UI is dark glass: panels of the blurred wallpaper under a dark tint,
 // with a thin white line all round and a lighter one along the top; white
 // text, grey secondary text; translucent white for rows, the selected
-// thing and the pointer's. There is one look (the light theme of earlier
-// versions is gone; old settings files that name it are read as just UI).
+// thing and the pointer's; or, with the light theme, the same on light
+// glass with black text.
 // The functions below ([`text`], [`well`], [`line`]...) are cheap.
 
 /// The colours of the interface (0xAARRGGBB).
@@ -866,7 +866,13 @@ impl LineEdit {
         use crate::dev::input::Key;
         let before = (self.caret, self.anchor);
         let (a, b) = self.range();
-        match ev.key {
+        // In text from right to left the letter after is on the left.
+        let key = match ev.key {
+            Key::Left if justgfx::rtl::starts_rtl(&self.text) => Key::Right,
+            Key::Right if justgfx::rtl::starts_rtl(&self.text) => Key::Left,
+            k => k,
+        };
+        match key {
             Key::Char(ch) if ev.ctrl => match ch.to_ascii_lowercase() {
                 'a' => self.select_all(),
                 'c' if a < b => copy(&self.text[a..b]),
@@ -926,7 +932,7 @@ impl LineEdit {
     /// Where the text starts in `r`: scrolled left when the caret would
     /// be past the end.
     fn origin(&self, r: Rect) -> i32 {
-        let cx = text::width(FIELD_FONT, &self.text[..self.caret]);
+        let cx = text::caret(FIELD_FONT, &self.text, self.caret);
         r.x + 16 - (cx - (r.w - 36)).max(0)
     }
 
@@ -938,14 +944,7 @@ impl LineEdit {
             return;
         }
         let x0 = self.origin(r);
-        let mut best = (i32::MAX, 0);
-        for i in self.text.char_indices().map(|(i, _)| i).chain(core::iter::once(self.text.len())) {
-            let d = (x0 + text::width(FIELD_FONT, &self.text[..i]) - x).abs();
-            if d < best.0 {
-                best = (d, i);
-            }
-        }
-        self.go(best.1, false);
+        self.go(text::nearest(FIELD_FONT, &self.text, x - x0), false);
     }
 
     /// Draws it as a [`text_field`], with the selection and the caret.
@@ -965,13 +964,13 @@ impl LineEdit {
         c.set_clip(saved.intersect(&Rect::new(r.x + 10, r.y, r.w - 20, r.h)));
         let (a, b) = self.range();
         if focused && a < b {
-            let xa = x0 + text::width(f, &self.text[..a]);
-            let xb = x0 + text::width(f, &self.text[..b]);
+            let (xa, xb) = (x0 + text::caret(f, &self.text, a), x0 + text::caret(f, &self.text, b));
+            let (xa, xb) = (xa.min(xb), xa.max(xb));
             c.fill_round(Rect::new(xa, ty, xb - xa + 2, lh), 4, TEXT_SELECTION);
         }
         text::draw(c, f, x0, ty, &self.text, text());
         if focused {
-            let cx = x0 + text::width(f, &self.text[..self.caret]);
+            let cx = x0 + text::caret(f, &self.text, self.caret);
             c.fill(Rect::new(cx + 1, ty + 2, 2, lh - 4), accent());
         }
         c.set_clip(saved);
@@ -1285,7 +1284,7 @@ impl Looper {
             pace::sleep_until(due);
             pace::woke();
             let start = crate::time::uptime_ns();
-            if super::take_redraw() {
+            if super::res::load_persian() || super::take_redraw() {
                 d.follow_framebuffer();
                 self.damage_all(d);
             }

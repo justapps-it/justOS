@@ -331,6 +331,36 @@ pub struct Superblock {
 }
 
 impl Superblock {
+    /// Where everything goes on an empty volume of `blocks` blocks.
+    fn plan(blocks: u64, label: &str, now: u64) -> Result<Superblock> {
+        // A file's extents number the blocks with 32 bits: what is past
+        // 16 TiB is left out, or its files would land on others.
+        let block_count = blocks.min(u32::MAX as u64);
+        // One node per 16 KiB of disk, at least 256.
+        let node_count = ((block_count / 4).clamp(256, u32::MAX as u64 / 2) as u32).next_multiple_of(NODES_PER_BLOCK as u32);
+        let bitmap_blocks = block_count.div_ceil(BLOCK_SIZE as u64 * 8) as u32;
+        let nodes_blocks = node_count / NODES_PER_BLOCK as u32;
+        let bitmap_start = 1;
+        let nodes_start = bitmap_start + bitmap_blocks;
+        let data_start = nodes_start + nodes_blocks;
+        if data_start as u64 + 8 > block_count {
+            return Err(Error::NoSpace);
+        }
+        Ok(Superblock {
+            block_count,
+            node_count,
+            bitmap_start,
+            bitmap_blocks,
+            nodes_start,
+            nodes_blocks,
+            data_start,
+            free_blocks: block_count - data_start as u64,
+            free_nodes: node_count - 2,
+            label: String::from(label),
+            created: now,
+        })
+    }
+
     fn decode(b: &Block) -> Result<Superblock> {
         if &b[..8] != MAGIC || le32(b, 8) != VERSION || le32(b, 12) as usize != BLOCK_SIZE {
             return Err(Error::Corrupt);
@@ -413,37 +443,14 @@ pub struct Fs<D: BlockDevice> {
 impl<D: BlockDevice> Fs<D> {
     /// Creates an empty file system covering the whole device.
     pub fn format(mut dev: D, label: &str, clock: &'static dyn Clock) -> Result<Fs<D>> {
-        let block_count = dev.block_count();
-        if block_count < 64 {
+        if dev.block_count() < 64 {
             return Err(Error::NoSpace);
         }
         if dev.read_only() {
             return Err(Error::ReadOnly);
         }
-        // One node per 16 KiB of disk, at least 256.
-        let node_count = ((block_count / 4).clamp(256, u32::MAX as u64 / 2) as u32).next_multiple_of(NODES_PER_BLOCK as u32);
-        let bitmap_blocks = block_count.div_ceil(BLOCK_SIZE as u64 * 8) as u32;
-        let nodes_blocks = node_count / NODES_PER_BLOCK as u32;
-        let bitmap_start = 1;
-        let nodes_start = bitmap_start + bitmap_blocks;
-        let data_start = nodes_start + nodes_blocks;
-        if data_start as u64 + 8 > block_count {
-            return Err(Error::NoSpace);
-        }
-        let now = clock.now();
-        let sb = Superblock {
-            block_count,
-            node_count,
-            bitmap_start,
-            bitmap_blocks,
-            nodes_start,
-            nodes_blocks,
-            data_start,
-            free_blocks: block_count - data_start as u64,
-            free_nodes: node_count - 2,
-            label: String::from(label),
-            created: now,
-        };
+        let sb = Superblock::plan(dev.block_count(), label, clock.now())?;
+        let Superblock { block_count, bitmap_blocks, nodes_start, data_start, created: now, .. } = sb;
         let zero = [0u8; BLOCK_SIZE];
         for b in nodes_start..data_start {
             dev.write_block(b as u64, &zero)?;
@@ -2116,5 +2123,17 @@ mod tests {
         assert_eq!(fs.read_file("a/KEEP").unwrap(), b"precious");
         assert_eq!(fs.lookup("a/b/moved"), Err(Error::NotFound));
         assert_eq!(fs.check().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_volume_ends_where_block_numbers_do() {
+        // 20 TiB: the rest is left out, and nothing overflows.
+        let sb = Superblock::plan(5 << 30, "big", 0).unwrap();
+        assert_eq!(sb.block_count, u32::MAX as u64);
+        assert!((sb.data_start as u64) < sb.block_count);
+        assert_eq!(sb.free_blocks, sb.block_count - sb.data_start as u64);
+        // A smaller one is used whole.
+        assert_eq!(Superblock::plan(1 << 20, "small", 0).unwrap().block_count, 1 << 20);
+        assert!(Superblock::plan(16, "tiny", 0).is_err());
     }
 }

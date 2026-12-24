@@ -498,6 +498,8 @@ shots-install: test-image iso
 assets:
 	tools/assets/gen_fonts.py system/kernel/assets/fonts.bin
 	tools/assets/gen_fonts.py --sharp system/kernel/assets/fonts@2x.bin.gz
+	tools/assets/gen_fonts.py --persian rootfs/system/gui/persian.bin
+	tools/assets/gen_fonts.py --sharp --persian rootfs/system/gui/persian@2x.bin
 	tools/assets/gen_certs.py rootfs
 	tools/assets/gen_update_icon.py
 	tools/assets/gen_pixicons.py rootfs/system/gui
@@ -521,10 +523,14 @@ check:
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p mt7921e --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p ath10k --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p ath11k --lib
+	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p ath12k --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p brcmfmac --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p rtw88 --lib
+	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p ath9k --lib
+	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p rtw8922ae --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p intelgpu --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p thunderbolt --lib
+	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p vmd --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p hda --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p amdgpu --lib
 	cd system && $(CARGO) test --target x86_64-unknown-linux-gnu -p nvgpu --lib
