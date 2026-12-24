@@ -27,3 +27,15 @@ File: rtw88/rtw8812a_fw.bin (version 52, added 2026-12-24)
 File: rtw88/rtl8188eufw.bin (upstream rtlwifi/rtl8188eufw.bin, version 28,
 added 2026-12-24)
   sha256 2ff74315287529dec2e50eb57d6e0c97d2116f28ae166773ccdf93b6360000c4
+
+File: rtw88/rtl8192cufw_A.bin (upstream rtlwifi/rtl8192cufw_A.bin,
+added 2026-12-24)
+  sha256 32846065b017c8b1d2d448e8c0ea2f5e741424809be49f2c6a6261339cd0b0cf
+
+File: rtw88/rtl8192cufw_B.bin (upstream rtlwifi/rtl8192cufw_B.bin,
+added 2026-12-24)
+  sha256 479e5e6732b0e07cfcab4cc190b8c30465c0b7f8c0ed22d742bedd4412cbcf2a
+
+File: rtw88/rtl8192cufw_TMSC.bin (upstream rtlwifi/rtl8192cufw_TMSC.bin,
+added 2026-12-24)
+  sha256 c083f2db36ef33d0ffffc979aba1d40f55fa9dc38dce50f26e0108a21c080286

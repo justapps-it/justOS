@@ -142,7 +142,11 @@ impl Radio {
         let mut st = self.state.lock();
         st.d.set_addresses(&self.mac, Some(&l.bssid));
         (st.bssid, st.signal, st.ampdu) = (Some(l.bssid), None, l.ht_ampdu);
-        let peer = (l.ht != 0).then(|| Peer::new(l.ht_mcs, l.ht_info, st.d.paths, l.channel));
+        let peer = (l.ht != 0).then(|| {
+            // Where the driver chooses the rate, it sends one stream.
+            let paths = if st.d.chip.own_rate() { 1 } else { st.d.paths };
+            Peer::new(l.ht_mcs, l.ht_info, paths, l.channel)
+        });
         let rates = match (st.d.set_peer(peer), peer) {
             (Err(e), _) => {
                 justdrv::warn!("link: {} ({:#x})", e.0, e.1);
@@ -281,7 +285,7 @@ pub(crate) fn start(dev: &justdrv::DeviceInfo, d: Dev, mac: [u8; 6]) -> Status {
     let channel = d.channel;
     let one = d.paths < 2;
     let eleven_n = d.chip.wcpu_11n();
-    let channels: &'static [u8] = if matches!(d.chip, rtw88_hw::Chip::Rtl8723d | rtw88_hw::Chip::Rtl8188e) { &CHANNELS[..13] } else { &CHANNELS[..] };
+    let channels: &'static [u8] = if matches!(d.chip, rtw88_hw::Chip::Rtl8723d | rtw88_hw::Chip::Rtl8188e | rtw88_hw::Chip::Rtl8192c) { &CHANNELS[..13] } else { &CHANNELS[..] };
     let st = State { d, rx_frames: 0, tx_frames: 0, rssi: -100, bssid: None, ampdu: 0, signal: None };
     let r: &'static Radio = Box::leak(Box::new(Radio {
         state: Mutex::new(st),

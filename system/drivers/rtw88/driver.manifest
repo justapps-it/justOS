@@ -1,12 +1,12 @@
 # Realtek Wi-Fi: the PCIe cards RTL8821CE, RTL8822BE, RTL8822CE (802.11ac)
 # and RTL8723DE (802.11n), and the USB dongles with the same chips
 # (RTL8821CU/RTL8811CU, RTL8822BU, RTL8822CU, RTL8723DU) or an older one
-# (RTL8821AU/RTL8811AU, RTL8812AU, RTL8188EU). Firmware from
-# system/firmware/rtw88. Not yet tried on hardware. See README.md.
+# (RTL8821AU/RTL8811AU, RTL8812AU, RTL8188EU, RTL8188CUS, RTL8192CU). Firmware
+# from system/firmware/rtw88. Not yet tried on hardware. See README.md.
 name        = rtw88
-version     = 0.5.0
+version     = 0.6.0
 class       = network
-description = Realtek Wi-Fi 5 and Wi-Fi 4 card or USB dongle (RTL8821C, RTL8822B, RTL8822C, RTL8723D, RTL8821A, RTL8812A, RTL8188E)
+description = Realtek Wi-Fi 5 and Wi-Fi 4 card or USB dongle (RTL8821C, RTL8822B, RTL8822C, RTL8723D, RTL8821A, RTL8812A, RTL8188E, RTL8192C)
 author      = justOS
 match       = pci 10ec:b821
 match       = pci 10ec:c821
@@ -143,3 +143,65 @@ match       = usb 2357:010c
 match       = usb 2357:0111
 match       = usb 2c4e:0102
 match       = usb 7392:b811
+# RTL8188CUS, RTL8188RU, RTL8192CU USB dongles
+match       = usb 04f2:aff7
+match       = usb 04f2:aff8
+match       = usb 04f2:aff9
+match       = usb 04f2:affa
+match       = usb 050d:1004
+match       = usb 050d:1102
+match       = usb 050d:2102
+match       = usb 050d:2103
+match       = usb 0586:341f
+match       = usb 06f8:e033
+match       = usb 07aa:0056
+match       = usb 07b8:8178
+match       = usb 07b8:8188
+match       = usb 07b8:8189
+match       = usb 0846:9021
+match       = usb 0846:9041
+match       = usb 0b05:17ab
+match       = usb 0b05:17ba
+match       = usb 0bda:018a
+match       = usb 0bda:317f
+match       = usb 0bda:8170
+match       = usb 0bda:8176
+match       = usb 0bda:8177
+match       = usb 0bda:8178
+match       = usb 0bda:817a
+match       = usb 0bda:817b
+match       = usb 0bda:817c
+match       = usb 0bda:817d
+match       = usb 0bda:817e
+match       = usb 0bda:817f
+match       = usb 0bda:818a
+match       = usb 0bda:8191
+match       = usb 0bda:8754
+match       = usb 0df6:0052
+match       = usb 0df6:005c
+match       = usb 0df6:0061
+match       = usb 0e66:0019
+match       = usb 0eb0:9071
+match       = usb 103c:1629
+match       = usb 13d3:3357
+match       = usb 13d3:3358
+match       = usb 13d3:3359
+match       = usb 2001:3307
+match       = usb 2001:3308
+match       = usb 2001:3309
+match       = usb 2001:330a
+match       = usb 2001:330d
+match       = usb 2019:1201
+match       = usb 2019:4902
+match       = usb 2019:ab2a
+match       = usb 2019:ab2b
+match       = usb 2019:ab2e
+match       = usb 2019:ed17
+match       = usb 20f4:624d
+match       = usb 20f4:648b
+match       = usb 2357:0100
+match       = usb 4855:0090
+match       = usb 4855:0091
+match       = usb 7392:7811
+match       = usb 7392:7822
+match       = usb 9846:9041

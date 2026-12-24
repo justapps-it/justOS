@@ -22,6 +22,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 pub mod table8188e;
+pub mod table8192c;
 pub mod table8723d;
 pub mod table8812a;
 pub mod table8821a;
@@ -151,6 +152,9 @@ pub enum Chip {
     Rtl8822c,
     /// USB only (sold as RTL8188EUS and RTL8188ETV too).
     Rtl8188e,
+    /// USB only here: RTL8188CUS, RTL8188RU and RTL8192CU, one or two paths
+    /// (see [`Board92c`]).
+    Rtl8192c,
 }
 
 impl Chip {
@@ -168,6 +172,27 @@ impl Chip {
     pub fn from_usb(vendor: u16, product: u16) -> Option<Chip> {
         let c = match (vendor, product) {
             (0x0bda, 0xd723) | (0x7392, 0xd611) => Chip::Rtl8723d,
+            (0x04f2, 0xaff7..=0xaffa)
+            | (0x050d, 0x1004 | 0x1102 | 0x2102 | 0x2103)
+            | (0x0586, 0x341f)
+            | (0x06f8, 0xe033)
+            | (0x07aa, 0x0056)
+            | (0x07b8, 0x8178 | 0x8188 | 0x8189)
+            | (0x0846, 0x9021 | 0x9041)
+            | (0x0b05, 0x17ab | 0x17ba)
+            | (0x0bda, 0x018a | 0x317f | 0x8170 | 0x8176..=0x8178 | 0x817a..=0x817f | 0x818a | 0x8191 | 0x8754)
+            | (0x0df6, 0x0052 | 0x005c | 0x0061)
+            | (0x0e66, 0x0019)
+            | (0x0eb0, 0x9071)
+            | (0x103c, 0x1629)
+            | (0x13d3, 0x3357..=0x3359)
+            | (0x2001, 0x3307..=0x330a | 0x330d)
+            | (0x2019, 0x1201 | 0x4902 | 0xab2a | 0xab2b | 0xab2e | 0xed17)
+            | (0x20f4, 0x624d | 0x648b)
+            | (0x2357, 0x0100)
+            | (0x4855, 0x0090 | 0x0091)
+            | (0x7392, 0x7811 | 0x7822)
+            | (0x9846, 0x9041) => Chip::Rtl8192c,
             (0x0bda, 0x0179 | 0x8179)
             | (0x056e, 0x4008)
             | (0x07b8, 0x8179)
@@ -233,6 +258,7 @@ impl Chip {
         match self {
             Chip::Rtl8723d => "RTL8723DU",
             Chip::Rtl8188e => "RTL8188EU",
+            Chip::Rtl8192c => "RTL8192CU/RTL8188CUS",
             Chip::Rtl8821a => "RTL8821AU",
             Chip::Rtl8812a => "RTL8812AU",
             Chip::Rtl8821c => "RTL8821CU",
@@ -245,6 +271,7 @@ impl Chip {
         match self {
             Chip::Rtl8822c => 0x157,
             Chip::Rtl8812a | Chip::Rtl8188e => 0xd7,
+            Chip::Rtl8192c => 0x16,
             _ => 0x107,
         }
     }
@@ -253,6 +280,8 @@ impl Chip {
         match (self, on) {
             (Chip::Rtl8723d, true) => &POWER_ON_8723D_USB,
             (Chip::Rtl8723d, false) => &POWER_OFF_8723D_USB,
+            // Written out in the driver (power_on_8192c).
+            (Chip::Rtl8192c, _) => &[],
             (Chip::Rtl8188e, true) => &POWER_ON_8188E_USB,
             (Chip::Rtl8188e, false) => &POWER_OFF_8188E_USB,
             (Chip::Rtl8821a, true) => &POWER_ON_8821A_USB,
@@ -273,6 +302,7 @@ impl Chip {
         let n = match self {
             Chip::Rtl8723d => return FIFO_8723D,
             Chip::Rtl8188e => return fifo_8188e(bulk_out),
+            Chip::Rtl8192c => return fifo_8192c(bulk_out),
             Chip::Rtl8821a => return fifo_8821a(bulk_out),
             Chip::Rtl8812a => return fifo_8812a(bulk_out),
             Chip::Rtl8821c => 16,
@@ -294,7 +324,7 @@ impl Chip {
     /// Transmit descriptors a USB transfer may carry (usb_tx_agg_desc_num).
     pub fn usb_agg_desc(self) -> u8 {
         match self {
-            Chip::Rtl8723d | Chip::Rtl8812a | Chip::Rtl8188e => 1,
+            Chip::Rtl8723d | Chip::Rtl8812a | Chip::Rtl8188e | Chip::Rtl8192c => 1,
             Chip::Rtl8821a => 6,
             _ => 3,
         }
@@ -312,6 +342,7 @@ impl Chip {
         match self {
             Chip::Rtl8723d => "RTL8723DE",
             Chip::Rtl8188e => "RTL8188EU",
+            Chip::Rtl8192c => "RTL8192CU/RTL8188CUS",
             Chip::Rtl8821a => "RTL8821AU",
             Chip::Rtl8812a => "RTL8812AU",
             Chip::Rtl8821c => "RTL8821CE",
@@ -323,6 +354,8 @@ impl Chip {
         match self {
             Chip::Rtl8723d => "rtw88/rtw8723d_fw.bin",
             Chip::Rtl8188e => "rtw88/rtl8188eufw.bin",
+            // The TSMC chips'; see [`Board92c::firmware`].
+            Chip::Rtl8192c => "rtw88/rtl8192cufw_TMSC.bin",
             Chip::Rtl8821a => "rtw88/rtw8821a_fw.bin",
             Chip::Rtl8812a => "rtw88/rtw8812a_fw.bin",
             Chip::Rtl8821c => "rtw88/rtw8821c_fw.bin",
@@ -335,6 +368,7 @@ impl Chip {
         match self {
             Chip::Rtl8723d => (512, 512, 97),
             Chip::Rtl8188e => (256, 512, 0),
+            Chip::Rtl8192c => (512, 128, 0),
             Chip::Rtl8821a | Chip::Rtl8812a => (512, 512, 0),
             Chip::Rtl8821c => (512, 512, 96),
             Chip::Rtl8822b => (1024, 768, 96),
@@ -345,6 +379,7 @@ impl Chip {
         match self {
             Chip::Rtl8723d => FIFO_8723D,
             Chip::Rtl8188e => fifo_8188e(3),
+            Chip::Rtl8192c => fifo_8192c(3),
             Chip::Rtl8821a => fifo_8821a(4),
             Chip::Rtl8812a => fifo_8812a(4),
             Chip::Rtl8821c => FIFO_8821C,
@@ -356,6 +391,7 @@ impl Chip {
         match self {
             Chip::Rtl8723d => &POWER_ON_8723D,
             Chip::Rtl8188e => &POWER_ON_8188E_USB,
+            Chip::Rtl8192c => &[],
             Chip::Rtl8821a => &POWER_ON_8821A_USB,
             Chip::Rtl8812a => &POWER_ON_8812A_USB,
             Chip::Rtl8821c => &POWER_ON,
@@ -367,6 +403,7 @@ impl Chip {
         match self {
             Chip::Rtl8723d => &POWER_OFF_8723D,
             Chip::Rtl8188e => &POWER_OFF_8188E_USB,
+            Chip::Rtl8192c => &[],
             Chip::Rtl8821a => &POWER_OFF_8821A_USB,
             Chip::Rtl8812a => &POWER_OFF_8812A_USB,
             Chip::Rtl8821c => &POWER_OFF,
@@ -386,7 +423,7 @@ impl Chip {
     pub fn sys_func_en(self) -> u8 {
         match self {
             Chip::Rtl8822b => 0xDC,
-            Chip::Rtl8188e | Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8812a => 0xFD,
+            Chip::Rtl8188e | Chip::Rtl8192c | Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8812a => 0xFD,
             _ => 0xD8,
         }
     }
@@ -396,7 +433,7 @@ impl Chip {
     pub fn rf_regs(self, path: u8) -> (u16, u16) {
         let b = path as usize & 1;
         match self {
-            Chip::Rtl8723d | Chip::Rtl8188e => ([0x0840, 0x0844][b], 0),
+            Chip::Rtl8723d | Chip::Rtl8188e | Chip::Rtl8192c => ([0x0840, 0x0844][b], 0),
             Chip::Rtl8821a => (0x0C90, 0),
             Chip::Rtl8812a => ([0x0C90, 0x0E90][b], 0),
             Chip::Rtl8821c => (0x0C90, 0x2800),
@@ -412,11 +449,16 @@ impl Chip {
     /// RTL8821A too): a WLAN CPU without the H2C queue, HIMR3, the
     /// section firmware download or the reserved firmware pages.
     pub fn wcpu_11n(self) -> bool {
-        matches!(self, Chip::Rtl8723d | Chip::Rtl8188e) || self.is_88xxa()
+        matches!(self, Chip::Rtl8723d | Chip::Rtl8188e | Chip::Rtl8192c) || self.is_88xxa()
+    }
+    /// The chips whose firmware leaves the rate to the driver; it sends
+    /// one stream.
+    pub fn own_rate(self) -> bool {
+        matches!(self, Chip::Rtl8188e | Chip::Rtl8192c)
     }
     /// The transmit packet descriptor in bytes.
     pub fn tx_desc_size(self) -> usize {
-        if self == Chip::Rtl8188e {
+        if self.own_rate() {
             TX_DESC_8188E
         } else if self.wcpu_11n() {
             TX_DESC_11N
@@ -563,6 +605,8 @@ pub fn tables(chip: Chip, c: Cond) -> Vec<Op> {
     match chip {
         Chip::Rtl8723d => tables_8723d(c),
         Chip::Rtl8188e => tables_8188e(),
+        // By board, see bb_ops_8192c.
+        Chip::Rtl8192c => Vec::new(),
         Chip::Rtl8821a => tables_8821a(c),
         Chip::Rtl8812a => tables_8812a(c),
         Chip::Rtl8821c => tables_8821c(c),
@@ -604,6 +648,176 @@ pub fn rf_ops_8188e() -> Vec<Op> {
 /// The RTL8188E MAC table, loaded right after the firmware.
 pub fn mac_ops_8188e() -> Vec<Op> {
     table8188e::MAC.iter().map(|&(a, d)| Op::W8(a, d as u8)).collect()
+}
+
+/// The board of an RTL8188CUS, RTL8188RU or RTL8192CU: one chip family,
+/// told apart by the version register and the eFuse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Board92c {
+    /// RTL8192C: two receivers, and two transmitters unless it is a 1T2R.
+    pub two_rx: bool,
+    pub two_tx: bool,
+    /// Made by UMC, not TSMC, and its cut.
+    pub umc: bool,
+    pub cut: u8,
+    /// The eFuse's radio options: the board type (bits 7:5), how the
+    /// power is limited (2:0).
+    pub opt: u8,
+}
+
+impl Board92c {
+    /// `id` is SYS_CFG1, `fsm` HPON_FSM (bits 23:22 say 1T2R).
+    pub fn new(id: u32, fsm: u32) -> Board92c {
+        let two_rx = id & 1 << 27 != 0;
+        let two_tx = two_rx && fsm >> 22 & 3 != 1;
+        Board92c { two_rx, two_tx, umc: id & 1 << 19 != 0, cut: (id >> 12 & 0xf) as u8, opt: 0 }
+    }
+    /// The first UMC cut of the RTL8188C.
+    pub fn umc_a(&self) -> bool {
+        self.umc && self.cut == 0 && !self.two_rx
+    }
+    /// RTL8188RU, with an amplifier.
+    pub fn high_power(&self) -> bool {
+        !self.two_rx && self.opt >> 5 == 1
+    }
+    pub fn minicard(&self) -> bool {
+        self.opt >> 5 == 2
+    }
+    pub fn firmware(&self) -> &'static str {
+        match (self.umc_a(), self.umc) {
+            (true, _) => "rtw88/rtl8192cufw_A.bin",
+            (_, true) => "rtw88/rtl8192cufw_B.bin",
+            _ => Chip::Rtl8192c.firmware(),
+        }
+    }
+}
+
+fn slow_writes(v: &mut Vec<Op>, t: &[(u16, u32)]) {
+    for &(a, d) in t {
+        v.extend([Op::W32(a, d), Op::Delay(1)]);
+    }
+}
+
+/// The RTL8192C baseband table, by board.
+pub fn bb_ops_8192c(b: &Board92c) -> Vec<Op> {
+    use table8192c::*;
+    let (ru, one, mini) = (b.high_power(), !b.two_rx, b.minicard());
+    let mut v = Vec::new();
+    slow_writes(&mut v, if ru { &BB0_88RU } else if one { &BB0_88CU } else { &BB0_92CU });
+    slow_writes(&mut v, if ru { &BB1_88RU } else if one || mini { &BB1_88CU } else { &BB1_92CU });
+    slow_writes(&mut v, &BB2);
+    slow_writes(&mut v, if one { &BB3_88C } else { &BB3_92C });
+    slow_writes(&mut v, &BB4);
+    slow_writes(&mut v, if ru { &BB5_88RU } else if one { &BB5_88CU } else { &BB5_92CU });
+    v
+}
+
+/// The RTL8192C gain table.
+pub fn agc_ops_8192c(b: &Board92c) -> Vec<Op> {
+    let t = if b.high_power() { &table8192c::AGC_88RU } else { &table8192c::AGC };
+    let mut v = Vec::new();
+    for &d in t {
+        slow_writes(&mut v, &[(0x0c78, d)]);
+    }
+    v
+}
+
+/// The RTL8192C radio table of a path; the second takes a part of it.
+pub fn rf_ops_8192c(b: &Board92c, path: u8) -> Vec<Op> {
+    use table8192c::*;
+    let (ru, one, mini) = (b.high_power(), !b.two_rx, b.minicard());
+    let parts: [&[(u16, u32)]; 6] = if path == 0 {
+        [
+            if ru { &RF0_88RU } else { &RF0 },
+            if ru { &RF1_88RU } else if one && mini { &RF1_88CE } else { &RF1 },
+            &RF2,
+            if ru { &RF3_88RU } else if one { &RF3_88C } else { &RF3_92C },
+            if one && !mini { &RF4_CU } else { &RF4_CE },
+            &RF5,
+        ]
+    } else {
+        [&RF0[..12], &[], &[], &RF3_92C, &RF4_CE, &RF5[..4]]
+    };
+    let mut v = Vec::new();
+    for &(a, d) in parts.into_iter().flatten() {
+        if a > 0xf8 {
+            v.push(Op::Delay(d));
+        } else {
+            v.extend([Op::Rf(path, a as u8, d), Op::Delay(1)]);
+        }
+    }
+    v
+}
+
+/// The RTL8192C MAC table, loaded right after the firmware.
+pub fn mac_ops_8192c() -> Vec<Op> {
+    table8192c::MAC.iter().map(|&(a, d)| Op::W8(a, d as u8)).collect()
+}
+
+/// The power registers of the second transmitter: CCK, OFDM, MCS 0 to 7.
+pub const TXAGC_B_8192C: [(u16, u32); 20] = [
+    (0x0838, 0x0000_ff00),
+    (0x0838, 0x00ff_0000),
+    (0x0838, 0xff00_0000),
+    (0x086c, 0x0000_00ff),
+    (0x0830, 0x0000_00ff),
+    (0x0830, 0x0000_ff00),
+    (0x0830, 0x00ff_0000),
+    (0x0830, 0xff00_0000),
+    (0x0834, 0x0000_00ff),
+    (0x0834, 0x0000_ff00),
+    (0x0834, 0x00ff_0000),
+    (0x0834, 0xff00_0000),
+    (0x083c, 0x0000_00ff),
+    (0x083c, 0x0000_ff00),
+    (0x083c, 0x00ff_0000),
+    (0x083c, 0xff00_0000),
+    (0x0848, 0x0000_00ff),
+    (0x0848, 0x0000_ff00),
+    (0x0848, 0x00ff_0000),
+    (0x0848, 0xff00_0000),
+];
+
+/// The transmit power of each rate (4 CCK, 8 OFDM, 8 MCS) on a channel at
+/// 20 MHz (r92c_get_txpower). `raw` is the eFuse from 0x5a: three channel
+/// groups, a path in each nibble of the differences.
+pub fn power_8192c(raw: &[u8; 32], b: &Board92c, ch: u8, path: u8) -> [u8; 20] {
+    const CU0: [u8; 20] = [0, 0, 0, 0, 0x0c, 0x0c, 0x0c, 0x0a, 8, 6, 4, 2, 0x0e, 0x0d, 0x0c, 0x0a, 8, 6, 4, 2];
+    const RU0: [u8; 20] = [0, 0, 0, 0, 8, 8, 8, 6, 6, 4, 4, 0, 8, 6, 6, 4, 4, 2, 2, 0];
+    const G2: [u8; 20] = [0, 0, 0, 0, 4, 4, 4, 4, 4, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let p = path as usize & 1;
+    let g = match ch {
+        0..=3 => 0,
+        4..=9 => 1,
+        _ => 2,
+    };
+    let table = |g: usize| match (g, p) {
+        (0, 0) if b.high_power() => RU0,
+        (0, 0) => CU0,
+        (2, _) if !b.high_power() => G2,
+        _ => [0; 20],
+    };
+    let half = |o: usize| raw[o + g] >> (4 * p) & 0xf;
+    let signed = |v: u8| ((v << 4) as i8 >> 4) as i32;
+    let base = match b.opt & 7 {
+        1 => table(g),
+        2 => [0; 20],
+        3 => table(0).map(|v| v.min(half(0x18))),
+        _ => table(0),
+    };
+    let cck = raw[3 * p + g] as i32;
+    let mut ht = raw[6 + 3 * p + g] as i32;
+    if b.two_tx {
+        ht = (ht - half(0x0c) as i32).max(0);
+    }
+    core::array::from_fn(|i| {
+        let add = match i {
+            0..=3 => cck,
+            4..=11 => ht + half(0x12) as i32,
+            _ => ht + signed(half(0x0f)),
+        };
+        (base[i] as i32 + add).clamp(0, 0x3f) as u8
+    })
 }
 
 /// RTL8821A: baseband, AGC, radio A; the MAC table goes in earlier, see
@@ -808,6 +1022,10 @@ pub struct Efuse {
     /// same order.
     pub ext: u8,
     pub amp: [u8; 4],
+    /// RTL8192C: the power block as it is (0x5a on, see [`power_8192c`])
+    /// and the radio options (0x79).
+    pub power_8192c: [u8; 32],
+    pub opt_8192c: u8,
 }
 
 /// One path's power block (struct rtw_txpwr_idx, 42 bytes).
@@ -873,6 +1091,15 @@ pub fn efuse_parse(log: &[u8], chip: Chip) -> Option<Efuse> {
                 bt_setting: log[0xc3],
                 ..Efuse::default()
             })
+        }
+        Chip::Rtl8192c => {
+            if log.len() < 0x7a {
+                return None;
+            }
+            let mut e = Efuse { thermal: log[0x78] & 0x1f, channel_plan: log[0x75], opt_8192c: log[0x79], ..Efuse::default() };
+            e.mac.copy_from_slice(&log[0x16..0x1c]);
+            e.power_8192c.copy_from_slice(&log[0x5a..0x7a]);
+            Some(e)
         }
         Chip::Rtl8188e => {
             if log.len() < 0xdd {
@@ -1264,6 +1491,16 @@ const fn fifo_8188e(bulk_out: usize) -> Fifo {
     Fifo { txff_pages: 177, rxff_size: 0x2400, boundary: 170, h2cq: 0, fw_txbuf: 0, queues, pub_pages: 142 }
 }
 
+/// RTL8192C: 256 pages of 128 bytes, the last eight reserved.
+const fn fifo_8192c(bulk_out: usize) -> Fifo {
+    let queues = match bulk_out {
+        0 | 1 => [16, 0, 0, 0],
+        2 => [8, 0, 8, 0],
+        _ => [6, 5, 5, 0],
+    };
+    Fifo { txff_pages: 256, rxff_size: 0x2800, boundary: 248, h2cq: 0, fw_txbuf: 0, queues, pub_pages: 231 }
+}
+
 /// The receive buffer the firmware keeps for its reports, at the top of
 /// the RX FIFO (REPORT_BUF).
 pub const REPORT_BUF: u32 = 128;
@@ -1277,9 +1514,9 @@ pub const PQ_MAP: u16 = (3 << 14) | (1 << 10) | (1 << 8) | (2 << 6) | (2 << 4);
 /// endpoints; a USB dongle the one of its bulk OUT endpoints.
 pub fn rqpn(chip: Chip, bulk_out: usize) -> [u8; 6] {
     match bulk_out {
-        1 if chip == Chip::Rtl8188e => [3; 6],
-        2 if chip == Chip::Rtl8188e => [3, 3, 2, 2, 3, 3],
-        3 if chip == Chip::Rtl8188e => [3, 2, 1, 1, 3, 3],
+        1 if chip.own_rate() => [3; 6],
+        2 if chip.own_rate() => [3, 3, 2, 2, 3, 3],
+        3 if chip.own_rate() => [3, 2, 1, 1, 3, 3],
         1 | 2 if chip.is_88xxa() => [3, 3, 2, 2, 3, 3],
         3 if chip.is_88xxa() => [3, 2, 1, 1, 3, 3],
         2 => [2, 2, 2, 3, 3, 3],
@@ -1333,9 +1570,9 @@ pub fn usb_checksum(desc: &mut [u8], words: usize, agg: u8) {
 
 /// Where the next packet of a USB receive transfer starts, after one whose
 /// descriptor gave `rx` (rx packets are aligned to 8 bytes, to 128 on the
-/// RTL8188E).
+/// RTL8188E and RTL8192C).
 pub fn usb_rx_next(chip: Chip, rx: &Rx) -> usize {
-    let a = if chip == Chip::Rtl8188e { 128 } else { 8 };
+    let a = if chip.own_rate() { 128 } else { 8 };
     (rx.start + rx.len).next_multiple_of(a)
 }
 
@@ -2100,13 +2337,32 @@ pub fn tx_desc_8188e(t: &TxInfo) -> [u8; TX_DESC_8188E] {
     b
 }
 
+/// The RTL8192C transmit descriptor (FreeBSD r92c_tx_desc): as the
+/// RTL8188E's, with some fields elsewhere.
+pub fn tx_desc_8192c(t: &TxInfo) -> [u8; TX_DESC_8188E] {
+    let mut b = tx_desc_8188e(t);
+    let mut w: [u32; 8] = core::array::from_fn(|i| le32(&b, 4 * i));
+    // Five bits of station; aggregate or not is said here.
+    w[1] = w[1] & !0xff | t.macid as u32 & 0x1f | if t.agg.is_some() { 1 << 5 } else { 1 << 6 };
+    w[2] &= 7 << 20;
+    if t.hw_seq {
+        w[3] = 0;
+        w[4] |= 1 << 7;
+    }
+    for (c, v) in b.as_chunks_mut::<4>().0.iter_mut().zip(w) {
+        c.copy_from_slice(&v.to_le_bytes());
+    }
+    b
+}
+
 /// The descriptor of a received packet, by chip: the RTL8188E says what
-/// is a report elsewhere, and has six bits of rate.
+/// is a report elsewhere, the RTL8192C sends none; both have six bits of
+/// rate.
 pub fn rx_desc_of(chip: Chip, b: &[u8]) -> Option<Rx> {
     let mut rx = rx_desc(b)?;
-    if chip == Chip::Rtl8188e {
+    if chip.own_rate() {
         let w3 = le32(b, 12);
-        rx.c2h = w3 >> 14 & 3 != 0;
+        rx.c2h = chip == Chip::Rtl8188e && w3 >> 14 & 3 != 0;
         rx.rate = (w3 & 0x3f) as u8;
     }
     Some(rx)
@@ -2207,6 +2463,31 @@ pub fn rx_rssi_8188e(phy: &[u8], rate: u8, hipwr: bool) -> i8 {
         (phy[4] >> 1 & 0x7f) as i32 - 110
     };
     p.clamp(-100, 0) as i8
+}
+
+/// The RTL8192C received signal in dBm (r92c_get_rssi_cck, _ofdm);
+/// `hipwr` is the baseband's CCK high power bit.
+pub fn rx_rssi_8192c(phy: &[u8], rate: u8, hipwr: bool) -> i8 {
+    if phy.len() < 8 {
+        return -100;
+    }
+    let p = if rate <= 3 {
+        let (step, v) = if hipwr { (phy[5] >> 5 & 3, (phy[5] & 0x1f) << 1) } else { (phy[5] >> 6, phy[5] & 0x3e) };
+        [16, -12, -26, -46][step as usize] - v as i32
+    } else {
+        (phy[4] >> 1 & 0x7f) as i32 - 110
+    };
+    p.clamp(-100, 0) as i8
+}
+
+/// Whether a path's calibration on the RTL8192C succeeded: the failure
+/// bits of the status and the results the chip gives when it did not.
+pub fn iqk_valid_8192c(status: u32, path: u32, r: &[u32; 4]) -> bool {
+    status & (1 << (28 + 3 * path) | 1 << (27 + 3 * path)) == 0
+        && r[0] != 0x142
+        && r[1] != 0x042
+        && r[2] != 0x132
+        && r[3] != 0x036
 }
 
 /// Two rounds of the RTL8188E's I/Q calibration agree.
@@ -3189,6 +3470,74 @@ mod tests {
         assert!(!Chip::Rtl8822c.power_usb(true).iter().any(|p| matches!(p, Pwr::Delay(_))));
         assert_eq!(Cond::new(2, 0, 0).bus(true).intf, 2);
         assert_eq!(Cond::new(2, 0, 0).bus(false).intf, 1);
+    }
+
+    #[test]
+    fn rtl8192c() {
+        let c = Chip::Rtl8192c;
+        assert_eq!((Chip::from_usb(0x0bda, 0x8176), Chip::from_usb(0x0bda, 0x8178)), (Some(c), Some(c)));
+        assert!(c.wcpu_11n() && c.own_rate() && c.tx_desc_size() == 32);
+        for n in 1..4 {
+            let f = c.fifo_usb(n);
+            assert_eq!(f.queues.iter().sum::<u32>() + f.pub_pages, f.boundary - 1);
+        }
+        // Boards: TSMC 8188C, UMC first cut, 8192C, its 1T2R kind.
+        let one = Board92c::new(1 << 12, 0);
+        assert_eq!((one.two_rx, one.umc_a(), one.firmware()), (false, false, "rtw88/rtl8192cufw_TMSC.bin"));
+        let a = Board92c::new(1 << 19, 0);
+        assert!(a.umc_a() && a.firmware().ends_with("_A.bin"));
+        assert!(Board92c::new(1 << 19 | 1 << 12, 0).firmware().ends_with("_B.bin"));
+        let two = Board92c::new(1 << 27, 0);
+        assert!(two.two_tx && !Board92c::new(1 << 27, 1 << 22).two_tx);
+        let ru = Board92c { opt: 1 << 5, ..one };
+        assert!(ru.high_power() && !Board92c { opt: 1 << 5, ..two }.high_power());
+        // Tables differ by board; no radio address is lost.
+        assert_ne!(bb_ops_8192c(&one), bb_ops_8192c(&two));
+        assert_ne!(agc_ops_8192c(&one), agc_ops_8192c(&ru));
+        for (b, p) in [(one, 0), (ru, 0), (two, 0), (two, 1)] {
+            let v = rf_ops_8192c(&b, p);
+            assert!(!v.is_empty() && v.iter().all(|o| matches!(o, Op::Delay(_)) || matches!(o, Op::Rf(q, 0..=0xf8, _) if *q == p)));
+        }
+        // Power: group 1, second path in the high nibbles, two streams off.
+        let mut raw = [0u8; 32];
+        (raw[1], raw[4], raw[7], raw[10]) = (0x20, 0x21, 0x28, 0x2a);
+        (raw[0x0d], raw[0x10], raw[0x13]) = (0x31, 0xf2, 0x42);
+        let p = power_8192c(&raw, &one, 6, 0);
+        assert_eq!((p[0], p[4], p[12]), (0x20, 0x28 + 2 + 0x0c, 0x28 + 2 + 0x0e));
+        let p = power_8192c(&raw, &two, 6, 1);
+        assert_eq!((p[0], p[4], p[12]), (0x21, 0x2a - 3 + 4, 0x2a - 3 - 1));
+        assert!(power_8192c(&[0xff; 32], &two, 1, 0).iter().all(|&v| v <= 0x3f));
+        // Descriptors.
+        let t = TxInfo { offset: 32, ..TxInfo::frame(100, qsel::MGMT, 1, true, false) };
+        let d = tx_desc_8192c(&t);
+        assert_eq!((le32(&d, 4), le32(&d, 8), le32(&d, 12)), (6 << 16 | (qsel::MGMT as u32) << 8 | 1 << 6, 0, 0));
+        assert_eq!(le32(&d, 16), 1 << 8 | 1 << 7 | 8);
+        let p = Peer::new([0xff, 0, 0, 0], 0, 1, 6);
+        let d = tx_desc_8192c(&TxInfo::frame_11n(1500, qsel::BE, &p, 0x123, Some((8, 5))));
+        assert_eq!((le32(&d, 4) & 0xff, le32(&d, 8), le32(&d, 12)), (1 << 5, 5 << 20, 0x123 << 16));
+        assert_eq!((le32(&d, 16), le32(&d, 24)), (1 << 8 | 1 << 6 | 8, 8 << 11));
+        // Nothing received is a report.
+        let mut b = [0xffu8; 64];
+        b[12] = 0x4c;
+        assert_eq!(rx_desc_of(c, &b).map(|r| (r.rate, r.c2h)), Some((0x0c, false)));
+        // Signal: OFDM 60 above -110; CCK step 1, 10 below.
+        let phy = [0, 0, 0, 0, 120, 1 << 6 | 10, 0, 0];
+        assert_eq!((rx_rssi_8192c(&phy, 4, false), rx_rssi_8192c(&phy, 0, false)), (-50, -22));
+        assert_eq!(rx_rssi_8192c(&[0, 0, 0, 0, 0, 1 << 5 | 5, 0, 0], 0, true), -22);
+        assert!(iqk_valid_8192c(1 << 31, 0, &[0x100, 0, 0x100, 0]) && !iqk_valid_8192c(1 << 31, 1, &[0; 4]));
+        assert!(!iqk_valid_8192c(0, 0, &[0x142, 0, 0, 0]));
+        // An eFuse of 128 bytes.
+        let mut log = [0xffu8; 128];
+        log[0x16..0x1c].copy_from_slice(&[2, 3, 4, 5, 6, 7]);
+        (log[0x5a], log[0x79]) = (0x25, 0x20);
+        let e = efuse_parse(&log, c).unwrap();
+        assert_eq!((e.mac, e.power_8192c[0], e.opt_8192c), ([2, 3, 4, 5, 6, 7], 0x25, 0x20));
+        for f in ["A", "B", "TMSC"] {
+            let p = std::format!("{}/../../../rootfs/system/firmware/rtw88/rtl8192cufw_{f}.bin", env!("CARGO_MANIFEST_DIR"));
+            if let Ok(b) = std::fs::read(p) {
+                assert!(fw_parse_11n(&b).is_ok());
+            }
+        }
     }
 
     #[test]

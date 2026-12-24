@@ -52,6 +52,7 @@ use rtw88_hw::{self as lib, Chip};
 
 mod hw;
 mod r8188e;
+mod r8192c;
 mod r8723d;
 mod r8822b;
 mod r8822c;
@@ -169,7 +170,7 @@ fn bring_up(dev: &DeviceInfo, mut d: Dev) -> Status {
     );
 
     // 3. The firmware file.
-    let name = chip.firmware();
+    let name = if chip == Chip::Rtl8192c { d.board.firmware() } else { chip.firmware() };
     let Some(fw) = justdrv::firmware(name) else {
         justdrv::warn!("stage 3 failed: {name} is not in system/firmware");
         return E_NODEV;

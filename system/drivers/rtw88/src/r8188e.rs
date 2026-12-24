@@ -9,12 +9,12 @@
 
 use crate::hw::{Dev, Res, RCR_APP_PHYSTS, RCR_INIT_11N};
 use crate::r8723d::TXAGC;
-use rtw88_hw::{self as hw, reg};
+use rtw88_hw::{self as hw, reg, Chip};
 
 /// What the calibration writes over and puts back after each round.
-const IQK_BB: [u16; 9] = [0x0a04, 0x0c04, 0x0870, 0x0874, 0x0c08, 0x0860, 0x0864, 0x0b68, 0x0b6c];
+pub(crate) const IQK_BB: [u16; 9] = [0x0a04, 0x0c04, 0x0870, 0x0874, 0x0c08, 0x0860, 0x0864, 0x0b68, 0x0b6c];
 /// The converters' registers, put back at the end.
-const IQK_ADDA: [u16; 16] = [
+pub(crate) const IQK_ADDA: [u16; 16] = [
     0x085c, 0x0e6c, 0x0e70, 0x0e74, 0x0e78, 0x0e7c, 0x0e80, 0x0e84, 0x0e88, 0x0e8c, 0x0ed0, 0x0ed4, 0x0ed8, 0x0edc,
     0x0ee0, 0x0eec,
 ];
@@ -29,10 +29,11 @@ impl Dev {
     }
 
     /// Stage 5: the MAC table, the queues' pages, filters, timings and
-    /// beacons, then the transmitter and receiver on.
+    /// beacons, then the transmitter and receiver on. The RTL8192C's too.
     pub(crate) fn mac_init_8188e(&mut self) -> Res<()> {
+        let old = self.chip == Chip::Rtl8192c;
         self.w8(reg::HMETFR, 0xf);
-        self.run_ops(&hw::mac_ops_8188e());
+        self.run_ops(&if old { hw::mac_ops_8192c() } else { hw::mac_ops_8188e() });
         self.llt_88xxa()?;
         let f = self.fifo;
         let q = f.queues;
@@ -53,9 +54,13 @@ impl Dev {
         self.w8(0x060F, 4);
         // Interrupts, told through their own endpoint.
         self.w32(0x00B4, 0xffff_ffff);
-        self.w32(0x00B0, 0x2400_0300);
-        self.w32(0x00B8, 0x0000_0f00);
-        self.set8(0xFE55, 1 << 4);
+        if old {
+            self.w32(0x00B0, 0xffff_ffff);
+        } else {
+            self.w32(0x00B0, 0x2400_0300);
+            self.w32(0x00B8, 0x0000_0f00);
+            self.set8(0xFE55, 1 << 4);
+        }
         // One descriptor per USB transfer.
         self.mask32(0x0208, 0xf0, self.chip.usb_agg_desc() as u32);
         // Receive filters, group addresses.

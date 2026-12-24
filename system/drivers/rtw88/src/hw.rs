@@ -244,6 +244,8 @@ pub struct Dev {
     pub(crate) cck_bnd: (u8, u8),
     /// The physical eFuse, for the RTL8822C trim values.
     pub(crate) efuse_phys: Vec<u8>,
+    /// RTL8192C only.
+    pub(crate) board: hw::Board92c,
     pub channel: u8,
     pub tx_done: u32,
     pub rx_bad: u32,
@@ -532,6 +534,9 @@ impl Dev {
         if self.chip == Chip::Rtl8188e {
             return self.power_on_8188e();
         }
+        if self.chip == Chip::Rtl8192c {
+            return self.power_on_8192c();
+        }
         self.pre_system_cfg();
         if !self.power_switch(true)? {
             // It was on already: off and on again, as Linux does.
@@ -559,7 +564,7 @@ impl Dev {
         match self.chip {
             Chip::Rtl8723d | Chip::Rtl8821c | Chip::Rtl8822b => self.clr8(reg::LDO_EFUSE_CTRL + 3, 0x80),
             Chip::Rtl8822c => self.clr8(0x0029, 1),
-            Chip::Rtl8188e | Chip::Rtl8821a | Chip::Rtl8812a => {}
+            Chip::Rtl8188e | Chip::Rtl8192c | Chip::Rtl8821a | Chip::Rtl8812a => {}
         }
         let r = self.read_efuse_bytes();
         if self.chip == Chip::Rtl8812a && r.is_ok() {
@@ -646,6 +651,7 @@ impl Dev {
             ch_param: [0; 3],
             cck_bnd: (0, 0),
             efuse_phys: Vec::new(),
+            board: hw::Board92c::default(),
             channel: 0,
             tx_done: 0,
             rx_bad: 0,
@@ -664,9 +670,13 @@ impl Dev {
             d.paths = 2;
         }
         d.power_on()?;
+        if chip == Chip::Rtl8192c {
+            d.board_8192c(id);
+        }
         let phy = d.read_efuse()?;
         let log = hw::efuse_logical(&phy, chip).ok_or(Fail("eFuse map is corrupt", 0))?;
         d.efuse = hw::efuse_parse(&log, chip).ok_or(Fail("eFuse map too short", log.len() as u32))?;
+        d.board.opt = d.efuse.opt_8192c;
         // A USB dongle keeps its address elsewhere.
         let o = chip.usb_mac_offset();
         if d.usb() && log.len() >= o + 6 {
@@ -846,11 +856,16 @@ impl Dev {
     pub fn set_peer(&mut self, peer: Option<Peer>) -> Res<()> {
         self.agg = None;
         let had = self.peer.take().is_some();
-        if let Some(p) = peer.as_ref().filter(|_| self.chip != Chip::Rtl8188e) {
+        if let Some(p) = peer.as_ref().filter(|_| !self.chip.own_rate()) {
             self.mail(hw::ra_info(p))?;
         }
         if had || peer.is_some() {
-            self.mail(hw::media_status(peer.is_some()))?;
+            let mut c = hw::media_status(peer.is_some());
+            if self.chip == Chip::Rtl8192c {
+                // Number 1 is power saving here.
+                c[0] = 2;
+            }
+            self.mail(c)?;
         }
         self.peer = peer;
         Ok(())
@@ -863,7 +878,7 @@ impl Dev {
 
     /// The access point's signal, for the firmware's choice of the rate.
     pub fn report_rssi(&mut self, dbm: i8) {
-        if self.chip == Chip::Rtl8188e {
+        if self.chip.own_rate() {
             // Its firmware does not choose: the driver does, among the
             // rates the access point takes.
             if let Some(p) = &mut self.peer {
@@ -937,8 +952,8 @@ impl Dev {
 
     /// The WLAN CPU off or on (wlan_cpu_enable).
     fn wlan_cpu(&self, on: bool) {
-        // The RTL8188E has only the enable bit.
-        let io = self.chip != Chip::Rtl8188e;
+        // The RTL8188E and RTL8192C have only the enable bit.
+        let io = !self.chip.own_rate();
         if on {
             if io {
                 self.set8(reg::RSV_CTRL + 1, 1 << 0);
@@ -1001,7 +1016,7 @@ impl Dev {
         self.wlan_cpu(true);
         // FW_READY_LEGACY: download ready, report, init ready, RAM selected.
         // (The RTL8188E is not asked for the last one.)
-        let ready = if self.chip == Chip::Rtl8188e { 0x46 } else { 0xC6 };
+        let ready = if self.chip.own_rate() { 0x46 } else { 0xC6 };
         let mut ok = false;
         for _ in 0..10 {
             if self.r32(reg::MCUFW_CTRL) & ready == ready {
@@ -1097,7 +1112,7 @@ impl Dev {
         if self.chip.is_88xxa() {
             return self.mac_init_88xxa();
         }
-        if self.chip == Chip::Rtl8188e {
+        if self.chip.own_rate() {
             return self.mac_init_8188e();
         }
         // TX DMA queue mapping.
@@ -1206,7 +1221,7 @@ impl Dev {
             Chip::Rtl8821c => self.chip_mac_init(),
             Chip::Rtl8822b => self.mac_init_8822b(),
             Chip::Rtl8822c => self.mac_init_8822c(),
-            Chip::Rtl8188e | Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8812a => {}
+            Chip::Rtl8188e | Chip::Rtl8192c | Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8812a => {}
         }
         // Driver info (the PHY status) in front of each received frame.
         self.w8(0x060F, 4);
@@ -1333,6 +1348,7 @@ impl Dev {
             Chip::Rtl8822b => return self.phy_set_param_8822b(),
             Chip::Rtl8723d => return self.phy_set_param_8723d(),
             Chip::Rtl8188e => return self.phy_set_param_8188e(),
+            Chip::Rtl8192c => return self.phy_set_param_8192c(),
             Chip::Rtl8821a | Chip::Rtl8812a => return self.phy_set_param_88xxa(),
             Chip::Rtl8821c => {}
         }
@@ -1394,6 +1410,11 @@ impl Dev {
                 return;
             }
             Chip::Rtl8822b => return self.set_channel_8822b(ch),
+            Chip::Rtl8192c => {
+                self.set_channel_8192c(ch);
+                self.channel = ch;
+                return;
+            }
             Chip::Rtl8188e => {
                 self.set_channel_8188e(ch);
                 self.channel = ch;
@@ -1524,6 +1545,9 @@ impl Dev {
         if self.chip == Chip::Rtl8188e {
             return self.iqk_8188e();
         }
+        if self.chip == Chip::Rtl8192c {
+            return self.iqk_8192c();
+        }
         if self.chip == Chip::Rtl8821a {
             return self.iqk_8821a();
         }
@@ -1565,8 +1589,9 @@ impl Dev {
             _ => hw::TxInfo::frame(frame.len() as u16, q, self.channel, group, data),
         };
         t.offset = dsz as u8;
-        if self.chip == Chip::Rtl8188e {
-            self.usb_send(&hw::tx_desc_8188e(&t), frame, 0)?;
+        if self.chip.own_rate() {
+            let desc = if self.chip == Chip::Rtl8192c { hw::tx_desc_8192c(&t) } else { hw::tx_desc_8188e(&t) };
+            self.usb_send(&desc, frame, 0)?;
             self.tx_done += 1;
             return Ok(());
         }
@@ -1612,6 +1637,7 @@ impl Dev {
             Chip::Rtl8822c => hw::rx_rssi_8822c(ps, self.paths, self.cck_bnd),
             Chip::Rtl8723d => hw::rx_rssi_8723d(ps),
             Chip::Rtl8188e => hw::rx_rssi_8188e(ps, rate, self.cck_bnd.0 != 0),
+            Chip::Rtl8192c => hw::rx_rssi_8192c(ps, rate, self.cck_bnd.0 != 0),
             Chip::Rtl8821a => hw::rx_rssi_8821a(ps, rate),
             Chip::Rtl8812a => hw::rx_rssi_8812a(ps, rate, self.paths),
         }

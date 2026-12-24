@@ -1,4 +1,4 @@
-# rtw88: Realtek Wi-Fi 5 e Wi-Fi 4 (RTL8821C, RTL8822B, RTL8822C, RTL8723D; PCIe e USB; RTL8821A, RTL8812A, RTL8188E USB)
+# rtw88: Realtek Wi-Fi 5 e Wi-Fi 4 (RTL8821C, RTL8822B, RTL8822C, RTL8723D; PCIe e USB; RTL8821A, RTL8812A, RTL8188E, RTL8192C USB)
 
 Il driver delle schede Wi-Fi Realtek RTL8821CE (802.11ac, una antenna),
 RTL8822BE e RTL8822CE (802.11ac, due antenne, 2T2R) e RTL8723DE (802.11n,
@@ -26,6 +26,7 @@ lo stesso del driver di Linux):
 | RTL8821AU / RTL8811AU | `0bda:0811`, `0bda:a811`, `2357:011e`, `2357:0120`, `7392:a811`, … | `rtw88/rtw8821a_fw.bin` |
 | RTL8812AU | `0bda:8812`, `0bda:881a`, `0846:9051`, `2357:0101`, `2357:010d`, … | `rtw88/rtw8812a_fw.bin` |
 | RTL8188EU (anche RTL8188EUS, RTL8188ETV) | `0bda:8179`, `0bda:0179`, `2357:010c`, `2001:3310`, `7392:b811`, … | `rtw88/rtl8188eufw.bin` |
+| RTL8192CU, RTL8188CUS, RTL8188RU | `0bda:8176`, `0bda:8178`, `0bda:817f`, `7392:7811`, `2357:0100`, `0846:9041`, … | `rtw88/rtl8192cufw_TMSC.bin`, `_A`, `_B` |
 
 **RTL8188EU** (802.11n a 2,4 GHz, un'antenna, solo USB) è la chiavetta
 economica più diffusa. Linux la guida con un altro driver (`rtl8xxxu`,
@@ -37,6 +38,15 @@ Limiti: 20 MHz, canali 1-13, nessuna correzione della potenza con la
 temperatura, nessun rapporto di trasmissione. **Mai provata su
 hardware**: verificati solo i calcoli (descrittori, code, eFuse, segnale,
 risultati della calibrazione) con i test sull'host.
+
+**RTL8192CU e RTL8188CUS** (802.11n a 2,4 GHz, due antenne o una, solo
+USB) sono i predecessori dell'RTL8188EU, e ne condividono la strada; anche
+qui la fonte è `rtwn` di FreeBSD (`table8192c.rs`, `r8192c.rs`). Il
+registro di versione dice quante antenne ci sono e chi ha prodotto il
+chip (da cui il file del firmware), l'eFuse se c'è un amplificatore
+(RTL8188RU). La velocità la sceglie il driver, un flusso solo (MCS 0-7)
+anche con due antenne. Stessi limiti dell'RTL8188EU. **Mai provate su
+hardware**: verificati solo i calcoli, sull'host.
 
 **RTL8812AU** (802.11ac, due antenne, solo USB) è il fratello maggiore
 dell'RTL8821AU e ne condivide la strada (`r88xxa.rs`). Di suo, in
@@ -157,9 +167,9 @@ Il codice è diviso così: `lib.rs`, `table8821c.rs`, `table8822b.rs` e `table88
 loro condizioni, eFuse, potenza, file del firmware, descrittori, pacchetti
 H2C) sono una libreria provata con `make check`, anche sul file del
 firmware vero; `hw.rs` (registri, accensione, anelli DMA, firmware, MAC,
-canali), `r8822b.rs`, `r8822c.rs`, `r8723d.rs`, `r88xxa.rs` e `r8812a.rs` (le parti
-proprie di RTL8822BE, RTL8822CE, RTL8723DE, RTL8821AU, RTL8812AU e RTL8188EU), `radio.rs` (passi 7-9) e `main.rs` sono
-il driver. Anche `table8723d.rs`, `table8821a.rs` e `table8812a.rs` fanno parte della libreria.
+canali), `r8822b.rs`, `r8822c.rs`, `r8723d.rs`, `r88xxa.rs`, `r8812a.rs`, `r8188e.rs` e `r8192c.rs` (le parti
+proprie di RTL8822BE, RTL8822CE, RTL8723DE, RTL8821AU, RTL8812AU, RTL8188EU e RTL8192CU), `radio.rs` (passi 7-9) e `main.rs` sono
+il driver. Anche `table8723d.rs`, `table8821a.rs`, `table8812a.rs`, `table8188e.rs` e `table8192c.rs` fanno parte della libreria.
 
 Ogni passo scrive una riga `rtw88: stage N: ...` nel registro (`log` nel
 terminale, o la seriale): sono le righe da mandare dopo un avvio sulla
