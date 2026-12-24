@@ -66,7 +66,7 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
      for (i = 0; i < 6; ++i)
      {
          const UINT64 *data = (const UINT64 *)args[i];
-@@ -136,6 +140,120 @@
+@@ -136,6 +140,135 @@
              continue;
          FIXME("    %u: %#I64x %#I64x %#I64x %#I64x.\n", i, data[0], data[1], data[2], data[3]);
      }
@@ -122,6 +122,22 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
 +    return refcount;
 +}
 +
++/* A call that only sets something, like the rendering state that the compositor
++ * gives a new context, works; one that wants something back does not. */
++static HRESULT d2d_compositor_object_call(const struct d2d_compositor_object *object, unsigned int method,
++        const ULONG_PTR *args)
++{
++    unsigned int i;
++
++    d2d_compositor_log(object->name, &object->iid, method, args);
++    for (i = 0; i < 4; ++i)
++    {
++        if (args[i] >= 0x10000 && !(args[i] & 7) && !IsBadWritePtr((void *)args[i], sizeof(void *)))
++            return E_NOTIMPL;
++    }
++    return S_OK;
++}
++
 +#define OBJECT_METHODS \
 +    METHOD(3) METHOD(4) METHOD(5) METHOD(6) METHOD(7) METHOD(8) METHOD(9) METHOD(10) \
 +    METHOD(11) METHOD(12) METHOD(13) METHOD(14) METHOD(15) METHOD(16) METHOD(17) METHOD(18) \
@@ -135,8 +151,7 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
 +{ \
 +    const struct d2d_compositor_object *object = compositor_object_from_IUnknown(iface); \
 +    const ULONG_PTR args[] = {a, b, c, d, e, f}; \
-+    d2d_compositor_log(object->name, &object->iid, n, args); \
-+    return E_NOTIMPL; \
++    return d2d_compositor_object_call(object, n, args); \
 +}
 +OBJECT_METHODS
 +#undef METHOD
@@ -187,7 +202,7 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
      return E_NOTIMPL;
  }
  
-@@ -144,7 +262,7 @@
+@@ -144,7 +277,7 @@
          ULONG_PTR c, ULONG_PTR d, ULONG_PTR e, ULONG_PTR f) \
  { \
      const ULONG_PTR args[] = {a, b, c, d, e, f}; \
