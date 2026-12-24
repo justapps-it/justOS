@@ -379,6 +379,15 @@ barra dice «Tastiera persiana» o «Tastiera inglese», e il campo della passwo
 sulla schermata di blocco ha accanto فا o EN. Le cifre persiane valgono come le
 altre in un PIN. Con le altre tastiere Alt+Maiusc non fa niente.
 
+### Le lettere delle altre lingue
+
+`fonts.bin` ha le lettere che servono all'interfaccia. Le altre lettere
+latine con i loro segni (polacco, ceco, turco, vietnamita…), il greco, il
+cirillico e i simboli più comuni stanno in `sys:/system/gui/world.bin`, letto
+come `persian.bin` solo quando un testo ne ha bisogno (`justgfx::extra`). Un
+accento scritto dopo la sua lettera, come nei nomi dei file fatti su un Mac,
+si disegna sopra quella lettera.
+
 ### Le funzioni dei colori
 
 I colori si leggono con le funzioni di `ui`: `ui::text()`, `text_dim()`,
@@ -960,7 +969,8 @@ servono.
   Con `--persian` le lettere persiane e arabe che vanno con quei caratteri
   (`rootfs/system/gui/persian.bin` e `persian@2x.bin`): da Noto Sans Arabic
   (il pacchetto `fonts-noto-core` di Debian), quelle del Terminale da DejaVu
-  Sans Mono.
+  Sans Mono. Con `--world` le lettere delle altre lingue (`world.bin` e
+  `world@2x.bin`): da Allo dove ci sono, poi da Noto Sans e DejaVu Sans Mono.
   Allo va anche in `/usr/share/fonts/truetype/justos` per i programmi Linux
   (il tema GTK e Wine lo usano).
 - `gen_pixicons.py` → `rootfs/system/gui/icons.qoi`: le icone di app,

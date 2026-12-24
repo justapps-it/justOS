@@ -223,6 +223,15 @@ icone Lucide (https://lucide.dev), le icone di just UI — Copyright Lucide
 Contributors e Cole Bemis. ISC License (testo completo in
 `tools/assets/fonts/LICENSE-Lucide.txt`).
 
+## Noto Sans
+
+Il greco e le altre lettere che Allo non ha, in
+`rootfs/system/gui/world.bin` e `world@2x.bin`, sono rasterizzati da Noto
+Sans (https://fonts.google.com/noto/specimen/Noto+Sans) — Copyright The Noto
+Project Authors. SIL Open Font License 1.1 (testo completo nella sezione Allo
+qui sopra). Il resto di quei file viene da Allo e da DejaVu Sans Mono, con le
+licenze delle loro sezioni.
+
 ## Noto Sans Arabic
 
 I glifi persiani e arabi (le lettere e le cifre che Allo non ha), in

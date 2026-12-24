@@ -1284,7 +1284,7 @@ impl Looper {
             pace::sleep_until(due);
             pace::woke();
             let start = crate::time::uptime_ns();
-            if super::res::load_persian() || super::take_redraw() {
+            if super::res::load_letters() || super::take_redraw() {
                 d.follow_framebuffer();
                 self.damage_all(d);
             }

@@ -122,11 +122,14 @@ pub fn fonts() -> justrt::Result<&'static Fonts> {
         ATLAS = Some(data);
         FONTS = Some(f);
     }
-    justgfx::rtl::on_need(|| {
-        let file = |path: &str| justrt::fs::read(&alloc::format!("sys:{path}")).ok();
-        if let Some(plain) = file(justkit::persian::PATH) {
-            justkit::persian::install(&plain, file(justkit::persian::SHARP_PATH).as_deref());
-        }
+    fn file(path: &str) -> Option<alloc::vec::Vec<u8>> {
+        justrt::fs::read(&alloc::format!("sys:{path}")).ok()
+    }
+    justkit::letters::PERSIAN.extra.on_need(|| {
+        justkit::letters::PERSIAN.load(file);
+    });
+    justkit::letters::OTHERS.extra.on_need(|| {
+        justkit::letters::OTHERS.load(file);
     });
     Ok(f)
 }
