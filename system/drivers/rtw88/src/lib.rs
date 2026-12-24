@@ -1630,6 +1630,34 @@ pub fn rx_rssi_8822c(phy: &[u8], paths: u8, bnd: (u8, u8)) -> i8 {
     best.clamp(-100, 0) as i8
 }
 
+/// The RTL8821A received signal in dBm (rtw88xxa_query_phy_status, path A):
+/// on CCK (descriptor rate up to 11M) from the LNA and VGA indexes of the
+/// second word, on OFDM and HT the gain byte of the first, 110 below.
+pub fn rx_rssi_8821a(phy: &[u8], rate: u8) -> i8 {
+    if phy.len() < 8 {
+        return -100;
+    }
+    let p = if rate <= 3 {
+        const LNA: [i32; 6] = [15, -1, -17, 0, -30, -38];
+        let w1 = le32(phy, 4);
+        let (lna, vga) = (((w1 >> 13) & 7) as usize, ((w1 >> 8) & 0x1f) as i32);
+        match lna {
+            0 | 1 | 2 | 4 | 5 => LNA[lna] - 2 * vga,
+            _ => 0,
+        }
+    } else {
+        (phy[0] & 0x7f) as i32 - 110
+    };
+    p.clamp(-100, 0) as i8
+}
+
+/// The baseband swing of a path from the 8821A eFuse byte, two bits a path
+/// (rtw88xxa_get_bb_swing).
+pub fn swing_88xxa(setting: u8, path: u8) -> u32 {
+    const T: [u32; 4] = [0x200, 0x16a, 0x101, 0x0b6];
+    T[((setting >> (2 * (path & 1))) & 3) as usize]
+}
+
 /// The RTL8723D received signal in dBm (query_phy_status_page0/1): the
 /// power byte of the first word, 97 below on CCK, 110 below on OFDM.
 pub fn rx_rssi_8723d(phy: &[u8]) -> i8 {
@@ -2260,6 +2288,18 @@ mod tests {
         let mut n = 0;
         walk_8821a(&table8821a::RF_A, Cond::new(0, 0, 0).bus(true), |_, _| n += 1);
         assert!(n > 100, "{n}");
+    }
+
+    #[test]
+    fn rtl8821a_signal() {
+        // OFDM: gain 60 is -50 dBm.
+        assert_eq!(rx_rssi_8821a(&[60, 0, 0, 0, 0, 0, 0, 0], 4), -50);
+        // CCK: LNA 2 (-17), VGA 10: -37 dBm; LNA 3 is not a gain.
+        let w1 = ((2u32 << 13) | (10 << 8)).to_le_bytes();
+        assert_eq!(rx_rssi_8821a(&[0, 0, 0, 0, w1[0], w1[1], 0, 0], 0), -37);
+        assert_eq!(rx_rssi_8821a(&[0, 0, 0, 0, 0, 0x60, 0, 0], 0), 0);
+        assert_eq!(rx_rssi_8821a(&[0; 4], 0), -100);
+        assert_eq!((swing_88xxa(0b0100, 0), swing_88xxa(0b0100, 1), swing_88xxa(3, 0)), (0x200, 0x16a, 0x0b6));
     }
 
     #[test]
