@@ -363,7 +363,7 @@ diff --git a/dlls/dcomp/shared.c b/dlls/dcomp/shared.c
 new file mode 100644
 --- /dev/null
 +++ b/dlls/dcomp/shared.c
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,335 @@
 +/*
 + * What the Windows App SDK's own compositor shares with this one
 + *
@@ -615,6 +615,10 @@ new file mode 100644
 +        *(UINT64 *)args[0] = InterlockedCompareExchange64(&commit_count, 0, 0);
 +        return S_OK;
 +    }
++
++    /* Called with nothing around what a WinUI title bar draws and commits, which
++     * gives up when it fails. */
++    if (!strcmp(shared->name, "commits") && method == 3) return S_OK;
 +
 +    if (!strcmp(shared->name, "commits") && args[0] && args[0] < 0x10000 && !(args[0] & 3))
 +    {

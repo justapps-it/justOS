@@ -1,7 +1,50 @@
 d2d1: the compositor's own factory interface makes a device for a DXGI device. WinUI's
 compositor threw its Direct3D device away without one and tried again at each frame.
-What it calls on the device's own interface is in the log.
+The interfaces of its own that it wants of that device and of its
+contexts are there too, and what it calls on them is in the log.
 
+diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -750,6 +750,7 @@
+     ID2D1Factory1 *factory;
+     IDXGIDevice *dxgi_device;
+     bool allow_get_dxgi_device;
++    bool compositor;    /* made for the Windows App SDK's compositor */
+     /* Kept for the program, there is no cache to limit. */
+     UINT64 texture_memory, glyph_memory;
+     D2D1_RENDERING_PRIORITY priority;
+@@ -763,6 +764,7 @@
+ };
+ 
+ struct d2d_device *unsafe_impl_from_ID2D1Device(ID2D1Device1 *iface);
++HRESULT d2d_compositor_object_create(IUnknown *object, const char *name, const GUID *iid, void **out);
+ HRESULT d2d_device_add_indexed_object(struct d2d_indexed_objects *objects, const GUID *id,
+         IUnknown *object);
+ BOOL d2d_device_get_indexed_object(struct d2d_indexed_objects *objects, const GUID *id,
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -252,6 +252,9 @@
+         return S_OK;
+     }
+ 
++    if (context->device->compositor && !IsEqualGUID(iid, &IID_IMarshal))
++        return d2d_compositor_object_create((IUnknown *)&context->ID2D1DeviceContext6_iface, "context", iid, out);
++
+     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+ 
+     *out = NULL;
+@@ -5282,6 +5285,9 @@
+         return S_OK;
+     }
+ 
++    if (impl_from_ID2D1Device(iface)->compositor && !IsEqualGUID(iid, &IID_IMarshal))
++        return d2d_compositor_object_create((IUnknown *)iface, "device", iid, out);
++
+     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+ 
+     *out = NULL;
 diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
 --- a/dlls/d2d1/factory.c
 +++ b/dlls/d2d1/factory.c
@@ -23,7 +66,7 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
      for (i = 0; i < 6; ++i)
      {
          const UINT64 *data = (const UINT64 *)args[i];
-@@ -136,6 +140,121 @@
+@@ -136,6 +140,120 @@
              continue;
          FIXME("    %u: %#I64x %#I64x %#I64x %#I64x.\n", i, data[0], data[1], data[2], data[3]);
      }
@@ -39,8 +82,6 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
 +    const char *name;
 +    GUID iid;
 +};
-+
-+static HRESULT d2d_compositor_object_create(IUnknown *object, const char *name, const GUID *iid, void **out);
 +
 +static struct d2d_compositor_object *compositor_object_from_IUnknown(IUnknown *iface)
 +{
@@ -110,7 +151,7 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
 +#undef METHOD
 +};
 +
-+static HRESULT d2d_compositor_object_create(IUnknown *inner, const char *name, const GUID *iid, void **out)
++HRESULT d2d_compositor_object_create(IUnknown *inner, const char *name, const GUID *iid, void **out)
 +{
 +    struct d2d_compositor_object *object;
 +
@@ -138,6 +179,7 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
 +    {
 +        *(void **)args[2] = NULL;
 +        if (FAILED(hr = ID2D1Factory1_CreateDevice((ID2D1Factory1 *)factory, (IDXGIDevice *)args[1], &device))) return hr;
++        unsafe_impl_from_ID2D1Device((ID2D1Device1 *)device)->compositor = true;
 +        hr = d2d_compositor_object_create((IUnknown *)device, "device", &IID_IUnknown, (void **)args[2]);
 +        ID2D1Device_Release(device);
 +        return hr;
@@ -145,7 +187,7 @@ diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
      return E_NOTIMPL;
  }
  
-@@ -144,7 +263,7 @@
+@@ -144,7 +262,7 @@
          ULONG_PTR c, ULONG_PTR d, ULONG_PTR e, ULONG_PTR f) \
  { \
      const ULONG_PTR args[] = {a, b, c, d, e, f}; \
