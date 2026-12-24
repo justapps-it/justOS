@@ -374,7 +374,7 @@ static void make_library(void)
 static HRESULT shader_library(ID3D11Device *device, ID3D11DeviceContext *context)
 {
     static const char source[] = "void main(uint id : SV_VertexID, out float4 p : SV_Position, out float4 c : COLOR0,"
-            " out float4 o : TEXCOORD0) { p = float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);"
+            " out float4 o : TEXCOORD0) { p = float4(id == 2 ? 3.0 : -1.0, id == 1 ? 3.0 : -1.0, 0.0, 1.0);"
             " c = float4(1.0, 0.4, 0.0, 1.0); o = float4(0.0, 0.0, 0.5, 0.0); }";
     PARAMETER in[3] = {{"p", "SV_POSITION", 3, 1, 1, 4, 0, 1},
             {"c", "COLOR0", 3, 1, 1, 4, 0, 1},

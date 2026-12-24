@@ -30,7 +30,10 @@ wait 10
 serial ./sh -c "echo etwlast; grep -a -E ':(etw|dcomp|dxgi):' /home/wc.log | sed 's/:fixme:/:fxm:/' | cut -c1-290 | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|EnumAdapters|GetDesc|trace_argument|InputCoreLifted' | tail -n 60"
 wait 20
 # The first frame, from the surface it is drawn on to the end.
-serial ./sh -c "echo frame; sed -n '/surface_create /,/surface_EndDraw/p' /home/wc.log | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|EnumAdapters|GetDesc|trace_argument|InputCoreLifted|:d3dcompiler:|CheckFormatS|GetImmediate|GetPrivateData|SetPrivateData' | sed 's/:fixme:/:fxm:/' | cut -c1-260 | uniq | tail -n 420; echo frame-ended"
+serial ./sh -c "echo frame; sed -n '/surface_create /,/surface_EndDraw/p' /home/wc.log | grep -a -v -E 'AddRef|Release|trace_argument|:d3dcompiler:|:etw:' | sed 's/:fixme:/:fxm:/' | cut -c1-240 | uniq | head -n 260; echo frame-ended"
+wait 25
+# What was refused, each kind once.
+serial ./sh -c "echo refused; grep -a -E ':(warn|err|fixme):(d3d11|dxgi|d3d|d2d|dcomp|d3dcompiler|wic|combase):' /home/wc.log | sed 's/:fixme:/:fxm:/; s/^[0-9a-f]*://; s/0000[0-9A-Fa-f]\{8,12\}/P/g; s/0x[0-9a-f]\{8,16\}/P/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 90; echo refused-ended"
 wait 25
 serial ./sh -c "echo graphics; grep -a -E ':(d3d11|d2d|dxgi|d3dcompiler):' /home/wc.log | grep -a -E ':d3dcompiler:.*(Link |err|fxm|fixme)|D3D11C|CreateDevice|warn|err|fixme|:d2d:' | sed 's/:fixme:/:fxm:/' | grep -a -v -E 'IsCurrent|AddRef|Release|CheckFormatS|DXGID3D10|D3D11Core|context_inner_Query' | cut -c1-230 | uniq | head -n 120"
 wait 12
