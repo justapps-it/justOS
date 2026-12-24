@@ -303,6 +303,143 @@ static void windows_ui_composition(HWND hwnd)
     hr_ok(CALL0(controller, 7), "the next commit");
 }
 
+/* A library with one function, Tint(float4 colour, float opacity), linked to a
+ * shader that is drawn with: what WinUI's compositor makes its shaders with. */
+typedef struct
+{
+    const char *name, *semantic;
+    int type, class;
+    UINT rows, columns;
+    int interpolation, flags;
+    UINT in_register, in_component, out_register, out_component;
+} PARAMETER;
+
+static DWORD library[256];
+static UINT library_size;
+
+static void put(DWORD value) { library[library_size++] = value; }
+
+static void put_text(const char *text)
+{
+    memcpy(library + library_size, text, strlen(text) + 1);
+    library_size += (strlen(text) + 4) / 4;
+}
+
+static UINT open_section(DWORD tag) { put(tag); put(0); return library_size; }
+static void close_section(UINT start) { library[start - 1] = (library_size - start) * 4; }
+
+static UINT open_container(UINT count)
+{
+    UINT start = library_size;
+    put(MAKEFOURCC('D','X','B','C')); put(0); put(0); put(0); put(0); put(1); put(0); put(count);
+    library_size += count;
+    return start;
+}
+
+static void make_library(void)
+{
+    static const DWORD code[] = {0xfff00040, 19, 0x0300005f, 0x001010f2, 0, 0x0300005f, 0x00101012, 1,
+            0x03000065, 0x001020f2, 0, 0x07000038, 0x001020f2, 0, 0x00101e46, 0, 0x00101006, 1, 0x0100003e};
+    /* name, semantic, type, class, rows, columns, interpolation, flags, in and out registers */
+    static const DWORD parameters[] = {3, 8, 152, 0, 3, 1, 1, 4, 0, 2, ~0u, ~0u, 0, 0,
+            157, 0, 3, 1, 1, 4, 0, 1, 0, 0, ~0u, ~0u, 164, 0, 3, 1, 1, 1, 0, 1, 1, 0, ~0u, ~0u};
+    UINT outer, inner, function, section, i;
+
+    outer = open_container(2);
+    library[outer + 8] = library_size * 4;
+    function = open_section(MAKEFOURCC('L','I','B','F'));
+    inner = open_container(2);
+    library[inner + 8] = (library_size - inner) * 4;
+    section = open_section(MAKEFOURCC('S','H','D','R'));
+    for (i = 0; i < ARRAYSIZE(code); ++i) put(code[i]);
+    close_section(section);
+    library[inner + 9] = (library_size - inner) * 4;
+    section = open_section(MAKEFOURCC('L','F','S','0'));
+    for (i = 0; i < ARRAYSIZE(parameters); ++i) put(parameters[i]);
+    memcpy(library + library_size, "Tint\0colour\0opacity", 20);
+    library_size += 5;
+    close_section(section);
+    library[inner + 6] = (library_size - inner) * 4;
+    close_section(function);
+    library[outer + 9] = library_size * 4;
+    section = open_section(MAKEFOURCC('L','I','B','H'));
+    put(1); put(28); put(0); put(1); put(20); put(2); put(32);
+    put_text("me!"); put_text("Tint");
+    close_section(section);
+    library[outer + 6] = library_size * 4;
+}
+
+static HRESULT shader_library(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const char source[] = "void main(uint id : SV_VertexID, out float4 p : SV_Position, out float4 c : COLOR0,"
+            " out float4 o : TEXCOORD0) { p = float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);"
+            " c = float4(1.0, 0.4, 0.0, 1.0); o = float4(0.0, 0.0, 0.5, 0.0); }";
+    PARAMETER in[3] = {{"p", "SV_POSITION", 3, 1, 1, 4, 0, 1},
+            {"c", "COLOR0", 3, 1, 1, 4, 0, 1},
+            {"o", "TEXCOORD0", 3, 1, 1, 4, 0, 1}};
+    PARAMETER result = {"r", "SV_Target", 3, 1, 1, 4, 0, 2};
+    HRESULT (WINAPI *load)(const void *, SIZE_T, void **), (WINAPI *linker)(void **), (WINAPI *make)(UINT, void **);
+    HRESULT (WINAPI *compile)(const void *, SIZE_T, const char *, const void *, void *, const char *, const char *,
+            UINT, UINT, ID3D10Blob **, ID3D10Blob **);
+    void *module = NULL, *graph = NULL, *link = NULL, *instance = NULL, *entry = NULL, *input = NULL, *call = NULL, *output = NULL;
+    ID3D10Blob *shader = NULL, *vertex = NULL, *error = NULL;
+    D3D11_VIEWPORT viewport = {0, 0, 4, 4, 0, 1};
+    D3D11_TEXTURE2D_DESC desc = {4, 4, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET};
+    ID3D11Texture2D *target = NULL, *staging = NULL;
+    ID3D11RenderTargetView *view = NULL, *none = NULL;
+    HMODULE compiler = LoadLibraryW(L"d3dcompiler_47.dll");
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    const BYTE *pixel;
+    HRESULT hr;
+
+    load = (void *)GetProcAddress(compiler, "D3DLoadModule");
+    linker = (void *)GetProcAddress(compiler, "D3DCreateLinker");
+    make = (void *)GetProcAddress(compiler, "D3DCreateFunctionLinkingGraph");
+    compile = (void *)GetProcAddress(compiler, "D3DCompile");
+    if (!load || !linker || !make || !compile) return E_NOTIMPL;
+
+    make_library();
+    if (FAILED(hr = load(library, library_size * 4, &module)) || FAILED(hr = make(0, &graph))
+            || FAILED(hr = linker(&link))) return hr;
+    if (FAILED(hr = CALL(module, 3, "", &instance)) || FAILED(hr = CALL(link, 4, instance))) return hr;
+    if (FAILED(hr = CALL(graph, 4, in, 3, &input)) || FAILED(hr = CALL(graph, 6, "", module, "Tint", &call))
+            || FAILED(hr = CALL(graph, 5, &result, 1, &output))) return hr;
+    if (FAILED(hr = CALL(graph, 7, input, 1, call, 0)) || FAILED(hr = CALL(graph, 8, input, 2, "z", call, 1, "x"))
+            || FAILED(hr = CALL(graph, 7, call, -1, output, 0))) return hr;
+    if (SUCCEEDED(CALL(graph, 7, input, 9, call, 0))) return E_UNEXPECTED;
+    if (FAILED(hr = CALL(graph, 3, &entry, &error))) return hr;
+    if (FAILED(hr = CALL(link, 3, entry, "main", "ps_4_0_level_9_3", 0, &shader, &error))) return hr;
+
+    if (FAILED(hr = compile(source, strlen(source), NULL, NULL, NULL, "main", "vs_4_0", 0, 0, &vertex, &error))) return hr;
+    if (FAILED(hr = ID3D11Device_CreateVertexShader(device, ID3D10Blob_GetBufferPointer(vertex),
+            ID3D10Blob_GetBufferSize(vertex), NULL, &vs))) return hr;
+    if (FAILED(hr = ID3D11Device_CreatePixelShader(device, ID3D10Blob_GetBufferPointer(shader),
+            ID3D10Blob_GetBufferSize(shader), NULL, &ps))) return hr;
+    if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))) return hr;
+    if (FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &view))) return hr;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging))) return hr;
+    ID3D11DeviceContext_OMSetRenderTargets(context, 1, &view, NULL);
+    ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+    ID3D11DeviceContext_Draw(context, 3, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(context, 1, &none, NULL);
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+    if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map))) return hr;
+    pixel = (const BYTE *)map.pData + map.RowPitch + 4;
+    printf("composition: linked shader draws %u,%u,%u,%u\n", pixel[0], pixel[1], pixel[2], pixel[3]);
+    hr = abs(pixel[0] - 128) <= 1 && abs(pixel[1] - 51) <= 1 && !pixel[2] && abs(pixel[3] - 128) <= 1 ? S_OK : E_FAIL;
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    ID3D11DeviceContext_ClearState(context);
+    return hr;
+}
+
 /* What the display driver says of itself through gdi32. */
 static HRESULT driver_model(ID3D11Device *device)
 {
@@ -363,6 +500,7 @@ int main(void)
             D3D11_SDK_VERSION, &device, &level, &context), "Direct3D");
     if (device) hr_ok(ID3D11Device_GetCreationFlags(device) == D3D11_CREATE_DEVICE_BGRA_SUPPORT ? S_OK : E_FAIL, "how it was made");
     if (device) hr_ok(driver_model(device), "the driver model");
+    if (device) hr_ok(shader_library(device, context), "a linked shader library");
     hr_ok(CreateDXGIFactory1(&IID_IDXGIFactory2, (void **)&factory), "DXGI");
     if (!device || !factory || !(red = chain(100, 100, 1.0f, 0.0f, 0.0f))) goto done;
 
