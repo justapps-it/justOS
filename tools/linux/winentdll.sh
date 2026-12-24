@@ -110,6 +110,8 @@
 #  - kernelbase-process-group-affinity.patch: GetProcessGroupAffinity
 #    answers group 0, the only one; Java warned at start that the call is
 #    not implemented;
+#  - winui3-windows-zz-linker.patch: the linking of shader libraries, which WinUI's
+#    compositor makes its pixel shaders with;
 #  - failfast-zz-where.patch: where the error of a program that ends itself was;
 #  - gdi32-zz-adapter-info.patch: the display driver's model, which WinUI's
 #    compositor asks for before it draws;
@@ -352,8 +354,8 @@ NEWER=11.23
 NEWER_SUM=b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f
 KHRONOS=khronos-api_4.6+git20220505-1_all.deb
 KHRONOS_SUM=8564a5c60381df8b5dd789429e1fcac88901401ec4da40acdf6d64ded227ca81
-DLLS="ntdll coremessaging gdi32 cryptnet shell32 ieframe user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11 mspatcha msi windows.storage.applicationdata dwrite bcp47langs d2d1 comctl32 uianimation windows.web uxtheme shcore powrprof windows.ui windows.globalization twinapi.appcore windowscodecs d3dcompiler_47 ninput dcomp win32u profapi bcp47mrm elscore wintypes dwmapi apisetschema"
-DLLS32="ntdll shell32 dwrite riched20 d2d1 comctl32 uianimation"
+DLLS="ntdll coremessaging gdi32 cryptnet shell32 ieframe user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11 mspatcha msi windows.storage.applicationdata dwrite bcp47langs d2d1 d3dcompiler_47 comctl32 uianimation windows.web uxtheme shcore powrprof windows.ui windows.globalization twinapi.appcore windowscodecs d3dcompiler_47 ninput dcomp win32u profapi bcp47mrm elscore wintypes dwmapi apisetschema"
+DLLS32="ntdll shell32 dwrite riched20 d2d1 d3dcompiler_47 comctl32 uianimation"
 PROGRAMS="cmd taskkill winemenubuilder services bcdboot"
 WIN32=$OUT/usr/lib/x86_64-linux-gnu/wine/i386-windows
 
