@@ -138,6 +138,8 @@ pub mod irq {
 pub enum Chip {
     /// 802.11n, one path, 2.4 GHz only, an 8051-style WLAN CPU.
     Rtl8723d,
+    /// 802.11ac, one path, USB only here, the 8051-style CPU too.
+    Rtl8821a,
     Rtl8821c,
     Rtl8822b,
     Rtl8822c,
@@ -153,11 +155,23 @@ impl Chip {
             _ => None,
         }
     }
-    /// The USB dongles (rtw8723du.c, rtw8821cu.c, rtw8822bu.c,
+    /// The USB dongles (rtw8723du.c, rtw8821au.c, rtw8821cu.c, rtw8822bu.c,
     /// rtw8822cu.c device tables).
     pub fn from_usb(vendor: u16, product: u16) -> Option<Chip> {
         let c = match (vendor, product) {
             (0x0bda, 0xd723) | (0x7392, 0xd611) => Chip::Rtl8723d,
+            (0x0bda, 0x0811 | 0x0820 | 0x0821 | 0x8822 | 0x0823 | 0xa811)
+            | (0x0411, 0x0242 | 0x029b)
+            | (0x04bb, 0x0953)
+            | (0x056e, 0x4007 | 0x400e | 0x400f)
+            | (0x0846, 0x9052)
+            | (0x0e66, 0x0023)
+            | (0x2001, 0x3314 | 0x3318)
+            | (0x2019, 0xab32)
+            | (0x20f4, 0x804b)
+            | (0x2357, 0x011e..=0x0120)
+            | (0x3823, 0x6249)
+            | (0x7392, 0xa811 | 0xa812 | 0xa813 | 0xb611) => Chip::Rtl8821a,
             (0x0bda, 0x2006 | 0x8731 | 0x8811 | 0xb820 | 0xb82b | 0xc80c | 0xc811 | 0xc820 | 0xc821 | 0xc82a | 0xc82b)
             | (0x2001, 0x331d)
             | (0x7392, 0xc811 | 0xd811) => Chip::Rtl8821c,
@@ -180,6 +194,7 @@ impl Chip {
     pub fn usb_name(self) -> &'static str {
         match self {
             Chip::Rtl8723d => "RTL8723DU",
+            Chip::Rtl8821a => "RTL8821AU",
             Chip::Rtl8821c => "RTL8821CU",
             Chip::Rtl8822b => "RTL8822BU",
             Chip::Rtl8822c => "RTL8822CU",
@@ -198,6 +213,8 @@ impl Chip {
         match (self, on) {
             (Chip::Rtl8723d, true) => &POWER_ON_8723D_USB,
             (Chip::Rtl8723d, false) => &POWER_OFF_8723D_USB,
+            (Chip::Rtl8821a, true) => &POWER_ON_8821A_USB,
+            (Chip::Rtl8821a, false) => &POWER_OFF_8821A_USB,
             (Chip::Rtl8821c, true) => &POWER_ON_8821C_USB,
             (Chip::Rtl8821c, false) => &POWER_OFF_8821C_USB,
             (Chip::Rtl8822b, true) => &POWER_ON_8822B_USB,
@@ -211,6 +228,7 @@ impl Chip {
     pub fn fifo_usb(self, bulk_out: usize) -> Fifo {
         let n = match self {
             Chip::Rtl8723d => return FIFO_8723D,
+            Chip::Rtl8821a => return fifo_8821a(bulk_out),
             Chip::Rtl8821c => 16,
             Chip::Rtl8822b | Chip::Rtl8822c => 64,
         };
@@ -229,10 +247,10 @@ impl Chip {
     }
     /// Transmit descriptors a USB transfer may carry (usb_tx_agg_desc_num).
     pub fn usb_agg_desc(self) -> u8 {
-        if self.wcpu_11n() {
-            1
-        } else {
-            3
+        match self {
+            Chip::Rtl8723d => 1,
+            Chip::Rtl8821a => 6,
+            _ => 3,
         }
     }
     /// How many 16-bit words of the transmit descriptor the USB checksum
@@ -247,6 +265,7 @@ impl Chip {
     pub fn name(self) -> &'static str {
         match self {
             Chip::Rtl8723d => "RTL8723DE",
+            Chip::Rtl8821a => "RTL8821AU",
             Chip::Rtl8821c => "RTL8821CE",
             Chip::Rtl8822b => "RTL8822BE",
             Chip::Rtl8822c => "RTL8822CE",
@@ -255,6 +274,7 @@ impl Chip {
     pub fn firmware(self) -> &'static str {
         match self {
             Chip::Rtl8723d => "rtw88/rtw8723d_fw.bin",
+            Chip::Rtl8821a => "rtw88/rtw8821a_fw.bin",
             Chip::Rtl8821c => "rtw88/rtw8821c_fw.bin",
             Chip::Rtl8822b => "rtw88/rtw8822b_fw.bin",
             Chip::Rtl8822c => "rtw88/rtw8822c_fw.bin",
@@ -264,6 +284,7 @@ impl Chip {
     pub fn efuse_sizes(self) -> (usize, usize, usize) {
         match self {
             Chip::Rtl8723d => (512, 512, 97),
+            Chip::Rtl8821a => (512, 512, 0),
             Chip::Rtl8821c => (512, 512, 96),
             Chip::Rtl8822b => (1024, 768, 96),
             Chip::Rtl8822c => (512, 768, 124),
@@ -272,6 +293,7 @@ impl Chip {
     pub fn fifo(self) -> Fifo {
         match self {
             Chip::Rtl8723d => FIFO_8723D,
+            Chip::Rtl8821a => fifo_8821a(4),
             Chip::Rtl8821c => FIFO_8821C,
             Chip::Rtl8822b => FIFO_8822B,
             Chip::Rtl8822c => FIFO_8822C,
@@ -280,6 +302,7 @@ impl Chip {
     pub fn power_on(self) -> &'static [Pwr] {
         match self {
             Chip::Rtl8723d => &POWER_ON_8723D,
+            Chip::Rtl8821a => &POWER_ON_8821A_USB,
             Chip::Rtl8821c => &POWER_ON,
             Chip::Rtl8822b => &POWER_ON_8822B,
             Chip::Rtl8822c => &POWER_ON_8822C,
@@ -288,6 +311,7 @@ impl Chip {
     pub fn power_off(self) -> &'static [Pwr] {
         match self {
             Chip::Rtl8723d => &POWER_OFF_8723D,
+            Chip::Rtl8821a => &POWER_OFF_8821A_USB,
             Chip::Rtl8821c => &POWER_OFF,
             Chip::Rtl8822b => &POWER_OFF_8822B,
             Chip::Rtl8822c => &POWER_OFF_8822C,
@@ -297,7 +321,7 @@ impl Chip {
     /// highest index.
     pub fn power_scale(self) -> (i32, i32) {
         match self {
-            Chip::Rtl8723d | Chip::Rtl8821c | Chip::Rtl8822b => (1, 0x3f),
+            Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8821c | Chip::Rtl8822b => (1, 0x3f),
             Chip::Rtl8822c => (2, 0x7f),
         }
     }
@@ -305,7 +329,7 @@ impl Chip {
     pub fn sys_func_en(self) -> u8 {
         match self {
             Chip::Rtl8822b => 0xDC,
-            Chip::Rtl8723d => 0xFD,
+            Chip::Rtl8723d | Chip::Rtl8821a => 0xFD,
             _ => 0xD8,
         }
     }
@@ -316,15 +340,17 @@ impl Chip {
         let b = path as usize & 1;
         match self {
             Chip::Rtl8723d => ([0x0840, 0x0844][b], 0),
+            Chip::Rtl8821a => (0x0C90, 0),
             Chip::Rtl8821c => (0x0C90, 0x2800),
             Chip::Rtl8822b => ([0x0C90, 0x0E90][b], [0x2800, 0x2C00][b]),
             Chip::Rtl8822c => ([0x1808, 0x4108][b], [0x3C00, 0x4C00][b]),
         }
     }
-    /// The 802.11n chips: a WLAN CPU without the H2C queue, HIMR3, the
+    /// The chips with the 802.11n generation's 8051 CPU (the RTL8821A too,
+    /// an 802.11ac radio on the older MAC): a WLAN CPU without the H2C queue, HIMR3, the
     /// section firmware download or the reserved firmware pages.
     pub fn wcpu_11n(self) -> bool {
-        self == Chip::Rtl8723d
+        matches!(self, Chip::Rtl8723d | Chip::Rtl8821a)
     }
     /// The transmit packet descriptor in bytes.
     pub fn tx_desc_size(self) -> usize {
@@ -456,10 +482,31 @@ pub fn rf_op(path: u8, a: u32, d: u32) -> Op {
 pub fn tables(chip: Chip, c: Cond) -> Vec<Op> {
     match chip {
         Chip::Rtl8723d => tables_8723d(c),
+        Chip::Rtl8821a => tables_8821a(c),
         Chip::Rtl8821c => tables_8821c(c),
         Chip::Rtl8822b => tables_8822b(c),
         Chip::Rtl8822c => tables_8822c(c),
     }
+}
+
+/// RTL8821A: baseband, AGC, radio A; the MAC table goes in earlier, see
+/// [`mac_ops_8821a`].
+fn tables_8821a(c: Cond) -> Vec<Op> {
+    let mut v = Vec::new();
+    walk_8821a(&table8821a::BB, c, |a, d| v.push(bb_op(a, d)));
+    walk_8821a(&table8821a::AGC, c, |a, d| v.push(bb_op(a, d)));
+    walk_8821a(&table8821a::RF_A, c, |a, d| {
+        v.push(rf_op(0, a, d));
+        v.push(Op::Delay(1));
+    });
+    v
+}
+
+/// The RTL8821A MAC table, loaded right after the firmware.
+pub fn mac_ops_8821a(c: Cond) -> Vec<Op> {
+    let mut v = Vec::new();
+    walk_8821a(&table8821a::MAC, c, |a, d| v.push(mac_op(a, d)));
+    v
 }
 
 /// RTL8822B: MAC, baseband, AGC, radio A; radio B comes from
@@ -641,6 +688,30 @@ pub fn efuse_parse(log: &[u8], chip: Chip) -> Option<Efuse> {
                 power: txpwr(log, path(0), path(0) + 15),
                 power_b: TxPower::default(),
                 afe: log[0x04],
+                bt_setting: log[0xc3],
+            })
+        }
+        Chip::Rtl8821a => {
+            if log.len() < 0x10d {
+                return None;
+            }
+            let blank = |v: u8, d: u8| if v == 0xff { d } else { v };
+            let mut mac = [0u8; 6];
+            mac.copy_from_slice(&log[0x107..0x10d]);
+            Some(Efuse {
+                mac,
+                rfe: 0,
+                pkg: 0,
+                // The board has Bluetooth (rf_board_option).
+                rfe_btg: log[0xc1] & 0xe0 == 0x20,
+                xtal: blank(log[0xb9], 0x20),
+                thermal: log[0xba],
+                swing_2g: blank(log[0xc6], 0),
+                swing_5g: blank(log[0xc7], 0),
+                channel_plan: log[0xb8],
+                power: txpwr(log, path(0), path(0) + 15),
+                power_b: TxPower::default(),
+                afe: 0,
                 bt_setting: log[0xc3],
             })
         }
@@ -875,9 +946,9 @@ pub fn fw_parse_11n(b: &[u8]) -> Result<FwInfo, &'static str> {
     if b.len() <= FW_HDR_11N {
         return Err("too short");
     }
-    // Linux checks nothing more; the signature (0x23D1 for the RTL8723D)
-    // tells a wrong file apart.
-    if b[1] != 0x23 {
+    // Linux checks nothing more; the signature (0x23D1 for the RTL8723D,
+    // 0x2101 for the RTL8821A) tells a wrong file apart.
+    if b[1] != 0x23 && b[1] != 0x21 {
         return Err("not an 802.11n image");
     }
     let len = b.len() - FW_HDR_11N;
@@ -937,6 +1008,19 @@ pub const FIFO_8723D: Fifo = Fifo {
     pub_pages: 248 - 12 - 2 - 2 - 1,
 };
 
+/// RTL8821A: like the RTL8723D's, the page table by bulk OUT endpoints
+/// (page_table_8821a).
+const fn fifo_8821a(bulk_out: usize) -> Fifo {
+    // High, low, normal, extra.
+    let q: [u32; 4] = match bulk_out {
+        0..=2 => [8, 0, 0, 0],
+        3 => [8, 8, 0, 0],
+        _ => [8, 8, 0, 4],
+    };
+    let pub_pages = 248 - q[0] - q[1] - q[2] - q[3] - 1;
+    Fifo { txff_pages: 256, rxff_size: 16128, boundary: 248, h2cq: 0, fw_txbuf: 0, queues: q, pub_pages }
+}
+
 /// The receive buffer the firmware keeps for its reports, at the top of
 /// the RX FIFO (REPORT_BUF).
 pub const REPORT_BUF: u32 = 128;
@@ -948,8 +1032,10 @@ pub const PQ_MAP: u16 = (3 << 14) | (1 << 10) | (1 << 8) | (2 << 6) | (2 << 4);
 /// The DMA queue of each traffic queue (rqpn_table): VO, VI, BE, BK, MG,
 /// HI; 0 extra, 1 low, 2 normal, 3 high. PCIe takes the one of four
 /// endpoints; a USB dongle the one of its bulk OUT endpoints.
-pub fn rqpn(bulk_out: usize) -> [u8; 6] {
+pub fn rqpn(chip: Chip, bulk_out: usize) -> [u8; 6] {
     match bulk_out {
+        1 | 2 if chip == Chip::Rtl8821a => [3, 3, 2, 2, 3, 3],
+        3 if chip == Chip::Rtl8821a => [3, 2, 1, 1, 3, 3],
         2 => [2, 2, 2, 3, 3, 3],
         3 => [2, 2, 1, 1, 3, 3],
         _ => [2, 2, 1, 1, 0, 3],
@@ -957,16 +1043,16 @@ pub fn rqpn(bulk_out: usize) -> [u8; 6] {
 }
 
 /// TXDMA_PQ_MAP for `bulk_out` endpoints.
-pub fn pq_map(bulk_out: usize) -> u16 {
-    let m = rqpn(bulk_out);
+pub fn pq_map(chip: Chip, bulk_out: usize) -> u16 {
+    let m = rqpn(chip, bulk_out);
     (m[5] as u16) << 14 | (m[4] as u16) << 12 | (m[3] as u16) << 10 | (m[2] as u16) << 8 | (m[1] as u16) << 6 | (m[0] as u16) << 4
 }
 
 /// The bulk OUT endpoint (index among the interface's bulk OUT endpoints)
 /// a frame of `qsel` goes to (usb.c, rtw_usb_parse): high queue the first,
 /// normal the second, low the third, extra the fourth.
-pub fn usb_out_index(bulk_out: usize, q: u8) -> usize {
-    let m = rqpn(bulk_out);
+pub fn usb_out_index(chip: Chip, bulk_out: usize, q: u8) -> usize {
+    let m = rqpn(chip, bulk_out);
     let dma = match q {
         0 | 3 => m[2],
         1 | 2 => m[3],
@@ -1714,6 +1800,31 @@ pub fn swing_88xxa(setting: u8, path: u8) -> u32 {
     T[((setting >> (2 * (path & 1))) & 3) as usize]
 }
 
+/// The RTL8821A calibration's answer from its rounds: the mean of the
+/// first two whose X and Y both differ by less than `near`, if any
+/// (rtw8821a_iqk_finish).
+pub fn iqk_agree_8821a(rounds: &[(i32, i32)], near: i32) -> Option<(i32, i32)> {
+    for (i, a) in rounds.iter().enumerate() {
+        for b in &rounds[i + 1..] {
+            if (a.0 - b.0).abs() < near && (a.1 - b.1).abs() < near {
+                return Some(((a.0 + b.0) / 2, (a.1 + b.1) / 2));
+            }
+        }
+    }
+    None
+}
+
+/// An 11-bit two's complement calibration result.
+pub fn iqk_signed_8821a(v: u32) -> i32 {
+    ((v << 21) as i32) >> 21
+}
+
+/// The power training word from the MCS7 index (rtw88xxa_tx_power_training).
+pub fn power_training_88xxa(mcs7: u8) -> u32 {
+    let p = |less: i32| (mcs7 as i32 - less).max(2) as u32;
+    p(10) | p(18) << 8 | p(24) << 16
+}
+
 /// The RTL8723D received signal in dBm (query_phy_status_page0/1): the
 /// power byte of the first word, 97 below on CCK, 110 below on OFDM.
 pub fn rx_rssi_8723d(phy: &[u8]) -> i8 {
@@ -2395,6 +2506,45 @@ mod tests {
     }
 
     #[test]
+    fn rtl8821a_dongle() {
+        let c = Chip::Rtl8821a;
+        assert_eq!(Chip::from_usb(0x2357, 0x0120), Some(c));
+        assert_eq!(Chip::from_usb(0x0bda, 0x0811), Some(c));
+        assert_eq!((c.tx_desc_size(), c.checksum_words(), c.usb_mac_offset()), (40, 16, 0x107));
+        // Voice on the high queue with few endpoints; no fourth endpoint.
+        assert_eq!(rqpn(c, 2), [3, 3, 2, 2, 3, 3]);
+        assert_eq!((usb_out_index(c, 2, qsel::BE), usb_out_index(c, 3, qsel::BE), usb_out_index(c, 3, 6)), (1, 2, 0));
+        assert_eq!(pq_map(c, 4), PQ_MAP);
+        for n in 1..=4 {
+            let f = c.fifo_usb(n);
+            assert_eq!(f.queues.iter().sum::<u32>() + f.pub_pages + 1, f.boundary);
+        }
+        assert_eq!(c.fifo_usb(3).pub_pages, 231);
+        let mut fw = [0u8; 40];
+        fw[..8].copy_from_slice(&[0x01, 0x21, 0x13, 0, 0x2a, 0, 4, 0]);
+        let i = fw_parse_11n(&fw).unwrap();
+        assert_eq!((i.version, i.sub, i.sections[0]), (42, 4, (32, 8, 0)));
+        let mut log = [0xffu8; 512];
+        log[0x107..0x10d].copy_from_slice(&[0, 1, 2, 3, 4, 5]);
+        let e = efuse_parse(&log, c).unwrap();
+        assert_eq!((e.mac, e.xtal, e.swing_2g, e.rfe_btg), ([0, 1, 2, 3, 4, 5], 0x20, 0, false));
+        log[0xc1] = 0x21;
+        assert!(efuse_parse(&log, c).unwrap().rfe_btg);
+        assert!(!mac_ops_8821a(Cond::new(1, 0, 0).bus(true)).is_empty());
+        assert!(tables(c, Cond::new(1, 0, 0).bus(true)).iter().any(|o| matches!(o, Op::Rf(0, _, _))));
+    }
+
+    #[test]
+    fn rtl8821a_calibration() {
+        assert_eq!((iqk_signed_8821a(0x7ff), iqk_signed_8821a(0x200), iqk_signed_8821a(0x400)), (-1, 512, -1024));
+        assert_eq!(iqk_agree_8821a(&[(500, 0), (520, 9), (502, 2)], 3), Some((501, 1)));
+        assert_eq!(iqk_agree_8821a(&[(500, 0), (503, 0)], 3), None);
+        assert_eq!(iqk_agree_8821a(&[(500, 0)], 4), None);
+        assert_eq!(power_training_88xxa(40), 30 | 22 << 8 | 16 << 16);
+        assert_eq!(power_training_88xxa(5), 0x020202);
+    }
+
+    #[test]
     fn usb_dongles() {
         assert_eq!(Chip::from_usb(0x0bda, 0xc811), Some(Chip::Rtl8821c));
         assert_eq!(Chip::from_usb(0x0bda, 0xb812), Some(Chip::Rtl8822b));
@@ -2403,11 +2553,12 @@ mod tests {
         assert_eq!(Chip::from_usb(0x7392, 0xd611), Some(Chip::Rtl8723d));
         assert_eq!(Chip::from_usb(0x10ec, 0xc822), None);
         // Four endpoints: the PCIe mapping; the queue of each qsel.
-        assert_eq!(pq_map(4), PQ_MAP);
-        assert_eq!(pq_map(2), (3 << 14) | (3 << 12) | (3 << 10) | (2 << 8) | (2 << 6) | (2 << 4));
-        assert_eq!((usb_out_index(2, qsel::BE), usb_out_index(2, qsel::MGMT), usb_out_index(2, qsel::H2C)), (1, 0, 0));
-        assert_eq!((usb_out_index(3, qsel::BE), usb_out_index(3, 6), usb_out_index(3, qsel::BEACON)), (2, 1, 0));
-        assert_eq!((usb_out_index(4, qsel::MGMT), usb_out_index(1, qsel::MGMT)), (3, 0));
+        let c = Chip::Rtl8821c;
+        assert_eq!(pq_map(c, 4), PQ_MAP);
+        assert_eq!(pq_map(c, 2), (3 << 14) | (3 << 12) | (3 << 10) | (2 << 8) | (2 << 6) | (2 << 4));
+        assert_eq!((usb_out_index(c, 2, qsel::BE), usb_out_index(c, 2, qsel::MGMT), usb_out_index(c, 2, qsel::H2C)), (1, 0, 0));
+        assert_eq!((usb_out_index(c, 3, qsel::BE), usb_out_index(c, 3, 6), usb_out_index(c, 3, qsel::BEACON)), (2, 1, 0));
+        assert_eq!((usb_out_index(c, 4, qsel::MGMT), usb_out_index(c, 1, qsel::MGMT)), (3, 0));
         // Page tables.
         let f = Chip::Rtl8821c.fifo_usb(4);
         assert_eq!((f.queues, f.pub_pages, f.boundary), (FIFO_8821C.queues, FIFO_8821C.pub_pages, FIFO_8821C.boundary));
@@ -2415,7 +2566,7 @@ mod tests {
         assert_eq!(Chip::Rtl8822c.fifo_usb(3).pub_pages, FIFO_8822C.pub_pages + 64);
         assert_eq!(Chip::Rtl8723d.fifo_usb(2).pub_pages, FIFO_8723D.pub_pages);
         // Power sequences: each ends powered (0x05 bit 0 polled low).
-        for c in [Chip::Rtl8723d, Chip::Rtl8821c, Chip::Rtl8822b, Chip::Rtl8822c] {
+        for c in [Chip::Rtl8723d, Chip::Rtl8821a, Chip::Rtl8821c, Chip::Rtl8822b, Chip::Rtl8822c] {
             assert!(c.power_usb(true).iter().any(|p| matches!(p, Pwr::Poll(0x05, 1, 0))));
             assert!(c.power_usb(false).iter().any(|p| matches!(p, Pwr::Poll(0x05, 2, 0))));
         }

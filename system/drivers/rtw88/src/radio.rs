@@ -281,7 +281,7 @@ pub(crate) fn start(dev: &justdrv::DeviceInfo, d: Dev, mac: [u8; 6]) -> Status {
     let channel = d.channel;
     let one = d.paths < 2;
     let eleven_n = d.chip.wcpu_11n();
-    let channels: &'static [u8] = if eleven_n { &CHANNELS[..13] } else { &CHANNELS[..] };
+    let channels: &'static [u8] = if d.chip == rtw88_hw::Chip::Rtl8723d { &CHANNELS[..13] } else { &CHANNELS[..] };
     let st = State { d, rx_frames: 0, tx_frames: 0, rssi: -100, bssid: None, ampdu: 0, signal: None };
     let r: &'static Radio = Box::leak(Box::new(Radio {
         state: Mutex::new(st),

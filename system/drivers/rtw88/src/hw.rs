@@ -37,7 +37,7 @@ const RXDMA_MODE: u16 = 0x0290;
 
 const RCR_AAP: u32 = 1 << 0;
 const RCR_ADF: u32 = 1 << 11;
-const RCR_APP_PHYSTS: u32 = 1 << 28;
+pub(crate) const RCR_APP_PHYSTS: u32 = 1 << 28;
 /// What mac_init writes to RCR.
 pub(crate) const RCR_INIT: u32 = 0xE400_220E;
 /// The same for the RTL8723D (WLAN_RCR_CFG of rtw8723x.h).
@@ -229,7 +229,7 @@ pub struct Dev {
     pub fw_version: (u16, u8),
     pci: Option<PciRings>,
     /// TXDMA_PQ_MAP: the DMA queue of each traffic queue.
-    pq_map: u16,
+    pub(crate) pq_map: u16,
     h2c_seq: u16,
     /// The next mailbox.
     mailbox: u8,
@@ -371,6 +371,9 @@ impl Dev {
 
     /// A radio register of `path` (0 A, 1 B), 20 bits.
     pub fn rf_read(&self, path: u8, addr: u8) -> u32 {
+        if self.chip == Chip::Rtl8821a {
+            return self.rf_read_88xxa(path, addr);
+        }
         if self.chip.wcpu_11n() {
             return self.rf_read_sipi(path, addr);
         }
@@ -416,7 +419,7 @@ impl Dev {
 
     // -- Power ----------------------------------------------------------------
 
-    fn run_power(&self, seq: &[Pwr]) -> Res<()> {
+    pub(crate) fn run_power(&self, seq: &[Pwr]) -> Res<()> {
         for s in seq {
             match *s {
                 Pwr::W(a, mask, v) => {
@@ -523,6 +526,9 @@ impl Dev {
     }
 
     fn power_on(&self) -> Res<()> {
+        if self.chip == Chip::Rtl8821a {
+            return self.power_on_88xxa();
+        }
         self.pre_system_cfg();
         if !self.power_switch(true)? {
             // It was on already: off and on again, as Linux does.
@@ -550,6 +556,7 @@ impl Dev {
         match self.chip {
             Chip::Rtl8723d | Chip::Rtl8821c | Chip::Rtl8822b => self.clr8(reg::LDO_EFUSE_CTRL + 3, 0x80),
             Chip::Rtl8822c => self.clr8(0x0029, 1),
+            Chip::Rtl8821a => {}
         }
         let r = self.read_efuse_bytes();
         if self.chip.wcpu_11n() {
@@ -613,7 +620,7 @@ impl Dev {
         if !(1..=4).contains(&n) {
             return Err(Fail("bulk OUT endpoints: 1 to 4 wanted", n as u32));
         }
-        Dev::start(Io::Usb(usb), chip, None, chip.fifo_usb(n), hw::pq_map(n))
+        Dev::start(Io::Usb(usb), chip, None, chip.fifo_usb(n), hw::pq_map(chip, n))
     }
 
     fn start(io: Io, chip: Chip, pci: Option<PciRings>, fifo: Fifo, pq_map: u16) -> Res<Dev> {
@@ -710,7 +717,7 @@ impl Dev {
         buf.extend_from_slice(payload);
         hw::usb_checksum(&mut buf, self.chip.checksum_words(), agg);
         let q = desc[5] & 0x1f;
-        u.send(hw::usb_out_index(u.n_out, q), &mut buf)
+        u.send(hw::usb_out_index(self.chip, u.n_out, q), &mut buf)
     }
 
     /// The reserved-page packet through the beacon queue.
@@ -1064,6 +1071,9 @@ impl Dev {
     /// Stage 5: queues, buffer pages, H2C queue, the chip's MAC settings, the
     /// receive driver info (Linux rtw_mac_init).
     pub fn mac_init(&mut self) -> Res<()> {
+        if self.chip == Chip::Rtl8821a {
+            return self.mac_init_88xxa();
+        }
         // TX DMA queue mapping.
         self.w16(reg::TXDMA_PQ_MAP, self.pq_map);
         self.w8(reg::CR, 0);
@@ -1084,10 +1094,15 @@ impl Dev {
         Ok(())
     }
 
+    /// A USB 3 link.
+    pub(crate) fn super_speed(&self) -> bool {
+        matches!(&self.io, Io::Usb(u) if u.speed() == SPEED_SUPER)
+    }
+
     /// The USB transfer settings (rtw_usb_interface_cfg, the receive
     /// aggregation of rtw_usb_dynamic_rx_agg off): DMA bursts of the
     /// bus's packet size, data with a bad descriptor dropped.
-    fn usb_interface_cfg(&self) {
+    pub(crate) fn usb_interface_cfg(&self) {
         let Io::Usb(u) = &self.io else { return };
         let burst = match u.speed() {
             SPEED_SUPER => 0,
@@ -1098,7 +1113,10 @@ impl Dev {
         let v = self.r16(TXDMA_OFFSET_CHK);
         self.w16(TXDMA_OFFSET_CHK, v | (1 << 9));
         // The RTL8723D does not like aggregation and is left alone.
-        if !self.chip.wcpu_11n() {
+        if self.chip == Chip::Rtl8821a {
+            self.w16(RXDMA_AGG_PG_TH, 1 << 8);
+            self.set8(reg::TXDMA_PQ_MAP, 1 << 2);
+        } else if !self.chip.wcpu_11n() {
             self.set8(reg::TXDMA_PQ_MAP, 1 << 2);
             self.clr8(RXDMA_AGG_PG_TH + 3, 1 << 7);
             // Size 0, timeout 1: off.
@@ -1162,7 +1180,7 @@ impl Dev {
             Chip::Rtl8821c => self.chip_mac_init(),
             Chip::Rtl8822b => self.mac_init_8822b(),
             Chip::Rtl8822c => self.mac_init_8822c(),
-            Chip::Rtl8723d => {}
+            Chip::Rtl8723d | Chip::Rtl8821a => {}
         }
         // Driver info (the PHY status) in front of each received frame.
         self.w8(0x060F, 4);
@@ -1288,6 +1306,7 @@ impl Dev {
             Chip::Rtl8822c => return self.phy_set_param_8822c(),
             Chip::Rtl8822b => return self.phy_set_param_8822b(),
             Chip::Rtl8723d => return self.phy_set_param_8723d(),
+            Chip::Rtl8821a => return self.phy_set_param_88xxa(),
             Chip::Rtl8821c => {}
         }
         self.set8(reg::SYS_FUNC_EN, 1 << 6);
@@ -1350,6 +1369,11 @@ impl Dev {
             Chip::Rtl8822b => return self.set_channel_8822b(ch),
             Chip::Rtl8723d => {
                 self.set_channel_8723d(ch);
+                self.channel = ch;
+                return;
+            }
+            Chip::Rtl8821a => {
+                self.set_channel_88xxa(ch);
                 self.channel = ch;
                 return;
             }
@@ -1460,10 +1484,13 @@ impl Dev {
     }
 
     /// The I/Q calibration, by the firmware (by the driver on the
-    /// RTL8723D); true when it reported done.
+    /// RTL8723D and RTL8821A); true when it reported done.
     pub fn iqk(&mut self) -> bool {
         if self.chip == Chip::Rtl8723d {
             return self.iqk_8723d();
+        }
+        if self.chip == Chip::Rtl8821a {
+            return self.iqk_8821a();
         }
         if self.chip == Chip::Rtl8822c {
             // rtw8822c_do_iqk: payload 1 clears the old results.
@@ -1535,12 +1562,13 @@ impl Dev {
     }
 
     /// The signal of a frame from its PHY status.
-    fn rssi(&self, ps: &[u8]) -> i8 {
+    fn rssi(&self, ps: &[u8], rate: u8) -> i8 {
         match self.chip {
             Chip::Rtl8821c => hw::rx_rssi(ps, self.efuse.rfe),
             Chip::Rtl8822b => hw::rx_rssi_8822b(ps, self.paths),
             Chip::Rtl8822c => hw::rx_rssi_8822c(ps, self.paths, self.cck_bnd),
             Chip::Rtl8723d => hw::rx_rssi_8723d(ps),
+            Chip::Rtl8821a => hw::rx_rssi_8821a(ps, rate),
         }
     }
 
@@ -1554,7 +1582,7 @@ impl Dev {
             self.rx_bad += 1;
             return None;
         }
-        let rssi = rx.phy.map(|p| self.rssi(&b[p..(p + 32).min(b.len())])).unwrap_or(self.last_rssi);
+        let rssi = rx.phy.map(|p| self.rssi(&b[p..(p + 32).min(b.len())], rx.rate)).unwrap_or(self.last_rssi);
         // (Of an aggregate only one frame says it.)
         self.last_rssi = rssi;
         // The card leaves the FCS on.
