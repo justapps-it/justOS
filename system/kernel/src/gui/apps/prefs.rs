@@ -117,6 +117,13 @@ fn request(s: Section) {
     crate::dev::input::wake_gui_soon();
 }
 
+/// The settings open at the page called `name` (what the search found).
+pub fn request_page(name: &str) {
+    if let Some(s) = SECTIONS.into_iter().find(|s| s.name() == name) {
+        request(s);
+    }
+}
+
 /// The settings open at Aspetto (the dock's menu).
 pub fn request_look() {
     request(Section::Look);

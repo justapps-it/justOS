@@ -1899,6 +1899,10 @@ impl Desktop {
     fn launch(&mut self, l: &mut Looper, e: Launch) {
         match e {
             Launch::App(id) => self.open_id(l, id),
+            Launch::Settings(page) => {
+                apps::settings_at(page);
+                self.open_id(l, "settings");
+            }
             Launch::Spawn(path) => self.spawn(l, &path),
             Launch::Run(cmd) => self.run(l, &cmd),
             Launch::File(path) => {
