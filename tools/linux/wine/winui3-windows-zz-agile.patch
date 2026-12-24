@@ -1,10 +1,13 @@
-The free-threaded marshaler is an IAgileObject, as is an object that has it.
-.NET's WinRT asks it, and otherwise makes another to know, without end.
+winui3-windows-zz-agile
+
+The free-threaded marshaler is an IAgileObject (combase): .NET's WinRT asked
+for one without end.
 
 diff --git a/dlls/combase/marshal.c b/dlls/combase/marshal.c
+index 6e3d35c..89e74c0 100644
 --- a/dlls/combase/marshal.c
 +++ b/dlls/combase/marshal.c
-@@ -185,7 +185,8 @@
+@@ -177,7 +177,8 @@ static HRESULT WINAPI ftmarshaler_inner_QueryInterface(IUnknown *iface, REFIID r
  
      *obj = NULL;
  

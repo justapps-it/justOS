@@ -70,7 +70,8 @@ jobs:
           # The runner's Microsoft repo sometimes answers 403 and fails the update.
           sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update
-          sudo apt-get install -y nasm qemu-system-x86 musl-tools gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 ovmf flex bison libwayland-dev libxkbcommon-dev libxkbregistry-dev libvulkan-dev libegl-dev libxml-libxml-perl ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev
+          # winebuild.sh --packages: what Wine is built with (MinGW too).
+          sudo apt-get install -y nasm qemu-system-x86 musl-tools ovmf ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev $(sh tools/linux/winebuild.sh --packages)
           rustup show
 
       # A steps script with the line "# gpu: venus" runs with a GPU that
@@ -100,6 +101,17 @@ jobs:
           ls -l /dev/udmabuf || true
           rm -rf build/qemu-venus/src/*/build
 
+      # Wine is built from its sources (tools/linux/winebuild.sh), a quarter
+      # of an hour: it is kept between runs, and with ccache a change builds
+      # again only what it touches.
+      - name: Wine's cache
+        id: wine
+        uses: actions/cache/restore@v4
+        with:
+          path: build/winebuild
+          key: wine-${{ hashFiles('tools/linux/winebuild.sh', 'tools/linux/wine/*.patch') }}
+          restore-keys: wine-
+
       - name: Build
         run: |
           # "# live cd" in the steps: the live CD instead, without the setup.
@@ -108,6 +120,13 @@ jobs:
           else
             make image IMAGE=build/justos-gui.img SIZE=${{ inputs.size }}
           fi
+
+      - name: Keep Wine
+        if: steps.wine.outputs.cache-hit != 'true' && hashFiles('build/winebuild/wine-*.tar.xz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build/winebuild
+          key: ${{ steps.wine.outputs.cache-primary-key }}
 
       - name: Test data
         if: inputs.testdata != ''

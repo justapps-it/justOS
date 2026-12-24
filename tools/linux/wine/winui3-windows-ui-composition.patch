@@ -1,459 +1,37 @@
-DirectComposition, which Wine 10.0 has only as a stub, and on it the classes of
-Windows.UI.Composition that show a swap chain or a colour in a window (what
-Paint.NET's canvas is, and what the Windows App SDK asks for).
+winui3-windows-ui-composition
 
-Trees of visuals are drawn in their windows by Direct2D, on the device of what
-they show: when the program commits, and when a swap chain for composition in
-them is presented (dxgi makes those now, without a window). An animation is at
-its end at once. The methods are in the order Microsoft's compiler gives them.
+DirectComposition (dcomp.dll), which Wine has only as a stub: windows drawn as
+trees of visuals, by Direct2D, with swap chains for composition (dxgi),
+surfaces and clips; and on it the classes of Windows.UI.Composition that show
+a swap chain or a colour in a window, which Paint.NET's canvas is. Animations
+are at their end at once, and the methods are in the order of Microsoft's
+headers. A surface can be drawn on with GDI, as WinUI draws a window's title
+bar.
 
-diff --git a/include/wine/winedxgi.idl b/include/wine/winedxgi.idl
---- a/include/wine/winedxgi.idl
-+++ b/include/wine/winedxgi.idl
-@@ -95,3 +95,25 @@
- interface IWineDXGIFactory : IDXGIFactory7
- {
- }
-+
-+/* What a swap chain for composition, which has no window, shows now: for dcomp. */
-+struct wine_composition_content
-+{
-+    IUnknown *texture;          /* ID3D11Texture2D; NULL before the first Present() */
-+    UINT width, height;         /* the part of it that counts */
-+    DXGI_ALPHA_MODE alpha_mode;
-+    DXGI_MATRIX_3X2_F transform;
-+};
-+
-+typedef void (__stdcall *wine_composition_presented)(IUnknown *swapchain);
-+
-+[
-+    object,
-+    local,
-+    uuid(5d1f2f6e-3c77-4b7a-9a08-0c5f3c1de0a7)
-+]
-+interface IWineDXGICompositionSwapChain : IUnknown
-+{
-+    void get_content([out] struct wine_composition_content *content);
-+    void set_presented_callback([in] wine_composition_presented callback);
-+}
-diff --git a/include/dcomp.idl b/include/dcomp.idl
---- a/include/dcomp.idl
-+++ b/include/dcomp.idl
-@@ -23,6 +23,10 @@
- import "dcomptypes.idl";
- import "unknwn.idl";
- 
-+/* Methods with the same name in C++ are in the reverse order of their
-+ * declaration there, as Microsoft's compiler puts them: SetX(animation), then
-+ * SetX(value). */
-+
- typedef struct _D3DMATRIX
- {
-     float m[4][4];
-@@ -85,30 +89,30 @@
- ]
- interface IDCompositionRectangleClip : IDCompositionClip
- {
--    HRESULT SetLeft([in] float left);
-     HRESULT SetLeftAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetTop([in] float top);
-+    HRESULT SetLeft([in] float left);
-     HRESULT SetTopAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetRight([in] float right);
-+    HRESULT SetTop([in] float top);
-     HRESULT SetRightAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetBottom([in] float bottom);
-+    HRESULT SetRight([in] float right);
-     HRESULT SetBottomAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetTopLeftRadiusX([in] float radius);
-+    HRESULT SetBottom([in] float bottom);
-     HRESULT SetTopLeftRadiusXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetTopLeftRadiusY([in] float radius);
-+    HRESULT SetTopLeftRadiusX([in] float radius);
-     HRESULT SetTopLeftRadiusYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetTopRightRadiusX([in] float radius);
-+    HRESULT SetTopLeftRadiusY([in] float radius);
-     HRESULT SetTopRightRadiusXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetTopRightRadiusY([in] float radius);
-+    HRESULT SetTopRightRadiusX([in] float radius);
-     HRESULT SetTopRightRadiusYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetBottomLeftRadiusX([in] float radius);
-+    HRESULT SetTopRightRadiusY([in] float radius);
-     HRESULT SetBottomLeftRadiusXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetBottomLeftRadiusY([in] float radius);
-+    HRESULT SetBottomLeftRadiusX([in] float radius);
-     HRESULT SetBottomLeftRadiusYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetBottomRightRadiusX([in] float radius);
-+    HRESULT SetBottomLeftRadiusY([in] float radius);
-     HRESULT SetBottomRightRadiusXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetBottomRightRadiusY([in] float radius);
-+    HRESULT SetBottomRightRadiusX([in] float radius);
-     HRESULT SetBottomRightRadiusYAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetBottomRightRadiusY([in] float radius);
- }
- 
- [
-@@ -139,8 +143,8 @@
- ]
- interface IDCompositionEffectGroup : IDCompositionEffect
- {
--    HRESULT SetOpacity([in] float opacity);
-     HRESULT SetOpacityAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetOpacity([in] float opacity);
-     HRESULT SetTransform3D([in, optional] IDCompositionTransform3D *transform);
- };
- 
-@@ -152,12 +156,12 @@
- ]
- interface IDCompositionTranslateTransform3D : IDCompositionTransform3D
- {
--    HRESULT SetOffsetX([in] float offset);
-     HRESULT SetOffsetXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetOffsetY([in] float offset);
-+    HRESULT SetOffsetX([in] float offset);
-     HRESULT SetOffsetYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetOffsetZ([in] float offset);
-+    HRESULT SetOffsetY([in] float offset);
-     HRESULT SetOffsetZAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetOffsetZ([in] float offset);
- };
- 
- [
-@@ -168,18 +172,18 @@
- ]
- interface IDCompositionScaleTransform3D : IDCompositionTransform3D
- {
--    HRESULT SetScaleX([in] float scale);
-     HRESULT SetScaleXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetScaleY([in] float scale);
-+    HRESULT SetScaleX([in] float scale);
-     HRESULT SetScaleYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetScaleZ([in] float scale);
-+    HRESULT SetScaleY([in] float scale);
-     HRESULT SetScaleZAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterX([in] float center);
-+    HRESULT SetScaleZ([in] float scale);
-     HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterY([in] float center);
-+    HRESULT SetCenterX([in] float center);
-     HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterZ([in] float center);
-+    HRESULT SetCenterY([in] float center);
-     HRESULT SetCenterZAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetCenterZ([in] float center);
- }
- 
- [
-@@ -190,18 +194,20 @@
- ]
- interface IDCompositionRotateTransform3D : IDCompositionTransform3D
- {
--    HRESULT SetScaleX([in] float scale);
--    HRESULT SetScaleXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetScaleY([in] float scale);
--    HRESULT SetScaleYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetScaleZ([in] float scale);
--    HRESULT SetScaleZAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterX([in] float center);
-+    HRESULT SetAngleAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetAngle([in] float value);
-+    HRESULT SetAxisXAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetAxisX([in] float value);
-+    HRESULT SetAxisYAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetAxisY([in] float value);
-+    HRESULT SetAxisZAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetAxisZ([in] float value);
-     HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterY([in] float center);
-+    HRESULT SetCenterX([in] float value);
-     HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterZ([in] float center);
-+    HRESULT SetCenterY([in] float value);
-     HRESULT SetCenterZAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetCenterZ([in] float value);
- }
- 
- [
-@@ -214,8 +220,8 @@
- {
-     /* C++ method: HRESULT SetMatrix(const D3DMATRIX &matrix); Use pointer instead of reference */
-     HRESULT SetMatrix([in] const D3DMATRIX *matrix);
--    HRESULT SetMatrixElement([in] int row, [in] int column, [in] float value);
-     HRESULT SetMatrixElementAnimation([in] int row, [in] int column, [in] IDCompositionAnimation *animation);
-+    HRESULT SetMatrixElement([in] int row, [in] int column, [in] float value);
- };
- 
- [
-@@ -236,14 +242,14 @@
- ]
- interface IDCompositionScaleTransform : IDCompositionTransform
- {
--    HRESULT SetScaleX([in] float scale);
-     HRESULT SetScaleXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetScaleY([in] float scale);
-+    HRESULT SetScaleX([in] float scale);
-     HRESULT SetScaleYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterX([in] float center);
-+    HRESULT SetScaleY([in] float scale);
-     HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterY([in] float center);
-+    HRESULT SetCenterX([in] float center);
-     HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetCenterY([in] float center);
- };
- 
- [
-@@ -254,12 +260,12 @@
- ]
- interface IDCompositionRotateTransform : IDCompositionTransform
- {
--    HRESULT SetAngle([in] float angle);
-     HRESULT SetAngleAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterX([in] float center_x);
-+    HRESULT SetAngle([in] float angle);
-     HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterY([in] float center_y);
-+    HRESULT SetCenterX([in] float center_x);
-     HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetCenterY([in] float center_y);
- };
- 
- [
-@@ -270,14 +276,14 @@
- ]
- interface IDCompositionSkewTransform : IDCompositionTransform
- {
--    HRESULT SetAngleX([in] float angle);
-     HRESULT SetAngleXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetAngleY([in] float angle);
-+    HRESULT SetAngleX([in] float angle);
-     HRESULT SetAngleYAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterX([in] float center);
-+    HRESULT SetAngleY([in] float angle);
-     HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetCenterY([in] float center);
-+    HRESULT SetCenterX([in] float center);
-     HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetCenterY([in] float center);
- };
- 
- [
-@@ -290,8 +296,8 @@
- {
-     /* C++ method: HRESULT SetMatrix(const D2D_MATRIX_3X2_F &matrix); Use pointer instead of reference */
-     HRESULT SetMatrix([in] const D2D_MATRIX_3X2_F *matrix);
--    HRESULT SetMatrixElement([in] int row, [in] int column, [in] float value);
-     HRESULT SetMatrixElementAnimation([in] int row, [in] int column, [in] IDCompositionAnimation *animation);
-+    HRESULT SetMatrixElement([in] int row, [in] int column, [in] float value);
- };
- 
- [
-@@ -302,10 +308,10 @@
- ]
- interface IDCompositionTranslateTransform : IDCompositionTransform
- {
--    HRESULT SetOffsetX([in] float offset);
-     HRESULT SetOffsetXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetOffsetY([in] float offset);
-+    HRESULT SetOffsetX([in] float offset);
-     HRESULT SetOffsetYAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetOffsetY([in] float offset);
- };
- 
- [
-@@ -316,20 +322,20 @@
- ]
- interface IDCompositionVisual : IUnknown
- {
--    HRESULT SetOffsetX([in] float offset_x);
-     HRESULT SetOffsetXAnimation([in] IDCompositionAnimation *animation);
--    HRESULT SetOffsetY([in] float offset_y);
-+    HRESULT SetOffsetX([in] float offset_x);
-     HRESULT SetOffsetYAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetOffsetY([in] float offset_y);
-+    HRESULT SetTransformObject([in] IDCompositionTransform *transform);
-     /* C++ method: HRESULT SetTransform(const D2D_MATRIX_3X2_F &matrix); Use pointer instead of reference */
-     HRESULT SetTransform([in] const D2D_MATRIX_3X2_F *matrix);
--    HRESULT SetTransformObject([in] IDCompositionTransform *transform);
-     HRESULT SetTransformParent([in] IDCompositionVisual *visual);
-     HRESULT SetEffect([in] IDCompositionEffect *effect);
-     HRESULT SetBitmapInterpolationMode([in] enum DCOMPOSITION_BITMAP_INTERPOLATION_MODE interpolation_mode);
-     HRESULT SetBorderMode([in] enum DCOMPOSITION_BORDER_MODE border_mode);
-+    HRESULT SetClipObject([in] IDCompositionClip *clip);
-     /* C++ method: HRESULT SetClip(const D2D_RECT_F &rect); Use pointer instead of reference */
-     HRESULT SetClip([in] const D2D_RECT_F *rect);
--    HRESULT SetClipObject([in] IDCompositionClip *clip);
-     HRESULT SetContent([in] IUnknown *content);
-     HRESULT AddVisual([in] IDCompositionVisual *visual, [in] BOOL insert_above, [in] IDCompositionVisual *reference_visual);
-     HRESULT RemoveVisual([in] IDCompositionVisual *visual);
-@@ -351,6 +357,38 @@
- 
- [
-     object,
-+    uuid(fed2b808-5eb4-43a0-aea3-35f65280f91b),
-+    local,
-+    pointer_default(unique)
-+]
-+interface IDCompositionVisualDebug : IDCompositionVisual2
-+{
-+    HRESULT EnableHeatMap([in] const D2D_COLOR_F *color);
-+    HRESULT DisableHeatMap();
-+    HRESULT EnableRedrawRegions();
-+    HRESULT DisableRedrawRegions();
-+}
-+
-+[
-+    object,
-+    uuid(2775f462-b6c1-4015-b0be-b3e7d6a4976d),
-+    local,
-+    pointer_default(unique)
-+]
-+interface IDCompositionVisual3 : IDCompositionVisualDebug
-+{
-+    HRESULT SetDepthMode([in] enum DCOMPOSITION_DEPTH_MODE mode);
-+    HRESULT SetOffsetZAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetOffsetZ([in] float offset_z);
-+    HRESULT SetOpacityAnimation([in] IDCompositionAnimation *animation);
-+    HRESULT SetOpacity([in] float opacity);
-+    HRESULT SetTransform3DObject([in] IDCompositionTransform3D *transform);
-+    HRESULT SetTransform3D([in] const D2D_MATRIX_4X4_F *matrix);
-+    HRESULT SetVisible([in] BOOL visible);
-+}
-+
-+[
-+    object,
-     uuid(eacdd04c-117e-4e17-88f4-d1b12b0e3d89),
-     local,
-     pointer_default(unique)
-@@ -440,3 +478,4 @@
- 
- cpp_quote("STDAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **device);")
- cpp_quote("STDAPI DCompositionCreateDevice2(IUnknown *rendering_device, REFIID iid, void **device);")
-+cpp_quote("STDAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid, void **device);")
-diff --git a/include/windows.ui.composition.idl b/include/windows.ui.composition.idl
---- a/include/windows.ui.composition.idl
-+++ b/include/windows.ui.composition.idl
-@@ -1266,3 +1266,69 @@
-         interface Windows.Foundation.Collections.IIterable<Windows.UI.Composition.Visual *>;
-     }
- }
-+
-+namespace Windows.UI.Composition.Core {
-+    interface ICompositorController;
-+
-+    runtimeclass CompositorController;
-+
-+    declare {
-+        interface Windows.Foundation.TypedEventHandler<Windows.UI.Composition.Core.CompositorController *, IInspectable *>;
-+    }
-+
-+    [
-+        contract(Windows.Foundation.UniversalApiContract, 6.0),
-+        exclusiveto(Windows.UI.Composition.Core.CompositorController),
-+        uuid(2d75f35a-70a7-4395-ba2d-cef0b18399f9)
-+    ]
-+    interface ICompositorController : IInspectable
-+        requires Windows.Foundation.IClosable
-+    {
-+        [propget] HRESULT Compositor([out, retval] Windows.UI.Composition.Compositor **value);
-+        HRESULT Commit();
-+        HRESULT EnsurePreviousCommitCompletedAsync([out, retval] Windows.Foundation.IAsyncAction **action);
-+        [eventadd] HRESULT CommitNeeded(
-+            [in] Windows.Foundation.TypedEventHandler<Windows.UI.Composition.Core.CompositorController *, IInspectable *> *handler,
-+            [out, retval] EventRegistrationToken *token
-+        );
-+        [eventremove] HRESULT CommitNeeded([in] EventRegistrationToken token);
-+    }
-+
-+    [
-+        activatable(Windows.Foundation.UniversalApiContract, 6.0),
-+        contract(Windows.Foundation.UniversalApiContract, 6.0),
-+        marshaling_behavior(agile),
-+        threading(both)
-+    ]
-+    runtimeclass CompositorController
-+    {
-+        [default] interface Windows.UI.Composition.Core.ICompositorController;
-+        interface Windows.Foundation.IClosable;
-+    }
-+}
-+
-+namespace Windows.UI.Composition.Desktop {
-+    interface IDesktopWindowTarget;
-+
-+    runtimeclass DesktopWindowTarget;
-+
-+    [
-+        contract(Windows.Foundation.UniversalApiContract, 7.0),
-+        exclusiveto(Windows.UI.Composition.Desktop.DesktopWindowTarget),
-+        uuid(6329d6ca-3366-490e-9db3-25312929ac51)
-+    ]
-+    interface IDesktopWindowTarget : IInspectable
-+    {
-+        [propget] HRESULT IsTopmost([out, retval] boolean *value);
-+    }
-+
-+    [
-+        contract(Windows.Foundation.UniversalApiContract, 7.0),
-+        marshaling_behavior(agile),
-+        threading(both)
-+    ]
-+    runtimeclass DesktopWindowTarget : Windows.UI.Composition.CompositionTarget
-+    {
-+        [default] interface Windows.UI.Composition.Desktop.IDesktopWindowTarget;
-+    }
-+}
-diff --git a/include/windows.ui.composition.interop.idl b/include/windows.ui.composition.interop.idl
---- a/include/windows.ui.composition.interop.idl
-+++ b/include/windows.ui.composition.interop.idl
-@@ -38,3 +38,26 @@
-         HRESULT CreateGraphicsDevice([in] IUnknown *device, [out, retval] ICompositionGraphicsDevice **result);
-     };
- }
-+
-+namespace Windows.UI.Composition.Desktop {
-+    [
-+        object,
-+        uuid(29e691fa-4567-4dca-b319-d0f207eb6807),
-+        pointer_default(unique)
-+    ]
-+    interface ICompositorDesktopInterop : IUnknown
-+    {
-+        HRESULT CreateDesktopWindowTarget([in] HWND hwnd, [in] BOOL topmost, [out] IDesktopWindowTarget **result);
-+        HRESULT EnsureOnThread([in] DWORD thread);
-+    };
-+
-+    [
-+        object,
-+        uuid(35dbf59e-e3f9-45b0-81e7-fe75f4145dc9),
-+        pointer_default(unique)
-+    ]
-+    interface IDesktopWindowTargetInterop : IUnknown
-+    {
-+        [propget] HRESULT Hwnd([out, retval] HWND *value);
-+    };
-+}
 diff --git a/dlls/dcomp/Makefile.in b/dlls/dcomp/Makefile.in
+index 3c14125..6823dbf 100644
 --- a/dlls/dcomp/Makefile.in
 +++ b/dlls/dcomp/Makefile.in
-@@ -1,7 +1,13 @@
+@@ -1,6 +1,12 @@
  MODULE    = dcomp.dll
 +IMPORTS   = d2d1 d3d11 combase dxguid uuid user32
  
- EXTRADLLFLAGS = -Wb,--prefer-native
+ VER_PRODUCTVERSION = 10,0,14393,0
  
  SOURCES = \
+-	device.c
 +	classes.idl \
 +	compositor.c \
- 	device.c \
++	device.c \
 +	prop.c \
 +	surface.c \
-+	visual.c \
- 	version.rc
++	visual.c
 diff --git a/dlls/dcomp/classes.idl b/dlls/dcomp/classes.idl
+new file mode 100644
+index 0000000..12db0ff
 --- /dev/null
 +++ b/dlls/dcomp/classes.idl
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,31 @@
 +/*
 + * Runtime classes of dcomp.dll
 + *
@@ -475,9 +53,19 @@ diff --git a/dlls/dcomp/classes.idl b/dlls/dcomp/classes.idl
 + */
 +
 +#pragma makedep register
++#pragma winrt ns_prefix
 +
-+#include "windows.ui.composition.idl"
++import "windows.ui.composition.idl";
++
++namespace Windows.UI.Composition {
++    runtimeclass Compositor;
++}
++namespace Windows.UI.Composition.Core {
++    runtimeclass CompositorController;
++}
 diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
+new file mode 100644
+index 0000000..65248a2
 --- /dev/null
 +++ b/dlls/dcomp/compositor.c
 @@ -0,0 +1,1537 @@
@@ -2019,6 +1607,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
 +    return CLASS_E_CLASSNOTAVAILABLE;
 +}
 diff --git a/dlls/dcomp/dcomp.spec b/dlls/dcomp/dcomp.spec
+index f09bb3f..b8f9b25 100644
 --- a/dlls/dcomp/dcomp.spec
 +++ b/dlls/dcomp/dcomp.spec
 @@ -19,7 +19,7 @@
@@ -2031,6 +1620,8 @@ diff --git a/dlls/dcomp/dcomp.spec b/dlls/dcomp/dcomp.spec
  @ stub DwmEnableMMCSS
  @ stub DwmFlush
 diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
+new file mode 100644
+index 0000000..296abad
 --- /dev/null
 +++ b/dlls/dcomp/dcomp_private.h
 @@ -0,0 +1,104 @@
@@ -2139,6 +1730,7 @@ diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
 +    return m;
 +}
 diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
+index 486624b..dc77236 100644
 --- a/dlls/dcomp/device.c
 +++ b/dlls/dcomp/device.c
 @@ -15,35 +15,584 @@
@@ -2739,6 +2331,8 @@ diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
  
  /* What the numbers without a name do is not known; the Windows App SDK calls two. */
 diff --git a/dlls/dcomp/prop.c b/dlls/dcomp/prop.c
+new file mode 100644
+index 0000000..5c0de35
 --- /dev/null
 +++ b/dlls/dcomp/prop.c
 @@ -0,0 +1,391 @@
@@ -3134,9 +2728,11 @@ diff --git a/dlls/dcomp/prop.c b/dlls/dcomp/prop.c
 +    return S_OK;
 +}
 diff --git a/dlls/dcomp/surface.c b/dlls/dcomp/surface.c
+new file mode 100644
+index 0000000..0c9fae4
 --- /dev/null
 +++ b/dlls/dcomp/surface.c
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,349 @@
 +/*
 + * Surfaces of DirectComposition
 + *
@@ -3219,6 +2815,9 @@ diff --git a/dlls/dcomp/surface.c b/dlls/dcomp/surface.c
 +    desc.SampleDesc.Count = 1;
 +    desc.Usage = D3D11_USAGE_DEFAULT;
 +    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
++    /* A window's title bar is drawn with GDI (IDXGISurface1's GetDC). */
++    if (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
++        desc.MiscFlags = D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
 +    if (FAILED(hr = ID3D11Device_CreateTexture2D(surface->device, &desc, NULL, &texture)))
 +    {
 +        WARN("Failed to create a texture of %ux%u, hr %#lx.\n", desc.Width, desc.Height, hr);
@@ -3484,6 +3083,8 @@ diff --git a/dlls/dcomp/surface.c b/dlls/dcomp/surface.c
 +    return S_OK;
 +}
 diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
+new file mode 100644
+index 0000000..7d7a045
 --- /dev/null
 +++ b/dlls/dcomp/visual.c
 @@ -0,0 +1,1122 @@
@@ -4610,9 +4211,10 @@ diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
 +    return hr;
 +}
 diff --git a/dlls/dxgi/Makefile.in b/dlls/dxgi/Makefile.in
+index 6e66cfc..b8db156 100644
 --- a/dlls/dxgi/Makefile.in
 +++ b/dlls/dxgi/Makefile.in
-@@ -5,6 +5,7 @@
+@@ -7,6 +7,7 @@ VER_PRODUCTVERSION = 6,0,6000,16386
  
  SOURCES = \
  	adapter.c \
@@ -4621,6 +4223,8 @@ diff --git a/dlls/dxgi/Makefile.in b/dlls/dxgi/Makefile.in
  	dxgi_main.c \
  	factory.c \
 diff --git a/dlls/dxgi/composition.c b/dlls/dxgi/composition.c
+new file mode 100644
+index 0000000..bdcfa03
 --- /dev/null
 +++ b/dlls/dxgi/composition.c
 @@ -0,0 +1,697 @@
@@ -5322,11 +4926,12 @@ diff --git a/dlls/dxgi/composition.c b/dlls/dxgi/composition.c
 +    return S_OK;
 +}
 diff --git a/dlls/dxgi/dxgi_private.h b/dlls/dxgi/dxgi_private.h
+index bebf4e3..24e624d 100644
 --- a/dlls/dxgi/dxgi_private.h
 +++ b/dlls/dxgi/dxgi_private.h
-@@ -191,6 +191,9 @@
+@@ -191,6 +191,9 @@ struct d3d11_swapchain
  HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_device *device,
-         struct wined3d_swapchain_desc *desc);
+         struct wined3d_swapchain_desc *desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc);
  
 +HRESULT composition_swapchain_create(IWineDXGIFactory *factory, IUnknown *device,
 +        const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGISwapChain1 **swapchain);
@@ -5335,9 +4940,10 @@ diff --git a/dlls/dxgi/dxgi_private.h b/dlls/dxgi/dxgi_private.h
          const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc,
          IDXGISwapChain1 **swapchain);
 diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
+index d988087..d156994 100644
 --- a/dlls/dxgi/factory.c
 +++ b/dlls/dxgi/factory.c
-@@ -381,10 +381,13 @@
+@@ -395,10 +395,13 @@ static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFa
  static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
          IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
  {
@@ -5353,3 +4959,720 @@ diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
  }
  
  static UINT STDMETHODCALLTYPE dxgi_factory_GetCreationFlags(IWineDXGIFactory *iface)
+diff --git a/include/dcomp.idl b/include/dcomp.idl
+index 2b0f290..f948b74 100644
+--- a/include/dcomp.idl
++++ b/include/dcomp.idl
+@@ -18,12 +18,15 @@
+ 
+ import "objidl.idl";
+ import "d2dbasetypes.h";
+-import "d2d1_1.idl";
+ import "dcommon.idl";
+ import "dcompanimation.idl";
+ import "dcomptypes.idl";
+ import "unknwn.idl";
+ 
++/* Methods with the same name in C++ are in the reverse order of their
++ * declaration there, as Microsoft's compiler puts them: SetX(animation), then
++ * SetX(value). */
++
+ typedef struct _D3DMATRIX
+ {
+     float m[4][4];
+@@ -86,30 +89,30 @@ interface IDCompositionClip : IUnknown
+ ]
+ interface IDCompositionRectangleClip : IDCompositionClip
+ {
++    HRESULT SetLeftAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetLeft([in] float left);
+-    HRESULT SetLeft([in] IDCompositionAnimation *animation);
++    HRESULT SetTopAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetTop([in] float top);
+-    HRESULT SetTop([in] IDCompositionAnimation *animation);
++    HRESULT SetRightAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetRight([in] float right);
+-    HRESULT SetRight([in] IDCompositionAnimation *animation);
++    HRESULT SetBottomAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetBottom([in] float bottom);
+-    HRESULT SetBottom([in] IDCompositionAnimation *animation);
++    HRESULT SetTopLeftRadiusXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetTopLeftRadiusX([in] float radius);
+-    HRESULT SetTopLeftRadiusX([in] IDCompositionAnimation *animation);
++    HRESULT SetTopLeftRadiusYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetTopLeftRadiusY([in] float radius);
+-    HRESULT SetTopLeftRadiusY([in] IDCompositionAnimation *animation);
++    HRESULT SetTopRightRadiusXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetTopRightRadiusX([in] float radius);
+-    HRESULT SetTopRightRadiusX([in] IDCompositionAnimation *animation);
++    HRESULT SetTopRightRadiusYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetTopRightRadiusY([in] float radius);
+-    HRESULT SetTopRightRadiusY([in] IDCompositionAnimation *animation);
++    HRESULT SetBottomLeftRadiusXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetBottomLeftRadiusX([in] float radius);
+-    HRESULT SetBottomLeftRadiusX([in] IDCompositionAnimation *animation);
++    HRESULT SetBottomLeftRadiusYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetBottomLeftRadiusY([in] float radius);
+-    HRESULT SetBottomLeftRadiusY([in] IDCompositionAnimation *animation);
++    HRESULT SetBottomRightRadiusXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetBottomRightRadiusX([in] float radius);
+-    HRESULT SetBottomRightRadiusX([in] IDCompositionAnimation *animation);
++    HRESULT SetBottomRightRadiusYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetBottomRightRadiusY([in] float radius);
+-    HRESULT SetBottomRightRadiusY([in] IDCompositionAnimation *animation);
+ }
+ 
+ [
+@@ -140,8 +143,8 @@ interface IDCompositionTransform3D : IDCompositionEffect
+ ]
+ interface IDCompositionEffectGroup : IDCompositionEffect
+ {
++    HRESULT SetOpacityAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOpacity([in] float opacity);
+-    HRESULT SetOpacity([in] IDCompositionAnimation *animation);
+     HRESULT SetTransform3D([in, optional] IDCompositionTransform3D *transform);
+ };
+ 
+@@ -153,12 +156,12 @@ interface IDCompositionEffectGroup : IDCompositionEffect
+ ]
+ interface IDCompositionTranslateTransform3D : IDCompositionTransform3D
+ {
++    HRESULT SetOffsetXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOffsetX([in] float offset);
+-    HRESULT SetOffsetX([in] IDCompositionAnimation *animation);
++    HRESULT SetOffsetYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOffsetY([in] float offset);
+-    HRESULT SetOffsetY([in] IDCompositionAnimation *animation);
++    HRESULT SetOffsetZAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOffsetZ([in] float offset);
+-    HRESULT SetOffsetZ([in] IDCompositionAnimation *animation);
+ };
+ 
+ [
+@@ -169,18 +172,18 @@ interface IDCompositionTranslateTransform3D : IDCompositionTransform3D
+ ]
+ interface IDCompositionScaleTransform3D : IDCompositionTransform3D
+ {
++    HRESULT SetScaleXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetScaleX([in] float scale);
+-    HRESULT SetScaleX([in] IDCompositionAnimation *animation);
++    HRESULT SetScaleYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetScaleY([in] float scale);
+-    HRESULT SetScaleY([in] IDCompositionAnimation *animation);
++    HRESULT SetScaleZAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetScaleZ([in] float scale);
+-    HRESULT SetScaleZ([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterX([in] float center);
+-    HRESULT SetCenterX([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterY([in] float center);
+-    HRESULT SetCenterY([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterZAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterZ([in] float center);
+-    HRESULT SetCenterZ([in] IDCompositionAnimation *animation);
+ }
+ 
+ [
+@@ -191,20 +194,20 @@ interface IDCompositionScaleTransform3D : IDCompositionTransform3D
+ ]
+ interface IDCompositionRotateTransform3D : IDCompositionTransform3D
+ {
+-    HRESULT SetAngle([in] float scale);
+-    HRESULT SetAngle([in] IDCompositionAnimation *animation);
+-    HRESULT SetAxisX([in] float scale);
+-    HRESULT SetAxisX([in] IDCompositionAnimation *animation);
+-    HRESULT SetAxisY([in] float scale);
+-    HRESULT SetAxisY([in] IDCompositionAnimation *animation);
+-    HRESULT SetAxisZ([in] float center);
+-    HRESULT SetAxisZ([in] IDCompositionAnimation *animation);
+-    HRESULT SetCenterX([in] float center);
+-    HRESULT SetCenterX([in] IDCompositionAnimation *animation);
+-    HRESULT SetCenterY([in] float center);
+-    HRESULT SetCenterY([in] IDCompositionAnimation *animation);
+-    HRESULT SetCenterZ([in] float center);
+-    HRESULT SetCenterZ([in] IDCompositionAnimation *animation);
++    HRESULT SetAngleAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetAngle([in] float value);
++    HRESULT SetAxisXAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetAxisX([in] float value);
++    HRESULT SetAxisYAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetAxisY([in] float value);
++    HRESULT SetAxisZAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetAxisZ([in] float value);
++    HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterX([in] float value);
++    HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterY([in] float value);
++    HRESULT SetCenterZAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterZ([in] float value);
+ }
+ 
+ [
+@@ -215,9 +218,10 @@ interface IDCompositionRotateTransform3D : IDCompositionTransform3D
+ ]
+ interface IDCompositionMatrixTransform3D : IDCompositionTransform3D
+ {
+-    HRESULT SetMatrix([in] const D3DMATRIX &matrix);
++    /* C++ method: HRESULT SetMatrix(const D3DMATRIX &matrix); Use pointer instead of reference */
++    HRESULT SetMatrix([in] const D3DMATRIX *matrix);
++    HRESULT SetMatrixElementAnimation([in] int row, [in] int column, [in] IDCompositionAnimation *animation);
+     HRESULT SetMatrixElement([in] int row, [in] int column, [in] float value);
+-    HRESULT SetMatrixElement([in] int row, [in] int column, [in] IDCompositionAnimation *animation);
+ };
+ 
+ [
+@@ -238,14 +242,14 @@ interface IDCompositionTransform : IDCompositionTransform3D
+ ]
+ interface IDCompositionScaleTransform : IDCompositionTransform
+ {
++    HRESULT SetScaleXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetScaleX([in] float scale);
+-    HRESULT SetScaleX([in] IDCompositionAnimation *animation);
++    HRESULT SetScaleYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetScaleY([in] float scale);
+-    HRESULT SetScaleY([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterX([in] float center);
+-    HRESULT SetCenterX([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterY([in] float center);
+-    HRESULT SetCenterY([in] IDCompositionAnimation *animation);
+ };
+ 
+ [
+@@ -256,12 +260,12 @@ interface IDCompositionScaleTransform : IDCompositionTransform
+ ]
+ interface IDCompositionRotateTransform : IDCompositionTransform
+ {
++    HRESULT SetAngleAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetAngle([in] float angle);
+-    HRESULT SetAngle([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterX([in] float center_x);
+-    HRESULT SetCenterX([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterY([in] float center_y);
+-    HRESULT SetCenterY([in] IDCompositionAnimation *animation);
+ };
+ 
+ [
+@@ -272,14 +276,14 @@ interface IDCompositionRotateTransform : IDCompositionTransform
+ ]
+ interface IDCompositionSkewTransform : IDCompositionTransform
+ {
++    HRESULT SetAngleXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetAngleX([in] float angle);
+-    HRESULT SetAngleX([in] IDCompositionAnimation *animation);
++    HRESULT SetAngleYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetAngleY([in] float angle);
+-    HRESULT SetAngleY([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterX([in] float center);
+-    HRESULT SetCenterX([in] IDCompositionAnimation *animation);
++    HRESULT SetCenterYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetCenterY([in] float center);
+-    HRESULT SetCenterY([in] IDCompositionAnimation *animation);
+ };
+ 
+ [
+@@ -290,9 +294,10 @@ interface IDCompositionSkewTransform : IDCompositionTransform
+ ]
+ interface IDCompositionMatrixTransform : IDCompositionTransform
+ {
+-    HRESULT SetMatrix([in] const D2D_MATRIX_3X2_F &matrix);
++    /* C++ method: HRESULT SetMatrix(const D2D_MATRIX_3X2_F &matrix); Use pointer instead of reference */
++    HRESULT SetMatrix([in] const D2D_MATRIX_3X2_F *matrix);
++    HRESULT SetMatrixElementAnimation([in] int row, [in] int column, [in] IDCompositionAnimation *animation);
+     HRESULT SetMatrixElement([in] int row, [in] int column, [in] float value);
+-    HRESULT SetMatrixElement([in] int row, [in] int column, [in] IDCompositionAnimation *animation);
+ };
+ 
+ [
+@@ -303,10 +308,10 @@ interface IDCompositionMatrixTransform : IDCompositionTransform
+ ]
+ interface IDCompositionTranslateTransform : IDCompositionTransform
+ {
++    HRESULT SetOffsetXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOffsetX([in] float offset);
+-    HRESULT SetOffsetX([in] IDCompositionAnimation *animation);
++    HRESULT SetOffsetYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOffsetY([in] float offset);
+-    HRESULT SetOffsetY([in] IDCompositionAnimation *animation);
+ };
+ 
+ [
+@@ -317,18 +322,20 @@ interface IDCompositionTranslateTransform : IDCompositionTransform
+ ]
+ interface IDCompositionVisual : IUnknown
+ {
++    HRESULT SetOffsetXAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOffsetX([in] float offset_x);
+-    HRESULT SetOffsetX([in] IDCompositionAnimation *animation);
++    HRESULT SetOffsetYAnimation([in] IDCompositionAnimation *animation);
+     HRESULT SetOffsetY([in] float offset_y);
+-    HRESULT SetOffsetY([in] IDCompositionAnimation *animation);
+-    HRESULT SetTransform([in] const D2D_MATRIX_3X2_F &matrix);
+-    HRESULT SetTransform([in] IDCompositionTransform *transform);
++    HRESULT SetTransformObject([in] IDCompositionTransform *transform);
++    /* C++ method: HRESULT SetTransform(const D2D_MATRIX_3X2_F &matrix); Use pointer instead of reference */
++    HRESULT SetTransform([in] const D2D_MATRIX_3X2_F *matrix);
+     HRESULT SetTransformParent([in] IDCompositionVisual *visual);
+     HRESULT SetEffect([in] IDCompositionEffect *effect);
+     HRESULT SetBitmapInterpolationMode([in] enum DCOMPOSITION_BITMAP_INTERPOLATION_MODE interpolation_mode);
+     HRESULT SetBorderMode([in] enum DCOMPOSITION_BORDER_MODE border_mode);
+-    HRESULT SetClip([in] const D2D_RECT_F &rect);
+-    HRESULT SetClip([in] IDCompositionClip *clip);
++    HRESULT SetClipObject([in] IDCompositionClip *clip);
++    /* C++ method: HRESULT SetClip(const D2D_RECT_F &rect); Use pointer instead of reference */
++    HRESULT SetClip([in] const D2D_RECT_F *rect);
+     HRESULT SetContent([in] IUnknown *content);
+     HRESULT AddVisual([in] IDCompositionVisual *visual, [in] BOOL insert_above, [in] IDCompositionVisual *reference_visual);
+     HRESULT RemoveVisual([in] IDCompositionVisual *visual);
+@@ -348,6 +355,38 @@ interface IDCompositionVisual2 : IDCompositionVisual
+     HRESULT SetBackFaceVisibility([in] enum DCOMPOSITION_BACKFACE_VISIBILITY visibility);
+ }
+ 
++[
++    object,
++    uuid(fed2b808-5eb4-43a0-aea3-35f65280f91b),
++    local,
++    pointer_default(unique)
++]
++interface IDCompositionVisualDebug : IDCompositionVisual2
++{
++    HRESULT EnableHeatMap([in] const D2D_COLOR_F *color);
++    HRESULT DisableHeatMap();
++    HRESULT EnableRedrawRegions();
++    HRESULT DisableRedrawRegions();
++}
++
++[
++    object,
++    uuid(2775f462-b6c1-4015-b0be-b3e7d6a4976d),
++    local,
++    pointer_default(unique)
++]
++interface IDCompositionVisual3 : IDCompositionVisualDebug
++{
++    HRESULT SetDepthMode([in] enum DCOMPOSITION_DEPTH_MODE mode);
++    HRESULT SetOffsetZAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetOffsetZ([in] float offset_z);
++    HRESULT SetOpacityAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetOpacity([in] float opacity);
++    HRESULT SetTransform3DObject([in] IDCompositionTransform3D *transform);
++    HRESULT SetTransform3D([in] const D2D_MATRIX_4X4_F *matrix);
++    HRESULT SetVisible([in] BOOL visible);
++}
++
+ [
+     object,
+     uuid(eacdd04c-117e-4e17-88f4-d1b12b0e3d89),
+@@ -424,267 +463,6 @@ interface IDCompositionDevice2 : IUnknown
+     HRESULT CreateAnimation([out] IDCompositionAnimation **animation);
+ }
+ 
+-[
+-    object,
+-    uuid(30c421d5-8cb2-4e9f-b133-37be270d4ac2),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionFilterEffect : IDCompositionEffect
+-{
+-    HRESULT SetInput(UINT index, IUnknown *input, UINT flags);
+-};
+-
+-[
+-    object,
+-    uuid(45d4d0b7-1bd4-454e-8894-2bfa68443033),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionGaussianBlurEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetStandardDeviation(float amount);
+-    HRESULT SetStandardDeviation(IDCompositionAnimation *animation);
+-    HRESULT SetBorderMode(D2D1_BORDER_MODE mode);
+-};
+-
+-[
+-    object,
+-    uuid(6027496e-cb3a-49ab-934f-d798da4f7da6),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionBrightnessEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetWhitePoint(const D2D1_VECTOR_2F &white_point);
+-    HRESULT SetBlackPoint(const D2D1_VECTOR_2F &black_point);
+-    HRESULT SetWhitePointX(float white_point_x);
+-    HRESULT SetWhitePointX(IDCompositionAnimation *animation);
+-    HRESULT SetWhitePointY(float white_point_y);
+-    HRESULT SetWhitePointY(IDCompositionAnimation *animation);
+-    HRESULT SetBlackPointX(float black_point_x);
+-    HRESULT SetBlackPointX(IDCompositionAnimation *animation);
+-    HRESULT SetBlackPointY(float black_point_y);
+-    HRESULT SetBlackPointY(IDCompositionAnimation *animation);
+-};
+-
+-[
+-    object,
+-    uuid(c1170a22-3ce2-4966-90d4-55408bfc84c4),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionColorMatrixEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetMatrix(const D2D1_MATRIX_5X4_F &matrix);
+-    HRESULT SetMatrixElement(int row, int column, float value);
+-    HRESULT SetMatrixElement(int row, int column, IDCompositionAnimation *animation);
+-    HRESULT SetAlphaMode(D2D1_COLORMATRIX_ALPHA_MODE mode);
+-    HRESULT SetClampOutput(BOOL clamp);
+-};
+-
+-[
+-    object,
+-    uuid(4ad18ac0-cfd2-4c2f-bb62-96e54fdb6879),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionShadowEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetStandardDeviation(float amount);
+-    HRESULT SetStandardDeviation(IDCompositionAnimation *animation);
+-    HRESULT SetColor(const D2D1_VECTOR_4F &color);
+-    HRESULT SetRed(float amount);
+-    HRESULT SetRed(IDCompositionAnimation *animation);
+-    HRESULT SetGreen(float amount);
+-    HRESULT SetGreen(IDCompositionAnimation *animation);
+-    HRESULT SetBlue(float amount);
+-    HRESULT SetBlue(IDCompositionAnimation *animation);
+-    HRESULT SetAlpha(float amount);
+-    HRESULT SetAlpha(IDCompositionAnimation *animation);
+-};
+-
+-[
+-    object,
+-    uuid(6db9f920-0770-4781-b0c6-381912f9d167),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionHueRotationEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetAngle(float degrees);
+-    HRESULT SetAngle(IDCompositionAnimation *animation);
+-};
+-
+-[
+-    object,
+-    uuid(a08debda-3258-4fa4-9f16-9174d3fe93b1),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionSaturationEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetSaturation(float ratio);
+-    HRESULT SetSaturation(IDCompositionAnimation *animation);
+-};
+-
+-[
+-    object,
+-    uuid(a6a55bda-c09c-49f3-9193-a41922c89715),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionTurbulenceEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetOffset(const D2D1_VECTOR_2F &offset);
+-    HRESULT SetBaseFrequency(const D2D1_VECTOR_2F &frequency);
+-    HRESULT SetSize(const D2D1_VECTOR_2F &size);
+-    HRESULT SetNumOctaves(UINT octaves);
+-    HRESULT SetSeed(UINT seed);
+-    HRESULT SetNoise(D2D1_TURBULENCE_NOISE noise);
+-    HRESULT SetStitchable(BOOL stitchable);
+-};
+-
+-[
+-    object,
+-    uuid(4305ee5b-c4a0-4c88-9385-67124e017683),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionLinearTransferEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetRedYIntercept(float red_y_intercept);
+-    HRESULT SetRedYIntercept(IDCompositionAnimation *animation);
+-    HRESULT SetRedSlope(float red_slope);
+-    HRESULT SetRedSlope(IDCompositionAnimation *animation);
+-    HRESULT SetRedDisable(BOOL red_disable);
+-    HRESULT SetGreenYIntercept(float green_y_intercept);
+-    HRESULT SetGreenYIntercept(IDCompositionAnimation *animation);
+-    HRESULT SetGreenSlope(float green_slope);
+-    HRESULT SetGreenSlope(IDCompositionAnimation *animation);
+-    HRESULT SetGreenDisable(BOOL green_disable);
+-    HRESULT SetBlueYIntercept(float blue_y_intercept);
+-    HRESULT SetBlueYIntercept(IDCompositionAnimation *animation);
+-    HRESULT SetBlueSlope(float blue_slope);
+-    HRESULT SetBlueSlope(IDCompositionAnimation *animation);
+-    HRESULT SetBlueDisable(BOOL blue_disable);
+-    HRESULT SetAlphaYIntercept(float alpha_y_intercept);
+-    HRESULT SetAlphaYIntercept(IDCompositionAnimation *animation);
+-    HRESULT SetAlphaSlope(float alpha_slope);
+-    HRESULT SetAlphaSlope(IDCompositionAnimation *animation);
+-    HRESULT SetAlphaDisable(BOOL alpha_disable);
+-    HRESULT SetClampOutput(BOOL clamp_output);
+-};
+-
+-[
+-    object,
+-    uuid(9b7e82e2-69c5-4eb4-a5f5-a7033f5132cd),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionTableTransferEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetRedTable(const float *table_values, UINT count);
+-    HRESULT SetGreenTable(const float *table_values, UINT count);
+-    HRESULT SetBlueTable(const float *table_values, UINT count);
+-    HRESULT SetAlphaTable(const float *table_values, UINT count);
+-    HRESULT SetRedDisable(BOOL red_disable);
+-    HRESULT SetGreenDisable(BOOL green_disable);
+-    HRESULT SetBlueDisable(BOOL blue_disable);
+-    HRESULT SetAlphaDisable(BOOL alpha_disable);
+-    HRESULT SetClampOutput(BOOL clamp_output);
+-    HRESULT SetRedTableValue(UINT index, float value);
+-    HRESULT SetRedTableValue(UINT index, IDCompositionAnimation *animation);
+-    HRESULT SetGreenTableValue(UINT index, float value);
+-    HRESULT SetGreenTableValue(UINT index, IDCompositionAnimation *animation);
+-    HRESULT SetBlueTableValue(UINT index, float value);
+-    HRESULT SetBlueTableValue(UINT index, IDCompositionAnimation *animation);
+-    HRESULT SetAlphaTableValue(UINT index, float value);
+-    HRESULT SetAlphaTableValue(UINT index, IDCompositionAnimation *animation);
+-};
+-
+-[
+-    object,
+-    uuid(576616c0-a231-494d-a38d-00fd5ec4db46),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionCompositeEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetMode(D2D1_COMPOSITE_MODE mode);
+-};
+-
+-[
+-    object,
+-    uuid(33ecdc0a-578a-4a11-9c14-0cb90517f9c5),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionBlendEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetMode(D2D1_BLEND_MODE mode);
+-};
+-
+-[
+-    object,
+-    uuid(3b67dfa8-e3dd-4e61-b640-46c2f3d739dc),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionArithmeticCompositeEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetCoefficients(const D2D1_VECTOR_4F &coefficients);
+-    HRESULT SetClampOutput(BOOL clamp_output);
+-    HRESULT SetCoefficient1(float coeffcient);
+-    HRESULT SetCoefficient1(IDCompositionAnimation *animation);
+-    HRESULT SetCoefficient2(float coefficient);
+-    HRESULT SetCoefficient2(IDCompositionAnimation *animation);
+-    HRESULT SetCoefficient3(float coefficient);
+-    HRESULT SetCoefficient3(IDCompositionAnimation *animation);
+-    HRESULT SetCoefficient4(float coefficient);
+-    HRESULT SetCoefficient4(IDCompositionAnimation *animation);
+-};
+-
+-[
+-    object,
+-    uuid(0b74b9e8-cdd6-492f-bbbc-5ed32157026d),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionAffineTransform2DEffect : IDCompositionFilterEffect
+-{
+-    HRESULT SetInterpolationMode(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE mode);
+-    HRESULT SetBorderMode(D2D1_BORDER_MODE mode);
+-    HRESULT SetTransformMatrix(const D2D1_MATRIX_3X2_F &matrix);
+-    HRESULT SetTransformMatrixElement(int row, int column, float value);
+-    HRESULT SetTransformMatrixElement(int row, int column, IDCompositionAnimation *animation);
+-    HRESULT SetSharpness(float sharpness);
+-    HRESULT SetSharpness(IDCompositionAnimation *animation);
+-};
+-
+-[
+-    object,
+-    uuid(0987cb06-f916-48bf-8d35-ce7641781bd9),
+-    local,
+-    pointer_default(unique)
+-]
+-interface IDCompositionDevice3 : IDCompositionDevice2
+-{
+-    HRESULT CreateGaussianBlurEffect(IDCompositionGaussianBlurEffect **effect);
+-    HRESULT CreateBrightnessEffect(IDCompositionBrightnessEffect **effect);
+-    HRESULT CreateColorMatrixEffect(IDCompositionColorMatrixEffect **effect);
+-    HRESULT CreateShadowEffect(IDCompositionShadowEffect **effect);
+-    HRESULT CreateHueRotationEffect(IDCompositionHueRotationEffect **effect);
+-    HRESULT CreateSaturationEffect(IDCompositionSaturationEffect **effect);
+-    HRESULT CreateTurbulenceEffect(IDCompositionTurbulenceEffect **effect);
+-    HRESULT CreateLinearTransferEffect(IDCompositionLinearTransferEffect **effect);
+-    HRESULT CreateTableTransferEffect(IDCompositionTableTransferEffect **effect);
+-    HRESULT CreateCompositeEffect(IDCompositionCompositeEffect **effect);
+-    HRESULT CreateBlendEffect(IDCompositionBlendEffect **effect);
+-    HRESULT CreateArithmeticCompositeEffect(IDCompositionArithmeticCompositeEffect **effect);
+-    HRESULT CreateAffineTransform2DEffect(IDCompositionAffineTransform2DEffect **effect);
+-}
+-
+ [
+     object,
+     uuid(5f4633fe-1e08-4cb8-8c75-ce24333f5602),
+@@ -700,3 +478,4 @@ interface IDCompositionDesktopDevice : IDCompositionDevice2
+ 
+ cpp_quote("STDAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **device);")
+ cpp_quote("STDAPI DCompositionCreateDevice2(IUnknown *rendering_device, REFIID iid, void **device);")
++cpp_quote("STDAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid, void **device);")
+diff --git a/include/windows.ui.composition.idl b/include/windows.ui.composition.idl
+index 0eb7e43..7b471f1 100644
+--- a/include/windows.ui.composition.idl
++++ b/include/windows.ui.composition.idl
+@@ -1266,3 +1266,69 @@ namespace Windows.UI.Composition {
+         interface Windows.Foundation.Collections.IIterable<Windows.UI.Composition.Visual *>;
+     }
+ }
++
++namespace Windows.UI.Composition.Core {
++    interface ICompositorController;
++
++    runtimeclass CompositorController;
++
++    declare {
++        interface Windows.Foundation.TypedEventHandler<Windows.UI.Composition.Core.CompositorController *, IInspectable *>;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 6.0),
++        exclusiveto(Windows.UI.Composition.Core.CompositorController),
++        uuid(2d75f35a-70a7-4395-ba2d-cef0b18399f9)
++    ]
++    interface ICompositorController : IInspectable
++        requires Windows.Foundation.IClosable
++    {
++        [propget] HRESULT Compositor([out, retval] Windows.UI.Composition.Compositor **value);
++        HRESULT Commit();
++        HRESULT EnsurePreviousCommitCompletedAsync([out, retval] Windows.Foundation.IAsyncAction **action);
++        [eventadd] HRESULT CommitNeeded(
++            [in] Windows.Foundation.TypedEventHandler<Windows.UI.Composition.Core.CompositorController *, IInspectable *> *handler,
++            [out, retval] EventRegistrationToken *token
++        );
++        [eventremove] HRESULT CommitNeeded([in] EventRegistrationToken token);
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 6.0),
++        contract(Windows.Foundation.UniversalApiContract, 6.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass CompositorController
++    {
++        [default] interface Windows.UI.Composition.Core.ICompositorController;
++        interface Windows.Foundation.IClosable;
++    }
++}
++
++namespace Windows.UI.Composition.Desktop {
++    interface IDesktopWindowTarget;
++
++    runtimeclass DesktopWindowTarget;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 7.0),
++        exclusiveto(Windows.UI.Composition.Desktop.DesktopWindowTarget),
++        uuid(6329d6ca-3366-490e-9db3-25312929ac51)
++    ]
++    interface IDesktopWindowTarget : IInspectable
++    {
++        [propget] HRESULT IsTopmost([out, retval] boolean *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 7.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass DesktopWindowTarget : Windows.UI.Composition.CompositionTarget
++    {
++        [default] interface Windows.UI.Composition.Desktop.IDesktopWindowTarget;
++    }
++}
+diff --git a/include/windows.ui.composition.interop.idl b/include/windows.ui.composition.interop.idl
+index d3a39d4..fc40383 100644
+--- a/include/windows.ui.composition.interop.idl
++++ b/include/windows.ui.composition.interop.idl
+@@ -38,3 +38,26 @@ namespace Windows.UI.Composition {
+         HRESULT CreateGraphicsDevice([in] IUnknown *device, [out, retval] ICompositionGraphicsDevice **result);
+     };
+ }
++
++namespace Windows.UI.Composition.Desktop {
++    [
++        object,
++        uuid(29e691fa-4567-4dca-b319-d0f207eb6807),
++        pointer_default(unique)
++    ]
++    interface ICompositorDesktopInterop : IUnknown
++    {
++        HRESULT CreateDesktopWindowTarget([in] HWND hwnd, [in] BOOL topmost, [out] IDesktopWindowTarget **result);
++        HRESULT EnsureOnThread([in] DWORD thread);
++    };
++
++    [
++        object,
++        uuid(35dbf59e-e3f9-45b0-81e7-fe75f4145dc9),
++        pointer_default(unique)
++    ]
++    interface IDesktopWindowTargetInterop : IUnknown
++    {
++        [propget] HRESULT Hwnd([out, retval] HWND *value);
++    };
++}
+diff --git a/include/wine/winedxgi.idl b/include/wine/winedxgi.idl
+index 7d7e45b..0f30885 100644
+--- a/include/wine/winedxgi.idl
++++ b/include/wine/winedxgi.idl
+@@ -95,3 +95,25 @@ interface IWineDXGIAdapter : IDXGIAdapter4
+ interface IWineDXGIFactory : IDXGIFactory7
+ {
+ }
++
++/* What a swap chain for composition, which has no window, shows now: for dcomp. */
++struct wine_composition_content
++{
++    IUnknown *texture;          /* ID3D11Texture2D; NULL before the first Present() */
++    UINT width, height;         /* the part of it that counts */
++    DXGI_ALPHA_MODE alpha_mode;
++    DXGI_MATRIX_3X2_F transform;
++};
++
++typedef void (__stdcall *wine_composition_presented)(IUnknown *swapchain);
++
++[
++    object,
++    local,
++    uuid(5d1f2f6e-3c77-4b7a-9a08-0c5f3c1de0a7)
++]
++interface IWineDXGICompositionSwapChain : IUnknown
++{
++    void get_content([out] struct wine_composition_content *content);
++    void set_presented_callback([in] wine_composition_presented callback);
++}

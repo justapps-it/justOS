@@ -1,16 +1,13 @@
-dxgi: a sequential swap chain keeps what it presented.
+dxgi-sequential-keep-contents
 
-With DXGI_SWAP_EFFECT_SEQUENTIAL and FLIP_SEQUENTIAL the back buffer holds,
-after Present, the frame just presented, and programs draw on top of it:
-Microsoft 365 presents only the rectangles it redrew (Present1 with dirty
-rectangles). wined3d rotates its back buffers instead, so the next back
-buffer held an older frame and Word's page went black outside the line
-being typed. After a present the frame presented is copied back into the
-new back buffer.
+After a present the back buffer of a sequential swap chain holds the frame
+presented, which Office draws on.
 
---- a/dlls/dxgi/swapchain.c	2026-12-11 02:36:12.807935234 +0000
-+++ b/dlls/dxgi/swapchain.c	2026-12-11 02:36:22.530193347 +0000
-@@ -301,6 +301,31 @@
+diff --git a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
+index 283c18d..a2b5022 100644
+--- a/dlls/dxgi/swapchain.c
++++ b/dlls/dxgi/swapchain.c
+@@ -323,6 +323,31 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDevice(IDXGISwapChain4 *ifac
  
  /* IDXGISwapChain1 methods */
  
@@ -42,10 +39,10 @@ new back buffer.
  static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
          unsigned int sync_interval, unsigned int flags)
  {
-@@ -324,7 +349,10 @@
-     }
- 
-     if (SUCCEEDED(hr = wined3d_swapchain_present(swapchain->wined3d_swapchain, NULL, NULL, NULL, sync_interval, 0)))
+@@ -348,7 +373,10 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
+     if (hr == WINED3DOK_PRESENT_OCCLUDED)
+         return DXGI_STATUS_OCCLUDED;
+     if (SUCCEEDED(hr))
 +    {
          InterlockedIncrement(&swapchain->present_count);
 +        d3d11_swapchain_keep_contents(swapchain);

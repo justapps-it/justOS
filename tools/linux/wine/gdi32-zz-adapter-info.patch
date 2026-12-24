@@ -1,11 +1,12 @@
-gdi32: D3DKMTQueryAdapterInfo answers which driver model the display driver has and
-whether it is being replaced. win32u has no answer for any question; WinUI's compositor
-asks both each time it is about to draw, and Windows always knows them.
+gdi32-zz-adapter-info
+
+The display driver's model, which WinUI's compositor asks for before it draws.
 
 diff --git a/dlls/gdi32/gdi32.spec b/dlls/gdi32/gdi32.spec
+index b9b523d..a02b70d 100644
 --- a/dlls/gdi32/gdi32.spec
 +++ b/dlls/gdi32/gdi32.spec
-@@ -133,7 +133,7 @@
+@@ -137,7 +137,7 @@
  @ stdcall D3DKMTOpenSyncObjectFromNtHandle2(ptr) win32u.NtGdiDdDDIOpenSyncObjectFromNtHandle2
  @ stdcall D3DKMTOpenSyncObjectNtHandleFromName(ptr) win32u.NtGdiDdDDIOpenSyncObjectNtHandleFromName
  @ stdcall D3DKMTOpenSynchronizationObject(ptr) win32u.NtGdiDdDDIOpenSynchronizationObject
@@ -15,9 +16,10 @@ diff --git a/dlls/gdi32/gdi32.spec b/dlls/gdi32/gdi32.spec
  @ stdcall D3DKMTQueryResourceInfoFromNtHandle(ptr) win32u.NtGdiDdDDIQueryResourceInfoFromNtHandle
  @ stdcall D3DKMTQueryStatistics(ptr) win32u.NtGdiDdDDIQueryStatistics
 diff --git a/dlls/gdi32/objects.c b/dlls/gdi32/objects.c
+index cf31f5c..9021e38 100644
 --- a/dlls/gdi32/objects.c
 +++ b/dlls/gdi32/objects.c
-@@ -897,6 +897,40 @@
+@@ -896,6 +896,40 @@ NTSTATUS WINAPI D3DKMTOpenAdapterFromGdiDisplayName( D3DKMT_OPENADAPTERFROMGDIDI
      return NtUserD3DKMTOpenAdapterFromGdiDisplayName( desc );
  }
  

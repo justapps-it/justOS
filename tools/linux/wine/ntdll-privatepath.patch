@@ -1,15 +1,14 @@
-ntdll: Look for assemblies in the folders of <probing privatePath> too.
+ntdll-privatepath
 
-An application's <exe>.config may name, in
-<configuration><windows><assemblyBinding><probing privatePath="a;b"/>,
-folders below its own where its private assemblies are; Windows looks
-there after the application's folder. Autodesk's installers keep theirs
-so (Setup.exe.config: privatePath="ODIS").
+Programs find the assemblies their <exe>.config puts in a folder of their own
+(AutoCAD's installer, Setup.exe.config: privatePath="ODIS").
 
---- a/dlls/ntdll/actctx.c	2026-11-28 18:10:08.297643987 +0100
-+++ b/dlls/ntdll/actctx.c	2026-11-28 18:10:08.299534701 +0100
-@@ -3311,6 +3311,129 @@
-     return io.Status;
+diff --git a/dlls/ntdll/actctx.c b/dlls/ntdll/actctx.c
+index 03a4dfc..1eca623 100644
+--- a/dlls/ntdll/actctx.c
++++ b/dlls/ntdll/actctx.c
+@@ -3370,6 +3370,129 @@ done:
+     return status;
  }
  
 +/* Looks for the assembly in the folders an application's <exe>.config names
@@ -138,10 +137,10 @@ so (Setup.exe.config: privatePath="ODIS").
  static NTSTATUS lookup_assembly(struct actctx_loader* acl,
                                  struct assembly_identity* ai)
  {
-@@ -3393,6 +3516,8 @@
-         status = STATUS_SXS_ASSEMBLY_NOT_FOUND;
+@@ -3427,6 +3550,8 @@ static NTSTATUS lookup_assembly(struct actctx_loader* acl,
      }
-     RtlFreeUnicodeString( &nameW );
+ 
+ done:
 +    if (status != STATUS_SUCCESS && status != STATUS_NO_MEMORY)
 +        status = lookup_private_path( acl, ai, directory );
      RtlFreeHeap( GetProcessHeap(), 0, directory );

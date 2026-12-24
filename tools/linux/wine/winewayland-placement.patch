@@ -1,21 +1,24 @@
-Wine tells justOS's compositor (system/linux/justwl) which window an owned one
-belongs to and where the program wants it over it, with a protocol of justOS's
-own: Wayland places windows itself, and Paint.NET's tools were piled up in a
-corner of the screen. A modal dialog, whose owner is disabled, goes in the
-middle of it. With other compositors nothing changes.
+winewayland-placement
+
+The owner of a window and its place over it go to justwl (by a protocol of
+ours, justos-placement-v1.xml, the same file as justwl's), and from it to the
+desktop: Paint.NET's tools were piled up in a corner.
 
 diff --git a/dlls/winewayland.drv/Makefile.in b/dlls/winewayland.drv/Makefile.in
+index 411d045..f8a9ce7 100644
 --- a/dlls/winewayland.drv/Makefile.in
 +++ b/dlls/winewayland.drv/Makefile.in
-@@ -6,6 +6,7 @@
- SOURCES = \
+@@ -13,6 +13,7 @@ SOURCES = \
  	display.c \
  	dllmain.c \
+ 	fractional-scale-v1.xml \
 +	justos-placement-v1.xml \
  	opengl.c \
  	pointer-constraints-unstable-v1.xml \
- 	relative-pointer-unstable-v1.xml \
+ 	pointer-warp-v1.xml \
 diff --git a/dlls/winewayland.drv/justos-placement-v1.xml b/dlls/winewayland.drv/justos-placement-v1.xml
+new file mode 100644
+index 0000000..a6d333c
 --- /dev/null
 +++ b/dlls/winewayland.drv/justos-placement-v1.xml
 @@ -0,0 +1,33 @@
@@ -53,9 +56,10 @@ diff --git a/dlls/winewayland.drv/justos-placement-v1.xml b/dlls/winewayland.drv
 +  </interface>
 +</protocol>
 diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index 118ee2d..d8326fc 100644
 --- a/dlls/winewayland.drv/wayland.c
 +++ b/dlls/winewayland.drv/wayland.c
-@@ -149,6 +149,11 @@
+@@ -158,6 +158,11 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
          process_wayland.wp_viewporter =
              wl_registry_bind(registry, id, &wp_viewporter_interface, 1);
      }
@@ -68,39 +72,41 @@ diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
      {
          process_wayland.wl_subcompositor =
 diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index 6992710..dd3af9d 100644
 --- a/dlls/winewayland.drv/wayland_surface.c
 +++ b/dlls/winewayland.drv/wayland_surface.c
-@@ -357,6 +357,7 @@
+@@ -566,6 +566,7 @@ void wayland_surface_clear_role(struct wayland_surface *surface)
      memset(&surface->requested, 0, sizeof(surface->requested));
      memset(&surface->processing, 0, sizeof(surface->processing));
      memset(&surface->current, 0, sizeof(surface->current));
 +    memset(&surface->placed, 0, sizeof(surface->placed));
-     surface->toplevel_hwnd = 0;
  
      /* Ensure no buffer is attached, otherwise future role assignments may fail. */
+     wl_surface_attach(surface->wl_surface, NULL, 0, 0);
 diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 7624d29..f7710c9 100644
 --- a/dlls/winewayland.drv/waylanddrv.h
 +++ b/dlls/winewayland.drv/waylanddrv.h
-@@ -31,6 +31,7 @@
- #include <xkbcommon/xkbregistry.h>
+@@ -33,6 +33,7 @@
  #include "pointer-constraints-unstable-v1-client-protocol.h"
  #include "relative-pointer-unstable-v1-client-protocol.h"
+ #include "text-input-unstable-v3-client-protocol.h"
 +#include "justos-placement-v1-client-protocol.h"
  #include "viewporter-client-protocol.h"
  #include "xdg-output-unstable-v1-client-protocol.h"
  #include "xdg-shell-client-protocol.h"
-@@ -129,6 +130,7 @@
+@@ -175,6 +176,7 @@ struct wayland
      struct xdg_wm_base *xdg_wm_base;
      struct wl_shm *wl_shm;
      struct wp_viewporter *wp_viewporter;
 +    struct justos_placement_v1 *justos_placement_v1;
      struct wl_subcompositor *wl_subcompositor;
+     struct wp_fractional_scale_manager_v1 *wp_fractional_scale_manager_v1;
      struct zwp_pointer_constraints_v1 *zwp_pointer_constraints_v1;
-     struct zwp_relative_pointer_manager_v1 *zwp_relative_pointer_manager_v1;
-@@ -228,6 +230,13 @@
-     /* The compositor was asked to minimize the surface; it asked for the
-      * window back (a configure that makes it active). */
-     BOOL minimized, restore;
+@@ -307,6 +309,13 @@ struct wayland_surface
+     BOOL resizing;
+     /* The last configure makes the window the active one. */
+     BOOL activated;
 +    /* What the compositor was told last of the window's owner. */
 +    struct
 +    {
@@ -112,77 +118,81 @@ diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv
      int content_width, content_height;
      HCURSOR hcursor;
 diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 10d1f3b..85d8c37 100644
 --- a/dlls/winewayland.drv/window.c
 +++ b/dlls/winewayland.drv/window.c
-@@ -445,6 +445,43 @@
+@@ -428,6 +428,47 @@ BOOL WAYLAND_WindowPosChanging(HWND hwnd, UINT swp_flags, BOOL shaped, const str
+     return TRUE;
  }
  
- 
++
 +/* Tells the compositor which window an owned one belongs to and where it goes
 + * over it: Wayland places windows itself. The owner of a modal dialog is
 + * disabled: that one goes in the middle. */
 +static void wayland_win_data_place(struct wayland_win_data *data, HWND owner, BOOL center)
 +{
-+    struct wayland_surface *surface = data->wayland_surface;
++    struct wayland_surface *surface = data->wayland_surface, *owner_surface;
 +    struct wayland_win_data *owner_data;
-+    int x = 0, y = 0;
++    POINT pos = {0};
 +
-+    if (!process_wayland.justos_placement_v1 || !owner || !surface) return;
-+    if (surface->role != WAYLAND_SURFACE_ROLE_TOPLEVEL || !surface->xdg_toplevel) return;
-+    if (!(owner_data = wayland_win_data_get_nolock(owner)) || !owner_data->wayland_surface) return;
-+    if (owner_data->wayland_surface->role != WAYLAND_SURFACE_ROLE_TOPLEVEL) return;
++    if (!process_wayland.justos_placement_v1 || !owner || !surface || !wayland_surface_is_toplevel(surface)) return;
++    if (!(owner_data = wayland_win_data_get(owner))) return;
++    if (!(owner_surface = owner_data->wayland_surface) || owner_surface->role != WAYLAND_SURFACE_ROLE_TOPLEVEL) goto done;
 +
 +    if (!center)
-+        wayland_surface_coords_from_window(surface, data->rects.window.left - owner_data->rects.window.left,
-+                                           data->rects.window.top - owner_data->rects.window.top, &x, &y);
++    {
++        pos.x = data->rects.window.left - owner_data->rects.window.left;
++        pos.y = data->rects.window.top - owner_data->rects.window.top;
++        pos = map_point_to_surface(surface, pos);
++    }
 +    if (surface->placed.owner == owner)
 +    {
 +        /* A dialog stays where it is once it's open. */
-+        if (surface->placed.center || center) return;
-+        if (surface->placed.x == x && surface->placed.y == y) return;
++        if (surface->placed.center || center) goto done;
++        if (surface->placed.x == pos.x && surface->placed.y == pos.y) goto done;
 +    }
 +    surface->placed.owner = owner;
 +    surface->placed.center = center;
-+    surface->placed.x = x;
-+    surface->placed.y = y;
++    surface->placed.x = pos.x;
++    surface->placed.y = pos.y;
 +
-+    TRACE("hwnd=%p owner=%p center=%d %d,%d\n", data->hwnd, owner, center, x, y);
++    TRACE("hwnd=%p owner=%p center=%d %d,%d\n", data->hwnd, owner, center, (int)pos.x, (int)pos.y);
 +    if (center)
-+        justos_placement_v1_center(process_wayland.justos_placement_v1, surface->wl_surface,
-+                                   owner_data->wayland_surface->wl_surface);
++        justos_placement_v1_center(process_wayland.justos_placement_v1, surface->wl_surface, owner_surface->wl_surface);
 +    else
 +        justos_placement_v1_place(process_wayland.justos_placement_v1, surface->wl_surface,
-+                                  owner_data->wayland_surface->wl_surface, x, y);
++                                  owner_surface->wl_surface, pos.x, pos.y);
++done:
++    wayland_win_data_release(owner_data);
 +}
 +
  /***********************************************************************
   *           WAYLAND_WindowPosChanged
   */
-@@ -455,7 +492,8 @@
-     struct wayland_surface *toplevel_surface;
-     struct wayland_client_surface *client;
-     struct wayland_win_data *data, *toplevel_data;
--    BOOL managed;
-+    HWND owner = NtUserGetWindowRelative(hwnd, GW_OWNER);
-+    BOOL managed, modal;
+@@ -438,6 +479,8 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     struct wayland_surface *owner_surface;
+     struct wayland_win_data *data, *owner_data;
+     BOOL managed, fullscreen = swp_flags & WINE_SWP_FULLSCREEN;
++    HWND window_owner = NtUserGetWindowRelative(hwnd, GW_OWNER);
++    BOOL modal;
  
      TRACE("hwnd %p new_rects %s after %p flags %08x\n", hwnd, debugstr_window_rects(new_rects), insert_after, swp_flags);
  
-@@ -464,6 +502,9 @@
+@@ -446,6 +489,9 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
       * acquire the lock itself internally. */
-     if (!(managed = is_window_managed(hwnd, swp_flags, &new_rects->window)) && surface) toplevel = owner_hint;
+     if (!(managed = is_window_managed(hwnd, swp_flags, fullscreen)) && surface) owner = owner_hint;
  
-+    if (owner) owner = NtUserGetAncestor(owner, GA_ROOT);
-+    modal = owner && (NtUserGetWindowLongW(owner, GWL_STYLE) & WS_DISABLED);
++    if (window_owner) window_owner = NtUserGetAncestor(window_owner, GA_ROOT);
++    modal = window_owner && (NtUserGetWindowLongW(window_owner, GWL_STYLE) & WS_DISABLED);
 +
      if (!(data = wayland_win_data_get(hwnd))) return;
-     toplevel_data = toplevel && toplevel != hwnd ? wayland_win_data_get_nolock(toplevel) : NULL;
-     toplevel_surface = toplevel_data ? toplevel_data->wayland_surface : NULL;
-@@ -490,6 +531,7 @@
+     owner_data = owner && owner != hwnd ? wayland_win_data_get(owner) : NULL;
+     owner_surface = owner_data ? owner_data->wayland_surface : NULL;
+@@ -465,6 +511,7 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
      }
-     else if (wayland_win_data_create_wayland_surface(data, toplevel_surface))
+     else if (wayland_win_data_create_wayland_surface(data, owner_surface))
      {
-+        wayland_win_data_place(data, owner, modal);
++        wayland_win_data_place(data, window_owner, modal);
          wayland_win_data_update_wayland_state(data);
      }
  

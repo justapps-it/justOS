@@ -1,12 +1,13 @@
-The context a program sends with an ALPC request comes back with the reply, as
-on Windows, where the reply is the same message: the Windows App SDK finds by it
-what the reply is for. And what goes through the ports is written in the log
-(WINEDEBUG=+alpc): the messages sent and the replies, with their first bytes.
+winui3-windows-zz-ports
+
+The context sent with an ALPC request comes back with its reply;
+WINEDEBUG=+alpc shows the messages.
 
 diff --git a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
+index 3e85bc7..56714a2 100644
 --- a/dlls/ntdll/alpc.c
 +++ b/dlls/ntdll/alpc.c
-@@ -139,6 +139,8 @@
+@@ -139,6 +139,8 @@ struct message
      struct port   *sender;     /* who gets the reply */
      struct port   *owner;      /* the server's end, for the context */
      struct waiter *waiter;     /* who waits for the reply */
@@ -15,7 +16,7 @@ diff --git a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
      HANDLE         handle;     /* passed in the message */
      ALPC_HANDLE_ATTR handle_attr;
      BOOL           wants_reply;
-@@ -392,7 +394,7 @@
+@@ -392,7 +394,7 @@ static void get_attributes( struct port *port, struct message *msg, ALPC_MESSAGE
      if ((context = AlpcGetMessageAttribute( attr, ALPC_MESSAGE_CONTEXT_ATTRIBUTE )))
      {
          context->PortContext = msg->owner ? msg->owner->context : port->context;
@@ -24,7 +25,7 @@ diff --git a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
          context->Sequence = msg->sequence;
          context->MessageId = msg->header.MessageId;
          context->CallbackId = msg->header.CallbackId;
-@@ -424,9 +426,13 @@
+@@ -424,9 +426,13 @@ static NTSTATUS set_attributes( struct message *msg, ALPC_MESSAGE_ATTRIBUTES *at
  {
      ULONG known = ALPC_MESSAGE_HANDLE_ATTRIBUTE | ALPC_MESSAGE_CONTEXT_ATTRIBUTE | ALPC_MESSAGE_SECURITY_ATTRIBUTE
                    | ALPC_MESSAGE_TOKEN_ATTRIBUTE | ALPC_MESSAGE_WORK_ON_BEHALF_ATTRIBUTE;
@@ -38,7 +39,7 @@ diff --git a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
      if (attr->ValidAttributes & ALPC_MESSAGE_ATTRIBUTE_ALL & ~known)
          FIXME( "attributes %#lx are not carried\n", attr->ValidAttributes & ~known );
      if (!(attr->ValidAttributes & ALPC_MESSAGE_HANDLE_ATTRIBUTE)) return STATUS_SUCCESS;
-@@ -791,7 +797,10 @@
+@@ -791,7 +797,10 @@ static NTSTATUS send_message( struct port *port, ULONG flags, ALPC_PORT_MESSAGE
              free_message( msg );
              return status;
          }
@@ -49,7 +50,7 @@ diff --git a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
          list_remove( &request->entry );
          if (request->waiter) finish_waiter( request->waiter, STATUS_SUCCESS, msg );
          else if (request->sender->state == OPEN) queue_message( request->sender, msg );
-@@ -918,8 +927,9 @@
+@@ -918,8 +927,9 @@ NTSTATUS WINAPI NtAlpcSendWaitReceivePort( HANDLE port_handle, ULONG flags, ALPC
      RtlLeaveCriticalSection( &alpc_section );
      if (send_msg)
      {
@@ -61,7 +62,7 @@ diff --git a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
      }
  
      if (sync)
-@@ -932,6 +942,8 @@
+@@ -932,6 +942,8 @@ NTSTATUS WINAPI NtAlpcSendWaitReceivePort( HANDLE port_handle, ULONG flags, ALPC
              status = copy_message( port, waiter.reply, recv_msg, recv_buffer_size, recv_msg_attr );
              free_message( waiter.reply );
              RtlLeaveCriticalSection( &alpc_section );

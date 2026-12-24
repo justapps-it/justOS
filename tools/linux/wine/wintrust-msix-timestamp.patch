@@ -1,6 +1,17 @@
---- a/dlls/wintrust/softpub.c	2026-12-05 10:30:30.068138755 +0100
-+++ b/dlls/wintrust/softpub.c	2026-12-05 10:30:30.132247507 +0100
-@@ -595,6 +595,45 @@
+wintrust-msix-timestamp
+
+WinVerifyTrust takes the signature of an MSIX package (AppxSignature.p7x,
+given as a blob, as the MSIX SDK does) and checks a signature at the time of
+its RFC 3161 time stamp, once the stamp is verified (its signature, its
+digest, that it stamps that signature, and a time stamping authority trusted
+then), as Windows does: AutoCAD's packages are signed with a certificate that
+has since expired, and without this the installer stops (0x8bad0042).
+
+diff --git a/dlls/wintrust/softpub.c b/dlls/wintrust/softpub.c
+index de4e7a2..9a3e336 100644
+--- a/dlls/wintrust/softpub.c
++++ b/dlls/wintrust/softpub.c
+@@ -595,6 +595,45 @@ error:
      return err;
  }
  
@@ -46,7 +57,7 @@
  HRESULT WINAPI SoftpubLoadMessage(CRYPT_PROVIDER_DATA *data)
  {
      DWORD err = ERROR_SUCCESS;
-@@ -615,6 +654,9 @@
+@@ -615,6 +654,9 @@ HRESULT WINAPI SoftpubLoadMessage(CRYPT_PROVIDER_DATA *data)
      case WTD_CHOICE_CATALOG:
          err = SOFTPUB_LoadCatalogMessage(data);
          break;
@@ -56,7 +67,7 @@
      default:
          FIXME("unimplemented for %ld\n", data->pWintrustData->dwUnionChoice);
          err = ERROR_INVALID_PARAMETER;
-@@ -700,6 +742,250 @@
+@@ -700,6 +742,250 @@ static LPCSTR filetime_to_str(const FILETIME *time)
      return date;
  }
  
@@ -307,7 +318,7 @@
  static FILETIME WINTRUST_GetTimeFromSigner(const CRYPT_PROVIDER_DATA *data,
   const CMSG_SIGNER_INFO *signerInfo)
  {
-@@ -733,6 +1019,16 @@
+@@ -733,6 +1019,16 @@ static FILETIME WINTRUST_GetTimeFromSigner(const CRYPT_PROVIDER_DATA *data,
                  }
              }
          }

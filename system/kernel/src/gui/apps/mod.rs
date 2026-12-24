@@ -646,7 +646,7 @@ fn has_wine() -> bool {
 /// a crash; the desktop says it). Installers go on past a file of a patch
 /// (.msp) that mspatcha cannot apply: the file stays at its earlier version
 /// and the program works, where Windows Installer would stop with 1603
-/// (WINE_MSI_KEEP_UNPATCHED, see tools/linux/winentdll.sh).
+/// (WINE_MSI_KEEP_UNPATCHED, see tools/linux/wine/zz-msi-keep-unpatched.patch).
 fn wine_env() -> Vec<String> {
     let missing = winprep::missing_addons();
     let sep = if missing.is_empty() { "" } else { ";" };

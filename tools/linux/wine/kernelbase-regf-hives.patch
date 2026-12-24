@@ -1,6 +1,16 @@
---- a/dlls/kernelbase/registry.c	2026-12-05 13:02:59.355199089 +0100
-+++ b/dlls/kernelbase/registry.c	2026-12-05 13:02:59.356935484 +0100
-@@ -2419,6 +2419,315 @@
+kernelbase-regf-hives
+
+RegLoadAppKeyW (a stub in Wine, with a made-up handle) and RegLoadKeyW read
+Windows's binary hives ("regf": the Registry.dat of an MSIX package) into a
+volatile key of Wine's registry, whose server reads only its own text format.
+AutoCAD's packages put their registry so, and without this the installer stops
+in WriteAdIXRegistry (0x80070006, invalid handle).
+
+diff --git a/dlls/kernelbase/registry.c b/dlls/kernelbase/registry.c
+index 6393cfd..246a4eb 100644
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -2396,6 +2396,315 @@ LONG WINAPI RegDeleteKeyValueA( HKEY hkey, LPCSTR subkey, LPCSTR name )
      return RtlNtStatusToDosError( status );
  }
  
@@ -316,7 +326,7 @@
  /******************************************************************************
   * RegLoadKeyW   (kernelbase.@)
   *
-@@ -2439,9 +2748,18 @@
+@@ -2416,9 +2725,18 @@ LSTATUS WINAPI RegLoadKeyW( HKEY hkey, LPCWSTR subkey, LPCWSTR filename )
      OBJECT_ATTRIBUTES destkey, file;
      UNICODE_STRING subkeyW, filenameW;
      NTSTATUS status;
@@ -332,10 +342,10 @@
 +        return ret;
 +    }
 +
-     destkey.Length = sizeof(destkey);
-     destkey.RootDirectory = hkey;               /* root key: HKLM or HKU */
-     destkey.ObjectName = &subkeyW;              /* name of the key */
-@@ -2610,6 +2928,12 @@
+     InitializeObjectAttributes( &destkey, &subkeyW, 0, hkey, NULL );
+     RtlInitUnicodeString(&subkeyW, subkey);
+ 
+@@ -2577,6 +2895,12 @@ LSTATUS WINAPI RegUnLoadKeyW( HKEY hkey, LPCWSTR lpSubKey )
  
      if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
  
@@ -348,7 +358,7 @@
      RtlInitUnicodeString(&subkey, lpSubKey);
      InitializeObjectAttributes(&attr, &subkey, OBJ_CASE_INSENSITIVE, hkey, NULL);
      return RtlNtStatusToDosError( NtUnloadKey(&attr) );
-@@ -3260,13 +3584,24 @@
+@@ -3227,13 +3551,24 @@ LSTATUS WINAPI RegLoadAppKeyA(const char *file, HKEY *result, REGSAM sam, DWORD
   */
  LSTATUS WINAPI RegLoadAppKeyW(const WCHAR *file, HKEY *result, REGSAM sam, DWORD options, DWORD reserved)
  {

@@ -1,23 +1,14 @@
-ntdll: valid security descriptors pass RtlValidRelativeSecurityDescriptor.
+ntdll-new-security-object
 
-RtlValidRelativeSecurityDescriptor compared the BOOLEAN that
-RtlValidSecurityDescriptor returns with STATUS_SUCCESS, so it called every
-valid descriptor invalid and every invalid one valid. offreg.dll checks the
-descriptors of a hive with it, so OROpenHive refused every hive
-(ERROR_BADDB), even an empty one it had just saved. Microsoft 365's
-Click-to-Run took its virtual registry hives for broken ones and recreated
-them empty, and Word, finding none of its keys, exited at once. The
-descriptor's offsets, SIDs and ACLs are now checked against its length.
+Valid descriptors are called valid and new ones are whole, so offreg.dll opens
+the hives it writes and Office's virtual registry is kept (Word started and
+exited at once).
 
-RtlNewSecurityObjectEx set the DACL and SACL offsets of the new
-descriptor but not SE_DACL_PRESENT or SE_SACL_PRESENT, and ignored the
-parent and the creator; offreg stores that descriptor for every new key.
-The owner and group now come from the creator or the token, and the DACL
-from the creator or from the parent's inheritable entries.
-
---- a/dlls/ntdll/sec.c	2026-12-10 23:04:57.359285458 +0000
-+++ b/dlls/ntdll/sec.c	2026-12-10 23:07:46.161120553 +0000
-@@ -547,8 +547,49 @@
+diff --git a/dlls/ntdll/sec.c b/dlls/ntdll/sec.c
+index 74a6337..29c35f8 100644
+--- a/dlls/ntdll/sec.c
++++ b/dlls/ntdll/sec.c
+@@ -556,8 +556,49 @@ BOOLEAN WINAPI RtlValidSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor)
  BOOLEAN WINAPI RtlValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR descriptor,
      ULONG length, SECURITY_INFORMATION info)
  {
@@ -69,7 +60,7 @@ from the creator or from the parent's inheritable entries.
  }
  
  /**************************************************************************
-@@ -1107,47 +1148,155 @@
+@@ -1116,47 +1157,155 @@ NTSTATUS WINAPI RtlNewSecurityObject(PSECURITY_DESCRIPTOR parent, PSECURITY_DESC
  /******************************************************************************
   *  RtlNewSecurityObjectEx              [NTDLL.@]
   */
@@ -188,7 +179,10 @@ from the creator or from the parent's inheritable entries.
 +    if (!(group = sd_part( creator, 1, NULL ))) group = token_group = token_sid( token, TokenPrimaryGroup );
 +    if (!owner) owner = (PSID)&world_sid;
 +    if (!group) group = (PSID)&world_sid;
-+
+ 
+-    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, needed ))) return STATUS_NO_MEMORY;
+-    relative = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
+-    if ((status = RtlCreateSecurityDescriptor( relative, SECURITY_DESCRIPTOR_REVISION )))
 +    /* An explicit DACL of the creator wins; a defaulted one only when the parent
 +     * passes nothing down; otherwise the parent's inheritable entries. */
 +    creator_dacl = sd_part( creator, 2, &dacl_defaulted );
@@ -196,25 +190,22 @@ from the creator or from the parent's inheritable entries.
 +    if (creator_dacl && (!dacl_defaulted || !inherit_acl( parent_dacl, is_container, NULL, NULL )))
 +        dacl_size = creator_dacl->AclSize;
 +    else
-+    {
-+        creator_dacl = NULL;
-+        if (!(dacl_size = inherit_acl( parent_dacl, is_container, NULL, NULL )))
-+            dacl_size = world_access_acl_size;
-+    }
- 
--    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, needed ))) return STATUS_NO_MEMORY;
--    relative = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
--    if ((status = RtlCreateSecurityDescriptor( relative, SECURITY_DESCRIPTOR_REVISION )))
-+    needed = sizeof(SECURITY_DESCRIPTOR_RELATIVE) + RtlLengthSid( owner ) + RtlLengthSid( group ) + dacl_size;
-+    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, needed )))
      {
 -        RtlFreeHeap( GetProcessHeap(), 0, buffer );
 -        return status;
++        creator_dacl = NULL;
++        if (!(dacl_size = inherit_acl( parent_dacl, is_container, NULL, NULL )))
++            dacl_size = world_access_acl_size;
+     }
+-    relative->Control |= SE_SELF_RELATIVE;
++
++    needed = sizeof(SECURITY_DESCRIPTOR_RELATIVE) + RtlLengthSid( owner ) + RtlLengthSid( group ) + dacl_size;
++    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, needed )))
++    {
 +        RtlFreeHeap( GetProcessHeap(), 0, token_owner );
 +        RtlFreeHeap( GetProcessHeap(), 0, token_group );
 +        return STATUS_NO_MEMORY;
-     }
--    relative->Control |= SE_SELF_RELATIVE;
++    }
 +    relative = (SECURITY_DESCRIPTOR_RELATIVE *)buffer;
 +    relative->Revision = SECURITY_DESCRIPTOR_REVISION;
 +    relative->Control = SE_SELF_RELATIVE | SE_DACL_PRESENT;
@@ -248,7 +239,7 @@ from the creator or from the parent's inheritable entries.
      *descr = relative;
      return STATUS_SUCCESS;
  }
-@@ -1168,7 +1317,7 @@
+@@ -1177,7 +1326,7 @@ NTSTATUS WINAPI RtlNewSecurityObjectWithMultipleInheritance(PSECURITY_DESCRIPTOR
   */
  NTSTATUS WINAPI RtlDeleteSecurityObject( PSECURITY_DESCRIPTOR *descr )
  {

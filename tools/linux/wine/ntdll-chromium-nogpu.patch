@@ -1,33 +1,15 @@
-ntdll: software drawing in-process for programs built on Chromium.
+ntdll-chromium-nogpu
 
-With no graphics card, Chromium's GPU process composites through ANGLE,
-wined3d and Mesa's llvmpipe, and Skia gets no usable surface format there:
-the GPU process stops on a FATAL check (skia_output_surface_impl.cc:1280,
-backend_format.isValid()=0) and Electron windows stay black, as AutoCAD
-2027's installer did. With --disable-gpu --disable-gpu-compositing the
-crash goes, but the GPU process then draws on a window of the browser
-process, which shows nothing under Wine; --in-process-gpu keeps the
-compositor in the process that owns the window, and the page appears.
+Programs built on Chromium (Electron, CEF, and the browsers: Chromium, Chrome,
+Edge) draw in software inside the process that owns their window: Skia on
+llvmpipe fails and leaves their windows black (Joplin, which refuses switches
+it does not know, gets them written with a slash).
 
-A program counts as built on Chromium when Chromium's V8 snapshot
-(v8_context_snapshot.bin or snapshot_blob.bin) or CEF's libcef.dll is next
-to it (Steam's steamwebhelper: its GPU process crashed three times and
-Steam closed it, with no window shown), or, for the
-browsers (Chromium, Chrome, Edge, Brave), which keep it in a folder named
-after their version, when their chrome_proxy.exe or msedge_proxy.exe is;
-only its browser process (no --type= on its command line) gets the
-switches, which it passes on. Visual Studio Code keeps Chromium's files in
-a folder named after its build (c1c08d4bc3\v8_context_snapshot.bin): a
-folder of the program's own folder named after a build (hexadecimal digits only) with the snapshot counts as well; AutoCAD's installer, whose native programs sit next to ui-launcher, its Electron UI, does not, or they stopped on --disable-gpu. A program started with --disable-gpu by hand
-still gets --in-process-gpu: without it its window stays black.
-Joplin stops on any switch it does not know ("Unknown flag:
---disable-gpu-compositing") but --disable-gpu, and stops reading them at
-the first word without a dash: it gets --disable-gpu, then the other two
-written with a slash, which Chromium takes on Windows.
-
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index d0c2145..080bf65 100644
 --- a/dlls/ntdll/loader.c
 +++ b/dlls/ntdll/loader.c
-@@ -4318,6 +4318,152 @@
+@@ -4426,6 +4426,152 @@ static void release_address_space(void)
  #endif
  }
  
@@ -180,11 +162,11 @@ written with a slash, which Chromium takes on Windows.
  /******************************************************************
   *		loader_init
   *
-@@ -4363,6 +4509,7 @@
+@@ -4474,6 +4620,7 @@ void loader_init( CONTEXT *context, void **entry )
              InitializeListHead( &hash_table[i] );
  
          init_user_process_params();
 +        chromium_no_gpu();
          load_global_options();
          version_init();
- 
+         open_known_dll_ntdir();

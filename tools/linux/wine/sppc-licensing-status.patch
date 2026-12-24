@@ -1,14 +1,12 @@
-sppc: SLGetLicensingStatusInformation gives an empty list.
+sppc-licensing-status
 
-With no licensing service there are no licenses to report, which is not an
-error. (Office still says it cannot verify its license: it consumes its
-right and reads the policies of the licenses its integrator installed,
-which are taken but not kept. Granting the right without them makes Word
-say it has a problem and close.)
+The licensing status is an empty list, not an error.
 
+diff --git a/dlls/sppc/sppc.c b/dlls/sppc/sppc.c
+index 468db6c..66bb756 100644
 --- a/dlls/sppc/sppc.c
 +++ b/dlls/sppc/sppc.c
-@@ -35,9 +35,16 @@
+@@ -34,9 +34,16 @@ WINE_DEFAULT_DEBUG_CHANNEL(slc);
  HRESULT WINAPI SLGetLicensingStatusInformation(HSLC handle, const SLID *app, const SLID *product,
                                                 LPCWSTR name, UINT *count, SL_LICENSING_STATUS **status)
  {

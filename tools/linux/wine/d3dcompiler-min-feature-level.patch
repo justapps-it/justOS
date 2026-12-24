@@ -1,77 +1,81 @@
---- a/dlls/d3dcompiler_43/d3dcompiler_private.h
-+++ b/dlls/d3dcompiler_43/d3dcompiler_private.h
-@@ -530,6 +530,7 @@
- #define TAG_PCSG MAKE_TAG('P', 'C', 'S', 'G')
- #define TAG_RDEF MAKE_TAG('R', 'D', 'E', 'F')
- #define TAG_SDBG MAKE_TAG('S', 'D', 'B', 'G')
-+#define TAG_SFI0 MAKE_TAG('S', 'F', 'I', '0')
- #define TAG_SHDR MAKE_TAG('S', 'H', 'D', 'R')
- #define TAG_SHEX MAKE_TAG('S', 'H', 'E', 'X')
- #define TAG_STAT MAKE_TAG('S', 'T', 'A', 'T')
---- a/dlls/d3dcompiler_43/reflection.c
-+++ b/dlls/d3dcompiler_43/reflection.c
-@@ -169,6 +169,8 @@
-     UINT thread_group_size_x;
-     UINT thread_group_size_y;
-     UINT thread_group_size_z;
-+    UINT feature_flags;
-+    UINT level9_version;
+d3dcompiler-min-feature-level
+
+The least card a compiled shader needs and the features it asks for
+(ID3D11ShaderReflection), which Paint.NET's effects ask of each of their
+shaders.
+
+diff --git a/libs/vkd3d/libs/vkd3d-utils/reflection.c b/libs/vkd3d/libs/vkd3d-utils/reflection.c
+index 010bb98..0b863f6 100644
+--- a/libs/vkd3d/libs/vkd3d-utils/reflection.c
++++ b/libs/vkd3d/libs/vkd3d-utils/reflection.c
+@@ -78,6 +78,8 @@ struct d3d12_reflection
+     uint32_t bitwise_count;
+     uint32_t sample_frequency;
+     uint32_t interface_slot_count;
++    uint32_t feature_flags;
++    uint32_t level9_version;
  
-     struct d3dcompiler_shader_signature *isgn;
-     struct d3dcompiler_shader_signature *osgn;
-@@ -700,9 +702,21 @@
- static HRESULT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetMinFeatureLevel(
-         ID3D11ShaderReflection *iface, D3D_FEATURE_LEVEL *level)
+     struct d3d12_buffer *buffers;
+ 
+@@ -848,9 +850,22 @@ static UINT STDMETHODCALLTYPE d3d12_reflection_GetNumInterfaceSlots(ID3D12Shader
+ static HRESULT STDMETHODCALLTYPE d3d12_reflection_GetMinFeatureLevel(
+         ID3D12ShaderReflection *iface, D3D_FEATURE_LEVEL *level)
  {
 -    FIXME("iface %p, level %p stub!\n", iface, level);
-+    struct d3dcompiler_shader_reflection *reflection = impl_from_ID3D11ShaderReflection(iface);
- 
+-
 -    return E_NOTIMPL;
++    struct d3d12_reflection *reflection = impl_from_ID3D12ShaderReflection(iface);
++    uint32_t version = reflection->desc.Version & 0xff;
++
 +    TRACE("iface %p, level %p.\n", iface, level);
 +
 +    /* The profiles _level_9_1 and _level_9_3 have a shader of model 2 too. */
 +    if (reflection->level9_version)
 +        *level = (reflection->level9_version & 0xffff) > 0x0200 ? D3D_FEATURE_LEVEL_9_3 : D3D_FEATURE_LEVEL_9_1;
-+    else if ((reflection->version & 0xff) >= 0x50)
++    else if (version >= 0x50)
 +        *level = reflection->feature_flags & (D3D_SHADER_REQUIRES_UAVS_AT_EVERY_STAGE | D3D_SHADER_REQUIRES_64_UAVS)
 +                ? D3D_FEATURE_LEVEL_11_1 : D3D_FEATURE_LEVEL_11_0;
-+    else if ((reflection->version & 0xff) == 0x41)
++    else if (version == 0x41)
 +        *level = D3D_FEATURE_LEVEL_10_1;
 +    else
 +        *level = D3D_FEATURE_LEVEL_10_0;
 +    return S_OK;
  }
  
- static UINT STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetThreadGroupSize(
-@@ -728,9 +742,12 @@
- static UINT64 STDMETHODCALLTYPE d3dcompiler_shader_reflection_GetRequiresFlags(
-         ID3D11ShaderReflection *iface)
+ static UINT STDMETHODCALLTYPE d3d12_reflection_GetThreadGroupSize(
+@@ -875,9 +890,12 @@ static UINT STDMETHODCALLTYPE d3d12_reflection_GetThreadGroupSize(
+ 
+ static UINT64 STDMETHODCALLTYPE d3d12_reflection_GetRequiresFlags(ID3D12ShaderReflection *iface)
  {
 -    FIXME("iface %p stub!\n", iface);
-+    struct d3dcompiler_shader_reflection *reflection = impl_from_ID3D11ShaderReflection(iface);
++    struct d3d12_reflection *reflection = impl_from_ID3D12ShaderReflection(iface);
  
 -    return 0;
 +    TRACE("iface %p.\n", iface);
 +
 +    /* The second flag of a shader's features is another one. */
-+    return reflection->feature_flags & ~D3D_SHADER_REQUIRES_EARLY_DEPTH_STENCIL;
++    return reflection->feature_flags & ~(UINT64)D3D_SHADER_REQUIRES_EARLY_DEPTH_STENCIL;
  }
- #endif
  
-@@ -1947,6 +1964,16 @@
-                 }
-                 break;
- 
-+            case TAG_SFI0:
-+                if (section->data.size >= sizeof(UINT32))
-+                    reflection->feature_flags = *(const UINT32 *)section->data.code;
-+                break;
+ static const struct ID3D12ShaderReflectionVtbl d3d12_reflection_vtbl =
+@@ -1806,6 +1824,20 @@ static HRESULT d3d12_reflection_init(struct d3d12_reflection *reflection,
+             }
+             reflection->desc.Version = *shader_version;
+         }
++        else if (section->tag == TAG_SFI0)
++        {
++            const uint32_t *flags;
 +
-+            case TAG_Aon9:
-+                if (section->data.size >= 2 * sizeof(UINT32))
-+                    reflection->level9_version = ((const UINT32 *)section->data.code)[1];
-+                break;
++            if ((flags = get_data_ptr(&section->data, 0, 1, sizeof(*flags))))
++                reflection->feature_flags = *flags;
++        }
++        else if (section->tag == TAG_AON9)
++        {
++            const uint32_t *words;
 +
-             default:
-                 FIXME("Unhandled section %s!\n", debugstr_fourcc(section->tag));
-                 break;
++            if ((words = get_data_ptr(&section->data, 0, 2, sizeof(*words))))
++                reflection->level9_version = words[1];
++        }
+         else if (section->tag == TAG_STAT)
+         {
+             if (found_stat)

@@ -1,35 +1,39 @@
-dxgi: IDXGIFactory4::EnumWarpAdapter gives an adapter.
+dxgi-warp-adapter
 
-Paint.NET asks for the software renderer to choose the one it draws with and
-stopped at E_NOTIMPL. The first adapter is given: without a GPU it is the
-software renderer.
+EnumWarpAdapter gives the first adapter; Paint.NET stopped without one.
 
+diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
+index c6bb47f..aa5ed39 100644
 --- a/dlls/dxgi/factory.c
 +++ b/dlls/dxgi/factory.c
-@@ -439,9 +439,24 @@
+@@ -448,20 +448,23 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByLuid(IWineDXGIFactory
  static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumWarpAdapter(IWineDXGIFactory *iface,
          REFIID iid, void **adapter)
  {
--    FIXME("iface %p, iid %s, adapter %p stub!\n", iface, debugstr_guid(iid), adapter);
+-    IDXGIAdapter1 *adapter_object;
 +    IDXGIAdapter1 *first;
-+    HRESULT hr;
+     HRESULT hr;
  
--    return E_NOTIMPL;
+-    FIXME("iface %p, iid %s, adapter %p semi-stub, returning a hardware adapter.\n",
+-            iface, debugstr_guid(iid), adapter);
 +    TRACE("iface %p, iid %s, adapter %p.\n", iface, debugstr_guid(iid), adapter);
-+
-+    if (!adapter)
-+        return DXGI_ERROR_INVALID_CALL;
-+
+ 
+     if (!adapter)
+         return DXGI_ERROR_INVALID_CALL;
+ 
+-    if (FAILED(hr = dxgi_factory_EnumAdapters1(iface, 0, &adapter_object)))
 +    /* The renderer in software is the one OpenGL falls back to: without a GPU
 +     * it is the first adapter, with one there is no reason to avoid the GPU. */
 +    if (FAILED(hr = dxgi_factory_EnumAdapters1(iface, 0, &first)))
 +    {
 +        *adapter = NULL;
-+        return hr;
+         return hr;
+-
+-    hr = IDXGIAdapter1_QueryInterface(adapter_object, iid, adapter);
+-    IDXGIAdapter1_Release(adapter_object);
 +    }
 +    hr = IDXGIAdapter1_QueryInterface(first, iid, adapter);
 +    IDXGIAdapter1_Release(first);
-+    return hr;
+     return hr;
  }
  
- static HRESULT STDMETHODCALLTYPE dxgi_factory_CheckFeatureSupport(IWineDXGIFactory *iface,

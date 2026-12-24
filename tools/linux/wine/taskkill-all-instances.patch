@@ -1,11 +1,14 @@
-description: taskkill /im marks every process of that name
+taskkill-all-instances
 
-Wine 10.0 marked only the first process matching /im; Windows ends all of
-them (VSCodium runs two main processes, one survived).
+taskkill /im kills every process of that name, as on Windows; Wine's marked
+only the first, so VSCodium's second main process (and its window) outlived
+taskkill /f /t /im VSCodium.exe.
 
+diff --git a/programs/taskkill/taskkill.c b/programs/taskkill/taskkill.c
+index 1eff832..bbb94e8 100644
 --- a/programs/taskkill/taskkill.c
 +++ b/programs/taskkill/taskkill.c
-@@ -173,7 +173,7 @@
+@@ -173,7 +173,7 @@ static void mark_task_process(const WCHAR *str, int *status_code)
  {
      DWORD self_pid = GetCurrentProcessId();
      const WCHAR *p = str;
@@ -14,7 +17,7 @@ them (VSCodium runs two main processes, one survived).
      unsigned int i;
      DWORD pid;
  
-@@ -212,14 +212,16 @@
+@@ -212,14 +212,16 @@ static void mark_task_process(const WCHAR *str, int *status_code)
          if (!wcsicmp(process_list[i].p.szExeFile, str) && !process_list[i].matched)
          {
              process_list[i].matched = TRUE;

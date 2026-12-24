@@ -1,17 +1,19 @@
-CoreUICreate, with which WinUI opens the port Visual Studio looks at its windows
-through, and cannot do without. Its interfaces are not public: they have the
-methods it calls. And user32's function 2582, which gives nothing.
+winui3-windows-zz-coreui
+
+CoreUICreate (coremessaging), which WinUI opens a port for Visual Studio with.
 
 diff --git a/dlls/coremessaging/Makefile.in b/dlls/coremessaging/Makefile.in
+index b8aea2b..674b536 100644
 --- a/dlls/coremessaging/Makefile.in
 +++ b/dlls/coremessaging/Makefile.in
-@@ -3,4 +3,5 @@
+@@ -4,4 +4,5 @@ IMPORTLIB = coremessaging
  
  SOURCES = \
  	classes.idl \
 +	coreui.c \
  	main.c
 diff --git a/dlls/coremessaging/coremessaging.spec b/dlls/coremessaging/coremessaging.spec
+index fb98c80..3bc2c0e 100644
 --- a/dlls/coremessaging/coremessaging.spec
 +++ b/dlls/coremessaging/coremessaging.spec
 @@ -8,7 +8,7 @@
@@ -23,20 +25,9 @@ diff --git a/dlls/coremessaging/coremessaging.spec b/dlls/coremessaging/coremess
  @ stub CoreUICreateAnonymousStream
  @ stub CoreUICreateEx
  @ stub CoreUIInitializeTestService
-diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
---- a/dlls/user32/user32.spec
-+++ b/dlls/user32/user32.spec
-@@ -93,7 +93,7 @@
- 2579 stub @
- 
- 2581 stub @
--2582 stub @
-+2582 stdcall @(ptr ptr ptr ptr) user32_undocumented
- 
- 2584 stub @
- 2585 stub @
 diff --git a/dlls/coremessaging/coreui.c b/dlls/coremessaging/coreui.c
 new file mode 100644
+index 0000000..7debd2a
 --- /dev/null
 +++ b/dlls/coremessaging/coreui.c
 @@ -0,0 +1,161 @@

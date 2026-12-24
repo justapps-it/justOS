@@ -1,16 +1,12 @@
-msxml3: \uXXXX in a schema's patterns stands for the character.
+msxml3-schema-unicode-escapes
 
-MSXML, like .NET, takes \uXXXX in the pattern facets of an XML Schema;
-libxml2's regular expressions have no such escape, so the schema did not
-load ("is not a valid regular expression"). App-V's schema, which Office's
-Click-to-Run checks its package configuration with, has such patterns, and
-the installation stopped with error 17002 (OISVAPI::ConfigurePackage,
-xmlutils.cpp). Before the schema is parsed, each escape becomes the
-character, behind a backslash when it is a metacharacter; one below U+0009,
-which XML cannot hold, becomes U+0009.
+\uXXXX in a schema's patterns, which MSXML takes and libxml2 does not, stands
+for the character, so App-V's schema loads (Microsoft 365 again, error 17002).
 
---- a/dlls/msxml3/schema.c	2026-12-10 21:55:55.639856658 +0000
-+++ b/dlls/msxml3/schema.c	2026-12-10 21:55:59.927013773 +0000
+diff --git a/dlls/msxml3/schema.c b/dlls/msxml3/schema.c
+index bceb8d0..cbe9cf1 100644
+--- a/dlls/msxml3/schema.c
++++ b/dlls/msxml3/schema.c
 @@ -23,6 +23,9 @@
  
  #include <assert.h>
@@ -21,7 +17,7 @@ which XML cannot hold, becomes U+0009.
  #include <libxml/xmlerror.h>
  #include <libxml/tree.h>
  #include <libxml/xmlschemas.h>
-@@ -852,6 +855,81 @@
+@@ -748,6 +751,81 @@ static BOOL link_datatypes(xmlDocPtr schema)
      return TRUE;
  }
  
@@ -103,7 +99,7 @@ which XML cannot hold, becomes U+0009.
  static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI, MSXML_VERSION v)
  {
      cache_entry* entry = malloc(sizeof(cache_entry));
-@@ -859,6 +937,7 @@
+@@ -755,6 +833,7 @@ static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI
      xmlDocPtr new_doc = xmlCopyDoc(doc, 1);
  
      link_datatypes(new_doc);

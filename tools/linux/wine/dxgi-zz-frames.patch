@@ -1,10 +1,13 @@
-dxgi: IDXGIOutput::WaitForVBlank waits for the next picture, and
-IDXGIFactory2::RegisterOcclusionStatusEvent works. WinUI's compositor stops without them.
+dxgi-zz-frames
+
+A program can wait for the screen's next picture, and ask to hear when its
+window is covered (WinUI's compositor does both).
 
 diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
+index 4cf44cb..d988087 100644
 --- a/dlls/dxgi/factory.c
 +++ b/dlls/dxgi/factory.c
-@@ -368,14 +368,19 @@
+@@ -377,14 +377,19 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterStereoStatusWindow(IWineDX
  static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterOcclusionStatusEvent(IWineDXGIFactory *iface,
          HANDLE event, DWORD *cookie)
  {
@@ -28,9 +31,10 @@ diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
  
  static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
 diff --git a/dlls/dxgi/output.c b/dlls/dxgi/output.c
+index 996f533..b8732ea 100644
 --- a/dlls/dxgi/output.c
 +++ b/dlls/dxgi/output.c
-@@ -363,14 +363,18 @@
+@@ -363,14 +363,18 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_FindClosestMatchingMode(IDXGIOutput
  
  static HRESULT STDMETHODCALLTYPE dxgi_output_WaitForVBlank(IDXGIOutput6 *iface)
  {

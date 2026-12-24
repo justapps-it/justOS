@@ -1,3 +1,11 @@
+d2d1-newer-context
+
+The later revisions of the context that a program's own effects are given
+(ID2D1EffectContext1 and 2); each of Paint.NET's asks for the second, and none
+was made without.
+
+diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
+index cec7326..cf9d74c 100644
 --- a/dlls/d2d1/d2d1_private.h
 +++ b/dlls/d2d1/d2d1_private.h
 @@ -29,7 +29,7 @@
@@ -9,7 +17,7 @@
  #include "d3d11_1.h"
  #ifdef D2D1_INIT_GUID
  #include "initguid.h"
-@@ -769,7 +769,7 @@
+@@ -769,7 +769,7 @@ void d2d_device_indexed_objects_clear(struct d2d_indexed_objects *objects);
  
  struct d2d_effect_context
  {
@@ -18,9 +26,11 @@
      LONG refcount;
  
      struct d2d_device_context *device_context;
+diff --git a/dlls/d2d1/effect.c b/dlls/d2d1/effect.c
+index 457ac6d..cdf0768 100644
 --- a/dlls/d2d1/effect.c
 +++ b/dlls/d2d1/effect.c
-@@ -3198,19 +3198,21 @@
+@@ -3198,19 +3198,21 @@ void d2d_effect_properties_cleanup(struct d2d_effect_properties *props)
      free(props->data.ptr);
  }
  
@@ -46,7 +56,7 @@
          *out = iface;
          return S_OK;
      }
-@@ -3221,7 +3223,7 @@
+@@ -3221,7 +3223,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_QueryInterface(ID2D1EffectCo
      return E_NOINTERFACE;
  }
  
@@ -55,7 +65,7 @@
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
      ULONG refcount = InterlockedIncrement(&effect_context->refcount);
-@@ -3231,7 +3233,7 @@
+@@ -3231,7 +3233,7 @@ static ULONG STDMETHODCALLTYPE d2d_effect_context_AddRef(ID2D1EffectContext *ifa
      return refcount;
  }
  
@@ -64,7 +74,7 @@
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
      ULONG refcount = InterlockedDecrement(&effect_context->refcount);
-@@ -3247,7 +3249,7 @@
+@@ -3247,7 +3249,7 @@ static ULONG STDMETHODCALLTYPE d2d_effect_context_Release(ID2D1EffectContext *if
      return refcount;
  }
  
@@ -73,7 +83,7 @@
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
  
-@@ -3256,7 +3258,7 @@
+@@ -3256,7 +3258,7 @@ static void STDMETHODCALLTYPE d2d_effect_context_GetDpi(ID2D1EffectContext *ifac
      ID2D1DeviceContext6_GetDpi(&effect_context->device_context->ID2D1DeviceContext6_iface, dpi_x, dpi_y);
  }
  
@@ -82,7 +92,7 @@
          REFCLSID clsid, ID2D1Effect **effect)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3267,7 +3269,7 @@
+@@ -3267,7 +3269,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateEffect(ID2D1EffectCont
              clsid, effect);
  }
  
@@ -91,7 +101,7 @@
          const D3D_FEATURE_LEVEL *levels, UINT32 level_count, D3D_FEATURE_LEVEL *max_level)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3284,7 +3286,7 @@
+@@ -3284,7 +3286,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_GetMaximumSupportedFeatureLe
      return S_OK;
  }
  
@@ -100,7 +110,7 @@
          ID2D1Effect *effect, ID2D1TransformNode **node)
  {
      struct d2d_effect_node *object;
-@@ -3301,7 +3303,7 @@
+@@ -3301,7 +3303,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateTransformNodeFromEffec
      return S_OK;
  }
  
@@ -109,7 +119,7 @@
          UINT32 num_inputs, const D2D1_BLEND_DESCRIPTION *description, ID2D1BlendTransform **transform)
  {
      TRACE("iface %p, num_inputs %u, description %p, transform %p,\n", iface, num_inputs, description, transform);
-@@ -3309,7 +3311,7 @@
+@@ -3309,7 +3311,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateBlendTransform(ID2D1Ef
      return d2d_blend_transform_create(num_inputs, description, transform);
  }
  
@@ -118,7 +128,7 @@
          D2D1_EXTEND_MODE mode_x, D2D1_EXTEND_MODE mode_y, ID2D1BorderTransform **transform)
  {
      TRACE("iface %p, mode_x %#x, mode_y %#x, transform %p.\n", iface, mode_x, mode_y, transform);
-@@ -3317,7 +3319,7 @@
+@@ -3317,7 +3319,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateBorderTransform(ID2D1E
      return d2d_border_transform_create(mode_x, mode_y, transform);
  }
  
@@ -127,7 +137,7 @@
          D2D1_POINT_2L offset, ID2D1OffsetTransform **transform)
  {
      TRACE("iface %p, offset %s, transform %p.\n", iface, debug_d2d_point_2l(&offset), transform);
-@@ -3325,7 +3327,7 @@
+@@ -3325,7 +3327,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateOffsetTransform(ID2D1E
      return d2d_offset_transform_create(offset, transform);
  }
  
@@ -136,7 +146,7 @@
          const D2D1_RECT_L *output_rect, ID2D1BoundsAdjustmentTransform **transform)
  {
      TRACE("iface %p, output_rect %s, transform %p.\n", iface, debug_d2d_rect_l(output_rect), transform);
-@@ -3333,7 +3335,7 @@
+@@ -3333,7 +3335,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateBoundsAdjustmentTransf
      return d2d_bounds_adjustment_transform_create(output_rect, transform);
  }
  
@@ -145,7 +155,7 @@
          REFGUID shader_id, const BYTE *buffer, UINT32 buffer_size)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3360,7 +3362,7 @@
+@@ -3360,7 +3362,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_LoadPixelShader(ID2D1EffectC
      return hr;
  }
  
@@ -154,7 +164,7 @@
          REFGUID shader_id, const BYTE *buffer, UINT32 buffer_size)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3387,7 +3389,7 @@
+@@ -3387,7 +3389,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_LoadVertexShader(ID2D1Effect
      return hr;
  }
  
@@ -163,7 +173,7 @@
          REFGUID shader_id, const BYTE *buffer, UINT32 buffer_size)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3414,7 +3416,7 @@
+@@ -3414,7 +3416,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_LoadComputeShader(ID2D1Effec
      return hr;
  }
  
@@ -172,7 +182,7 @@
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
      struct d2d_device *device = effect_context->device_context->device;
-@@ -3424,7 +3426,7 @@
+@@ -3424,7 +3426,7 @@ static BOOL STDMETHODCALLTYPE d2d_effect_context_IsShaderLoaded(ID2D1EffectConte
      return d2d_device_get_indexed_object(&device->shaders, shader_id, NULL);
  }
  
@@ -181,7 +191,7 @@
          const GUID *id,  const D2D1_RESOURCE_TEXTURE_PROPERTIES *texture_properties,
          const BYTE *data, const UINT32 *strides, UINT32 data_size, ID2D1ResourceTexture **texture)
  {
-@@ -3450,7 +3452,7 @@
+@@ -3450,7 +3452,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateResourceTexture(ID2D1E
      return hr;
  }
  
@@ -190,7 +200,7 @@
          const GUID *id, ID2D1ResourceTexture **texture)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3463,7 +3465,7 @@
+@@ -3463,7 +3465,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_FindResourceTexture(ID2D1Eff
      return S_OK;
  }
  
@@ -199,7 +209,7 @@
          const D2D1_VERTEX_BUFFER_PROPERTIES *buffer_properties, const GUID *id,
          const D2D1_CUSTOM_VERTEX_BUFFER_PROPERTIES *custom_buffer_properties,
          ID2D1VertexBuffer **buffer)
-@@ -3493,7 +3495,7 @@
+@@ -3493,7 +3495,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateVertexBuffer(ID2D1Effe
      return hr;
  }
  
@@ -208,7 +218,7 @@
          const GUID *id, ID2D1VertexBuffer **buffer)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3507,7 +3509,7 @@
+@@ -3507,7 +3509,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_FindVertexBuffer(ID2D1Effect
      return S_OK;
  }
  
@@ -217,7 +227,7 @@
          D2D1_COLOR_SPACE space, const BYTE *profile, UINT32 profile_size, ID2D1ColorContext **color_context)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3519,7 +3521,7 @@
+@@ -3519,7 +3521,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateColorContext(ID2D1Effe
              space, profile, profile_size, color_context);
  }
  
@@ -226,7 +236,7 @@
          const WCHAR *filename, ID2D1ColorContext **color_context)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3530,7 +3532,7 @@
+@@ -3530,7 +3532,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateColorContextFromFilena
              filename, color_context);
  }
  
@@ -235,7 +245,7 @@
          IWICColorContext *wic_color_context, ID2D1ColorContext **color_context)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3541,7 +3543,7 @@
+@@ -3541,7 +3543,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CreateColorContextFromWicCol
              wic_color_context, color_context);
  }
  
@@ -244,7 +254,7 @@
          D2D1_FEATURE feature, void *data, UINT32 data_size)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3563,7 +3565,7 @@
+@@ -3563,7 +3565,7 @@ static HRESULT STDMETHODCALLTYPE d2d_effect_context_CheckFeatureSupport(ID2D1Eff
              d3d11_feature, data, data_size);
  }
  
@@ -253,7 +263,7 @@
          D2D1_BUFFER_PRECISION precision)
  {
      struct d2d_effect_context *effect_context = impl_from_ID2D1EffectContext(iface);
-@@ -3574,7 +3576,42 @@
+@@ -3574,7 +3576,42 @@ static BOOL STDMETHODCALLTYPE d2d_effect_context_IsBufferPrecisionSupported(ID2D
              precision);
  }
  
@@ -297,7 +307,7 @@
  {
      d2d_effect_context_QueryInterface,
      d2d_effect_context_AddRef,
-@@ -3600,6 +3637,9 @@
+@@ -3600,6 +3637,9 @@ static const ID2D1EffectContextVtbl d2d_effect_context_vtbl =
      d2d_effect_context_CreateColorContextFromWicColorContext,
      d2d_effect_context_CheckFeatureSupport,
      d2d_effect_context_IsBufferPrecisionSupported,
@@ -307,7 +317,7 @@
  };
  
  void d2d_effect_context_init(struct d2d_effect_context *effect_context, struct d2d_device_context *device_context)
-@@ -3620,7 +3660,7 @@
+@@ -3620,7 +3660,7 @@ static void d2d_effect_cleanup(struct d2d_effect *effect)
              ID2D1Image_Release(effect->inputs[i]);
      }
      free(effect->inputs);
@@ -316,7 +326,7 @@
      if (effect->graph)
          ID2D1TransformGraph_Release(&effect->graph->ID2D1TransformGraph_iface);
      d2d_effect_properties_cleanup(&effect->properties);
-@@ -4535,7 +4575,7 @@
+@@ -4535,7 +4575,7 @@ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effec
  
      if (!(object = calloc(1, sizeof(*object))))
      {
@@ -325,7 +335,7 @@
          return E_OUTOFMEMORY;
      }
  
-@@ -4575,7 +4615,7 @@
+@@ -4575,7 +4615,7 @@ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effec
      else
          object->impl = (ID2D1EffectImpl *)impl;
  
@@ -334,9 +344,11 @@
              &object->graph->ID2D1TransformGraph_iface)))
      {
          WARN("Failed to initialize effect, hr %#lx.\n", hr);
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 793a296..dc9bb36 100644
 --- a/include/Makefile.in
 +++ b/include/Makefile.in
-@@ -111,6 +111,7 @@
+@@ -120,6 +120,7 @@ SOURCES = \
  	d2d1_2.idl \
  	d2d1_3.idl \
  	d2d1effectauthor.idl \
@@ -344,6 +356,9 @@
  	d2d1effects.idl \
  	d2d1effects_1.idl \
  	d2d1effects_2.idl \
+diff --git a/include/d2d1effectauthor_1.idl b/include/d2d1effectauthor_1.idl
+new file mode 100644
+index 0000000..527b066
 --- /dev/null
 +++ b/include/d2d1effectauthor_1.idl
 @@ -0,0 +1,54 @@
@@ -401,9 +416,11 @@
 +        [out] ID2D1ColorContext1 **color_context
 +    );
 +}
+diff --git a/libs/uuid/d2d.c b/libs/uuid/d2d.c
+index 532ecbf..dfb7f76 100644
 --- a/libs/uuid/d2d.c
 +++ b/libs/uuid/d2d.c
-@@ -19,4 +19,4 @@
+@@ -27,4 +27,4 @@
  #include "d3d10_1.h"
  #include "initguid.h"
  #include "d2d1_3.h"

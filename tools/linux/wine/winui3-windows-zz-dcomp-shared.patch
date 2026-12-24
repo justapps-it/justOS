@@ -1,18 +1,20 @@
-dcomp: the handle of a visual shared between WinUI's own compositor and this one
-(function 1040), and the interface of a device for it, which says what it is called with.
+winui3-windows-zz-dcomp-shared
+
+The handle of a visual that WinUI's own compositor shares with dcomp.
 
 diff --git a/dlls/dcomp/Makefile.in b/dlls/dcomp/Makefile.in
+index 6823dbf..b1676be 100644
 --- a/dlls/dcomp/Makefile.in
 +++ b/dlls/dcomp/Makefile.in
-@@ -8,6 +8,7 @@
+@@ -8,5 +8,6 @@ SOURCES = \
  	compositor.c \
  	device.c \
  	prop.c \
 +	shared.c \
  	surface.c \
- 	visual.c \
- 	version.rc
+ 	visual.c
 diff --git a/dlls/dcomp/dcomp.spec b/dlls/dcomp/dcomp.spec
+index b8f9b25..2faecfc 100644
 --- a/dlls/dcomp/dcomp.spec
 +++ b/dlls/dcomp/dcomp.spec
 @@ -5,7 +5,7 @@
@@ -25,9 +27,10 @@ diff --git a/dlls/dcomp/dcomp.spec b/dlls/dcomp/dcomp.spec
  1042 stub @
  
 diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
+index 3e350f9..5f201ca 100644
 --- a/dlls/dcomp/dcomp_private.h
 +++ b/dlls/dcomp/dcomp_private.h
-@@ -96,6 +96,19 @@
+@@ -96,6 +96,19 @@ HRESULT target_create(IUnknown *device, HWND hwnd, BOOL topmost, IDCompositionTa
  void compose_device(IUnknown *device);
  void layout_window(HWND hwnd);
  
@@ -48,9 +51,10 @@ diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
  {
      D2D_MATRIX_3X2_F m;
 diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
+index dc77236..5b821ed 100644
 --- a/dlls/dcomp/device.c
 +++ b/dlls/dcomp/device.c
-@@ -122,6 +122,9 @@
+@@ -122,6 +122,9 @@ static HRESULT device_query(struct composition_device *device, REFIID iid, void
      else if (!device->first && (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionDevice2)
              || IsEqualGUID(iid, &IID_IDCompositionDesktopDevice)))
          *out = &device->IDCompositionDesktopDevice_iface;
@@ -60,7 +64,7 @@ diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
      else
      {
          FIXME("%s not implemented.\n", debugstr_guid(iid));
-@@ -138,6 +141,7 @@
+@@ -138,6 +141,7 @@ static ULONG device_release(struct composition_device *device)
  
      if (!refcount)
      {
@@ -68,7 +72,7 @@ diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
          if (device->rendering_device) IUnknown_Release(device->rendering_device);
          free(device);
      }
-@@ -198,6 +202,7 @@
+@@ -198,6 +202,7 @@ static HRESULT STDMETHODCALLTYPE device_Commit(IDCompositionDevice *iface)
  {
      TRACE("iface %p.\n", iface);
      compose_device((IUnknown *)impl_from_IDCompositionDevice(iface));
@@ -76,7 +80,7 @@ diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
      return S_OK;
  }
  
-@@ -377,6 +382,7 @@
+@@ -377,6 +382,7 @@ static HRESULT STDMETHODCALLTYPE desktop_device_Commit(IDCompositionDesktopDevic
  {
      TRACE("iface %p.\n", iface);
      compose_device((IUnknown *)impl_from_IDCompositionDesktopDevice(iface));
@@ -84,7 +88,7 @@ diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
      return S_OK;
  }
  
-@@ -599,6 +605,10 @@
+@@ -599,6 +605,10 @@ HRESULT WINAPI DllCanUnloadNow(void)
  HRESULT WINAPI dcomp_undocumented(void *p1, void *p2, void *p3, void *p4)
  {
      FIXME("%p, %p, %p, %p.\n", p1, p2, p3, p4);
@@ -95,272 +99,9 @@ diff --git a/dlls/dcomp/device.c b/dlls/dcomp/device.c
  
      return E_NOTIMPL;
  }
-diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
---- a/dlls/dcomp/visual.c
-+++ b/dlls/dcomp/visual.c
-@@ -44,6 +44,15 @@
-     IUnknown *bitmap_texture;
-     ID2D1DeviceContext *bitmap_context;
-     D2D1_ALPHA_MODE bitmap_alpha;
-+    struct shared *shared;
-+};
-+
-+/* A visual known by a handle, and what another compositor of the program puts in it. */
-+struct shared
-+{
-+    struct list entry;
-+    WCHAR name[64];
-+    struct visual *visual;  /* not a reference */
- };
- 
- /* A window: what is drawn below its child windows, and above. */
-@@ -64,12 +73,16 @@
-     IDCompositionTarget IDCompositionTarget_iface;
-     LONG refcount;
-     IUnknown *device;       /* the composition device; not a reference */
--    struct window *window;
-+    struct window *window;  /* or a shared visual */
-+    struct visual *shared;
-+    struct list shared_entry;
-     BOOL topmost;
-     struct visual *root;
- };
- 
- static struct list windows = LIST_INIT(windows);
-+static struct list shared_visuals = LIST_INIT(shared_visuals);
-+static struct list shared_targets = LIST_INIT(shared_targets);
- static BOOL watching;
- 
- static CRITICAL_SECTION_DEBUG dcomp_cs_debug =
-@@ -80,7 +93,13 @@
- };
- CRITICAL_SECTION dcomp_cs = {&dcomp_cs_debug, -1, 0, 0, 0, 0};
- 
--static const IDCompositionVisual3Vtbl visual_vtbl;
-+/* The Windows App SDK's interface of a visual has more methods. */
-+struct visual_vtbl
-+{
-+    IDCompositionVisual3Vtbl known;
-+    const void *more[34];
-+};
-+static const struct visual_vtbl visual_vtbl;
- 
- static inline struct visual *impl_from_IDCompositionVisual3(IDCompositionVisual3 *iface)
- {
-@@ -534,6 +553,27 @@
-     if (found) ID3D11Device_Release(found);
- }
- 
-+static BOOL contains(struct visual *visual, struct visual *wanted)
-+{
-+    struct visual *child;
-+
-+    if (!visual || visual == wanted) return !!visual;
-+    LIST_FOR_EACH_ENTRY(child, &visual->children, struct visual, entry) if (contains(child, wanted)) return TRUE;
-+    return FALSE;
-+}
-+
-+/* Whether what a device drew is in a window, itself or by a shared visual. */
-+static BOOL target_has_device(struct target *target, IUnknown *device)
-+{
-+    struct target *shared;
-+
-+    if (!target) return FALSE;
-+    if (target->device == device) return TRUE;
-+    LIST_FOR_EACH_ENTRY(shared, &shared_targets, struct target, shared_entry)
-+        if (shared->device == device && contains(target->root, shared->shared)) return TRUE;
-+    return FALSE;
-+}
-+
- void compose_device(IUnknown *device)
- {
-     struct window *window;
-@@ -544,7 +584,7 @@
-     {
-         for (i = 0; i < ARRAY_SIZE(window->targets); ++i)
-         {
--            if (!window->targets[i] || window->targets[i]->device != device) continue;
-+            if (!target_has_device(window->targets[i], device)) continue;
-             compose_window(window);
-             break;
-         }
-@@ -582,7 +622,7 @@
- {
-     if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionVisual)
-             || IsEqualGUID(iid, &IID_IDCompositionVisual2) || IsEqualGUID(iid, &IID_IDCompositionVisualDebug)
--            || IsEqualGUID(iid, &IID_IDCompositionVisual3))
-+            || IsEqualGUID(iid, &IID_IDCompositionVisual3) || IsEqualGUID(iid, &IID_shared_visual))
-     {
-         IDCompositionVisual3_AddRef(iface);
-         *out = iface;
-@@ -613,6 +653,11 @@
-     if (!refcount)
-     {
-         EnterCriticalSection(&dcomp_cs);
-+        if (visual->shared)
-+        {
-+            list_remove(&visual->shared->entry);
-+            free(visual->shared);
-+        }
-         while (!list_empty(&visual->children)) remove_child(LIST_ENTRY(list_head(&visual->children), struct visual, entry));
-         LeaveCriticalSection(&dcomp_cs);
-         visual_drop_bitmap(visual);
-@@ -907,8 +952,31 @@
-     return S_OK;
- }
- 
--static const IDCompositionVisual3Vtbl visual_vtbl =
-+/* Sizes and input, as far as their names tell: nothing here is needed to draw. */
-+static HRESULT visual_more(IDCompositionVisual3 *iface, unsigned int method, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
- {
-+    FIXME("iface %p, method %u (%#Ix, %#Ix, %#Ix).\n", iface, method, a, b, c);
-+    return S_OK;
-+}
-+
-+#define METHODS \
-+    METHOD(34) METHOD(35) METHOD(36) METHOD(37) METHOD(38) METHOD(39) METHOD(40) METHOD(41) \
-+    METHOD(42) METHOD(43) METHOD(44) METHOD(45) METHOD(46) METHOD(47) METHOD(48) METHOD(49) \
-+    METHOD(50) METHOD(51) METHOD(52) METHOD(53) METHOD(54) METHOD(55) METHOD(56) METHOD(57) \
-+    METHOD(58) METHOD(59) METHOD(60) METHOD(61) METHOD(62) METHOD(63) METHOD(64) METHOD(65) \
-+    METHOD(66) METHOD(67)
-+
-+#define METHOD(n) \
-+static HRESULT STDMETHODCALLTYPE visual_method_##n(IDCompositionVisual3 *iface, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c) \
-+{ \
-+    return visual_more(iface, n, a, b, c); \
-+}
-+METHODS
-+#undef METHOD
-+
-+static const struct visual_vtbl visual_vtbl =
-+{
-+  {
-     visual_QueryInterface,
-     visual_AddRef,
-     visual_Release,
-@@ -943,6 +1011,12 @@
-     visual_SetTransform3DObject,
-     visual_SetTransform3D,
-     visual_SetVisible,
-+  },
-+  {
-+#define METHOD(n) visual_method_##n,
-+    METHODS
-+#undef METHOD
-+  }
- };
- 
- void visual_set_fill(IDCompositionVisual3 *iface, const struct fill *fill)
-@@ -958,7 +1032,7 @@
- 
-     if (!out) return E_INVALIDARG;
-     if (!(visual = calloc(1, sizeof(*visual)))) return E_OUTOFMEMORY;
--    visual->IDCompositionVisual3_iface.lpVtbl = &visual_vtbl;
-+    visual->IDCompositionVisual3_iface.lpVtbl = &visual_vtbl.known;
-     visual->refcount = 1;
-     visual->opacity = 1.0f;
-     visual->matrix = make_matrix(1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
-@@ -1002,8 +1076,13 @@
-     if (!refcount)
-     {
-         EnterCriticalSection(&dcomp_cs);
--        window->targets[target->topmost] = NULL;
--        if (!window->targets[!target->topmost])
-+        if (target->shared)
-+        {
-+            list_remove(&target->shared_entry);
-+            if (target->root && target->root->parent == target->shared) remove_child(target->root);
-+        }
-+        else window->targets[target->topmost] = NULL;
-+        if (window && !window->targets[!target->topmost])
-         {
-             list_remove(&window->entry);
-             window_release_output(window);
-@@ -1011,6 +1090,7 @@
-         }
-         LeaveCriticalSection(&dcomp_cs);
-         if (target->root) IDCompositionVisual3_Release(&target->root->IDCompositionVisual3_iface);
-+        if (target->shared) IDCompositionVisual3_Release(&target->shared->IDCompositionVisual3_iface);
-         free(target);
-     }
-     return refcount;
-@@ -1028,6 +1108,16 @@
-     EnterCriticalSection(&dcomp_cs);
-     old = target->root;
-     target->root = root;
-+    if (target->shared && old != root)
-+    {
-+        if (old && old->parent == target->shared) remove_child(old);
-+        if (root && !root->parent)
-+        {
-+            IDCompositionVisual3_AddRef(&root->IDCompositionVisual3_iface);
-+            root->parent = target->shared;
-+            list_add_tail(&target->shared->children, &root->entry);
-+        }
-+    }
-     LeaveCriticalSection(&dcomp_cs);
-     if (old) IDCompositionVisual3_Release(&old->IDCompositionVisual3_iface);
-     return S_OK;
-@@ -1121,3 +1211,57 @@
-     if (FAILED(hr)) free(target);
-     return hr;
- }
-+
-+/* The visual with a name: the one there is, or a new one. */
-+HRESULT shared_visual_open(const WCHAR *name, IDCompositionVisual3 **out)
-+{
-+    struct shared *shared;
-+    HRESULT hr;
-+
-+    *out = NULL;
-+    EnterCriticalSection(&dcomp_cs);
-+    LIST_FOR_EACH_ENTRY(shared, &shared_visuals, struct shared, entry)
-+    {
-+        if (wcscmp(shared->name, name) || !shared->visual->refcount) continue;
-+        *out = &shared->visual->IDCompositionVisual3_iface;
-+        IDCompositionVisual3_AddRef(*out);
-+        LeaveCriticalSection(&dcomp_cs);
-+        return S_OK;
-+    }
-+    if (!(shared = calloc(1, sizeof(*shared)))) hr = E_OUTOFMEMORY;
-+    else if (SUCCEEDED(hr = visual_create(out)))
-+    {
-+        lstrcpynW(shared->name, name, ARRAY_SIZE(shared->name));
-+        shared->visual = impl_from_IDCompositionVisual3(*out);
-+        shared->visual->shared = shared;
-+        list_add_tail(&shared_visuals, &shared->entry);
-+    }
-+    else free(shared);
-+    LeaveCriticalSection(&dcomp_cs);
-+    return hr;
-+}
-+
-+/* A target whose root goes into a shared visual. */
-+HRESULT shared_target_open(IUnknown *device, const WCHAR *name, IDCompositionTarget **out)
-+{
-+    IDCompositionVisual3 *visual;
-+    struct target *target;
-+    HRESULT hr;
-+
-+    *out = NULL;
-+    if (FAILED(hr = shared_visual_open(name, &visual))) return hr;
-+    if (!(target = calloc(1, sizeof(*target))))
-+    {
-+        IDCompositionVisual3_Release(visual);
-+        return E_OUTOFMEMORY;
-+    }
-+    target->IDCompositionTarget_iface.lpVtbl = &target_vtbl;
-+    target->refcount = 1;
-+    target->device = device;
-+    target->shared = impl_from_IDCompositionVisual3(visual);
-+    EnterCriticalSection(&dcomp_cs);
-+    list_add_tail(&shared_targets, &target->shared_entry);
-+    LeaveCriticalSection(&dcomp_cs);
-+    *out = &target->IDCompositionTarget_iface;
-+    return S_OK;
-+}
 diff --git a/dlls/dcomp/shared.c b/dlls/dcomp/shared.c
 new file mode 100644
+index 0000000..e4ac166
 --- /dev/null
 +++ b/dlls/dcomp/shared.c
 @@ -0,0 +1,335 @@
@@ -698,4 +439,269 @@ new file mode 100644
 +    if (IsEqualGUID(iid, &IID_composition_device3))
 +        return probe_create(device, iid, sizeof(IDCompositionDevice2Vtbl) / sizeof(void *), "device 3, effect", out);
 +    return probe_create(device, iid, sizeof(IDCompositionDesktopDeviceVtbl) / sizeof(void *), "device", out);
++}
+diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
+index 036a0c9..4b15ca8 100644
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -44,6 +44,15 @@ struct visual
+     IUnknown *bitmap_texture;
+     ID2D1DeviceContext *bitmap_context;
+     D2D1_ALPHA_MODE bitmap_alpha;
++    struct shared *shared;
++};
++
++/* A visual known by a handle, and what another compositor of the program puts in it. */
++struct shared
++{
++    struct list entry;
++    WCHAR name[64];
++    struct visual *visual;  /* not a reference */
+ };
+ 
+ /* A window: what is drawn below its child windows, and above. */
+@@ -64,12 +73,16 @@ struct target
+     IDCompositionTarget IDCompositionTarget_iface;
+     LONG refcount;
+     IUnknown *device;       /* the composition device; not a reference */
+-    struct window *window;
++    struct window *window;  /* or a shared visual */
++    struct visual *shared;
++    struct list shared_entry;
+     BOOL topmost;
+     struct visual *root;
+ };
+ 
+ static struct list windows = LIST_INIT(windows);
++static struct list shared_visuals = LIST_INIT(shared_visuals);
++static struct list shared_targets = LIST_INIT(shared_targets);
+ static BOOL watching;
+ 
+ static CRITICAL_SECTION_DEBUG dcomp_cs_debug =
+@@ -80,7 +93,13 @@ static CRITICAL_SECTION_DEBUG dcomp_cs_debug =
+ };
+ CRITICAL_SECTION dcomp_cs = {&dcomp_cs_debug, -1, 0, 0, 0, 0};
+ 
+-static const IDCompositionVisual3Vtbl visual_vtbl;
++/* The Windows App SDK's interface of a visual has more methods. */
++struct visual_vtbl
++{
++    IDCompositionVisual3Vtbl known;
++    const void *more[34];
++};
++static const struct visual_vtbl visual_vtbl;
+ 
+ static inline struct visual *impl_from_IDCompositionVisual3(IDCompositionVisual3 *iface)
+ {
+@@ -534,6 +553,27 @@ static void compose_window(struct window *window)
+     if (found) ID3D11Device_Release(found);
+ }
+ 
++static BOOL contains(struct visual *visual, struct visual *wanted)
++{
++    struct visual *child;
++
++    if (!visual || visual == wanted) return !!visual;
++    LIST_FOR_EACH_ENTRY(child, &visual->children, struct visual, entry) if (contains(child, wanted)) return TRUE;
++    return FALSE;
++}
++
++/* Whether what a device drew is in a window, itself or by a shared visual. */
++static BOOL target_has_device(struct target *target, IUnknown *device)
++{
++    struct target *shared;
++
++    if (!target) return FALSE;
++    if (target->device == device) return TRUE;
++    LIST_FOR_EACH_ENTRY(shared, &shared_targets, struct target, shared_entry)
++        if (shared->device == device && contains(target->root, shared->shared)) return TRUE;
++    return FALSE;
++}
++
+ void compose_device(IUnknown *device)
+ {
+     struct window *window;
+@@ -544,7 +584,7 @@ void compose_device(IUnknown *device)
+     {
+         for (i = 0; i < ARRAY_SIZE(window->targets); ++i)
+         {
+-            if (!window->targets[i] || window->targets[i]->device != device) continue;
++            if (!target_has_device(window->targets[i], device)) continue;
+             compose_window(window);
+             break;
+         }
+@@ -582,7 +622,7 @@ static HRESULT STDMETHODCALLTYPE visual_QueryInterface(IDCompositionVisual3 *ifa
+ {
+     if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionVisual)
+             || IsEqualGUID(iid, &IID_IDCompositionVisual2) || IsEqualGUID(iid, &IID_IDCompositionVisualDebug)
+-            || IsEqualGUID(iid, &IID_IDCompositionVisual3))
++            || IsEqualGUID(iid, &IID_IDCompositionVisual3) || IsEqualGUID(iid, &IID_shared_visual))
+     {
+         IDCompositionVisual3_AddRef(iface);
+         *out = iface;
+@@ -613,6 +653,11 @@ static ULONG STDMETHODCALLTYPE visual_Release(IDCompositionVisual3 *iface)
+     if (!refcount)
+     {
+         EnterCriticalSection(&dcomp_cs);
++        if (visual->shared)
++        {
++            list_remove(&visual->shared->entry);
++            free(visual->shared);
++        }
+         while (!list_empty(&visual->children)) remove_child(LIST_ENTRY(list_head(&visual->children), struct visual, entry));
+         LeaveCriticalSection(&dcomp_cs);
+         visual_drop_bitmap(visual);
+@@ -907,8 +952,31 @@ static HRESULT STDMETHODCALLTYPE visual_SetVisible(IDCompositionVisual3 *iface,
+     return S_OK;
+ }
+ 
+-static const IDCompositionVisual3Vtbl visual_vtbl =
++/* Sizes and input, as far as their names tell: nothing here is needed to draw. */
++static HRESULT visual_more(IDCompositionVisual3 *iface, unsigned int method, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
+ {
++    FIXME("iface %p, method %u (%#Ix, %#Ix, %#Ix).\n", iface, method, a, b, c);
++    return S_OK;
++}
++
++#define METHODS \
++    METHOD(34) METHOD(35) METHOD(36) METHOD(37) METHOD(38) METHOD(39) METHOD(40) METHOD(41) \
++    METHOD(42) METHOD(43) METHOD(44) METHOD(45) METHOD(46) METHOD(47) METHOD(48) METHOD(49) \
++    METHOD(50) METHOD(51) METHOD(52) METHOD(53) METHOD(54) METHOD(55) METHOD(56) METHOD(57) \
++    METHOD(58) METHOD(59) METHOD(60) METHOD(61) METHOD(62) METHOD(63) METHOD(64) METHOD(65) \
++    METHOD(66) METHOD(67)
++
++#define METHOD(n) \
++static HRESULT STDMETHODCALLTYPE visual_method_##n(IDCompositionVisual3 *iface, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c) \
++{ \
++    return visual_more(iface, n, a, b, c); \
++}
++METHODS
++#undef METHOD
++
++static const struct visual_vtbl visual_vtbl =
++{
++  {
+     visual_QueryInterface,
+     visual_AddRef,
+     visual_Release,
+@@ -943,6 +1011,12 @@ static const IDCompositionVisual3Vtbl visual_vtbl =
+     visual_SetTransform3DObject,
+     visual_SetTransform3D,
+     visual_SetVisible,
++  },
++  {
++#define METHOD(n) visual_method_##n,
++    METHODS
++#undef METHOD
++  }
+ };
+ 
+ void visual_set_fill(IDCompositionVisual3 *iface, const struct fill *fill)
+@@ -958,7 +1032,7 @@ HRESULT visual_create(IDCompositionVisual3 **out)
+ 
+     if (!out) return E_INVALIDARG;
+     if (!(visual = calloc(1, sizeof(*visual)))) return E_OUTOFMEMORY;
+-    visual->IDCompositionVisual3_iface.lpVtbl = &visual_vtbl;
++    visual->IDCompositionVisual3_iface.lpVtbl = &visual_vtbl.known;
+     visual->refcount = 1;
+     visual->opacity = 1.0f;
+     visual->matrix = make_matrix(1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+@@ -1002,8 +1076,13 @@ static ULONG STDMETHODCALLTYPE target_Release(IDCompositionTarget *iface)
+     if (!refcount)
+     {
+         EnterCriticalSection(&dcomp_cs);
+-        window->targets[target->topmost] = NULL;
+-        if (!window->targets[!target->topmost])
++        if (target->shared)
++        {
++            list_remove(&target->shared_entry);
++            if (target->root && target->root->parent == target->shared) remove_child(target->root);
++        }
++        else window->targets[target->topmost] = NULL;
++        if (window && !window->targets[!target->topmost])
+         {
+             list_remove(&window->entry);
+             window_release_output(window);
+@@ -1011,6 +1090,7 @@ static ULONG STDMETHODCALLTYPE target_Release(IDCompositionTarget *iface)
+         }
+         LeaveCriticalSection(&dcomp_cs);
+         if (target->root) IDCompositionVisual3_Release(&target->root->IDCompositionVisual3_iface);
++        if (target->shared) IDCompositionVisual3_Release(&target->shared->IDCompositionVisual3_iface);
+         free(target);
+     }
+     return refcount;
+@@ -1028,6 +1108,16 @@ static HRESULT STDMETHODCALLTYPE target_SetRoot(IDCompositionTarget *iface, IDCo
+     EnterCriticalSection(&dcomp_cs);
+     old = target->root;
+     target->root = root;
++    if (target->shared && old != root)
++    {
++        if (old && old->parent == target->shared) remove_child(old);
++        if (root && !root->parent)
++        {
++            IDCompositionVisual3_AddRef(&root->IDCompositionVisual3_iface);
++            root->parent = target->shared;
++            list_add_tail(&target->shared->children, &root->entry);
++        }
++    }
+     LeaveCriticalSection(&dcomp_cs);
+     if (old) IDCompositionVisual3_Release(&old->IDCompositionVisual3_iface);
+     return S_OK;
+@@ -1121,3 +1211,57 @@ HRESULT target_create(IUnknown *device, HWND hwnd, BOOL topmost, IDCompositionTa
+     if (FAILED(hr)) free(target);
+     return hr;
+ }
++
++/* The visual with a name: the one there is, or a new one. */
++HRESULT shared_visual_open(const WCHAR *name, IDCompositionVisual3 **out)
++{
++    struct shared *shared;
++    HRESULT hr;
++
++    *out = NULL;
++    EnterCriticalSection(&dcomp_cs);
++    LIST_FOR_EACH_ENTRY(shared, &shared_visuals, struct shared, entry)
++    {
++        if (wcscmp(shared->name, name) || !shared->visual->refcount) continue;
++        *out = &shared->visual->IDCompositionVisual3_iface;
++        IDCompositionVisual3_AddRef(*out);
++        LeaveCriticalSection(&dcomp_cs);
++        return S_OK;
++    }
++    if (!(shared = calloc(1, sizeof(*shared)))) hr = E_OUTOFMEMORY;
++    else if (SUCCEEDED(hr = visual_create(out)))
++    {
++        lstrcpynW(shared->name, name, ARRAY_SIZE(shared->name));
++        shared->visual = impl_from_IDCompositionVisual3(*out);
++        shared->visual->shared = shared;
++        list_add_tail(&shared_visuals, &shared->entry);
++    }
++    else free(shared);
++    LeaveCriticalSection(&dcomp_cs);
++    return hr;
++}
++
++/* A target whose root goes into a shared visual. */
++HRESULT shared_target_open(IUnknown *device, const WCHAR *name, IDCompositionTarget **out)
++{
++    IDCompositionVisual3 *visual;
++    struct target *target;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = shared_visual_open(name, &visual))) return hr;
++    if (!(target = calloc(1, sizeof(*target))))
++    {
++        IDCompositionVisual3_Release(visual);
++        return E_OUTOFMEMORY;
++    }
++    target->IDCompositionTarget_iface.lpVtbl = &target_vtbl;
++    target->refcount = 1;
++    target->device = device;
++    target->shared = impl_from_IDCompositionVisual3(visual);
++    EnterCriticalSection(&dcomp_cs);
++    list_add_tail(&shared_targets, &target->shared_entry);
++    LeaveCriticalSection(&dcomp_cs);
++    *out = &target->IDCompositionTarget_iface;
++    return S_OK;
 +}

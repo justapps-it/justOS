@@ -474,8 +474,10 @@ Com'è fatto: `system/apps/winrun/src/pe.rs` (il caricatore),
 ### Wine
 
 `winrun` basta ai programmi piccoli. I programmi Windows veri (controlli
-comuni, registro, processi, installatori) li esegue **Wine 10** di Debian,
-senza modifiche, sopra lo strato Linux. Wine è **nell'immagine di disco di
+comuni, registro, processi, installatori) li esegue **Wine 11.23**, sopra lo
+strato Linux: `tools/linux/winebuild.sh` lo costruisce dai suoi sorgenti con
+le modifiche di `tools/linux/wine/`, una per file (il `README.md` dice come
+cambiarle). Wine è **nell'immagine di disco di
 serie** (`make`, e `justos-img.zip` delle release), a 64 bit e con le DLL per
 i programmi a 32 bit: un doppio clic su un `.exe` nell'app File lo avvia
 senza installare nulla. Per questo l'immagine è da 5 GiB (vedi sotto).
@@ -576,10 +578,8 @@ programma funzioni: i programmi grandi possono usare parti di Windows che
 Wine non ha, o chiamate di Linux che il kernel non fa ancora. Il suono passa da `winepulse.drv` e dal server PulseAudio
 del kernel (vedi sopra), in uscita (WASAPI, `waveOut`) e in entrata (la
 cattura di WASAPI, dal microfono, con il suo permesso): lo prova
-`make test-wine-audio`. Gli appunti sono condivisi con justOS: il driver
-Wayland di Wine 10.0 non li aveva, li aggiunge
-`tools/linux/wine/winewayland-clipboard.patch` (testo). Mancano ancora le
-icone nell'area di notifica.
+`make test-wine-audio`. Gli appunti sono condivisi con justOS (il testo).
+Mancano ancora le icone nell'area di notifica.
 
 **Grafica 3D, con il processore.** Con Wine l'immagine porta Mesa di
 Debian (`libegl-mesa0`, `libgl1-mesa-dri`, `mesa-vulkan-drivers` in
@@ -625,7 +625,7 @@ EXECBUFFER con le sync file), più il sysfs con cui libdrm lo trova.
   senza GPU) Mesa torna a llvmpipe da sola.
 - **Programmi Windows**: Direct3D 9, 10 e 11 con DXVK (Vulkan) o con wined3d
   (OpenGL, quindi zink), Direct3D 12 con vkd3d, Vulkan con winevulkan: il
-  driver Wayland di Wine è costruito con Vulkan (`tools/linux/winentdll.sh`).
+  driver Wayland di Wine è costruito con Vulkan (`tools/linux/winebuild.sh`).
 
 I test GUI con `# gpu: venus` nel file dei passi usano un QEMU costruito da
 `scripts/build-qemu-venus.sh` (QEMU 10.1, virglrenderer 1.3, una patch per
@@ -685,16 +685,14 @@ fotogrammi al secondo a 256×256); il kernel non attiva ancora AVX (salva
 solo lo stato SSE), quindi llvmpipe lavora a 128 bit invece che a 256.
 
 **.NET e HTML: Wine Mono e Wine Gecko.** `tools/linux/wineaddons.sh` mette
-nell'immagine Wine Mono 9.4.0 e Wine Gecko 2.47.4 (a 64 e a 32 bit), le
-versioni che Wine 10.0 chiede, scaricate da dl.winehq.org e controllate con
+nell'immagine Wine Mono 11.3.0 e Wine Gecko 2.47.4 (a 64 e a 32 bit), le
+versioni che Wine 11.23 chiede, scaricate da dl.winehq.org e controllate con
 lo SHA-256 (gli `.msi` della stessa versione hanno le somme scritte in
 `appwiz.cpl` di Wine). Stanno in `/usr/share/wine/mono` e
 `/usr/share/wine/gecko`, dove Wine li cerca per primi e li usa senza
 copiarli nel disco `C:`; `/usr/share/wine/ADDONS` dice licenze (Mono: LGPL,
 MIT, MS-PL, zlib; Gecko: MPL 2.0, tutte permettono di ridistribuirli) e
-dove sono i sorgenti. Una facciata di Mono ha un nome più lungo dei 56 byte
-di JustFS e resta fuori (`System.Security.Cryptography.Encryption.ECDiffieHellman.dll`,
-per un'API che Mono non ha). Provati: un programma .NET da console a 64 e a
+dove sono i sorgenti. Provati: un programma .NET da console a 64 e a
 32 bit e uno WinForms (`scripts/compat/wftest.cs`, una finestra con
 un'etichetta e un pulsante), e una pagina HTML in Wine Internet Explorer
 (Gecko, cioè `mshtml`, che usano anche i programmi con pagine dentro). I
@@ -731,8 +729,7 @@ nessuna scheda di rete.
 **Programmi a 32 bit.** Wine li esegue nel suo modo "nuovo WoW64": il
 caricatore resta a 64 bit e passa al codice a 32 bit cambiando segmento,
 senza librerie Linux a 32 bit. Servono solo le DLL a 32 bit, che
-`tools/linux/debroot.py` prende dal pacchetto `libwine` per i386 della stessa
-versione (controllando lo SHA-256) e mette in
+`tools/linux/winebuild.sh` costruisce con quelle a 64 e mette in
 `/usr/lib/x86_64-linux-gnu/wine/i386-windows`. Il kernel fa la sua parte
 con i selettori di Linux (0x23 codice a 32 bit, 0x2b dati, 0x33 codice a
 64 bit), tre descrittori TLS per thread (`set_thread_area`, anche da
@@ -750,7 +747,7 @@ nessun controllo.
 
 **AutoCAD 2027.** L'installatore web arriva molto avanti: mostra la sua
 finestra con la barra, estrae ODIS (trova le sue librerie grazie al
-`privatePath` di `Setup.exe.config`, vedi `tools/linux/winentdll.sh`),
+`privatePath` di `Setup.exe.config`, `ntdll-privatepath.patch`),
 controlla le firme di Autodesk e avvia l'installatore vero (`Installer.exe`,
 DDA). La sua interfaccia, un'app Electron, si chiude pochi secondi dopo aver
 cominciato a disegnarsi, e l'installazione si ferma lì. Per arrivarci il
@@ -772,7 +769,7 @@ disegnare Chromium, Chrome ed Edge nel processo del browser (riconosciuti
 anche quando lo snapshot di V8 sta nella cartella col numero di versione).
 Telegram Desktop si installa (`/VERYSILENT`) e arriva alla schermata di
 benvenuto: si chiudeva subito perché all'avvio crea un
-`Windows.Storage.Streams.DataWriter`, una classe WinRT che Wine 10.0 non ha
+`Windows.Storage.Streams.DataWriter`, una classe WinRT che Wine non ha
 (`windows-storage-datawriter.patch`, che tiene in memoria quel che si
 scrive). Zoom Workplace (l'MSI a 64 bit) mostra la sua finestra per entrare
 in una riunione; le tre finestre di aiuto di un pixel che apre non
@@ -784,7 +781,7 @@ raccolta solo dall'elenco dei caratteri del registro, che nomina i soli
 caratteri di Wine, e Chromium, non trovando né quello né un ripiego,
 richiedeva il carattere di sistema all'infinito finché lo stack finiva
 (0xC00000FD all'apertura della prima finestra). Con
-`tools/linux/wine/newer/dwrite.patch` la raccolta prende anche i
+`tools/linux/wine/dwrite-system-fonts.patch` la raccolta prende anche i
 caratteri copiati in `C:\windows\Fonts` (DejaVu, Liberation, Carlito,
 Caladea, Allo): Electron com'è pubblicato apre la sua finestra, e Visual
 Studio Code (l'installatore per utente, `/VERYSILENT`) si installa e apre
@@ -869,7 +866,7 @@ configurazione guidata (`scripts/gui/winapps38.steps`). Si fermava su
 `D3DKMTSetProcessSchedulingPriorityClass`, che in Wine mancava
 (`gdi32-d3dkmt-scheduling-priority.patch`), e l'anteprima restava senza
 swap chain perché `GetFrameLatencyWaitableObject` delle swap chain D3D11
-dava NULL (`dxgi-swapchain-frame-latency-waitable.patch`). L'installatore di Brave senza opzioni arriva a
+dava NULL in Wine 10. L'installatore di Brave senza opzioni arriva a
 "Installazione completata" e mette il browser in `C:\Program
 Files\BraveSoftware`; Brave apre la sua pagina "Nuova scheda"
 (`scripts/gui/winapps35.steps`). Con `--system-level` l'installatore si
@@ -924,8 +921,8 @@ dal browser (`scripts/gui/winapps31.steps`). L'installatore con `--silent`
 ha un errore noto anche su Windows ("InconsistentInstallerState"): Discord si
 avvia comunque con `Discord.exe --squirrel-firstrun`.
 
-**Direct2D e DirectWrite.** Sono quelli di Wine 11.23, costruiti dentro Wine
-10.0, con quello che nessun Wine fa (`tools/linux/wine/newer/`): i 64 effetti
+**Direct2D e DirectWrite.** Sono quelli di Wine, con quello che nessun Wine
+fa (`tools/linux/wine/d2d1-*.patch`): i 64 effetti
 di Windows 10 (sfocature, ombre, luci, matrici di colore, trasformazioni,
 fusioni, istogramma, tabelle di colore 3D) e quelli del programma, con i suoi
 shader di pixel e di calcolo; i livelli con maschera; i modi di fusione e di
@@ -937,7 +934,7 @@ metafile e la stampa. `scripts/gui/src/d2deffects.cpp` li prova uno per uno,
 guardando i pixel. Con questo DirectWrite i programmi con Qt 6.11 (KeePassXC
 2.8) mostrano il testo.
 
-**Finestre minimizzate.** Il driver Wayland di Wine 10 non chiedeva mai di
+**Finestre minimizzate.** Il driver Wayland di Wine non chiede mai di
 minimizzare una finestra: una finestra minimizzata dal suo programma (il
 suo pulsante, `ShowWindow(SW_MINIMIZE)`, o `start /min`) restava sullo
 schermo come la sua barra del titolo ridotta, una cornice vuota di 160x24
@@ -955,7 +952,7 @@ nella barra) torna sul desktop.
 | 7-Zip, Notepad++, WinSCP, PuTTY | si installano e si aprono, bordi giusti |
 | ShareX, Flow Launcher, ScreenToGif (WPF, .NET 8) | si aprono; ScreenToGif e Flow Launcher disegnano la propria barra del titolo (`OWN_TITLE`) |
 | PowerShell 7 | la console funziona |
-| Paint.NET 5.2 | chiede Windows 10 21H2: Wine dice ora 22H2 (`windows10-22h2.patch`); disegna la sua interfaccia con gli effetti di Direct2D e le animazioni di Windows (`uianimation-animate.patch`), e la tela con Windows.UI.Composition (`winui3-windows-ui-composition.patch`): si apre, con la tela e le finestre degli strumenti, ognuna al suo posto sopra la principale (`scripts/gui/paintnet.steps`) |
+| Paint.NET 5.2 | chiede Windows 10 21H2 (Wine dice 22H2); disegna la sua interfaccia con gli effetti di Direct2D e le animazioni di Windows (`uianimation-animate.patch`), e la tela con Windows.UI.Composition (`winui3-windows-ui-composition.patch`): si apre, con la tela e le finestre degli strumenti, ognuna al suo posto sopra la principale (`scripts/gui/paintnet.steps`) |
 | WinMerge 2.16 | si apre, con titolo e menu disegnati da sé |
 | Rainmeter | si installa e mostra il benvenuto e le skin |
 | Ditto | si installa |

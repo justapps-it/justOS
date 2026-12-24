@@ -1,108 +1,12 @@
-sppc: take licenses without a licensing service.
+sppc-licenses
 
-Microsoft 365's installer runs integrator.exe, which installs Office's
-licenses with SLInstallLicense; that was a stub, so integrator aborted
-and the installation stopped at 92% (error 17002, "Licenses
-Installation", 0x80000100). Licenses and product keys are now accepted
-and given an id made from their contents, and lookups find nothing, as
-on a machine where Office is licensed through an account.
+Licenses are taken without a licensing service, so Office's integrator
+installs them (Microsoft 365 at 92%, 17002).
 
-Word, Excel and PowerPoint then load their application policies at start
-(SLLoadApplicationPolicies, a stub, ended Word there); the context opens
-and each policy is not found, for the same reason.
-
-Authentication data, genuine information, product key ids, re-arming and
-plugins (SLSetAuthenticationData, the next stub Word reached, and the
-rest) follow the same rule: what is given is taken, what is asked for is
-not found.
-
---- a/dlls/sppc/sppc.spec	2026-12-11 00:45:15.115253183 +0000
-+++ b/dlls/sppc/sppc.spec	2026-12-11 00:49:14.522239038 +0000
-@@ -18,50 +18,50 @@
- @ stub SLpTriggerServiceWorker
- @ stub SLpVLActivateProduct
- @ stdcall SLClose(ptr)
--@ stub SLConsumeRight
-+@ stdcall SLConsumeRight(ptr ptr ptr wstr ptr)
- @ stub SLDepositMigrationBlob
- @ stub SLDepositOfflineConfirmationId
- @ stub SLDepositOfflineConfirmationIdEx
- @ stub SLDepositStoreToken
--@ stub SLFireEvent
-+@ stdcall SLFireEvent(ptr wstr ptr)
- @ stub SLGatherMigrationBlob
- @ stub SLGatherMigrationBlobEx
- @ stub SLGenerateOfflineInstallationId
- @ stub SLGenerateOfflineInstallationIdEx
--@ stub SLGetActiveLicenseInfo
--@ stub SLGetApplicationInformation
--@ stub SLGetApplicationPolicy
--@ stub SLGetAuthenticationResult
-+@ stdcall SLGetActiveLicenseInfo(ptr ptr ptr ptr)
-+@ stdcall SLGetApplicationInformation(ptr ptr wstr ptr ptr ptr)
-+@ stdcall SLGetApplicationPolicy(ptr wstr ptr ptr ptr)
-+@ stdcall SLGetAuthenticationResult(ptr ptr ptr)
- @ stub SLGetEncryptedPIDEx
--@ stub SLGetGenuineInformation
--@ stub SLGetInstalledProductKeyIds
--@ stub SLGetLicense
--@ stub SLGetLicenseFileId
--@ stub SLGetLicenseInformation
-+@ stdcall SLGetGenuineInformation(ptr wstr ptr ptr ptr)
-+@ stdcall SLGetInstalledProductKeyIds(ptr ptr ptr ptr)
-+@ stdcall SLGetLicense(ptr ptr ptr ptr)
-+@ stdcall SLGetLicenseFileId(ptr long ptr ptr)
-+@ stdcall SLGetLicenseInformation(ptr ptr wstr ptr ptr ptr)
- @ stdcall SLGetLicensingStatusInformation(ptr ptr ptr wstr ptr ptr)
--@ stub SLGetPKeyId
--@ stub SLGetPKeyInformation
--@ stub SLGetPolicyInformation
--@ stub SLGetPolicyInformationDWORD
--@ stub SLGetProductSkuInformation
--@ stub SLGetSLIDList
--@ stub SLGetServiceInformation
--@ stub SLInstallLicense
--@ stub SLInstallProofOfPurchase
-+@ stdcall SLGetPKeyId(ptr wstr wstr long ptr ptr)
-+@ stdcall SLGetPKeyInformation(ptr ptr wstr ptr ptr ptr)
-+@ stdcall SLGetPolicyInformation(ptr wstr ptr ptr ptr)
-+@ stdcall SLGetPolicyInformationDWORD(ptr wstr ptr)
-+@ stdcall SLGetProductSkuInformation(ptr ptr wstr ptr ptr ptr)
-+@ stdcall SLGetSLIDList(ptr long ptr long ptr ptr)
-+@ stdcall SLGetServiceInformation(ptr wstr ptr ptr ptr)
-+@ stdcall SLInstallLicense(ptr long ptr ptr)
-+@ stdcall SLInstallProofOfPurchase(ptr wstr wstr long ptr ptr)
- @ stub SLInstallProofOfPurchaseEx
- @ stub SLIsGenuineLocalEx
--@ stub SLLoadApplicationPolicies
-+@ stdcall SLLoadApplicationPolicies(ptr ptr long ptr)
- @ stdcall SLOpen(ptr)
- @ stdcall SLPersistApplicationPolicies(ptr ptr long)
- @ stub SLPersistRTSPayloadOverride
--@ stub SLReArm
--@ stub SLRegisterEvent
--@ stub SLRegisterPlugin
--@ stub SLSetAuthenticationData
--@ stub SLSetCurrentProductKey
--@ stub SLSetGenuineInformation
--@ stub SLUninstallLicense
--@ stub SLUninstallProofOfPurchase
--@ stub SLUnloadApplicationPolicies
--@ stub SLUnregisterEvent
--@ stub SLUnregisterPlugin
-+@ stdcall SLReArm(ptr ptr ptr long)
-+@ stdcall SLRegisterEvent(ptr wstr ptr ptr)
-+@ stdcall SLRegisterPlugin(ptr wstr ptr)
-+@ stdcall SLSetAuthenticationData(ptr long ptr)
-+@ stdcall SLSetCurrentProductKey(ptr ptr ptr)
-+@ stdcall SLSetGenuineInformation(ptr wstr long long ptr)
-+@ stdcall SLUninstallLicense(ptr ptr)
-+@ stdcall SLUninstallProofOfPurchase(ptr ptr)
-+@ stdcall SLUnloadApplicationPolicies(ptr long)
-+@ stdcall SLUnregisterEvent(ptr wstr ptr ptr)
-+@ stdcall SLUnregisterPlugin(ptr wstr ptr)
---- a/dlls/sppc/sppc.c	2026-12-11 00:45:15.115153394 +0000
-+++ b/dlls/sppc/sppc.c	2026-12-11 00:49:14.523181878 +0000
+diff --git a/dlls/sppc/sppc.c b/dlls/sppc/sppc.c
+index 6bc3526..468db6c 100644
+--- a/dlls/sppc/sppc.c
++++ b/dlls/sppc/sppc.c
 @@ -18,6 +18,7 @@
   */
  
@@ -110,8 +14,8 @@ not found.
 +#include <string.h>
  
  #include "ntstatus.h"
- #define WIN32_NO_STATUS
-@@ -67,3 +68,313 @@
+ #include "windef.h"
+@@ -66,3 +67,313 @@ HRESULT WINAPI SLPersistApplicationPolicies(const SLID *app, const SLID *product
  
      return S_OK;
  }
@@ -425,3 +329,90 @@ not found.
 +
 +    return S_OK;
 +}
+diff --git a/dlls/sppc/sppc.spec b/dlls/sppc/sppc.spec
+index 6926d4d..ce88f11 100644
+--- a/dlls/sppc/sppc.spec
++++ b/dlls/sppc/sppc.spec
+@@ -18,50 +18,50 @@
+ @ stub SLpTriggerServiceWorker
+ @ stub SLpVLActivateProduct
+ @ stdcall SLClose(ptr)
+-@ stub SLConsumeRight
++@ stdcall SLConsumeRight(ptr ptr ptr wstr ptr)
+ @ stub SLDepositMigrationBlob
+ @ stub SLDepositOfflineConfirmationId
+ @ stub SLDepositOfflineConfirmationIdEx
+ @ stub SLDepositStoreToken
+-@ stub SLFireEvent
++@ stdcall SLFireEvent(ptr wstr ptr)
+ @ stub SLGatherMigrationBlob
+ @ stub SLGatherMigrationBlobEx
+ @ stub SLGenerateOfflineInstallationId
+ @ stub SLGenerateOfflineInstallationIdEx
+-@ stub SLGetActiveLicenseInfo
+-@ stub SLGetApplicationInformation
+-@ stub SLGetApplicationPolicy
+-@ stub SLGetAuthenticationResult
++@ stdcall SLGetActiveLicenseInfo(ptr ptr ptr ptr)
++@ stdcall SLGetApplicationInformation(ptr ptr wstr ptr ptr ptr)
++@ stdcall SLGetApplicationPolicy(ptr wstr ptr ptr ptr)
++@ stdcall SLGetAuthenticationResult(ptr ptr ptr)
+ @ stub SLGetEncryptedPIDEx
+-@ stub SLGetGenuineInformation
+-@ stub SLGetInstalledProductKeyIds
+-@ stub SLGetLicense
+-@ stub SLGetLicenseFileId
+-@ stub SLGetLicenseInformation
++@ stdcall SLGetGenuineInformation(ptr wstr ptr ptr ptr)
++@ stdcall SLGetInstalledProductKeyIds(ptr ptr ptr ptr)
++@ stdcall SLGetLicense(ptr ptr ptr ptr)
++@ stdcall SLGetLicenseFileId(ptr long ptr ptr)
++@ stdcall SLGetLicenseInformation(ptr ptr wstr ptr ptr ptr)
+ @ stdcall SLGetLicensingStatusInformation(ptr ptr ptr wstr ptr ptr)
+-@ stub SLGetPKeyId
+-@ stub SLGetPKeyInformation
+-@ stub SLGetPolicyInformation
+-@ stub SLGetPolicyInformationDWORD
+-@ stub SLGetProductSkuInformation
+-@ stub SLGetSLIDList
+-@ stub SLGetServiceInformation
+-@ stub SLInstallLicense
+-@ stub SLInstallProofOfPurchase
++@ stdcall SLGetPKeyId(ptr wstr wstr long ptr ptr)
++@ stdcall SLGetPKeyInformation(ptr ptr wstr ptr ptr ptr)
++@ stdcall SLGetPolicyInformation(ptr wstr ptr ptr ptr)
++@ stdcall SLGetPolicyInformationDWORD(ptr wstr ptr)
++@ stdcall SLGetProductSkuInformation(ptr ptr wstr ptr ptr ptr)
++@ stdcall SLGetSLIDList(ptr long ptr long ptr ptr)
++@ stdcall SLGetServiceInformation(ptr wstr ptr ptr ptr)
++@ stdcall SLInstallLicense(ptr long ptr ptr)
++@ stdcall SLInstallProofOfPurchase(ptr wstr wstr long ptr ptr)
+ @ stub SLInstallProofOfPurchaseEx
+ @ stub SLIsGenuineLocalEx
+-@ stub SLLoadApplicationPolicies
++@ stdcall SLLoadApplicationPolicies(ptr ptr long ptr)
+ @ stdcall SLOpen(ptr)
+ @ stdcall SLPersistApplicationPolicies(ptr ptr long)
+ @ stub SLPersistRTSPayloadOverride
+-@ stub SLReArm
+-@ stub SLRegisterEvent
+-@ stub SLRegisterPlugin
+-@ stub SLSetAuthenticationData
+-@ stub SLSetCurrentProductKey
+-@ stub SLSetGenuineInformation
+-@ stub SLUninstallLicense
+-@ stub SLUninstallProofOfPurchase
+-@ stub SLUnloadApplicationPolicies
+-@ stub SLUnregisterEvent
+-@ stub SLUnregisterPlugin
++@ stdcall SLReArm(ptr ptr ptr long)
++@ stdcall SLRegisterEvent(ptr wstr ptr ptr)
++@ stdcall SLRegisterPlugin(ptr wstr ptr)
++@ stdcall SLSetAuthenticationData(ptr long ptr)
++@ stdcall SLSetCurrentProductKey(ptr ptr ptr)
++@ stdcall SLSetGenuineInformation(ptr wstr long long ptr)
++@ stdcall SLUninstallLicense(ptr ptr)
++@ stdcall SLUninstallProofOfPurchase(ptr ptr)
++@ stdcall SLUnloadApplicationPolicies(ptr long)
++@ stdcall SLUnregisterEvent(ptr wstr ptr ptr)
++@ stdcall SLUnregisterPlugin(ptr wstr ptr)

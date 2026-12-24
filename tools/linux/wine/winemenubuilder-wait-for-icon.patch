@@ -1,15 +1,14 @@
-description: winemenubuilder waits for a shortcut's icon file that is not there yet
+winemenubuilder-wait-for-icon
 
-Windows Installer makes the shortcuts (CreateShortcuts) before it writes
-the icons they name (PublishProduct, into C:\windows\Installer\{product}).
-winemenubuilder, started for each shortcut as it is saved, waits for the
-installer to end only when the icon is a module LoadLibrary cannot find; a
-missing file failed in SearchPath first, and the shortcut got the icon of
-the ".ico" file type, Wine's generic program icon, for good (Adobe Acrobat).
+A shortcut whose icon file is not there yet (an installer writes its icons
+after its shortcuts) waits for the installer to end, rather than keep Wine's
+generic icon (Adobe Acrobat's in the dock).
 
+diff --git a/programs/winemenubuilder/winemenubuilder.c b/programs/winemenubuilder/winemenubuilder.c
+index bed26d5..2697110 100644
 --- a/programs/winemenubuilder/winemenubuilder.c
 +++ b/programs/winemenubuilder/winemenubuilder.c
-@@ -1009,6 +1009,18 @@
+@@ -1011,6 +1011,18 @@ static HRESULT open_icon(LPCWSTR filename, int index, BOOL bWait, IStream **ppSt
  {
      HRESULT hr;
  

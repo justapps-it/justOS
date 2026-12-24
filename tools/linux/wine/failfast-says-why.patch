@@ -1,11 +1,13 @@
-RaiseFailFastException writes in the log what for (the code, its parameters)
-and where from: a program that ends this way says nothing else, and Windows'
-error reporting, where it would be read, is not here.
+failfast-says-why
+
+A program that ends by RaiseFailFastException leaves in the log the code, its
+parameters and where it was called from.
 
 diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+index 07f64bd..c10b273 100644
 --- a/dlls/kernelbase/debug.c
 +++ b/dlls/kernelbase/debug.c
-@@ -416,7 +416,31 @@
+@@ -345,10 +345,34 @@ __ASM_GLOBAL_IMPORT(RaiseException)
   */
  void WINAPI DECLSPEC_HOTPATCH RaiseFailFastException( EXCEPTION_RECORD *record, CONTEXT *context, DWORD flags )
  {
@@ -13,8 +15,12 @@ diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
 +    WCHAR name[MAX_PATH];
 +    HMODULE module;
 +    DWORD i, count;
+     EXCEPTION_RECORD rec;
+     CONTEXT ctx;
+ 
+-    WARN( "(%p, %p, %lx)\n", record, context, flags );
 +
-     FIXME( "(%p, %p, %ld) stub\n", record, context, flags );
++    FIXME( "(%p, %p, %ld)\n", record, context, flags );
 +    if (record)
 +    {
 +        ERR( "code %#lx, flags %#lx, address %p\n", record->ExceptionCode, record->ExceptionFlags, record->ExceptionAddress );
@@ -34,13 +40,14 @@ diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
 +        if (!GetModuleFileNameW( module, name, ARRAY_SIZE(name) )) name[0] = 0;
 +        ERR( " from %s+%#Ix\n", debugstr_w( name ), (char *)frames[i] - (char *)module );
 +    }
-     TerminateProcess( GetCurrentProcess(), STATUS_FAIL_FAST_EXCEPTION );
- }
  
+     if (flags & FAIL_FAST_NO_HARD_ERROR_DLG)
+         TerminateProcess( GetCurrentProcess(), STATUS_FAIL_FAST_EXCEPTION );
 diff --git a/dlls/kernelbase/kernelbase.h b/dlls/kernelbase/kernelbase.h
+index e46ca0f..446ab5c 100644
 --- a/dlls/kernelbase/kernelbase.h
 +++ b/dlls/kernelbase/kernelbase.h
-@@ -55,4 +55,6 @@
+@@ -56,4 +56,6 @@ static inline BOOL set_ntstatus( NTSTATUS status )
  #define HeapReAlloc(heap, flags, ptr, size) RtlReAllocateHeap(heap, flags, ptr, size)
  #define HeapFree(heap, flags, ptr) RtlFreeHeap(heap, flags, ptr)
  

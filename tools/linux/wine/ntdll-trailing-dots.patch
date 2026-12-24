@@ -1,17 +1,15 @@
-ntdll: The dots and spaces at the end of the elements of a \\?\X:\ path do not make another file.
+ntdll-trailing-dots
 
-Windows drops them from the elements of a DOS path ("Discord Inc." is the
-folder "Discord Inc") but keeps them in a \\?\ path. Programs built on
-.NET under Mono name a folder both ways: Squirrel's Update.exe, Discord's
-installer, made "\\?\C:\...\Start Menu\Programs\Discord Inc." and then
-wrote its shortcut into "\\?\C:\...\Programs\Discord Inc\Discord.lnk",
-which was not found, and Discord's installation stopped there. The NT
-path of a \\?\X:\ path loses them as well (elements made only of dots
-are kept).
+The dots and spaces at the end of the elements of a \\?\ path go as in DOS
+paths, so the folder that Discord's installer (Squirrel, under Mono) makes as
+"Discord Inc." is the "Discord Inc" it then writes its Start menu shortcut
+into.
 
---- a/dlls/ntdll/path.c	2026-12-13 10:02:18.279010532 +0000
-+++ b/dlls/ntdll/path.c	2026-12-13 10:02:32.512966937 +0000
-@@ -163,6 +163,35 @@
+diff --git a/dlls/ntdll/path.c b/dlls/ntdll/path.c
+index b9db40f..98b5e93 100644
+--- a/dlls/ntdll/path.c
++++ b/dlls/ntdll/path.c
+@@ -156,6 +156,35 @@ static BOOL is_valid_directory(LPCWSTR path)
      return TRUE;
  }
  
@@ -47,7 +45,7 @@ are kept).
  /**************************************************************************
   *                 RtlDosPathNameToNtPathName_U_WithStatus    [NTDLL.@]
   *
-@@ -207,6 +236,10 @@
+@@ -200,6 +229,10 @@ NTSTATUS WINAPI RtlDosPathNameToNtPathName_U_WithStatus(const WCHAR *dos_path, U
          memcpy( ntpath->Buffer, dos_path, ntpath->MaximumLength );
          ntpath->Buffer[1] = '?';  /* change \\?\ to \??\ */
          ntpath->Buffer[2] = '?';

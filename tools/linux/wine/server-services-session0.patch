@@ -1,3 +1,13 @@
+server-services-session0
+
+The wineserver's list of processes puts services.exe in session 0, as on
+Windows. Services written in Go (AutoCAD's CER service) or .NET look for a
+parent services.exe in session 0 before they talk to it as services; in Wine
+every process is in session 1, so they ran as console programs and their
+installers failed (error 1053, then MSI 1627).
+
+diff --git a/server/process.c b/server/process.c
+index ee11f89..74e568d 100644
 --- a/server/process.c
 +++ b/server/process.c
 @@ -61,6 +61,7 @@
@@ -8,7 +18,7 @@
  #include "user.h"
  #include "security.h"
  
-@@ -1909,6 +1910,24 @@
+@@ -1987,6 +1988,24 @@ DECL_HANDLER(resume_process)
      }
  }
  
@@ -33,7 +43,7 @@
  /* Get a list of processes and threads currently running */
  DECL_HANDLER(list_processes)
  {
-@@ -1954,7 +1973,7 @@
+@@ -2032,7 +2051,7 @@ DECL_HANDLER(list_processes)
          process_info->priority = process->priority;
          process_info->pid = process->id;
          process_info->parent_pid = process->parent_id;

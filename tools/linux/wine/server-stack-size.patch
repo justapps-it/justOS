@@ -1,9 +1,17 @@
-diff -ru a/server/mapping.c b/server/mapping.c
---- a/server/mapping.c	2026-12-20 09:30:21.101411227 +0000
-+++ b/server/mapping.c	2026-12-20 09:30:21.122233044 +0000
-@@ -871,6 +871,13 @@
-         mapping->image.entry_point     = nt.opt.hdr64.AddressOfEntryPoint;
-         mapping->image.map_size        = ROUND_SIZE( nt.opt.hdr64.SizeOfImage );
+server-stack-size
+
+The wineserver reports at least 8 MiB of stack reserve for 64-bit images, so
+the main thread and threads made without a size get that much: nested window
+callbacks run on it and take more room than on Windows (Adobe Acrobat's start
+window ran out of its 1 MiB).
+
+diff --git a/server/mapping.c b/server/mapping.c
+index 4553eaa..53e0191 100644
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -964,6 +964,13 @@ static unsigned int get_image_params( struct mapping *mapping, file_pos_t file_s
+         mapping->image.map_size        = nt.opt.hdr64.SizeOfImage;
+         mapping->image.alignment       = nt.opt.hdr64.SectionAlignment;
          mapping->image.stack_size      = nt.opt.hdr64.SizeOfStackReserve;
 +        /* Window procedures called back from win32u run on the thread's own
 +         * stack, and each callback level takes far more of it under Wine than

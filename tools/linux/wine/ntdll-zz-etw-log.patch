@@ -1,11 +1,12 @@
-ntdll: with WINEDEBUG=+etw the programs' event providers are told that somebody listens,
-and what they write is in the log, with TraceLogging's own names. Microsoft's libraries
-say so what they do and what failed. Without it nothing changes.
+ntdll-zz-etw-log
+
+WINEDEBUG=+etw logs the events programs write of themselves.
 
 diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
+index 807185f..ec35f6e 100644
 --- a/dlls/ntdll/misc.c
 +++ b/dlls/ntdll/misc.c
-@@ -30,6 +30,7 @@
+@@ -29,6 +29,7 @@
  #include "evntprov.h"
  
  WINE_DEFAULT_DEBUG_CHANNEL(ntdll);
@@ -13,7 +14,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
  
  LPCSTR debugstr_us( const UNICODE_STRING *us )
  {
-@@ -292,13 +293,132 @@
+@@ -291,13 +292,132 @@ ULONG WINAPI EtwEventActivityIdControl(ULONG code, GUID *guid)
      return ERROR_SUCCESS;
  }
  
@@ -147,7 +148,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
  }
  
  /******************************************************************************
-@@ -312,6 +432,16 @@
+@@ -311,6 +431,16 @@ ULONG WINAPI EtwEventRegister( LPCGUID provider, PENABLECALLBACK callback, PVOID
      if (!handle) return ERROR_INVALID_PARAMETER;
  
      *handle = 0xdeadbeef;
@@ -164,7 +165,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
      return ERROR_SUCCESS;
  }
  
-@@ -350,6 +480,11 @@
+@@ -349,6 +479,11 @@ ULONG WINAPI EtwEventWriteString( REGHANDLE handle, UCHAR level, ULONGLONG keywo
  ULONG WINAPI EtwEventWriteTransfer( REGHANDLE handle, PCEVENT_DESCRIPTOR descriptor, LPCGUID activity,
                                      LPCGUID related, ULONG count, PEVENT_DATA_DESCRIPTOR data )
  {
@@ -176,7 +177,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
      FIXME("%s, %p, %s, %s, %lu, %p: stub\n", wine_dbgstr_longlong(handle), descriptor,
            debugstr_guid(activity), debugstr_guid(related), count, data);
      return ERROR_SUCCESS;
-@@ -429,7 +564,7 @@
+@@ -428,7 +563,7 @@ ULONG WINAPI EtwUnregisterTraceGuids( TRACEHANDLE RegistrationHandle )
  BOOLEAN WINAPI EtwEventEnabled( REGHANDLE handle, const EVENT_DESCRIPTOR *descriptor )
  {
      WARN("(%s, %p): stub\n", wine_dbgstr_longlong(handle), descriptor);
@@ -185,7 +186,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
  }
  
  /******************************************************************************
-@@ -438,6 +573,11 @@
+@@ -437,6 +572,11 @@ BOOLEAN WINAPI EtwEventEnabled( REGHANDLE handle, const EVENT_DESCRIPTOR *descri
  ULONG WINAPI EtwEventWrite( REGHANDLE handle, const EVENT_DESCRIPTOR *descriptor, ULONG count,
      EVENT_DATA_DESCRIPTOR *data )
  {

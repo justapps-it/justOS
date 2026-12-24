@@ -1,17 +1,15 @@
-rpcrt4: Local calls go without NTLM when there is none.
+rpcrt4-ncalrpc-noauth
 
-RpcBindingSetAuthInfoEx with RPC_C_AUTHN_WINNT needs Wine's NTLM package,
-which needs Samba's ntlm_auth; without it the call failed with
-RPC_S_UNKNOWN_AUTHN_SERVICE (1747), and so did RpcServerRegisterAuthInfo.
-Microsoft 365's installer (OfficeClickToRun) asks for NTLM between its
-own processes, over ncalrpc, and stopped there. On ncalrpc, between two
-processes of the same computer, the binding now goes without
-authentication, and the server's registration succeeds without the
-package. Other protocols (over the network) still fail as before.
+Without NTLM (Samba's ntlm_auth, not in justOS), a local RPC call (ncalrpc)
+that asks for it goes without authentication, as the server's registration
+does, instead of failing with 1747: Microsoft 365's installer
+(OfficeClickToRun) talks so between its own processes.
 
+diff --git a/dlls/rpcrt4/rpc_binding.c b/dlls/rpcrt4/rpc_binding.c
+index d4e35bd..b7d4d6e 100644
 --- a/dlls/rpcrt4/rpc_binding.c
 +++ b/dlls/rpcrt4/rpc_binding.c
-@@ -1733,8 +1733,18 @@
+@@ -1733,8 +1733,18 @@ RpcBindingSetAuthInfoExA( RPC_BINDING_HANDLE Binding, RPC_CSTR ServerPrincName,
  
    if (i == package_count)
    {
@@ -31,7 +29,7 @@ package. Other protocols (over the network) still fail as before.
      return RPC_S_UNKNOWN_AUTHN_SERVICE;
    }
  
-@@ -1864,8 +1874,18 @@
+@@ -1864,8 +1874,18 @@ RpcBindingSetAuthInfoExW( RPC_BINDING_HANDLE Binding, RPC_WSTR ServerPrincName,
  
    if (i == package_count)
    {
@@ -51,9 +49,11 @@ package. Other protocols (over the network) still fail as before.
      return RPC_S_UNKNOWN_AUTHN_SERVICE;
    }
  
+diff --git a/dlls/rpcrt4/rpc_server.c b/dlls/rpcrt4/rpc_server.c
+index eb733f6..822f0cc 100644
 --- a/dlls/rpcrt4/rpc_server.c
 +++ b/dlls/rpcrt4/rpc_server.c
-@@ -1447,6 +1447,13 @@
+@@ -1447,6 +1447,13 @@ RPC_STATUS WINAPI RpcServerRegisterAuthInfoW( RPC_WSTR ServerPrincName, ULONG Au
      TRACE("(%s,%lu,%p,%p)\n", debugstr_w(ServerPrincName), AuthnSvc, GetKeyFn, Arg);
  
      status = find_security_package(AuthnSvc, &packages, &package);

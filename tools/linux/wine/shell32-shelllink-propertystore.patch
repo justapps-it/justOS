@@ -1,15 +1,14 @@
-description: the property store of a shortcut keeps its values
+shell32-shelllink-propertystore
 
-IShellLink's IPropertyStore was all stubs, and GetValue failed: Chromium's
-shortcut reader (Electron's shell.readShortcutLink) asks every shortcut for
-its AppUserModelID and gave up on the whole link, so Discord could not read
-the shortcuts its installer had just made. The values given to SetValue are
-kept while the object lives; a key never set reads as VT_EMPTY, as on
-Windows.
+A shortcut's property store keeps the values set on it, and a key never set
+reads as empty; Electron's shell.readShortcutLink (Discord) gave up on every
+shortcut because the AppUserModelID could not be read.
 
---- a/dlls/shell32/shelllink.c	2026-12-13 11:19:40.012461550 +0000
-+++ b/dlls/shell32/shelllink.c	2026-12-13 11:19:40.037494911 +0000
-@@ -153,6 +153,12 @@
+diff --git a/dlls/shell32/shelllink.c b/dlls/shell32/shelllink.c
+index 61d0eaa..a052d34 100644
+--- a/dlls/shell32/shelllink.c
++++ b/dlls/shell32/shelllink.c
+@@ -153,6 +153,12 @@ typedef struct
  	IUnknown      *site;
  
  	LPOLESTR      filepath; /* file path returned by IPersistFile::GetCurFile */
@@ -22,7 +21,7 @@ Windows.
  } IShellLinkImpl;
  
  static inline IShellLinkImpl *impl_from_IShellLinkA(IShellLinkA *iface)
-@@ -1644,6 +1650,10 @@
+@@ -1644,6 +1650,10 @@ static ULONG WINAPI IShellLinkW_fnRelease(IShellLinkW * iface)
      free(This->sProduct);
      free(This->sComponent);
      free(This->filepath);
@@ -33,7 +32,7 @@ Windows.
  
      if (This->site)
          IUnknown_Release( This->site );
-@@ -2622,35 +2632,85 @@
+@@ -2626,35 +2636,85 @@ static ULONG WINAPI propertystore_Release(IPropertyStore *iface)
  static HRESULT WINAPI propertystore_GetCount(IPropertyStore *iface, DWORD *props)
  {
      IShellLinkImpl *This = impl_from_IPropertyStore(iface);

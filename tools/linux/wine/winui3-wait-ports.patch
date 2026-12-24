@@ -1,345 +1,17 @@
---- a/dlls/ntdll/Makefile.in
-+++ b/dlls/ntdll/Makefile.in
-@@ -11,6 +11,7 @@
- x86_64_EXTRADLLFLAGS = -Wl,--image-base,0x170000000
- 
- SOURCES = \
-+	alpc.c \
- 	actctx.c \
- 	atom.c \
- 	crypt.c \
---- a/dlls/ntdll/ntdll.spec
-+++ b/dlls/ntdll/ntdll.spec
-@@ -163,6 +163,7 @@
- # @ stub NtCloseObjectAuditAlarm
- @ stdcall -syscall NtCommitTransaction(long long)
- # @ stub NtCompactKeys
-+@ stdcall AlpcGetHeaderSize(long)
- @ stdcall AlpcGetMessageAttribute(ptr long)
- @ stdcall AlpcInitializeMessageAttribute(long ptr long ptr)
- @ stdcall NtAlpcAcceptConnectPort(ptr ptr long ptr ptr ptr ptr ptr long)
---- a/dlls/ntdll/waitpacket.c
-+++ b/dlls/ntdll/waitpacket.c
-@@ -1,5 +1,5 @@
- /*
-- * Wait completion packets and the ALPC entry points
-+ * Wait completion packets
-  *
-  * This library is free software; you can redistribute it and/or
-  * modify it under the terms of the GNU Lesser General Public
-@@ -325,89 +325,3 @@
-     free_assoc( assoc );
-     return status;
- }
--
--/***********************************************************************
-- *           AlpcInitializeMessageAttribute   (NTDLL.@)
-- */
--NTSTATUS WINAPI AlpcInitializeMessageAttribute( ULONG flags, ULONG *buffer, SIZE_T size, SIZE_T *required )
--{
--    FIXME( "%#lx %p %Iu %p: no ALPC\n", flags, buffer, size, required );
--    return STATUS_NOT_IMPLEMENTED;
--}
--
--/***********************************************************************
-- *           AlpcGetMessageAttribute   (NTDLL.@)
-- */
--void * WINAPI AlpcGetMessageAttribute( ULONG *buffer, ULONG flag )
--{
--    FIXME( "%p %#lx: no ALPC\n", buffer, flag );
--    return NULL;
--}
--
--/***********************************************************************
-- *           NtAlpcCreatePort   (NTDLL.@)
-- */
--NTSTATUS WINAPI NtAlpcCreatePort( HANDLE *handle, OBJECT_ATTRIBUTES *attr, void *port_attr )
--{
--    FIXME( "%p %p %p: no ALPC\n", handle, attr, port_attr );
--    return STATUS_NOT_IMPLEMENTED;
--}
--
--/***********************************************************************
-- *           NtAlpcConnectPort   (NTDLL.@)
-- */
--NTSTATUS WINAPI NtAlpcConnectPort( HANDLE *handle, UNICODE_STRING *name, OBJECT_ATTRIBUTES *attr, void *port_attr,
--                                   ULONG flags, PSID server_sid, void *message, SIZE_T *size, void *out_attr,
--                                   void *in_attr, LARGE_INTEGER *timeout )
--{
--    FIXME( "%p %s: no ALPC\n", handle, debugstr_us( name ) );
--    return STATUS_NOT_IMPLEMENTED;
--}
--
--/***********************************************************************
-- *           NtAlpcAcceptConnectPort   (NTDLL.@)
-- */
--NTSTATUS WINAPI NtAlpcAcceptConnectPort( HANDLE *handle, HANDLE port, ULONG flags, OBJECT_ATTRIBUTES *attr,
--                                         void *port_attr, void *context, void *message, void *message_attr,
--                                         BOOLEAN accept )
--{
--    FIXME( "%p %p %d: no ALPC\n", handle, port, accept );
--    return STATUS_NOT_IMPLEMENTED;
--}
--
--/***********************************************************************
-- *           NtAlpcDisconnectPort   (NTDLL.@)
-- */
--NTSTATUS WINAPI NtAlpcDisconnectPort( HANDLE port, ULONG flags )
--{
--    FIXME( "%p %#lx: no ALPC\n", port, flags );
--    return STATUS_NOT_IMPLEMENTED;
--}
--
--/***********************************************************************
-- *           NtAlpcImpersonateClientOfPort   (NTDLL.@)
-- */
--NTSTATUS WINAPI NtAlpcImpersonateClientOfPort( HANDLE port, void *message, void *flags )
--{
--    FIXME( "%p %p %p: no ALPC\n", port, message, flags );
--    return STATUS_NOT_IMPLEMENTED;
--}
--
--/***********************************************************************
-- *           NtAlpcQueryInformation   (NTDLL.@)
-- */
--NTSTATUS WINAPI NtAlpcQueryInformation( HANDLE port, ULONG class, void *info, ULONG size, ULONG *returned )
--{
--    FIXME( "%p %lu %p %lu %p: no ALPC\n", port, class, info, size, returned );
--    return STATUS_NOT_IMPLEMENTED;
--}
--
--/***********************************************************************
-- *           NtAlpcSendWaitReceivePort   (NTDLL.@)
-- */
--NTSTATUS WINAPI NtAlpcSendWaitReceivePort( HANDLE port, ULONG flags, void *send, void *send_attr, void *receive,
--                                           SIZE_T *size, void *receive_attr, LARGE_INTEGER *timeout )
--{
--    FIXME( "%p %#lx: no ALPC\n", port, flags );
--    return STATUS_NOT_IMPLEMENTED;
--}
---- a/include/winternl.h
-+++ b/include/winternl.h
-@@ -4423,6 +4423,154 @@
-  * Function declarations
+winui3-wait-ports
+
+ntdll.dll has ALPC ports, which carry messages within a process: every WinUI 3
+program makes one, connects to it, and ends without. The wineserver has the
+directory of their names, \RPC Control.
+
+diff --git a/dlls/ntdll/alpc.c b/dlls/ntdll/alpc.c
+index cba85e1..7f7ddaf 100644
+--- a/dlls/ntdll/alpc.c
++++ b/dlls/ntdll/alpc.c
+@@ -18,11 +18,23 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
   */
  
-+#define ALPC_SYNC_CONNECTION                    0x00020000 /* Synchronous connection request message, note that this doesn't affect normal messages */
-+#define ALPC_PORTFLG_ALLOWIMPERSONATION         0x00010000 /* Allow server to impersonate the client */
-+#define ALPC_PORTFLG_NON_BLOCKING_RECEIVE       0x00040000 /* Return immediately when there is no data to receive */
-+#define ALPC_PORTFLG_ALLOW_DUP_OBJECT           0x00080000 /* Allow duplicating objects */
-+#define ALPC_MSGFLG_NONE                        0x00000000
-+#define ALPC_MSGFLG_REPLY_MESSAGE               0x00010000 /* Message is a reply */
-+#define ALPC_MSGFLG_SYNC_REQUEST                0x00020000 /* Synchronously send and receive message */
-+#define ALPC_MESSAGE_SECURITY_ATTRIBUTE         0x80000000
-+#define ALPC_MESSAGE_VIEW_ATTRIBUTE             0x40000000
-+#define ALPC_MESSAGE_CONTEXT_ATTRIBUTE          0x20000000
-+#define ALPC_MESSAGE_HANDLE_ATTRIBUTE           0x10000000
-+#define ALPC_MESSAGE_TOKEN_ATTRIBUTE            0x08000000
-+#define ALPC_MESSAGE_DIRECT_ATTRIBUTE           0x04000000
-+#define ALPC_MESSAGE_WORK_ON_BEHALF_ATTRIBUTE   0x02000000
-+#define ALPC_MESSAGE_ATTRIBUTE_ALL              0xfe000000
-+
-+typedef enum _ALPC_MESSAGE_TYPE
-+{
-+    ALPC_MESSAGE_TYPE_REQUEST = 1,
-+    ALPC_MESSAGE_TYPE_REPLY,
-+    ALPC_MESSAGE_TYPE_DATAGRAM,
-+    ALPC_MESSAGE_TYPE_LOST_REPLY,
-+    ALPC_MESSAGE_TYPE_PORT_CLOSED,
-+    ALPC_MESSAGE_TYPE_CLIENT_DIED,
-+    ALPC_MESSAGE_TYPE_EXCEPTION,
-+    ALPC_MESSAGE_TYPE_DEBUG_EVENT,
-+    ALPC_MESSAGE_TYPE_ERROR_EVENT,
-+    ALPC_MESSAGE_TYPE_CONNECTION_REQUEST,
-+    ALPC_MESSAGE_TYPE_CONNECTION_REPLY,
-+    ALPC_MESSAGE_TYPE_CANCELED,
-+    ALPC_MESSAGE_TYPE_UNREGISTER_PROCESS
-+} ALPC_MESSAGE_TYPE;
-+
-+typedef struct _ALPC_PORT_MESSAGE
-+{
-+    union
-+    {
-+        struct
-+        {
-+            USHORT DataLength;
-+            USHORT TotalLength;
-+        } DUMMYSTRUCTNAME1;
-+        ULONG Length;
-+    } DUMMYUNIONNAME1;
-+    union
-+    {
-+        struct
-+        {
-+            USHORT Type;
-+            USHORT DataInfoOffset;
-+        } DUMMYSTRUCTNAME2;
-+        ULONG ZeroInit;
-+    } DUMMYUNIONNAME2;
-+    union
-+    {
-+        CLIENT_ID ClientId;
-+        double DoNotUseThisField;
-+    } DUMMYUNIONNAME3;
-+    ULONG MessageId;
-+    union
-+    {
-+        SIZE_T ClientViewSize;
-+        ULONG CallbackId;
-+    } DUMMYUNIONNAME4;
-+} ALPC_PORT_MESSAGE, *PALPC_PORT_MESSAGE, ALPC_PORT_MESSAGE_HEADER, *PALPC_PORT_MESSAGE_HEADER;
-+
-+typedef struct _ALPC_MESSAGE_ATTRIBUTES
-+{
-+    ULONG AllocatedAttributes;
-+    ULONG ValidAttributes;
-+} ALPC_MESSAGE_ATTRIBUTES, *PALPC_MESSAGE_ATTRIBUTES;
-+
-+typedef struct _ALPC_SECURITY_ATTR
-+{
-+    ULONG Flags;
-+    SECURITY_QUALITY_OF_SERVICE *QoS;
-+    HANDLE ContextHandle;
-+} ALPC_SECURITY_ATTR, *PALPC_SECURITY_ATTR;
-+
-+typedef struct _ALPC_VIEW_ATTR
-+{
-+    ULONG Flags;
-+    HANDLE SectionHandle;
-+    void *ViewBase;
-+    SIZE_T ViewSize;
-+} ALPC_VIEW_ATTR, *PALPC_VIEW_ATTR;
-+
-+typedef struct _ALPC_CONTEXT_ATTR
-+{
-+    void *PortContext;
-+    void *MessageContext;
-+    ULONG Sequence;
-+    ULONG MessageId;
-+    ULONG CallbackId;
-+} ALPC_CONTEXT_ATTR, * PALPC_CONTEXT_ATTR;
-+
-+typedef struct _ALPC_HANDLE_ATTR
-+{
-+    ULONG Flags;
-+    HANDLE Handle;
-+    ULONG ObjectType;
-+    ACCESS_MASK DesiredAccess;
-+} ALPC_HANDLE_ATTR, *PALPC_HANDLE_ATTR;
-+
-+typedef struct _ALPC_TOKEN_ATTR
-+{
-+    ULONGLONG TokenId;
-+    ULONGLONG AuthenticationId;
-+    ULONGLONG ModifiedId;
-+} ALPC_TOKEN_ATTR, *PALPC_TOKEN_ATTR;
-+
-+typedef struct _ALPC_DIRECT_ATTR
-+{
-+    HANDLE Event;
-+} ALPC_DIRECT_ATTR, *PALPC_DIRECT_ATTR;
-+
-+typedef struct _ALPC_WORK_ON_BEHALF_ATTR
-+{
-+    ULONGLONG Ticket;
-+} ALPC_WORK_ON_BEHALF_ATTR, *PALPC_WORK_ON_BEHALF_ATTR;
-+
-+typedef struct _ALPC_BASIC_INFORMATION
-+{
-+    ULONG Flags;
-+    ULONG SequenceNo;
-+    PVOID PortContext;
-+} ALPC_BASIC_INFORMATION, *PALPC_BASIC_INFORMATION;
-+
-+typedef struct _ALPC_PORT_ATTRIBUTES
-+{
-+    ULONG Flags;
-+    SECURITY_QUALITY_OF_SERVICE SecurityQos;
-+    SIZE_T MaxMessageLength;
-+    SIZE_T MemoryBandwidth;
-+    SIZE_T MaxPoolUsage;
-+    SIZE_T MaxSectionSize;
-+    SIZE_T MaxViewSize;
-+    SIZE_T MaxTotalSectionSize;
-+    ULONG DupObjectTypes;
-+#ifdef _WIN64
-+    ULONG Reserved;
-+#endif
-+} ALPC_PORT_ATTRIBUTES, *PALPC_PORT_ATTRIBUTES;
-+
-+NTSYSAPI SIZE_T    WINAPI AlpcGetHeaderSize(ULONG);
-+NTSYSAPI void *    WINAPI AlpcGetMessageAttribute(ALPC_MESSAGE_ATTRIBUTES *,ULONG);
-+NTSYSAPI NTSTATUS  WINAPI AlpcInitializeMessageAttribute(ULONG,ALPC_MESSAGE_ATTRIBUTES *,SIZE_T,SIZE_T *);
-+
- NTSYSAPI NTSTATUS  WINAPI ApiSetQueryApiSetPresence(const UNICODE_STRING*,BOOLEAN*);
- NTSYSAPI NTSTATUS  WINAPI ApiSetQueryApiSetPresenceEx(const UNICODE_STRING*,BOOLEAN*,BOOLEAN*);
- NTSYSAPI void      WINAPI DbgBreakPoint(void);
-@@ -4480,6 +4628,18 @@
- NTSYSAPI NTSTATUS  WINAPI NtAllocateUuids(PULARGE_INTEGER,PULONG,PULONG,PUCHAR);
- NTSYSAPI NTSTATUS  WINAPI NtAllocateVirtualMemory(HANDLE,PVOID*,ULONG_PTR,SIZE_T*,ULONG,ULONG);
- NTSYSAPI NTSTATUS  WINAPI NtAllocateVirtualMemoryEx(HANDLE,PVOID*,SIZE_T*,ULONG,ULONG,MEM_EXTENDED_PARAMETER*,ULONG);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcAcceptConnectPort(HANDLE*,HANDLE,DWORD,OBJECT_ATTRIBUTES*,ALPC_PORT_ATTRIBUTES*,void*,ALPC_PORT_MESSAGE*,ALPC_MESSAGE_ATTRIBUTES*,BOOLEAN);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcConnectPort(HANDLE*,UNICODE_STRING*,OBJECT_ATTRIBUTES*,ALPC_PORT_ATTRIBUTES*,DWORD,PSID,ALPC_PORT_MESSAGE*,SIZE_T*, ALPC_MESSAGE_ATTRIBUTES*,ALPC_MESSAGE_ATTRIBUTES*,LARGE_INTEGER*);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcCreatePort(HANDLE*,OBJECT_ATTRIBUTES*,ALPC_PORT_ATTRIBUTES*);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcCreatePortSection(HANDLE,ULONG,HANDLE,SIZE_T,HANDLE*,SIZE_T*);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcCreateSectionView(HANDLE,ULONG,ALPC_VIEW_ATTR *);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcCreateSecurityContext(HANDLE,ULONG,ALPC_SECURITY_ATTR *);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcDeletePortSection(HANDLE, ULONG, HANDLE);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcDeleteSectionView(HANDLE,ULONG,PVOID);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcDeleteSecurityContext(HANDLE,ULONG,HANDLE);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcDisconnectPort(HANDLE,ULONG);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcImpersonateClientOfPort(HANDLE,ALPC_PORT_MESSAGE*,void*);
-+NTSYSAPI NTSTATUS  WINAPI NtAlpcSendWaitReceivePort(HANDLE,DWORD,ALPC_PORT_MESSAGE*,ALPC_MESSAGE_ATTRIBUTES*,ALPC_PORT_MESSAGE*, SIZE_T*,ALPC_MESSAGE_ATTRIBUTES*,LARGE_INTEGER*);
- NTSYSAPI NTSTATUS  WINAPI NtAreMappedFilesTheSame(PVOID,PVOID);
- NTSYSAPI NTSTATUS  WINAPI NtAssignProcessToJobObject(HANDLE,HANDLE);
- NTSYSAPI NTSTATUS  WINAPI NtCallbackReturn(PVOID,ULONG,NTSTATUS);
---- a/server/directory.c
-+++ b/server/directory.c
-@@ -371,11 +371,13 @@
-     static const WCHAR dir_objtypeW[] = {'O','b','j','e','c','t','T','y','p','e','s'};
-     static const WCHAR dir_kernelW[] = {'K','e','r','n','e','l','O','b','j','e','c','t','s'};
-     static const WCHAR dir_nlsW[] = {'N','L','S'};
-+    static const WCHAR dir_rpcW[] = {'R','P','C',' ','C','o','n','t','r','o','l'};
-     static const struct unicode_str dir_global_str = {dir_globalW, sizeof(dir_globalW)};
-     static const struct unicode_str dir_driver_str = {dir_driverW, sizeof(dir_driverW)};
-     static const struct unicode_str dir_device_str = {dir_deviceW, sizeof(dir_deviceW)};
-     static const struct unicode_str dir_objtype_str = {dir_objtypeW, sizeof(dir_objtypeW)};
-     static const struct unicode_str dir_kernel_str = {dir_kernelW, sizeof(dir_kernelW)};
-+    static const struct unicode_str dir_rpc_str = {dir_rpcW, sizeof(dir_rpcW)};
-     static const struct unicode_str dir_nls_str = {dir_nlsW, sizeof(dir_nlsW)};
- 
-     /* symlinks */
-@@ -457,6 +459,7 @@
-     dir_objtype    = create_directory( &root_directory->obj, &dir_objtype_str, OBJ_PERMANENT, HASH_SIZE, NULL );
-     dir_kernel     = create_directory( &root_directory->obj, &dir_kernel_str, OBJ_PERMANENT, HASH_SIZE, NULL );
-     dir_global     = create_directory( &root_directory->obj, &dir_global_str, OBJ_PERMANENT, HASH_SIZE, NULL );
-+    release_object( create_directory( &root_directory->obj, &dir_rpc_str, OBJ_PERMANENT, HASH_SIZE, NULL ));
-     dir_nls        = create_directory( &root_directory->obj, &dir_nls_str, OBJ_PERMANENT, HASH_SIZE, NULL );
- 
-     /* devices */
---- /dev/null
-+++ b/dlls/ntdll/alpc.c
-@@ -0,0 +1,912 @@
-+/*
-+ * Advanced Local Procedure Call
-+ *
-+ * Copyright 2026 Zhiyi Zhang for CodeWeavers
-+ *
-+ * This library is free software; you can redistribute it and/or
-+ * modify it under the terms of the GNU Lesser General Public
-+ * License as published by the Free Software Foundation; either
-+ * version 2.1 of the License, or (at your option) any later version.
-+ *
-+ * This library is distributed in the hope that it will be useful,
-+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-+ * Lesser General Public License for more details.
-+ *
-+ * You should have received a copy of the GNU Lesser General Public
-+ * License along with this library; if not, write to the Free Software
-+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
-+ */
-+
 +/* The attributes of messages are of Wine 11. The ports carry messages within
 + * a process, which is what WinUI does with them: its programs make a port
 + * with the process's number in its name and connect to it. On Windows a port
@@ -347,89 +19,26 @@
 + * while messages are waiting, so that it is waited for like one. A port whose
 + * handles are all closed is found out by the handle count of its event. */
 +
-+#include <stdarg.h>
+ #include <stdarg.h>
+-#include <windef.h>
+-#include <winternl.h>
+-#include <ntstatus.h>
 +#include <string.h>
 +
 +#include "ntstatus.h"
 +#define WIN32_NO_STATUS
 +#include "windef.h"
 +#include "winternl.h"
-+#include "wine/debug.h"
+ #include "wine/debug.h"
 +#include "wine/list.h"
 +#include "ntdll_misc.h"
-+
-+WINE_DEFAULT_DEBUG_CHANNEL(alpc);
-+
-+SIZE_T WINAPI AlpcGetHeaderSize(ULONG attribute_flags)
-+{
-+    static const struct
-+    {
-+        ULONG attribute;
-+        SIZE_T size;
-+    } attribute_sizes[] =
-+    {
-+        /* Attribute with a higher bit is stored before that with a lower bit */
-+        {ALPC_MESSAGE_SECURITY_ATTRIBUTE, sizeof(ALPC_SECURITY_ATTR)},
-+        {ALPC_MESSAGE_VIEW_ATTRIBUTE, sizeof(ALPC_VIEW_ATTR)},
-+        {ALPC_MESSAGE_CONTEXT_ATTRIBUTE, sizeof(ALPC_CONTEXT_ATTR)},
-+        {ALPC_MESSAGE_HANDLE_ATTRIBUTE, sizeof(ALPC_HANDLE_ATTR)},
-+        {ALPC_MESSAGE_TOKEN_ATTRIBUTE, sizeof(ALPC_TOKEN_ATTR)},
-+        {ALPC_MESSAGE_DIRECT_ATTRIBUTE, sizeof(ALPC_DIRECT_ATTR)},
-+        {ALPC_MESSAGE_WORK_ON_BEHALF_ATTRIBUTE, sizeof(ALPC_WORK_ON_BEHALF_ATTR)},
-+    };
-+    unsigned int i;
-+    SIZE_T size;
-+
-+    TRACE("%#lx.\n", attribute_flags);
-+
-+    size = sizeof(ALPC_MESSAGE_ATTRIBUTES);
-+    for (i = 0; i < ARRAY_SIZE(attribute_sizes); i++)
-+    {
-+        if (attribute_flags & attribute_sizes[i].attribute)
-+            size += attribute_sizes[i].size;
-+    }
-+
-+    return size;
-+}
-+
-+void * WINAPI AlpcGetMessageAttribute(ALPC_MESSAGE_ATTRIBUTES *attributes, ULONG attribute_flag)
-+{
-+    TRACE("%p, %lx.\n", attributes, attribute_flag);
-+
-+    /* If no flag is specified */
-+    if (!attribute_flag)
-+        return NULL;
-+
-+    /* If more than one flag is specified */
-+    if (attribute_flag & (attribute_flag - 1))
-+        return NULL;
-+
-+    /* If the specified flag is not in allocated attributes */
-+    if ((attribute_flag & attributes->AllocatedAttributes & ALPC_MESSAGE_ATTRIBUTE_ALL) != attribute_flag)
-+        return NULL;
-+
-+    return (unsigned char *)attributes + AlpcGetHeaderSize(attributes->AllocatedAttributes & ~(attribute_flag | (attribute_flag - 1)));
-+}
-+
-+NTSTATUS WINAPI AlpcInitializeMessageAttribute(ULONG attribute_flags, ALPC_MESSAGE_ATTRIBUTES *buffer,
-+                                               SIZE_T buffer_size, SIZE_T *required_buffer_size)
-+{
-+    TRACE("%#lx, %p, %Ix, %p.\n", attribute_flags, buffer, buffer_size, required_buffer_size);
-+
-+    *required_buffer_size = AlpcGetHeaderSize(attribute_flags);
-+
-+    if (buffer_size < *required_buffer_size)
-+        return STATUS_BUFFER_TOO_SMALL;
-+
-+    if (buffer)
-+    {
-+        buffer->AllocatedAttributes = attribute_flags;
-+        buffer->ValidAttributes = 0;
-+    }
-+
-+    return STATUS_SUCCESS;
-+
-+}
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(alpc);
+ 
+@@ -96,3 +108,805 @@ NTSTATUS WINAPI AlpcInitializeMessageAttribute(ULONG attribute_flags, ALPC_MESSA
+     return STATUS_SUCCESS;
+ 
+ }
 +
 +#define ALPC_FLAG_REPLY            0x00000001  /* of NtAlpcSendWaitReceivePort */
 +#define ALPC_FLAG_RELEASE          0x00010000
@@ -1232,3 +841,858 @@
 +    }
 +    return status;
 +}
+diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+index b32de04..0574e4d 100644
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -155,12 +155,6 @@
+ @ stdcall -syscall NtAllocateUuids(ptr ptr ptr ptr)
+ @ stdcall -syscall=0x0018 NtAllocateVirtualMemory(long ptr long ptr long long)
+ @ stdcall -syscall NtAllocateVirtualMemoryEx(long ptr ptr long long ptr long)
+-@ stdcall -syscall NtAlpcAcceptConnectPort(ptr ptr long ptr ptr ptr ptr ptr long)
+-@ stdcall -syscall NtAlpcConnectPort(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr)
+-@ stdcall -syscall NtAlpcCreatePort(ptr ptr ptr)
+-@ stdcall -syscall NtAlpcDisconnectPort(ptr long)
+-@ stdcall -syscall NtAlpcImpersonateClientOfPort(ptr ptr ptr)
+-@ stdcall -syscall NtAlpcSendWaitReceivePort(ptr long ptr ptr ptr ptr ptr ptr)
+ @ stub -syscall=0x004c NtApphelpCacheControl
+ @ stdcall -syscall NtAreMappedFilesTheSame(ptr ptr)
+ @ stdcall -syscall NtAssignProcessToJobObject(long long)
+@@ -174,8 +168,6 @@
+ @ stdcall -syscall=0x003b NtCloseObjectAuditAlarm(ptr long long)
+ @ stdcall -syscall NtCommitTransaction(long long)
+ # @ stub NtCompactKeys
+-@ stdcall AlpcGetMessageAttribute(ptr long)
+-@ stdcall AlpcInitializeMessageAttribute(long ptr long ptr)
+ @ stdcall NtAlpcAcceptConnectPort(ptr ptr long ptr ptr ptr ptr ptr long)
+ @ stdcall NtAlpcConnectPort(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr)
+ @ stdcall NtAlpcCreatePort(ptr ptr ptr)
+diff --git a/dlls/ntdll/ntsyscalls.h b/dlls/ntdll/ntsyscalls.h
+index 2c77a91..f031013 100644
+--- a/dlls/ntdll/ntsyscalls.h
++++ b/dlls/ntdll/ntsyscalls.h
+@@ -109,169 +109,163 @@
+     SYSCALL_ENTRY( 0x0069, NtAllocateReserveObject, 12 ) \
+     SYSCALL_ENTRY( 0x006a, NtAllocateUuids, 16 ) \
+     SYSCALL_ENTRY( 0x006b, NtAllocateVirtualMemoryEx, 28 ) \
+-    SYSCALL_ENTRY( 0x006c, NtAlpcAcceptConnectPort, 36 ) \
+-    SYSCALL_ENTRY( 0x006d, NtAlpcConnectPort, 44 ) \
+-    SYSCALL_ENTRY( 0x006e, NtAlpcCreatePort, 12 ) \
+-    SYSCALL_ENTRY( 0x006f, NtAlpcDisconnectPort, 8 ) \
+-    SYSCALL_ENTRY( 0x0070, NtAlpcImpersonateClientOfPort, 12 ) \
+-    SYSCALL_ENTRY( 0x0071, NtAlpcSendWaitReceivePort, 32 ) \
+-    SYSCALL_ENTRY( 0x0072, NtAreMappedFilesTheSame, 8 ) \
+-    SYSCALL_ENTRY( 0x0073, NtAssignProcessToJobObject, 8 ) \
+-    SYSCALL_ENTRY( 0x0074, NtCancelIoFileEx, 12 ) \
+-    SYSCALL_ENTRY( 0x0075, NtCancelSynchronousIoFile, 12 ) \
+-    SYSCALL_ENTRY( 0x0076, NtCommitTransaction, 8 ) \
+-    SYSCALL_ENTRY( 0x0077, NtCompareObjects, 8 ) \
+-    SYSCALL_ENTRY( 0x0078, NtCompareTokens, 12 ) \
+-    SYSCALL_ENTRY( 0x0079, NtCompleteConnectPort, 4 ) \
+-    SYSCALL_ENTRY( 0x007a, NtConnectPort, 32 ) \
+-    SYSCALL_ENTRY( 0x007b, NtContinueEx, 8 ) \
+-    SYSCALL_ENTRY( 0x007c, NtConvertBetweenAuxiliaryCounterAndPerformanceCounter, 16 ) \
+-    SYSCALL_ENTRY( 0x007d, NtCreateDirectoryObject, 12 ) \
+-    SYSCALL_ENTRY( 0x007e, NtCreateIoCompletion, 16 ) \
+-    SYSCALL_ENTRY( 0x007f, NtCreateJobObject, 12 ) \
+-    SYSCALL_ENTRY( 0x0080, NtCreateKeyTransacted, 32 ) \
+-    SYSCALL_ENTRY( 0x0081, NtCreateKeyedEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x0082, NtCreateLowBoxToken, 36 ) \
+-    SYSCALL_ENTRY( 0x0083, NtCreateMailslotFile, 32 ) \
+-    SYSCALL_ENTRY( 0x0084, NtCreateMutant, 16 ) \
+-    SYSCALL_ENTRY( 0x0085, NtCreateNamedPipeFile, 56 ) \
+-    SYSCALL_ENTRY( 0x0086, NtCreatePagingFile, 16 ) \
+-    SYSCALL_ENTRY( 0x0087, NtCreatePort, 20 ) \
+-    SYSCALL_ENTRY( 0x0088, NtCreateSectionEx, 36 ) \
+-    SYSCALL_ENTRY( 0x0089, NtCreateSemaphore, 20 ) \
+-    SYSCALL_ENTRY( 0x008a, NtCreateSymbolicLinkObject, 16 ) \
+-    SYSCALL_ENTRY( 0x008b, NtCreateThreadEx, 44 ) \
+-    SYSCALL_ENTRY( 0x008c, NtCreateTimer, 16 ) \
+-    SYSCALL_ENTRY( 0x008d, NtCreateToken, 52 ) \
+-    SYSCALL_ENTRY( 0x008e, NtCreateTransaction, 40 ) \
+-    SYSCALL_ENTRY( 0x008f, NtCreateUserProcess, 44 ) \
+-    SYSCALL_ENTRY( 0x0090, NtDebugActiveProcess, 8 ) \
+-    SYSCALL_ENTRY( 0x0091, NtDebugContinue, 12 ) \
+-    SYSCALL_ENTRY( 0x0092, NtDeleteAtom, 4 ) \
+-    SYSCALL_ENTRY( 0x0093, NtDeleteFile, 4 ) \
+-    SYSCALL_ENTRY( 0x0094, NtDeleteKey, 4 ) \
+-    SYSCALL_ENTRY( 0x0095, NtDeleteValueKey, 8 ) \
+-    SYSCALL_ENTRY( 0x0096, NtDisplayString, 4 ) \
+-    SYSCALL_ENTRY( 0x0097, NtFilterToken, 24 ) \
+-    SYSCALL_ENTRY( 0x0098, NtFlushBuffersFileEx, 20 ) \
+-    SYSCALL_ENTRY( 0x0099, NtFlushInstructionCache, 12 ) \
+-    SYSCALL_ENTRY( 0x009a, NtFlushKey, 4 ) \
+-    SYSCALL_ENTRY( 0x009b, NtFlushProcessWriteBuffers, 0 ) \
+-    SYSCALL_ENTRY( 0x009c, NtFlushVirtualMemory, 16 ) \
+-    SYSCALL_ENTRY( 0x009d, NtGetContextThread, 8 ) \
+-    SYSCALL_ENTRY( 0x009e, NtGetCurrentProcessorNumber, 0 ) \
+-    SYSCALL_ENTRY( 0x009f, NtGetNextProcess, 20 ) \
+-    SYSCALL_ENTRY( 0x00a0, NtGetNextThread, 24 ) \
+-    SYSCALL_ENTRY( 0x00a1, NtGetNlsSectionPtr, 20 ) \
+-    SYSCALL_ENTRY( 0x00a2, NtGetWriteWatch, 28 ) \
+-    SYSCALL_ENTRY( 0x00a3, NtImpersonateAnonymousToken, 4 ) \
+-    SYSCALL_ENTRY( 0x00a4, NtInitializeNlsFiles, 12 ) \
+-    SYSCALL_ENTRY( 0x00a5, NtInitiatePowerAction, 16 ) \
++    SYSCALL_ENTRY( 0x006c, NtAreMappedFilesTheSame, 8 ) \
++    SYSCALL_ENTRY( 0x006d, NtAssignProcessToJobObject, 8 ) \
++    SYSCALL_ENTRY( 0x006e, NtCancelIoFileEx, 12 ) \
++    SYSCALL_ENTRY( 0x006f, NtCancelSynchronousIoFile, 12 ) \
++    SYSCALL_ENTRY( 0x0070, NtCommitTransaction, 8 ) \
++    SYSCALL_ENTRY( 0x0071, NtCompareObjects, 8 ) \
++    SYSCALL_ENTRY( 0x0072, NtCompareTokens, 12 ) \
++    SYSCALL_ENTRY( 0x0073, NtCompleteConnectPort, 4 ) \
++    SYSCALL_ENTRY( 0x0074, NtConnectPort, 32 ) \
++    SYSCALL_ENTRY( 0x0075, NtContinueEx, 8 ) \
++    SYSCALL_ENTRY( 0x0076, NtConvertBetweenAuxiliaryCounterAndPerformanceCounter, 16 ) \
++    SYSCALL_ENTRY( 0x0077, NtCreateDirectoryObject, 12 ) \
++    SYSCALL_ENTRY( 0x0078, NtCreateIoCompletion, 16 ) \
++    SYSCALL_ENTRY( 0x0079, NtCreateJobObject, 12 ) \
++    SYSCALL_ENTRY( 0x007a, NtCreateKeyTransacted, 32 ) \
++    SYSCALL_ENTRY( 0x007b, NtCreateKeyedEvent, 16 ) \
++    SYSCALL_ENTRY( 0x007c, NtCreateLowBoxToken, 36 ) \
++    SYSCALL_ENTRY( 0x007d, NtCreateMailslotFile, 32 ) \
++    SYSCALL_ENTRY( 0x007e, NtCreateMutant, 16 ) \
++    SYSCALL_ENTRY( 0x007f, NtCreateNamedPipeFile, 56 ) \
++    SYSCALL_ENTRY( 0x0080, NtCreatePagingFile, 16 ) \
++    SYSCALL_ENTRY( 0x0081, NtCreatePort, 20 ) \
++    SYSCALL_ENTRY( 0x0082, NtCreateSectionEx, 36 ) \
++    SYSCALL_ENTRY( 0x0083, NtCreateSemaphore, 20 ) \
++    SYSCALL_ENTRY( 0x0084, NtCreateSymbolicLinkObject, 16 ) \
++    SYSCALL_ENTRY( 0x0085, NtCreateThreadEx, 44 ) \
++    SYSCALL_ENTRY( 0x0086, NtCreateTimer, 16 ) \
++    SYSCALL_ENTRY( 0x0087, NtCreateToken, 52 ) \
++    SYSCALL_ENTRY( 0x0088, NtCreateTransaction, 40 ) \
++    SYSCALL_ENTRY( 0x0089, NtCreateUserProcess, 44 ) \
++    SYSCALL_ENTRY( 0x008a, NtDebugActiveProcess, 8 ) \
++    SYSCALL_ENTRY( 0x008b, NtDebugContinue, 12 ) \
++    SYSCALL_ENTRY( 0x008c, NtDeleteAtom, 4 ) \
++    SYSCALL_ENTRY( 0x008d, NtDeleteFile, 4 ) \
++    SYSCALL_ENTRY( 0x008e, NtDeleteKey, 4 ) \
++    SYSCALL_ENTRY( 0x008f, NtDeleteValueKey, 8 ) \
++    SYSCALL_ENTRY( 0x0090, NtDisplayString, 4 ) \
++    SYSCALL_ENTRY( 0x0091, NtFilterToken, 24 ) \
++    SYSCALL_ENTRY( 0x0092, NtFlushBuffersFileEx, 20 ) \
++    SYSCALL_ENTRY( 0x0093, NtFlushInstructionCache, 12 ) \
++    SYSCALL_ENTRY( 0x0094, NtFlushKey, 4 ) \
++    SYSCALL_ENTRY( 0x0095, NtFlushProcessWriteBuffers, 0 ) \
++    SYSCALL_ENTRY( 0x0096, NtFlushVirtualMemory, 16 ) \
++    SYSCALL_ENTRY( 0x0097, NtGetContextThread, 8 ) \
++    SYSCALL_ENTRY( 0x0098, NtGetCurrentProcessorNumber, 0 ) \
++    SYSCALL_ENTRY( 0x0099, NtGetNextProcess, 20 ) \
++    SYSCALL_ENTRY( 0x009a, NtGetNextThread, 24 ) \
++    SYSCALL_ENTRY( 0x009b, NtGetNlsSectionPtr, 20 ) \
++    SYSCALL_ENTRY( 0x009c, NtGetWriteWatch, 28 ) \
++    SYSCALL_ENTRY( 0x009d, NtImpersonateAnonymousToken, 4 ) \
++    SYSCALL_ENTRY( 0x009e, NtInitializeNlsFiles, 12 ) \
++    SYSCALL_ENTRY( 0x009f, NtInitiatePowerAction, 16 ) \
++    SYSCALL_ENTRY( 0x00a0, NtListenPort, 8 ) \
++    SYSCALL_ENTRY( 0x00a1, NtLoadDriver, 4 ) \
++    SYSCALL_ENTRY( 0x00a2, NtLoadKey, 8 ) \
++    SYSCALL_ENTRY( 0x00a3, NtLoadKey2, 12 ) \
++    SYSCALL_ENTRY( 0x00a4, NtLoadKeyEx, 32 ) \
++    SYSCALL_ENTRY( 0x00a5, NtLockFile, 40 ) \
+     SYSCALL_ENTRY( 0x00a6, NtCreateDebugObject, 16 ) \
+-    SYSCALL_ENTRY( 0x00a7, NtListenPort, 8 ) \
+-    SYSCALL_ENTRY( 0x00a8, NtLoadDriver, 4 ) \
+-    SYSCALL_ENTRY( 0x00a9, NtLoadKey, 8 ) \
+-    SYSCALL_ENTRY( 0x00aa, NtLoadKey2, 12 ) \
+-    SYSCALL_ENTRY( 0x00ab, NtLoadKeyEx, 32 ) \
+-    SYSCALL_ENTRY( 0x00ac, NtLockFile, 40 ) \
+-    SYSCALL_ENTRY( 0x00ad, NtLockVirtualMemory, 16 ) \
+-    SYSCALL_ENTRY( 0x00ae, NtMakePermanentObject, 4 ) \
+-    SYSCALL_ENTRY( 0x00af, NtMakeTemporaryObject, 4 ) \
+-    SYSCALL_ENTRY( 0x00b0, NtMapViewOfSectionEx, 36 ) \
+-    SYSCALL_ENTRY( 0x00b1, NtNotifyChangeDirectoryFile, 36 ) \
+-    SYSCALL_ENTRY( 0x00b2, NtNotifyChangeKey, 40 ) \
+-    SYSCALL_ENTRY( 0x00b3, NtNotifyChangeMultipleKeys, 48 ) \
+-    SYSCALL_ENTRY( 0x00b4, NtOpenIoCompletion, 12 ) \
+-    SYSCALL_ENTRY( 0x00b5, NtOpenJobObject, 12 ) \
+-    SYSCALL_ENTRY( 0x00b6, NtOpenKeyEx, 16 ) \
+-    SYSCALL_ENTRY( 0x00b7, NtOpenKeyTransacted, 16 ) \
+-    SYSCALL_ENTRY( 0x00b8, NtOpenKeyTransactedEx, 20 ) \
+-    SYSCALL_ENTRY( 0x00b9, NtOpenKeyedEvent, 12 ) \
+-    SYSCALL_ENTRY( 0x00ba, NtOpenMutant, 12 ) \
+-    SYSCALL_ENTRY( 0x00bb, NtOpenPrivateNamespace, 16 ) \
+-    SYSCALL_ENTRY( 0x00bc, NtOpenProcessToken, 12 ) \
+-    SYSCALL_ENTRY( 0x00bd, NtOpenSemaphore, 12 ) \
+-    SYSCALL_ENTRY( 0x00be, NtOpenSymbolicLinkObject, 12 ) \
+-    SYSCALL_ENTRY( 0x00bf, NtOpenThread, 16 ) \
+-    SYSCALL_ENTRY( 0x00c0, NtOpenTimer, 12 ) \
+-    SYSCALL_ENTRY( 0x00c1, NtPrivilegeCheck, 12 ) \
+-    SYSCALL_ENTRY( 0x00c2, NtPulseEvent, 8 ) \
+-    SYSCALL_ENTRY( 0x00c3, NtQueryDirectoryObject, 28 ) \
+-    SYSCALL_ENTRY( 0x00c4, NtQueryEaFile, 36 ) \
+-    SYSCALL_ENTRY( 0x00c5, NtQueryFullAttributesFile, 8 ) \
+-    SYSCALL_ENTRY( 0x00c6, NtQueryInformationAtom, 20 ) \
+-    SYSCALL_ENTRY( 0x00c7, NtQueryInformationJobObject, 20 ) \
+-    SYSCALL_ENTRY( 0x00c8, NtQueryInstallUILanguage, 4 ) \
+-    SYSCALL_ENTRY( 0x00c9, NtQueryIoCompletion, 20 ) \
+-    SYSCALL_ENTRY( 0x00ca, NtQueryLicenseValue, 20 ) \
+-    SYSCALL_ENTRY( 0x00cb, NtQueryMultipleValueKey, 24 ) \
+-    SYSCALL_ENTRY( 0x00cc, NtQueryMutant, 20 ) \
+-    SYSCALL_ENTRY( 0x00cd, NtQuerySecurityObject, 20 ) \
+-    SYSCALL_ENTRY( 0x00ce, NtQuerySemaphore, 20 ) \
+-    SYSCALL_ENTRY( 0x00cf, NtQuerySymbolicLinkObject, 12 ) \
+-    SYSCALL_ENTRY( 0x00d0, NtQuerySystemEnvironmentValue, 16 ) \
+-    SYSCALL_ENTRY( 0x00d1, NtQuerySystemEnvironmentValueEx, 20 ) \
+-    SYSCALL_ENTRY( 0x00d2, NtQuerySystemInformationEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00d3, NtQueryTimerResolution, 12 ) \
+-    SYSCALL_ENTRY( 0x00d4, NtQueueApcThreadEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00d5, NtQueueApcThreadEx2, 28 ) \
+-    SYSCALL_ENTRY( 0x00d6, NtRaiseException, 12 ) \
+-    SYSCALL_ENTRY( 0x00d7, NtRaiseHardError, 24 ) \
+-    SYSCALL_ENTRY( 0x00d8, NtRegisterThreadTerminatePort, 4 ) \
+-    SYSCALL_ENTRY( 0x00d9, NtReleaseKeyedEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x00da, NtRemoveIoCompletionEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00db, NtRemoveProcessDebug, 8 ) \
+-    SYSCALL_ENTRY( 0x00dc, NtRenameKey, 8 ) \
+-    SYSCALL_ENTRY( 0x00dd, NtReplaceKey, 12 ) \
+-    SYSCALL_ENTRY( 0x00de, NtResetEvent, 8 ) \
+-    SYSCALL_ENTRY( 0x00df, NtResetWriteWatch, 12 ) \
+-    SYSCALL_ENTRY( 0x00e0, NtRestoreKey, 12 ) \
+-    SYSCALL_ENTRY( 0x00e1, NtResumeProcess, 4 ) \
+-    SYSCALL_ENTRY( 0x00e2, NtRollbackTransaction, 8 ) \
+-    SYSCALL_ENTRY( 0x00e3, NtSaveKey, 8 ) \
+-    SYSCALL_ENTRY( 0x00e4, NtSecureConnectPort, 36 ) \
+-    SYSCALL_ENTRY( 0x00e5, NtSetContextThread, 8 ) \
+-    SYSCALL_ENTRY( 0x00e6, NtSetDebugFilterState, 12 ) \
+-    SYSCALL_ENTRY( 0x00e7, NtSetDefaultLocale, 8 ) \
+-    SYSCALL_ENTRY( 0x00e8, NtSetDefaultUILanguage, 4 ) \
+-    SYSCALL_ENTRY( 0x00e9, NtSetEaFile, 16 ) \
+-    SYSCALL_ENTRY( 0x00ea, NtSetInformationDebugObject, 20 ) \
+-    SYSCALL_ENTRY( 0x00eb, NtSetInformationJobObject, 16 ) \
+-    SYSCALL_ENTRY( 0x00ec, NtSetInformationKey, 16 ) \
+-    SYSCALL_ENTRY( 0x00ed, NtSetInformationToken, 16 ) \
+-    SYSCALL_ENTRY( 0x00ee, NtSetInformationVirtualMemory, 24 ) \
+-    SYSCALL_ENTRY( 0x00ef, NtSetIntervalProfile, 8 ) \
+-    SYSCALL_ENTRY( 0x00f0, NtSetIoCompletion, 20 ) \
+-    SYSCALL_ENTRY( 0x00f1, NtSetIoCompletionEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00f2, NtSetLdtEntries, 24 ) \
+-    SYSCALL_ENTRY( 0x00f3, NtSetSecurityObject, 12 ) \
+-    SYSCALL_ENTRY( 0x00f4, NtSetSystemInformation, 12 ) \
+-    SYSCALL_ENTRY( 0x00f5, NtSetSystemTime, 8 ) \
+-    SYSCALL_ENTRY( 0x00f6, NtSetThreadExecutionState, 8 ) \
+-    SYSCALL_ENTRY( 0x00f7, NtSetTimerResolution, 12 ) \
+-    SYSCALL_ENTRY( 0x00f8, NtSetVolumeInformationFile, 20 ) \
+-    SYSCALL_ENTRY( 0x00f9, NtShutdownSystem, 4 ) \
+-    SYSCALL_ENTRY( 0x00fa, NtSignalAndWaitForSingleObject, 16 ) \
+-    SYSCALL_ENTRY( 0x00fb, NtSuspendProcess, 4 ) \
+-    SYSCALL_ENTRY( 0x00fc, NtSuspendThread, 8 ) \
+-    SYSCALL_ENTRY( 0x00fd, NtSystemDebugControl, 24 ) \
+-    SYSCALL_ENTRY( 0x00fe, NtTerminateJobObject, 8 ) \
+-    SYSCALL_ENTRY( 0x00ff, NtTestAlert, 0 ) \
+-    SYSCALL_ENTRY( 0x0100, NtTraceControl, 24 ) \
+-    SYSCALL_ENTRY( 0x0101, NtUnloadDriver, 4 ) \
+-    SYSCALL_ENTRY( 0x0102, NtUnloadKey, 4 ) \
+-    SYSCALL_ENTRY( 0x0103, NtUnlockFile, 20 ) \
+-    SYSCALL_ENTRY( 0x0104, NtUnlockVirtualMemory, 16 ) \
+-    SYSCALL_ENTRY( 0x0105, NtUnmapViewOfSectionEx, 12 ) \
+-    SYSCALL_ENTRY( 0x0106, NtWaitForAlertByThreadId, 8 ) \
+-    SYSCALL_ENTRY( 0x0107, NtWaitForDebugEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x0108, NtWaitForKeyedEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x0109, NtWow64AllocateVirtualMemory64, 28 ) \
+-    SYSCALL_ENTRY( 0x010a, NtWow64GetNativeSystemInformation, 16 ) \
+-    SYSCALL_ENTRY( 0x010b, NtWow64IsProcessorFeaturePresent, 4 ) \
+-    SYSCALL_ENTRY( 0x010c, NtWow64QueryInformationProcess64, 20 ) \
+-    SYSCALL_ENTRY( 0x010d, NtWow64ReadVirtualMemory64, 28 ) \
+-    SYSCALL_ENTRY( 0x010e, NtWow64WriteVirtualMemory64, 28 )
++    SYSCALL_ENTRY( 0x00a7, NtLockVirtualMemory, 16 ) \
++    SYSCALL_ENTRY( 0x00a8, NtMakePermanentObject, 4 ) \
++    SYSCALL_ENTRY( 0x00a9, NtMakeTemporaryObject, 4 ) \
++    SYSCALL_ENTRY( 0x00aa, NtMapViewOfSectionEx, 36 ) \
++    SYSCALL_ENTRY( 0x00ab, NtNotifyChangeDirectoryFile, 36 ) \
++    SYSCALL_ENTRY( 0x00ac, NtNotifyChangeKey, 40 ) \
++    SYSCALL_ENTRY( 0x00ad, NtNotifyChangeMultipleKeys, 48 ) \
++    SYSCALL_ENTRY( 0x00ae, NtOpenIoCompletion, 12 ) \
++    SYSCALL_ENTRY( 0x00af, NtOpenJobObject, 12 ) \
++    SYSCALL_ENTRY( 0x00b0, NtOpenKeyEx, 16 ) \
++    SYSCALL_ENTRY( 0x00b1, NtOpenKeyTransacted, 16 ) \
++    SYSCALL_ENTRY( 0x00b2, NtOpenKeyTransactedEx, 20 ) \
++    SYSCALL_ENTRY( 0x00b3, NtOpenKeyedEvent, 12 ) \
++    SYSCALL_ENTRY( 0x00b4, NtOpenMutant, 12 ) \
++    SYSCALL_ENTRY( 0x00b5, NtOpenPrivateNamespace, 16 ) \
++    SYSCALL_ENTRY( 0x00b6, NtOpenProcessToken, 12 ) \
++    SYSCALL_ENTRY( 0x00b7, NtOpenSemaphore, 12 ) \
++    SYSCALL_ENTRY( 0x00b8, NtOpenSymbolicLinkObject, 12 ) \
++    SYSCALL_ENTRY( 0x00b9, NtOpenThread, 16 ) \
++    SYSCALL_ENTRY( 0x00ba, NtOpenTimer, 12 ) \
++    SYSCALL_ENTRY( 0x00bb, NtPrivilegeCheck, 12 ) \
++    SYSCALL_ENTRY( 0x00bc, NtPulseEvent, 8 ) \
++    SYSCALL_ENTRY( 0x00bd, NtQueryDirectoryObject, 28 ) \
++    SYSCALL_ENTRY( 0x00be, NtQueryEaFile, 36 ) \
++    SYSCALL_ENTRY( 0x00bf, NtQueryFullAttributesFile, 8 ) \
++    SYSCALL_ENTRY( 0x00c0, NtQueryInformationAtom, 20 ) \
++    SYSCALL_ENTRY( 0x00c1, NtQueryInformationJobObject, 20 ) \
++    SYSCALL_ENTRY( 0x00c2, NtQueryInstallUILanguage, 4 ) \
++    SYSCALL_ENTRY( 0x00c3, NtQueryIoCompletion, 20 ) \
++    SYSCALL_ENTRY( 0x00c4, NtQueryLicenseValue, 20 ) \
++    SYSCALL_ENTRY( 0x00c5, NtQueryMultipleValueKey, 24 ) \
++    SYSCALL_ENTRY( 0x00c6, NtQueryMutant, 20 ) \
++    SYSCALL_ENTRY( 0x00c7, NtQuerySecurityObject, 20 ) \
++    SYSCALL_ENTRY( 0x00c8, NtQuerySemaphore, 20 ) \
++    SYSCALL_ENTRY( 0x00c9, NtQuerySymbolicLinkObject, 12 ) \
++    SYSCALL_ENTRY( 0x00ca, NtQuerySystemEnvironmentValue, 16 ) \
++    SYSCALL_ENTRY( 0x00cb, NtQuerySystemEnvironmentValueEx, 20 ) \
++    SYSCALL_ENTRY( 0x00cc, NtQuerySystemInformationEx, 24 ) \
++    SYSCALL_ENTRY( 0x00cd, NtQueryTimerResolution, 12 ) \
++    SYSCALL_ENTRY( 0x00ce, NtQueueApcThreadEx, 24 ) \
++    SYSCALL_ENTRY( 0x00cf, NtQueueApcThreadEx2, 28 ) \
++    SYSCALL_ENTRY( 0x00d0, NtRaiseException, 12 ) \
++    SYSCALL_ENTRY( 0x00d1, NtRaiseHardError, 24 ) \
++    SYSCALL_ENTRY( 0x00d2, NtRegisterThreadTerminatePort, 4 ) \
++    SYSCALL_ENTRY( 0x00d3, NtReleaseKeyedEvent, 16 ) \
++    SYSCALL_ENTRY( 0x00d4, NtRemoveIoCompletionEx, 24 ) \
++    SYSCALL_ENTRY( 0x00d5, NtRemoveProcessDebug, 8 ) \
++    SYSCALL_ENTRY( 0x00d6, NtRenameKey, 8 ) \
++    SYSCALL_ENTRY( 0x00d7, NtReplaceKey, 12 ) \
++    SYSCALL_ENTRY( 0x00d8, NtResetEvent, 8 ) \
++    SYSCALL_ENTRY( 0x00d9, NtResetWriteWatch, 12 ) \
++    SYSCALL_ENTRY( 0x00da, NtRestoreKey, 12 ) \
++    SYSCALL_ENTRY( 0x00db, NtResumeProcess, 4 ) \
++    SYSCALL_ENTRY( 0x00dc, NtRollbackTransaction, 8 ) \
++    SYSCALL_ENTRY( 0x00dd, NtSaveKey, 8 ) \
++    SYSCALL_ENTRY( 0x00de, NtSecureConnectPort, 36 ) \
++    SYSCALL_ENTRY( 0x00df, NtSetContextThread, 8 ) \
++    SYSCALL_ENTRY( 0x00e0, NtSetDebugFilterState, 12 ) \
++    SYSCALL_ENTRY( 0x00e1, NtSetDefaultLocale, 8 ) \
++    SYSCALL_ENTRY( 0x00e2, NtSetDefaultUILanguage, 4 ) \
++    SYSCALL_ENTRY( 0x00e3, NtSetEaFile, 16 ) \
++    SYSCALL_ENTRY( 0x00e4, NtSetInformationDebugObject, 20 ) \
++    SYSCALL_ENTRY( 0x00e5, NtSetInformationJobObject, 16 ) \
++    SYSCALL_ENTRY( 0x00e6, NtSetInformationKey, 16 ) \
++    SYSCALL_ENTRY( 0x00e7, NtSetInformationToken, 16 ) \
++    SYSCALL_ENTRY( 0x00e8, NtSetInformationVirtualMemory, 24 ) \
++    SYSCALL_ENTRY( 0x00e9, NtSetIntervalProfile, 8 ) \
++    SYSCALL_ENTRY( 0x00ea, NtSetIoCompletion, 20 ) \
++    SYSCALL_ENTRY( 0x00eb, NtSetIoCompletionEx, 24 ) \
++    SYSCALL_ENTRY( 0x00ec, NtSetLdtEntries, 24 ) \
++    SYSCALL_ENTRY( 0x00ed, NtSetSecurityObject, 12 ) \
++    SYSCALL_ENTRY( 0x00ee, NtSetSystemInformation, 12 ) \
++    SYSCALL_ENTRY( 0x00ef, NtSetSystemTime, 8 ) \
++    SYSCALL_ENTRY( 0x00f0, NtSetThreadExecutionState, 8 ) \
++    SYSCALL_ENTRY( 0x00f1, NtSetTimerResolution, 12 ) \
++    SYSCALL_ENTRY( 0x00f2, NtSetVolumeInformationFile, 20 ) \
++    SYSCALL_ENTRY( 0x00f3, NtShutdownSystem, 4 ) \
++    SYSCALL_ENTRY( 0x00f4, NtSignalAndWaitForSingleObject, 16 ) \
++    SYSCALL_ENTRY( 0x00f5, NtSuspendProcess, 4 ) \
++    SYSCALL_ENTRY( 0x00f6, NtSuspendThread, 8 ) \
++    SYSCALL_ENTRY( 0x00f7, NtSystemDebugControl, 24 ) \
++    SYSCALL_ENTRY( 0x00f8, NtTerminateJobObject, 8 ) \
++    SYSCALL_ENTRY( 0x00f9, NtTestAlert, 0 ) \
++    SYSCALL_ENTRY( 0x00fa, NtTraceControl, 24 ) \
++    SYSCALL_ENTRY( 0x00fb, NtUnloadDriver, 4 ) \
++    SYSCALL_ENTRY( 0x00fc, NtUnloadKey, 4 ) \
++    SYSCALL_ENTRY( 0x00fd, NtUnlockFile, 20 ) \
++    SYSCALL_ENTRY( 0x00fe, NtUnlockVirtualMemory, 16 ) \
++    SYSCALL_ENTRY( 0x00ff, NtUnmapViewOfSectionEx, 12 ) \
++    SYSCALL_ENTRY( 0x0100, NtWaitForAlertByThreadId, 8 ) \
++    SYSCALL_ENTRY( 0x0101, NtWaitForDebugEvent, 16 ) \
++    SYSCALL_ENTRY( 0x0102, NtWaitForKeyedEvent, 16 ) \
++    SYSCALL_ENTRY( 0x0103, NtWow64AllocateVirtualMemory64, 28 ) \
++    SYSCALL_ENTRY( 0x0104, NtWow64GetNativeSystemInformation, 16 ) \
++    SYSCALL_ENTRY( 0x0105, NtWow64IsProcessorFeaturePresent, 4 ) \
++    SYSCALL_ENTRY( 0x0106, NtWow64QueryInformationProcess64, 20 ) \
++    SYSCALL_ENTRY( 0x0107, NtWow64ReadVirtualMemory64, 28 ) \
++    SYSCALL_ENTRY( 0x0108, NtWow64WriteVirtualMemory64, 28 )
+ #ifdef _WIN64
+ #define ALL_SYSCALLS \
+     SYSCALL_ENTRY( 0x0000, NtAccessCheck, 64 ) \
+@@ -382,163 +376,157 @@
+     SYSCALL_ENTRY( 0x0069, NtAllocateReserveObject, 24 ) \
+     SYSCALL_ENTRY( 0x006a, NtAllocateUuids, 32 ) \
+     SYSCALL_ENTRY( 0x006b, NtAllocateVirtualMemoryEx, 56 ) \
+-    SYSCALL_ENTRY( 0x006c, NtAlpcAcceptConnectPort, 72 ) \
+-    SYSCALL_ENTRY( 0x006d, NtAlpcConnectPort, 88 ) \
+-    SYSCALL_ENTRY( 0x006e, NtAlpcCreatePort, 24 ) \
+-    SYSCALL_ENTRY( 0x006f, NtAlpcDisconnectPort, 16 ) \
+-    SYSCALL_ENTRY( 0x0070, NtAlpcImpersonateClientOfPort, 24 ) \
+-    SYSCALL_ENTRY( 0x0071, NtAlpcSendWaitReceivePort, 64 ) \
+-    SYSCALL_ENTRY( 0x0072, NtAreMappedFilesTheSame, 16 ) \
+-    SYSCALL_ENTRY( 0x0073, NtAssignProcessToJobObject, 16 ) \
+-    SYSCALL_ENTRY( 0x0074, NtCancelIoFileEx, 24 ) \
+-    SYSCALL_ENTRY( 0x0075, NtCancelSynchronousIoFile, 24 ) \
+-    SYSCALL_ENTRY( 0x0076, NtCommitTransaction, 16 ) \
+-    SYSCALL_ENTRY( 0x0077, NtCompareObjects, 16 ) \
+-    SYSCALL_ENTRY( 0x0078, NtCompareTokens, 24 ) \
+-    SYSCALL_ENTRY( 0x0079, NtCompleteConnectPort, 8 ) \
+-    SYSCALL_ENTRY( 0x007a, NtConnectPort, 64 ) \
+-    SYSCALL_ENTRY( 0x007b, NtContinueEx, 16 ) \
+-    SYSCALL_ENTRY( 0x007c, NtConvertBetweenAuxiliaryCounterAndPerformanceCounter, 32 ) \
+-    SYSCALL_ENTRY( 0x007d, NtCreateDirectoryObject, 24 ) \
+-    SYSCALL_ENTRY( 0x007e, NtCreateIoCompletion, 32 ) \
+-    SYSCALL_ENTRY( 0x007f, NtCreateJobObject, 24 ) \
+-    SYSCALL_ENTRY( 0x0080, NtCreateKeyTransacted, 64 ) \
+-    SYSCALL_ENTRY( 0x0081, NtCreateKeyedEvent, 32 ) \
+-    SYSCALL_ENTRY( 0x0082, NtCreateLowBoxToken, 72 ) \
+-    SYSCALL_ENTRY( 0x0083, NtCreateMailslotFile, 64 ) \
+-    SYSCALL_ENTRY( 0x0084, NtCreateMutant, 32 ) \
+-    SYSCALL_ENTRY( 0x0085, NtCreateNamedPipeFile, 112 ) \
+-    SYSCALL_ENTRY( 0x0086, NtCreatePagingFile, 32 ) \
+-    SYSCALL_ENTRY( 0x0087, NtCreatePort, 40 ) \
+-    SYSCALL_ENTRY( 0x0088, NtCreateSectionEx, 72 ) \
+-    SYSCALL_ENTRY( 0x0089, NtCreateSemaphore, 40 ) \
+-    SYSCALL_ENTRY( 0x008a, NtCreateSymbolicLinkObject, 32 ) \
+-    SYSCALL_ENTRY( 0x008b, NtCreateThreadEx, 88 ) \
+-    SYSCALL_ENTRY( 0x008c, NtCreateTimer, 32 ) \
+-    SYSCALL_ENTRY( 0x008d, NtCreateToken, 104 ) \
+-    SYSCALL_ENTRY( 0x008e, NtCreateTransaction, 80 ) \
+-    SYSCALL_ENTRY( 0x008f, NtCreateUserProcess, 88 ) \
+-    SYSCALL_ENTRY( 0x0090, NtDebugActiveProcess, 16 ) \
+-    SYSCALL_ENTRY( 0x0091, NtDebugContinue, 24 ) \
+-    SYSCALL_ENTRY( 0x0092, NtDeleteAtom, 8 ) \
+-    SYSCALL_ENTRY( 0x0093, NtDeleteFile, 8 ) \
+-    SYSCALL_ENTRY( 0x0094, NtDeleteKey, 8 ) \
+-    SYSCALL_ENTRY( 0x0095, NtDeleteValueKey, 16 ) \
+-    SYSCALL_ENTRY( 0x0096, NtDisplayString, 8 ) \
+-    SYSCALL_ENTRY( 0x0097, NtFilterToken, 48 ) \
+-    SYSCALL_ENTRY( 0x0098, NtFlushBuffersFileEx, 40 ) \
+-    SYSCALL_ENTRY( 0x0099, NtFlushInstructionCache, 24 ) \
+-    SYSCALL_ENTRY( 0x009a, NtFlushKey, 8 ) \
+-    SYSCALL_ENTRY( 0x009b, NtFlushProcessWriteBuffers, 0 ) \
+-    SYSCALL_ENTRY( 0x009c, NtFlushVirtualMemory, 32 ) \
+-    SYSCALL_ENTRY( 0x009d, NtGetContextThread, 16 ) \
+-    SYSCALL_ENTRY( 0x009e, NtGetCurrentProcessorNumber, 0 ) \
+-    SYSCALL_ENTRY( 0x009f, NtGetNextProcess, 40 ) \
+-    SYSCALL_ENTRY( 0x00a0, NtGetNextThread, 48 ) \
+-    SYSCALL_ENTRY( 0x00a1, NtGetNlsSectionPtr, 40 ) \
+-    SYSCALL_ENTRY( 0x00a2, NtGetWriteWatch, 56 ) \
+-    SYSCALL_ENTRY( 0x00a3, NtImpersonateAnonymousToken, 8 ) \
+-    SYSCALL_ENTRY( 0x00a4, NtInitializeNlsFiles, 24 ) \
+-    SYSCALL_ENTRY( 0x00a5, NtInitiatePowerAction, 32 ) \
++    SYSCALL_ENTRY( 0x006c, NtAreMappedFilesTheSame, 16 ) \
++    SYSCALL_ENTRY( 0x006d, NtAssignProcessToJobObject, 16 ) \
++    SYSCALL_ENTRY( 0x006e, NtCancelIoFileEx, 24 ) \
++    SYSCALL_ENTRY( 0x006f, NtCancelSynchronousIoFile, 24 ) \
++    SYSCALL_ENTRY( 0x0070, NtCommitTransaction, 16 ) \
++    SYSCALL_ENTRY( 0x0071, NtCompareObjects, 16 ) \
++    SYSCALL_ENTRY( 0x0072, NtCompareTokens, 24 ) \
++    SYSCALL_ENTRY( 0x0073, NtCompleteConnectPort, 8 ) \
++    SYSCALL_ENTRY( 0x0074, NtConnectPort, 64 ) \
++    SYSCALL_ENTRY( 0x0075, NtContinueEx, 16 ) \
++    SYSCALL_ENTRY( 0x0076, NtConvertBetweenAuxiliaryCounterAndPerformanceCounter, 32 ) \
++    SYSCALL_ENTRY( 0x0077, NtCreateDirectoryObject, 24 ) \
++    SYSCALL_ENTRY( 0x0078, NtCreateIoCompletion, 32 ) \
++    SYSCALL_ENTRY( 0x0079, NtCreateJobObject, 24 ) \
++    SYSCALL_ENTRY( 0x007a, NtCreateKeyTransacted, 64 ) \
++    SYSCALL_ENTRY( 0x007b, NtCreateKeyedEvent, 32 ) \
++    SYSCALL_ENTRY( 0x007c, NtCreateLowBoxToken, 72 ) \
++    SYSCALL_ENTRY( 0x007d, NtCreateMailslotFile, 64 ) \
++    SYSCALL_ENTRY( 0x007e, NtCreateMutant, 32 ) \
++    SYSCALL_ENTRY( 0x007f, NtCreateNamedPipeFile, 112 ) \
++    SYSCALL_ENTRY( 0x0080, NtCreatePagingFile, 32 ) \
++    SYSCALL_ENTRY( 0x0081, NtCreatePort, 40 ) \
++    SYSCALL_ENTRY( 0x0082, NtCreateSectionEx, 72 ) \
++    SYSCALL_ENTRY( 0x0083, NtCreateSemaphore, 40 ) \
++    SYSCALL_ENTRY( 0x0084, NtCreateSymbolicLinkObject, 32 ) \
++    SYSCALL_ENTRY( 0x0085, NtCreateThreadEx, 88 ) \
++    SYSCALL_ENTRY( 0x0086, NtCreateTimer, 32 ) \
++    SYSCALL_ENTRY( 0x0087, NtCreateToken, 104 ) \
++    SYSCALL_ENTRY( 0x0088, NtCreateTransaction, 80 ) \
++    SYSCALL_ENTRY( 0x0089, NtCreateUserProcess, 88 ) \
++    SYSCALL_ENTRY( 0x008a, NtDebugActiveProcess, 16 ) \
++    SYSCALL_ENTRY( 0x008b, NtDebugContinue, 24 ) \
++    SYSCALL_ENTRY( 0x008c, NtDeleteAtom, 8 ) \
++    SYSCALL_ENTRY( 0x008d, NtDeleteFile, 8 ) \
++    SYSCALL_ENTRY( 0x008e, NtDeleteKey, 8 ) \
++    SYSCALL_ENTRY( 0x008f, NtDeleteValueKey, 16 ) \
++    SYSCALL_ENTRY( 0x0090, NtDisplayString, 8 ) \
++    SYSCALL_ENTRY( 0x0091, NtFilterToken, 48 ) \
++    SYSCALL_ENTRY( 0x0092, NtFlushBuffersFileEx, 40 ) \
++    SYSCALL_ENTRY( 0x0093, NtFlushInstructionCache, 24 ) \
++    SYSCALL_ENTRY( 0x0094, NtFlushKey, 8 ) \
++    SYSCALL_ENTRY( 0x0095, NtFlushProcessWriteBuffers, 0 ) \
++    SYSCALL_ENTRY( 0x0096, NtFlushVirtualMemory, 32 ) \
++    SYSCALL_ENTRY( 0x0097, NtGetContextThread, 16 ) \
++    SYSCALL_ENTRY( 0x0098, NtGetCurrentProcessorNumber, 0 ) \
++    SYSCALL_ENTRY( 0x0099, NtGetNextProcess, 40 ) \
++    SYSCALL_ENTRY( 0x009a, NtGetNextThread, 48 ) \
++    SYSCALL_ENTRY( 0x009b, NtGetNlsSectionPtr, 40 ) \
++    SYSCALL_ENTRY( 0x009c, NtGetWriteWatch, 56 ) \
++    SYSCALL_ENTRY( 0x009d, NtImpersonateAnonymousToken, 8 ) \
++    SYSCALL_ENTRY( 0x009e, NtInitializeNlsFiles, 24 ) \
++    SYSCALL_ENTRY( 0x009f, NtInitiatePowerAction, 32 ) \
++    SYSCALL_ENTRY( 0x00a0, NtListenPort, 16 ) \
++    SYSCALL_ENTRY( 0x00a1, NtLoadDriver, 8 ) \
++    SYSCALL_ENTRY( 0x00a2, NtLoadKey, 16 ) \
++    SYSCALL_ENTRY( 0x00a3, NtLoadKey2, 24 ) \
++    SYSCALL_ENTRY( 0x00a4, NtLoadKeyEx, 64 ) \
++    SYSCALL_ENTRY( 0x00a5, NtLockFile, 80 ) \
+     SYSCALL_ENTRY( 0x00a6, NtCreateDebugObject, 32 ) \
+-    SYSCALL_ENTRY( 0x00a7, NtListenPort, 16 ) \
+-    SYSCALL_ENTRY( 0x00a8, NtLoadDriver, 8 ) \
+-    SYSCALL_ENTRY( 0x00a9, NtLoadKey, 16 ) \
+-    SYSCALL_ENTRY( 0x00aa, NtLoadKey2, 24 ) \
+-    SYSCALL_ENTRY( 0x00ab, NtLoadKeyEx, 64 ) \
+-    SYSCALL_ENTRY( 0x00ac, NtLockFile, 80 ) \
+-    SYSCALL_ENTRY( 0x00ad, NtLockVirtualMemory, 32 ) \
+-    SYSCALL_ENTRY( 0x00ae, NtMakePermanentObject, 8 ) \
+-    SYSCALL_ENTRY( 0x00af, NtMakeTemporaryObject, 8 ) \
+-    SYSCALL_ENTRY( 0x00b0, NtMapViewOfSectionEx, 72 ) \
+-    SYSCALL_ENTRY( 0x00b1, NtNotifyChangeDirectoryFile, 72 ) \
+-    SYSCALL_ENTRY( 0x00b2, NtNotifyChangeKey, 80 ) \
+-    SYSCALL_ENTRY( 0x00b3, NtNotifyChangeMultipleKeys, 96 ) \
+-    SYSCALL_ENTRY( 0x00b4, NtOpenIoCompletion, 24 ) \
+-    SYSCALL_ENTRY( 0x00b5, NtOpenJobObject, 24 ) \
+-    SYSCALL_ENTRY( 0x00b6, NtOpenKeyEx, 32 ) \
+-    SYSCALL_ENTRY( 0x00b7, NtOpenKeyTransacted, 32 ) \
+-    SYSCALL_ENTRY( 0x00b8, NtOpenKeyTransactedEx, 40 ) \
+-    SYSCALL_ENTRY( 0x00b9, NtOpenKeyedEvent, 24 ) \
+-    SYSCALL_ENTRY( 0x00ba, NtOpenMutant, 24 ) \
+-    SYSCALL_ENTRY( 0x00bb, NtOpenPrivateNamespace, 32 ) \
+-    SYSCALL_ENTRY( 0x00bc, NtOpenProcessToken, 24 ) \
+-    SYSCALL_ENTRY( 0x00bd, NtOpenSemaphore, 24 ) \
+-    SYSCALL_ENTRY( 0x00be, NtOpenSymbolicLinkObject, 24 ) \
+-    SYSCALL_ENTRY( 0x00bf, NtOpenThread, 32 ) \
+-    SYSCALL_ENTRY( 0x00c0, NtOpenTimer, 24 ) \
+-    SYSCALL_ENTRY( 0x00c1, NtPrivilegeCheck, 24 ) \
+-    SYSCALL_ENTRY( 0x00c2, NtPulseEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x00c3, NtQueryDirectoryObject, 56 ) \
+-    SYSCALL_ENTRY( 0x00c4, NtQueryEaFile, 72 ) \
+-    SYSCALL_ENTRY( 0x00c5, NtQueryFullAttributesFile, 16 ) \
+-    SYSCALL_ENTRY( 0x00c6, NtQueryInformationAtom, 40 ) \
+-    SYSCALL_ENTRY( 0x00c7, NtQueryInformationJobObject, 40 ) \
+-    SYSCALL_ENTRY( 0x00c8, NtQueryInstallUILanguage, 8 ) \
+-    SYSCALL_ENTRY( 0x00c9, NtQueryIoCompletion, 40 ) \
+-    SYSCALL_ENTRY( 0x00ca, NtQueryLicenseValue, 40 ) \
+-    SYSCALL_ENTRY( 0x00cb, NtQueryMultipleValueKey, 48 ) \
+-    SYSCALL_ENTRY( 0x00cc, NtQueryMutant, 40 ) \
+-    SYSCALL_ENTRY( 0x00cd, NtQuerySecurityObject, 40 ) \
+-    SYSCALL_ENTRY( 0x00ce, NtQuerySemaphore, 40 ) \
+-    SYSCALL_ENTRY( 0x00cf, NtQuerySymbolicLinkObject, 24 ) \
+-    SYSCALL_ENTRY( 0x00d0, NtQuerySystemEnvironmentValue, 32 ) \
+-    SYSCALL_ENTRY( 0x00d1, NtQuerySystemEnvironmentValueEx, 40 ) \
+-    SYSCALL_ENTRY( 0x00d2, NtQuerySystemInformationEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00d3, NtQueryTimerResolution, 24 ) \
+-    SYSCALL_ENTRY( 0x00d4, NtQueueApcThreadEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00d5, NtQueueApcThreadEx2, 56 ) \
+-    SYSCALL_ENTRY( 0x00d6, NtRaiseException, 24 ) \
+-    SYSCALL_ENTRY( 0x00d7, NtRaiseHardError, 48 ) \
+-    SYSCALL_ENTRY( 0x00d8, NtRegisterThreadTerminatePort, 8 ) \
+-    SYSCALL_ENTRY( 0x00d9, NtReleaseKeyedEvent, 32 ) \
+-    SYSCALL_ENTRY( 0x00da, NtRemoveIoCompletionEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00db, NtRemoveProcessDebug, 16 ) \
+-    SYSCALL_ENTRY( 0x00dc, NtRenameKey, 16 ) \
+-    SYSCALL_ENTRY( 0x00dd, NtReplaceKey, 24 ) \
+-    SYSCALL_ENTRY( 0x00de, NtResetEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x00df, NtResetWriteWatch, 24 ) \
+-    SYSCALL_ENTRY( 0x00e0, NtRestoreKey, 24 ) \
+-    SYSCALL_ENTRY( 0x00e1, NtResumeProcess, 8 ) \
+-    SYSCALL_ENTRY( 0x00e2, NtRollbackTransaction, 16 ) \
+-    SYSCALL_ENTRY( 0x00e3, NtSaveKey, 16 ) \
+-    SYSCALL_ENTRY( 0x00e4, NtSecureConnectPort, 72 ) \
+-    SYSCALL_ENTRY( 0x00e5, NtSetContextThread, 16 ) \
+-    SYSCALL_ENTRY( 0x00e6, NtSetDebugFilterState, 24 ) \
+-    SYSCALL_ENTRY( 0x00e7, NtSetDefaultLocale, 16 ) \
+-    SYSCALL_ENTRY( 0x00e8, NtSetDefaultUILanguage, 8 ) \
+-    SYSCALL_ENTRY( 0x00e9, NtSetEaFile, 32 ) \
+-    SYSCALL_ENTRY( 0x00ea, NtSetInformationDebugObject, 40 ) \
+-    SYSCALL_ENTRY( 0x00eb, NtSetInformationJobObject, 32 ) \
+-    SYSCALL_ENTRY( 0x00ec, NtSetInformationKey, 32 ) \
+-    SYSCALL_ENTRY( 0x00ed, NtSetInformationToken, 32 ) \
+-    SYSCALL_ENTRY( 0x00ee, NtSetInformationVirtualMemory, 48 ) \
+-    SYSCALL_ENTRY( 0x00ef, NtSetIntervalProfile, 16 ) \
+-    SYSCALL_ENTRY( 0x00f0, NtSetIoCompletion, 40 ) \
+-    SYSCALL_ENTRY( 0x00f1, NtSetIoCompletionEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00f2, NtSetLdtEntries, 48 ) \
+-    SYSCALL_ENTRY( 0x00f3, NtSetSecurityObject, 24 ) \
+-    SYSCALL_ENTRY( 0x00f4, NtSetSystemInformation, 24 ) \
+-    SYSCALL_ENTRY( 0x00f5, NtSetSystemTime, 16 ) \
+-    SYSCALL_ENTRY( 0x00f6, NtSetThreadExecutionState, 16 ) \
+-    SYSCALL_ENTRY( 0x00f7, NtSetTimerResolution, 24 ) \
+-    SYSCALL_ENTRY( 0x00f8, NtSetVolumeInformationFile, 40 ) \
+-    SYSCALL_ENTRY( 0x00f9, NtShutdownSystem, 8 ) \
+-    SYSCALL_ENTRY( 0x00fa, NtSignalAndWaitForSingleObject, 32 ) \
+-    SYSCALL_ENTRY( 0x00fb, NtSuspendProcess, 8 ) \
+-    SYSCALL_ENTRY( 0x00fc, NtSuspendThread, 16 ) \
+-    SYSCALL_ENTRY( 0x00fd, NtSystemDebugControl, 48 ) \
+-    SYSCALL_ENTRY( 0x00fe, NtTerminateJobObject, 16 ) \
+-    SYSCALL_ENTRY( 0x00ff, NtTestAlert, 0 ) \
+-    SYSCALL_ENTRY( 0x0100, NtTraceControl, 48 ) \
+-    SYSCALL_ENTRY( 0x0101, NtUnloadDriver, 8 ) \
+-    SYSCALL_ENTRY( 0x0102, NtUnloadKey, 8 ) \
+-    SYSCALL_ENTRY( 0x0103, NtUnlockFile, 40 ) \
+-    SYSCALL_ENTRY( 0x0104, NtUnlockVirtualMemory, 32 ) \
+-    SYSCALL_ENTRY( 0x0105, NtUnmapViewOfSectionEx, 24 ) \
+-    SYSCALL_ENTRY( 0x0106, NtWaitForAlertByThreadId, 16 ) \
+-    SYSCALL_ENTRY( 0x0107, NtWaitForDebugEvent, 32 ) \
+-    SYSCALL_ENTRY( 0x0108, NtWaitForKeyedEvent, 32 )
++    SYSCALL_ENTRY( 0x00a7, NtLockVirtualMemory, 32 ) \
++    SYSCALL_ENTRY( 0x00a8, NtMakePermanentObject, 8 ) \
++    SYSCALL_ENTRY( 0x00a9, NtMakeTemporaryObject, 8 ) \
++    SYSCALL_ENTRY( 0x00aa, NtMapViewOfSectionEx, 72 ) \
++    SYSCALL_ENTRY( 0x00ab, NtNotifyChangeDirectoryFile, 72 ) \
++    SYSCALL_ENTRY( 0x00ac, NtNotifyChangeKey, 80 ) \
++    SYSCALL_ENTRY( 0x00ad, NtNotifyChangeMultipleKeys, 96 ) \
++    SYSCALL_ENTRY( 0x00ae, NtOpenIoCompletion, 24 ) \
++    SYSCALL_ENTRY( 0x00af, NtOpenJobObject, 24 ) \
++    SYSCALL_ENTRY( 0x00b0, NtOpenKeyEx, 32 ) \
++    SYSCALL_ENTRY( 0x00b1, NtOpenKeyTransacted, 32 ) \
++    SYSCALL_ENTRY( 0x00b2, NtOpenKeyTransactedEx, 40 ) \
++    SYSCALL_ENTRY( 0x00b3, NtOpenKeyedEvent, 24 ) \
++    SYSCALL_ENTRY( 0x00b4, NtOpenMutant, 24 ) \
++    SYSCALL_ENTRY( 0x00b5, NtOpenPrivateNamespace, 32 ) \
++    SYSCALL_ENTRY( 0x00b6, NtOpenProcessToken, 24 ) \
++    SYSCALL_ENTRY( 0x00b7, NtOpenSemaphore, 24 ) \
++    SYSCALL_ENTRY( 0x00b8, NtOpenSymbolicLinkObject, 24 ) \
++    SYSCALL_ENTRY( 0x00b9, NtOpenThread, 32 ) \
++    SYSCALL_ENTRY( 0x00ba, NtOpenTimer, 24 ) \
++    SYSCALL_ENTRY( 0x00bb, NtPrivilegeCheck, 24 ) \
++    SYSCALL_ENTRY( 0x00bc, NtPulseEvent, 16 ) \
++    SYSCALL_ENTRY( 0x00bd, NtQueryDirectoryObject, 56 ) \
++    SYSCALL_ENTRY( 0x00be, NtQueryEaFile, 72 ) \
++    SYSCALL_ENTRY( 0x00bf, NtQueryFullAttributesFile, 16 ) \
++    SYSCALL_ENTRY( 0x00c0, NtQueryInformationAtom, 40 ) \
++    SYSCALL_ENTRY( 0x00c1, NtQueryInformationJobObject, 40 ) \
++    SYSCALL_ENTRY( 0x00c2, NtQueryInstallUILanguage, 8 ) \
++    SYSCALL_ENTRY( 0x00c3, NtQueryIoCompletion, 40 ) \
++    SYSCALL_ENTRY( 0x00c4, NtQueryLicenseValue, 40 ) \
++    SYSCALL_ENTRY( 0x00c5, NtQueryMultipleValueKey, 48 ) \
++    SYSCALL_ENTRY( 0x00c6, NtQueryMutant, 40 ) \
++    SYSCALL_ENTRY( 0x00c7, NtQuerySecurityObject, 40 ) \
++    SYSCALL_ENTRY( 0x00c8, NtQuerySemaphore, 40 ) \
++    SYSCALL_ENTRY( 0x00c9, NtQuerySymbolicLinkObject, 24 ) \
++    SYSCALL_ENTRY( 0x00ca, NtQuerySystemEnvironmentValue, 32 ) \
++    SYSCALL_ENTRY( 0x00cb, NtQuerySystemEnvironmentValueEx, 40 ) \
++    SYSCALL_ENTRY( 0x00cc, NtQuerySystemInformationEx, 48 ) \
++    SYSCALL_ENTRY( 0x00cd, NtQueryTimerResolution, 24 ) \
++    SYSCALL_ENTRY( 0x00ce, NtQueueApcThreadEx, 48 ) \
++    SYSCALL_ENTRY( 0x00cf, NtQueueApcThreadEx2, 56 ) \
++    SYSCALL_ENTRY( 0x00d0, NtRaiseException, 24 ) \
++    SYSCALL_ENTRY( 0x00d1, NtRaiseHardError, 48 ) \
++    SYSCALL_ENTRY( 0x00d2, NtRegisterThreadTerminatePort, 8 ) \
++    SYSCALL_ENTRY( 0x00d3, NtReleaseKeyedEvent, 32 ) \
++    SYSCALL_ENTRY( 0x00d4, NtRemoveIoCompletionEx, 48 ) \
++    SYSCALL_ENTRY( 0x00d5, NtRemoveProcessDebug, 16 ) \
++    SYSCALL_ENTRY( 0x00d6, NtRenameKey, 16 ) \
++    SYSCALL_ENTRY( 0x00d7, NtReplaceKey, 24 ) \
++    SYSCALL_ENTRY( 0x00d8, NtResetEvent, 16 ) \
++    SYSCALL_ENTRY( 0x00d9, NtResetWriteWatch, 24 ) \
++    SYSCALL_ENTRY( 0x00da, NtRestoreKey, 24 ) \
++    SYSCALL_ENTRY( 0x00db, NtResumeProcess, 8 ) \
++    SYSCALL_ENTRY( 0x00dc, NtRollbackTransaction, 16 ) \
++    SYSCALL_ENTRY( 0x00dd, NtSaveKey, 16 ) \
++    SYSCALL_ENTRY( 0x00de, NtSecureConnectPort, 72 ) \
++    SYSCALL_ENTRY( 0x00df, NtSetContextThread, 16 ) \
++    SYSCALL_ENTRY( 0x00e0, NtSetDebugFilterState, 24 ) \
++    SYSCALL_ENTRY( 0x00e1, NtSetDefaultLocale, 16 ) \
++    SYSCALL_ENTRY( 0x00e2, NtSetDefaultUILanguage, 8 ) \
++    SYSCALL_ENTRY( 0x00e3, NtSetEaFile, 32 ) \
++    SYSCALL_ENTRY( 0x00e4, NtSetInformationDebugObject, 40 ) \
++    SYSCALL_ENTRY( 0x00e5, NtSetInformationJobObject, 32 ) \
++    SYSCALL_ENTRY( 0x00e6, NtSetInformationKey, 32 ) \
++    SYSCALL_ENTRY( 0x00e7, NtSetInformationToken, 32 ) \
++    SYSCALL_ENTRY( 0x00e8, NtSetInformationVirtualMemory, 48 ) \
++    SYSCALL_ENTRY( 0x00e9, NtSetIntervalProfile, 16 ) \
++    SYSCALL_ENTRY( 0x00ea, NtSetIoCompletion, 40 ) \
++    SYSCALL_ENTRY( 0x00eb, NtSetIoCompletionEx, 48 ) \
++    SYSCALL_ENTRY( 0x00ec, NtSetLdtEntries, 48 ) \
++    SYSCALL_ENTRY( 0x00ed, NtSetSecurityObject, 24 ) \
++    SYSCALL_ENTRY( 0x00ee, NtSetSystemInformation, 24 ) \
++    SYSCALL_ENTRY( 0x00ef, NtSetSystemTime, 16 ) \
++    SYSCALL_ENTRY( 0x00f0, NtSetThreadExecutionState, 16 ) \
++    SYSCALL_ENTRY( 0x00f1, NtSetTimerResolution, 24 ) \
++    SYSCALL_ENTRY( 0x00f2, NtSetVolumeInformationFile, 40 ) \
++    SYSCALL_ENTRY( 0x00f3, NtShutdownSystem, 8 ) \
++    SYSCALL_ENTRY( 0x00f4, NtSignalAndWaitForSingleObject, 32 ) \
++    SYSCALL_ENTRY( 0x00f5, NtSuspendProcess, 8 ) \
++    SYSCALL_ENTRY( 0x00f6, NtSuspendThread, 16 ) \
++    SYSCALL_ENTRY( 0x00f7, NtSystemDebugControl, 48 ) \
++    SYSCALL_ENTRY( 0x00f8, NtTerminateJobObject, 16 ) \
++    SYSCALL_ENTRY( 0x00f9, NtTestAlert, 0 ) \
++    SYSCALL_ENTRY( 0x00fa, NtTraceControl, 48 ) \
++    SYSCALL_ENTRY( 0x00fb, NtUnloadDriver, 8 ) \
++    SYSCALL_ENTRY( 0x00fc, NtUnloadKey, 8 ) \
++    SYSCALL_ENTRY( 0x00fd, NtUnlockFile, 40 ) \
++    SYSCALL_ENTRY( 0x00fe, NtUnlockVirtualMemory, 32 ) \
++    SYSCALL_ENTRY( 0x00ff, NtUnmapViewOfSectionEx, 24 ) \
++    SYSCALL_ENTRY( 0x0100, NtWaitForAlertByThreadId, 16 ) \
++    SYSCALL_ENTRY( 0x0101, NtWaitForDebugEvent, 32 ) \
++    SYSCALL_ENTRY( 0x0102, NtWaitForKeyedEvent, 32 )
+ #else
+ #define ALL_SYSCALLS ALL_SYSCALLS32
+ #endif
+diff --git a/dlls/ntdll/waitpacket.c b/dlls/ntdll/waitpacket.c
+index dbd9594..bed6876 100644
+--- a/dlls/ntdll/waitpacket.c
++++ b/dlls/ntdll/waitpacket.c
+@@ -1,5 +1,5 @@
+ /*
+- * Wait completion packets and the ALPC entry points
++ * Wait completion packets
+  *
+  * This library is free software; you can redistribute it and/or
+  * modify it under the terms of the GNU Lesser General Public
+@@ -325,89 +325,3 @@ NTSTATUS WINAPI NtCancelWaitCompletionPacket( HANDLE handle, BOOLEAN remove_sign
+     free_assoc( assoc );
+     return status;
+ }
+-
+-/***********************************************************************
+- *           AlpcInitializeMessageAttribute   (NTDLL.@)
+- */
+-NTSTATUS WINAPI AlpcInitializeMessageAttribute( ULONG flags, ULONG *buffer, SIZE_T size, SIZE_T *required )
+-{
+-    FIXME( "%#lx %p %Iu %p: no ALPC\n", flags, buffer, size, required );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+-
+-/***********************************************************************
+- *           AlpcGetMessageAttribute   (NTDLL.@)
+- */
+-void * WINAPI AlpcGetMessageAttribute( ULONG *buffer, ULONG flag )
+-{
+-    FIXME( "%p %#lx: no ALPC\n", buffer, flag );
+-    return NULL;
+-}
+-
+-/***********************************************************************
+- *           NtAlpcCreatePort   (NTDLL.@)
+- */
+-NTSTATUS WINAPI NtAlpcCreatePort( HANDLE *handle, OBJECT_ATTRIBUTES *attr, void *port_attr )
+-{
+-    FIXME( "%p %p %p: no ALPC\n", handle, attr, port_attr );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+-
+-/***********************************************************************
+- *           NtAlpcConnectPort   (NTDLL.@)
+- */
+-NTSTATUS WINAPI NtAlpcConnectPort( HANDLE *handle, UNICODE_STRING *name, OBJECT_ATTRIBUTES *attr, void *port_attr,
+-                                   ULONG flags, PSID server_sid, void *message, SIZE_T *size, void *out_attr,
+-                                   void *in_attr, LARGE_INTEGER *timeout )
+-{
+-    FIXME( "%p %s: no ALPC\n", handle, debugstr_us( name ) );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+-
+-/***********************************************************************
+- *           NtAlpcAcceptConnectPort   (NTDLL.@)
+- */
+-NTSTATUS WINAPI NtAlpcAcceptConnectPort( HANDLE *handle, HANDLE port, ULONG flags, OBJECT_ATTRIBUTES *attr,
+-                                         void *port_attr, void *context, void *message, void *message_attr,
+-                                         BOOLEAN accept )
+-{
+-    FIXME( "%p %p %d: no ALPC\n", handle, port, accept );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+-
+-/***********************************************************************
+- *           NtAlpcDisconnectPort   (NTDLL.@)
+- */
+-NTSTATUS WINAPI NtAlpcDisconnectPort( HANDLE port, ULONG flags )
+-{
+-    FIXME( "%p %#lx: no ALPC\n", port, flags );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+-
+-/***********************************************************************
+- *           NtAlpcImpersonateClientOfPort   (NTDLL.@)
+- */
+-NTSTATUS WINAPI NtAlpcImpersonateClientOfPort( HANDLE port, void *message, void *flags )
+-{
+-    FIXME( "%p %p %p: no ALPC\n", port, message, flags );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+-
+-/***********************************************************************
+- *           NtAlpcQueryInformation   (NTDLL.@)
+- */
+-NTSTATUS WINAPI NtAlpcQueryInformation( HANDLE port, ULONG class, void *info, ULONG size, ULONG *returned )
+-{
+-    FIXME( "%p %lu %p %lu %p: no ALPC\n", port, class, info, size, returned );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+-
+-/***********************************************************************
+- *           NtAlpcSendWaitReceivePort   (NTDLL.@)
+- */
+-NTSTATUS WINAPI NtAlpcSendWaitReceivePort( HANDLE port, ULONG flags, void *send, void *send_attr, void *receive,
+-                                           SIZE_T *size, void *receive_attr, LARGE_INTEGER *timeout )
+-{
+-    FIXME( "%p %#lx: no ALPC\n", port, flags );
+-    return STATUS_NOT_IMPLEMENTED;
+-}
+diff --git a/dlls/slc/slc.spec b/dlls/slc/slc.spec
+index a5250df..f861958 100644
+--- a/dlls/slc/slc.spec
++++ b/dlls/slc/slc.spec
+@@ -7,35 +7,35 @@
+ @ stub SLpGetMachineUGUID
+ @ stub SLpVLActivateProduct
+ @ stdcall SLClose(ptr) sppc.SLClose
+-@ stub SLConsumeRight
++@ stdcall SLConsumeRight(ptr ptr ptr wstr ptr) sppc.SLConsumeRight
+ @ stub SLConsumeWindowsRight
+ @ stub SLDepositOfflineConfirmationId
+-@ stub SLFireEvent
++@ stdcall SLFireEvent(ptr wstr ptr) sppc.SLFireEvent
+ @ stub SLGenerateOfflineInstallationId
+ @ stub SLGetInstalledSAMLicenseApplications
+-@ stub SLGetLicense
+-@ stub SLGetLicenseFileId
+-@ stub SLGetLicenseInformation
++@ stdcall SLGetLicense(ptr ptr ptr ptr) sppc.SLGetLicense
++@ stdcall SLGetLicenseFileId(ptr long ptr ptr) sppc.SLGetLicenseFileId
++@ stdcall SLGetLicenseInformation(ptr ptr wstr ptr ptr ptr) sppc.SLGetLicenseInformation
+ @ stdcall SLGetLicensingStatusInformation(ptr ptr ptr wstr ptr ptr) sppc.SLGetLicensingStatusInformation
+-@ stub SLGetPKeyId
+-@ stub SLGetPKeyInformation
+-@ stub SLGetPolicyInformation
+-@ stub SLGetPolicyInformationDWORD
+-@ stub SLGetProductSkuInformation
++@ stdcall SLGetPKeyId(ptr wstr wstr long ptr ptr) sppc.SLGetPKeyId
++@ stdcall SLGetPKeyInformation(ptr ptr wstr ptr ptr ptr) sppc.SLGetPKeyInformation
++@ stdcall SLGetPolicyInformation(ptr wstr ptr ptr ptr) sppc.SLGetPolicyInformation
++@ stdcall SLGetPolicyInformationDWORD(ptr wstr ptr) sppc.SLGetPolicyInformationDWORD
++@ stdcall SLGetProductSkuInformation(ptr ptr wstr ptr ptr ptr) sppc.SLGetProductSkuInformation
+ @ stub SLGetSAMLicense
+-@ stub SLGetSLIDList
+-@ stub SLGetServiceInformation
++@ stdcall SLGetSLIDList(ptr long ptr long ptr ptr) sppc.SLGetSLIDList
++@ stdcall SLGetServiceInformation(ptr wstr ptr ptr ptr) sppc.SLGetServiceInformation
+ @ stdcall SLGetWindowsInformation(wstr ptr ptr ptr)
+ @ stdcall SLGetWindowsInformationDWORD(wstr ptr)
+-@ stub SLInstallLicense
+-@ stub SLInstallProofOfPurchase
++@ stdcall SLInstallLicense(ptr long ptr ptr) sppc.SLInstallLicense
++@ stdcall SLInstallProofOfPurchase(ptr wstr wstr long ptr ptr) sppc.SLInstallProofOfPurchase
+ @ stub SLInstallSAMLicense
+ @ stdcall SLOpen(ptr) sppc.SLOpen
+ @ stub SLReArmWindows
+-@ stub SLRegisterEvent
++@ stdcall SLRegisterEvent(ptr wstr ptr ptr) sppc.SLRegisterEvent
+ @ stub SLRegisterWindowsEvent
+-@ stub SLUninstallLicense
+-@ stub SLUninstallProofOfPurchase
++@ stdcall SLUninstallLicense(ptr ptr) sppc.SLUninstallLicense
++@ stdcall SLUninstallProofOfPurchase(ptr ptr) sppc.SLUninstallProofOfPurchase
+ @ stub SLUninstallSAMLicense
+-@ stub SLUnregisterEvent
++@ stdcall SLUnregisterEvent(ptr wstr ptr ptr) sppc.SLUnregisterEvent
+ @ stub SLUnregisterWindowsEvent
+diff --git a/server/directory.c b/server/directory.c
+index 2b9d03e..2b2393b 100644
+--- a/server/directory.c
++++ b/server/directory.c
+@@ -348,11 +348,13 @@ void init_directories( struct fd *intl_fd )
+     static const WCHAR dir_objtypeW[] = {'O','b','j','e','c','t','T','y','p','e','s'};
+     static const WCHAR dir_kernelW[] = {'K','e','r','n','e','l','O','b','j','e','c','t','s'};
+     static const WCHAR dir_nlsW[] = {'N','L','S'};
++    static const WCHAR dir_rpcW[] = {'R','P','C',' ','C','o','n','t','r','o','l'};
+     static const struct unicode_str dir_global_str = {dir_globalW, sizeof(dir_globalW)};
+     static const struct unicode_str dir_driver_str = {dir_driverW, sizeof(dir_driverW)};
+     static const struct unicode_str dir_device_str = {dir_deviceW, sizeof(dir_deviceW)};
+     static const struct unicode_str dir_objtype_str = {dir_objtypeW, sizeof(dir_objtypeW)};
+     static const struct unicode_str dir_kernel_str = {dir_kernelW, sizeof(dir_kernelW)};
++    static const struct unicode_str dir_rpc_str = {dir_rpcW, sizeof(dir_rpcW)};
+     static const struct unicode_str dir_nls_str = {dir_nlsW, sizeof(dir_nlsW)};
+ 
+     /* symlinks */
+@@ -438,6 +440,7 @@ void init_directories( struct fd *intl_fd )
+     dir_objtype    = create_directory( &root_directory->obj, dir_objtype_str, OBJ_PERMANENT, HASH_SIZE, NULL );
+     dir_kernel     = create_directory( &root_directory->obj, dir_kernel_str, OBJ_PERMANENT, HASH_SIZE, NULL );
+     dir_global     = create_directory( &root_directory->obj, dir_global_str, OBJ_PERMANENT, HASH_SIZE, NULL );
++    release_object( create_directory( &root_directory->obj, dir_rpc_str, OBJ_PERMANENT, HASH_SIZE, NULL ));
+     dir_nls        = create_directory( &root_directory->obj, dir_nls_str, OBJ_PERMANENT, HASH_SIZE, NULL );
+ 
+     /* devices */

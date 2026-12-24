@@ -1,11 +1,13 @@
-The text of a deleted toolbar button stays until another one is deleted, and
-TB_GETBUTTON clears all of bReserved: MFC changes a button by getting it,
-deleting it and inserting it again with the text's pointer it got (WinMerge's
-menu bar lost its texts).
+comctl32-toolbar-deleted-text
 
+A toolbar button got, deleted and inserted again, as MFC does to change one,
+keeps its text (WinMerge's menu bar was blank).
+
+diff --git a/dlls/comctl32/toolbar.c b/dlls/comctl32/toolbar.c
+index b42e3e0..ef62208 100644
 --- a/dlls/comctl32/toolbar.c
 +++ b/dlls/comctl32/toolbar.c
-@@ -150,6 +150,7 @@
+@@ -147,6 +147,7 @@ typedef struct
      INT       cimlHot;        /* hot image list array count */
      PIMLENTRY *himlDis;       /* disabled image list array */
      INT       cimlDis;        /* disabled image list array count */
@@ -13,7 +15,7 @@ menu bar lost its texts).
      HWND     hwndToolTip;     /* handle to tool tip control */
      HWND     hwndNotify;      /* handle to the window that gets notifications */
      HWND     hwndSelf;        /* my own handle */
-@@ -354,6 +355,17 @@
+@@ -363,6 +364,17 @@ static void free_string( TBUTTON_INFO *btn )
  
  }
  
@@ -31,7 +33,7 @@ menu bar lost its texts).
  /***********************************************************************
  * 		TOOLBAR_CheckStyle
  *
-@@ -3260,7 +3272,7 @@
+@@ -3304,7 +3316,7 @@ TOOLBAR_DeleteButton (TOOLBAR_INFO *infoPtr, INT nIndex)
      infoPtr->nHotItem = -1;
      if (infoPtr->nNumButtons == 1) {
  	TRACE(" simple delete\n");
@@ -40,7 +42,7 @@ menu bar lost its texts).
  	Free (infoPtr->buttons);
  	infoPtr->buttons = NULL;
  	infoPtr->nNumButtons = 0;
-@@ -3281,7 +3293,7 @@
+@@ -3325,7 +3337,7 @@ TOOLBAR_DeleteButton (TOOLBAR_INFO *infoPtr, INT nIndex)
                      (infoPtr->nNumButtons - nIndex) * sizeof(TBUTTON_INFO));
          }
  
@@ -49,7 +51,7 @@ menu bar lost its texts).
  	Free (oldButtons);
      }
  
-@@ -3369,8 +3381,7 @@
+@@ -3413,8 +3425,7 @@ TOOLBAR_GetButton (const TOOLBAR_INFO *infoPtr, INT nIndex, TBBUTTON *lpTbb)
      lpTbb->idCommand = btnPtr->idCommand;
      lpTbb->fsState   = btnPtr->fsState;
      lpTbb->fsStyle   = btnPtr->fsStyle;
@@ -59,7 +61,7 @@ menu bar lost its texts).
      lpTbb->dwData    = btnPtr->dwData;
      lpTbb->iString   = btnPtr->iString;
  
-@@ -5327,6 +5338,7 @@
+@@ -5367,6 +5378,7 @@ TOOLBAR_Destroy (TOOLBAR_INFO *infoPtr)
      for (i = 0; i < infoPtr->nNumButtons; i++)
          free_string( infoPtr->buttons + i );
      Free (infoPtr->buttons);

@@ -1,17 +1,16 @@
-services: with a display, start services on the user's desktop.
+services-desktop-display
 
-Services ran in their own window station, where Wine has only its null
-display driver: a service that sets up Direct3D (the Epic Games
-Launcher's updater, an Unreal program) got no OpenGL pixel format from
-wined3d ("Failed to find a suitable pixel format") and crashed, so the
-launcher downloaded its update again and again and never opened. When
-services.exe has a display (WAYLAND_DISPLAY or DISPLAY), services run on
-the user's desktop and get the variables the display driver needs, as
-they get Direct3D in session 0 on Windows. Without one, nothing changes.
+With a display, services run on the user's desktop with the variables of its
+driver, not in a window station of their own where Wine has only its null
+driver: the Epic Games Launcher's updater service (an Unreal program) got no
+OpenGL pixel format for Direct3D there, crashed, and the launcher downloaded
+its update again and again.
 
+diff --git a/programs/services/services.c b/programs/services/services.c
+index 127332c..5f6d84d 100644
 --- a/programs/services/services.c
 +++ b/programs/services/services.c
-@@ -908,6 +908,15 @@
+@@ -943,6 +943,15 @@ error:
      return ERROR_NOT_ENOUGH_SERVER_MEMORY;
  }
  
@@ -27,7 +26,7 @@ they get Direct3D in session 0 on Windows. Without one, nothing changes.
  static DWORD service_start_process(struct service_entry *service_entry, struct process_entry **new_process,
                                     BOOL *shared_process)
  {
-@@ -1022,7 +1031,11 @@
+@@ -1057,7 +1066,11 @@ found:
  
      ZeroMemory(&si, sizeof(STARTUPINFOW));
      si.cb = sizeof(STARTUPINFOW);
@@ -40,7 +39,7 @@ they get Direct3D in session 0 on Windows. Without one, nothing changes.
      {
          si.lpDesktop = (WCHAR *)L"__wineservice_winstation\\Default";
      }
-@@ -1041,6 +1054,26 @@
+@@ -1076,6 +1089,26 @@ found:
          }
          CloseHandle(token);
      }

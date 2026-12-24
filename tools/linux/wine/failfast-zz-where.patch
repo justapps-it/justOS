@@ -1,11 +1,12 @@
-kernelbase: RaiseFailFastException says where an access violation was and who had
-called that, from the context the program gives with it: what it calls itself says
-only where the program reports the error.
+failfast-zz-where
+
+Where the error of a program that ends itself was.
 
 diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+index c10b273..3ba8f9f 100644
 --- a/dlls/kernelbase/debug.c
 +++ b/dlls/kernelbase/debug.c
-@@ -428,6 +428,35 @@
+@@ -360,6 +360,35 @@ void WINAPI DECLSPEC_HOTPATCH RaiseFailFastException( EXCEPTION_RECORD *record,
          for (i = 0; i < min( record->NumberParameters, EXCEPTION_MAXIMUM_PARAMETERS ); i++)
              ERR( " parameter %lu: %#Ix\n", i, record->ExceptionInformation[i] );
      }

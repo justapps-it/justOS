@@ -1,0 +1,31 @@
+wineinf-defaults
+
+What a new C: drive starts with: Windows 10 22H2 in the registry too; a
+program that brings its own ICU (icuuc.dll and icuin.dll next to it, as
+Autodesk Fusion's, with ICU's C++ functions) gets it, and not Wine's, which
+has only the C ones Windows has; Wine's own tray (a small untitled window with
+the programs' tray icons) is not shown: on the desktop it was an empty frame.
+
+diff --git a/loader/wine.inf.in b/loader/wine.inf.in
+index 3ca8f7b..291a761 100644
+--- a/loader/wine.inf.in
++++ b/loader/wine.inf.in
+@@ -418,6 +418,9 @@ HKLM,%CurrentVersionNT%\AeDebug,"Debugger",2,"winedbg --auto %ld %ld"
+ HKLM,%CurrentVersionNT%\AeDebug,"Auto",2,"1"
+ HKCU,Software\Wine\Debug,"RelayExclude",2,"ntdll.RtlEnterCriticalSection;ntdll.RtlTryEnterCriticalSection;ntdll.RtlLeaveCriticalSection;kernel32.48;kernel32.49;kernel32.94;kernel32.95;kernel32.96;kernel32.97;kernel32.98;kernel32.TlsGetValue;kernel32.TlsSetValue;kernel32.FlsGetValue;kernel32.FlsSetValue;kernel32.SetLastError"
+ HKCU,Software\Wine\Debug,"RelayFromExclude",2,"winex11.drv;winemac.drv;user32;gdi32;advapi32;kernel32"
++HKCU,Software\Wine\DllOverrides,"icuin",,"native,builtin"
++HKCU,Software\Wine\DllOverrides,"icuuc",,"native,builtin"
++HKCU,Software\Wine\Explorer,"ShowSystray",0x10001,0
+ 
+ [DirectX]
+ HKLM,Software\Microsoft\DirectX,"Version",,"4.09.00.0904"
+@@ -1145,6 +1148,8 @@ HKLM,%CurrentVersionNT%,"CurrentMajorVersionNumber",0x10003,10
+ HKLM,%CurrentVersionNT%,"CurrentMinorVersionNumber",0x10003,0
+ HKLM,%CurrentVersionNT%,"CurrentBuild",2,"19045"
+ HKLM,%CurrentVersionNT%,"CurrentBuildNumber",2,"19045"
++HKLM,%CurrentVersionNT%,"DisplayVersion",2,"22H2"
++HKLM,%CurrentVersionNT%,"ReleaseId",2,"2009"
+ HKLM,%CurrentVersionNT%,"UBR",0x10003,5796
+ HKLM,%CurrentVersionNT%,"CurrentType",2,"Multiprocessor Free"
+ HKLM,%CurrentVersionNT%,"DigitalProductId",1,00,00,00,00,00,00,00,00,00,00,00,\

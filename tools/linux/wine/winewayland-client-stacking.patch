@@ -1,19 +1,17 @@
-winewayland.drv: Client surfaces stacked as their windows.
+winewayland-client-stacking
 
-Every client surface (a window drawn with OpenGL, Vulkan or Direct3D) was
-placed just above the toplevel's own surface when it was configured, so the
-one configured last went to the bottom of them. A parent window drawn with
-Direct3D then hid its children: Excel's desk (XLDESK) covered the sheet
-inside it, which stayed blank. Now each configure places all the client
-surfaces of the toplevel again from the window tree: a child above its
-parent, siblings in their z-order.
+The surfaces of windows drawn with OpenGL or Direct3D are stacked as their
+windows, a child above its parent; Excel's sheet stayed blank under its desk.
 
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index 9b6bcb5..65ebc07 100644
 --- a/dlls/winewayland.drv/wayland_surface.c
 +++ b/dlls/winewayland.drv/wayland_surface.c
-@@ -552,6 +552,31 @@
+@@ -769,6 +769,36 @@ static void wayland_surface_reconfigure_size(struct wayland_surface *surface,
+         wp_viewport_set_destination(surface->wp_viewport, -1, -1);
  }
  
- /**********************************************************************
++/**********************************************************************
 + *          restack_client_surfaces
 + *
 + * Places the client subsurfaces of a window and of its children, children
@@ -25,11 +23,16 @@ parent, siblings in their z-order.
 +    struct wayland_win_data *data;
 +    HWND child;
 +
-+    if ((data = wayland_win_data_get_nolock(hwnd)) && data->client_surface &&
-+        data->client_surface->wl_subsurface && data->client_surface->toplevel == toplevel)
++    if ((data = wayland_win_data_get(hwnd)))
 +    {
-+        wl_subsurface_place_above(data->client_surface->wl_subsurface, *below);
-+        *below = data->client_surface->wl_surface;
++        struct wayland_client_surface *client = data->client_surface;
++
++        if (client && client->wl_subsurface && client->toplevel == toplevel)
++        {
++            wl_subsurface_place_above(client->wl_subsurface, *below);
++            *below = client->wl_surface;
++        }
++        wayland_win_data_release(data);
 +    }
 +
 +    if (!(child = NtUserGetWindowRelative(hwnd, GW_CHILD))) return;
@@ -38,17 +41,16 @@ parent, siblings in their z-order.
 +        restack_client_surfaces(child, toplevel, below);
 +}
 +
-+/**********************************************************************
+ /**********************************************************************
   *          wayland_surface_reconfigure_client
   *
-  * Reconfigures the subsurface covering the client area.
-@@ -579,8 +604,13 @@
+@@ -787,8 +817,13 @@ static void wayland_surface_reconfigure_client(struct wayland_surface *surface,
  
      if (client->wl_subsurface)
      {
 +        struct wl_surface *below = surface->wl_surface;
 +
-         wl_subsurface_set_position(client->wl_subsurface, x, y);
+         wl_subsurface_set_position(client->wl_subsurface, rect.left, rect.top);
 -        wl_subsurface_place_above(client->wl_subsurface, surface->wl_surface);
 +        /* Each client surface just above the window's own would put the one
 +         * placed last at the bottom: a parent's (Excel's desk, drawn with
@@ -56,4 +58,4 @@ parent, siblings in their z-order.
 +        restack_client_surfaces(surface->hwnd, surface->hwnd, &below);
      }
  
-     if (width != 0 && height != 0)
+     if (rect.left != rect.right && rect.top != rect.bottom)

@@ -28,9 +28,8 @@ jobs:
           # The runner's Microsoft repo sometimes answers 403 and fails the update.
           sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update
-          # MinGW, flex and bison build Wine's ntdll.dll with justOS's
-          # changes (tools/linux/winentdll.sh).
-          sudo apt-get install -y nasm gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 flex bison libwayland-dev libxkbcommon-dev libxkbregistry-dev libvulkan-dev libegl-dev libxml-libxml-perl ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev
+          # winebuild.sh --packages: what Wine is built with.
+          sudo apt-get install -y nasm ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev $(sh tools/linux/winebuild.sh --packages)
           # rust-toolchain.toml picks the toolchain, targets and rust-src.
           rustup show
 

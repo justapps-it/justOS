@@ -28,15 +28,34 @@ jobs:
           # musl and MinGW build the Linux and Windows programs of test-compat.
           # OVMF is the UEFI firmware of the UEFI, live CD and update tests;
           # python3-cryptography does the emulated Bluetooth devices' pairing.
-          sudo apt-get install -y nasm qemu-system-x86 musl-tools gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 ovmf flex bison python3-cryptography libwayland-dev libxkbcommon-dev libxkbregistry-dev libvulkan-dev libegl-dev libxml-libxml-perl ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev
+          # winebuild.sh --packages: what Wine is built with (MinGW too).
+          sudo apt-get install -y nasm qemu-system-x86 musl-tools ovmf python3-cryptography ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev $(sh tools/linux/winebuild.sh --packages)
           # rust-toolchain.toml picks the toolchain, targets and rust-src.
           rustup show
 
       - name: Unit tests
         run: make check
 
+      # Wine is built from its sources (tools/linux/winebuild.sh), a quarter
+      # of an hour: it is kept between runs, and with ccache a change builds
+      # again only what it touches.
+      - name: Wine's cache
+        id: wine
+        uses: actions/cache/restore@v4
+        with:
+          path: build/winebuild
+          key: wine-${{ hashFiles('tools/linux/winebuild.sh', 'tools/linux/wine/*.patch') }}
+          restore-keys: wine-
+
       - name: Build
         run: make image iso
+
+      - name: Keep Wine
+        if: steps.wine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/winebuild
+          key: ${{ steps.wine.outputs.cache-primary-key }}
 
       # The disk image has Wine and room for the C: drive it makes at its
       # first start: 5 GiB, of which about 1.8 GiB are data; xz makes it
@@ -46,7 +65,7 @@ jobs:
       - name: Compress the image
         run: |
           xz -T0 -6 build/justos.img
-          rm -rf build/winelinux build/wineroot
+          rm -rf build/winelinux build/wineroot build/winebuild
           ls -l build/justos.img.xz
           df -h .
 

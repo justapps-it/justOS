@@ -1,59 +1,14 @@
-IVisual2 of Windows.UI.Composition: a visual's size and place as a part of its
-parent's (of the root's, the window's), which the Windows App SDK asks its
-containers for. They are laid out again when the window's size changes. And
-ICompositor5, without the shapes: its commit is an action that is over.
+winui3-windows-ui-visual2
 
-diff --git a/include/windows.ui.composition.idl b/include/windows.ui.composition.idl
---- a/include/windows.ui.composition.idl
-+++ b/include/windows.ui.composition.idl
-@@ -875,6 +875,21 @@
-     }
- 
-     [
-+        contract(Windows.Foundation.UniversalApiContract, 3.0),
-+        exclusiveto(Windows.UI.Composition.Visual),
-+        uuid(3052b611-56c3-4c3e-8bf3-f6e1ad473f06)
-+    ]
-+    interface IVisual2 : IInspectable
-+    {
-+        [propget] HRESULT ParentForTransform([out, retval] Windows.UI.Composition.Visual **value);
-+        [propput] HRESULT ParentForTransform([in] Windows.UI.Composition.Visual *value);
-+        [propget] HRESULT RelativeOffsetAdjustment([out, retval] Windows.Foundation.Numerics.Vector3 *value);
-+        [propput] HRESULT RelativeOffsetAdjustment([in] Windows.Foundation.Numerics.Vector3 value);
-+        [propget] HRESULT RelativeSizeAdjustment([out, retval] Windows.Foundation.Numerics.Vector2 *value);
-+        [propput] HRESULT RelativeSizeAdjustment([in] Windows.Foundation.Numerics.Vector2 value);
-+    }
-+
-+    [
-         contract(Windows.Foundation.UniversalApiContract, 2.0),
-         exclusiveto(Windows.UI.Composition.Visual),
-         uuid(ad0ff93e-b502-4eb5-87b4-9a38a71d0137)
-diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
---- a/dlls/dcomp/dcomp_private.h
-+++ b/dlls/dcomp/dcomp_private.h
-@@ -94,6 +94,7 @@
- 
- HRESULT target_create(IUnknown *device, HWND hwnd, BOOL topmost, IDCompositionTarget **out);
- void compose_device(IUnknown *device);
-+void layout_window(HWND hwnd);
- 
- static inline D2D_MATRIX_3X2_F make_matrix(float a, float b, float c, float d, float x, float y)
- {
-diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
---- a/dlls/dcomp/visual.c
-+++ b/dlls/dcomp/visual.c
-@@ -492,6 +492,7 @@
-     HRESULT hr;
- 
-     if (!GetClientRect(window->hwnd, &rect) || IsRectEmpty(&rect) || !IsWindowVisible(window->hwnd)) return;
-+    layout_window(window->hwnd);
-     for (i = 0; i < ARRAY_SIZE(window->targets); ++i)
-     {
-         if (!window->targets[i] || !window->targets[i]->root) continue;
+A visual's size and place as a part of its parent's (the root's: of the
+window's), laid out again with it, which the Windows App SDK asks its
+containers for, and ICompositor5.
+
 diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
+index 65248a2..829669e 100644
 --- a/dlls/dcomp/compositor.c
 +++ b/dlls/dcomp/compositor.c
-@@ -45,6 +45,40 @@
+@@ -45,6 +45,40 @@ static inline const char *debugstr_hstring(HSTRING string)
      return debugstr_wn(buffer, length);
  }
  
@@ -94,7 +49,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
  struct compositor;
  
  struct object
-@@ -85,6 +119,9 @@
+@@ -85,6 +119,9 @@ struct compositor
      ICompositor ICompositor_iface;
      ICompositorInterop ICompositorInterop_iface;
      ICompositorDesktopInterop ICompositorDesktopInterop_iface;
@@ -104,7 +59,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      struct controller *controller;  /* not a reference */
      HWND window;                    /* that commits, without a controller */
      BOOL dirty;
-@@ -115,6 +152,7 @@
+@@ -115,6 +152,7 @@ struct sprite
  {
      struct object object;
      IVisual IVisual_iface;
@@ -112,7 +67,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      IContainerVisual IContainerVisual_iface;
      ISpriteVisual ISpriteVisual_iface;
      IVisualCollection IVisualCollection_iface;
-@@ -125,8 +163,10 @@
+@@ -125,8 +163,10 @@ struct sprite
      INT32 count;
      struct brush *brush;
      struct list brush_entry;
@@ -125,7 +80,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      Quaternion orientation;
      Matrix4x4 matrix;
      float angle, opacity;
-@@ -144,10 +184,13 @@
+@@ -144,10 +184,13 @@ struct window_target
      IDesktopWindowTargetInterop IDesktopWindowTargetInterop_iface;
      IDCompositionTarget *target;
      struct sprite *root;
@@ -139,7 +94,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
  /* objects */
  
  static HRESULT object_query(struct object *object, REFIID iid, void **out)
-@@ -547,8 +590,39 @@
+@@ -547,8 +590,39 @@ static struct brush *brush_create(struct compositor *compositor, const struct ob
  
  /* visuals */
  
@@ -179,7 +134,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      struct brush *brush = sprite->brush;
      IUnknown *content = NULL;
      struct fill fill = {0};
-@@ -572,19 +646,20 @@
+@@ -572,19 +646,20 @@ static void sprite_fill(struct sprite *sprite)
                  brush->interpolation == CompositionBitmapInterpolationMode_NearestNeighbor
                  ? DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR : DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
      }
@@ -204,7 +159,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      matrix = make_matrix(1.0f, 0.0f, 0.0f, 1.0f, -sprite->center.X, -sprite->center.Y);
      part = make_matrix(sprite->scale.X, 0.0f, 0.0f, sprite->scale.Y, 0.0f, 0.0f);
      matrix = matrix_multiply(&matrix, &part);
-@@ -604,11 +679,24 @@
+@@ -604,11 +679,24 @@ static void sprite_changed(struct sprite *sprite)
              sprite->matrix.M41, sprite->matrix.M42);
      matrix = matrix_multiply(&matrix, &part);
      IDCompositionVisual3_SetTransform(sprite->visual, &matrix);
@@ -231,7 +186,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      LeaveCriticalSection(&dcomp_cs);
      changed(sprite->object.compositor);
  }
-@@ -701,6 +789,51 @@
+@@ -701,6 +789,51 @@ static const IVisualVtbl sprite_visual_vtbl =
      visual_put_TransformMatrix,
  };
  
@@ -283,7 +238,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
  /* the children: an object of its own, that lives with the visual */
  
  static inline struct sprite *children_from_iface(IVisualCollection *iface)
-@@ -780,6 +913,7 @@
+@@ -780,6 +913,7 @@ static HRESULT insert_child(struct sprite *parent, IVisual *visual, BOOL above,
          else if (above) list_add_head(&parent->children, &child->entry);
          else list_add_tail(&parent->children, &child->entry);
          child->parent = parent;
@@ -291,7 +246,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
          ++parent->count;
          object_addref(&child->object);
      }
-@@ -922,6 +1056,7 @@
+@@ -922,6 +1056,7 @@ static void *container_query(struct object *object, REFIID iid)
      struct sprite *sprite = (struct sprite *)object;
  
      if (IsEqualGUID(iid, &IID_IVisual)) return &sprite->IVisual_iface;
@@ -299,7 +254,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IContainerVisual)) return &sprite->IContainerVisual_iface;
      return NULL;
  }
-@@ -942,6 +1077,7 @@
+@@ -942,6 +1077,7 @@ static void sprite_destroy(struct object *object)
      while (!list_empty(&sprite->children)) detach_child(LIST_ENTRY(list_head(&sprite->children), struct sprite, entry));
      LeaveCriticalSection(&dcomp_cs);
      sprite_set_brush(sprite, NULL);
@@ -307,7 +262,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      IDCompositionVisual3_Release(sprite->visual);
      free(sprite);
  }
-@@ -964,6 +1100,7 @@
+@@ -964,6 +1100,7 @@ static HRESULT sprite_create(struct compositor *compositor, const struct object_
      }
      object_init(&sprite->object, class, compositor);
      sprite->IVisual_iface.lpVtbl = &sprite_visual_vtbl;
@@ -315,7 +270,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      sprite->IContainerVisual_iface.lpVtbl = &container_vtbl;
      sprite->ISpriteVisual_iface.lpVtbl = &sprite_vtbl;
      sprite->IVisualCollection_iface.lpVtbl = &children_vtbl;
-@@ -1008,6 +1145,12 @@
+@@ -1008,6 +1145,12 @@ static HRESULT STDMETHODCALLTYPE target_put_Root(ICompositionTarget *iface, IVis
      EnterCriticalSection(&dcomp_cs);
      old = target->root;
      target->root = root;
@@ -328,7 +283,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      IDCompositionTarget_SetRoot(target->target, root ? (IDCompositionVisual *)root->visual : NULL);
      LeaveCriticalSection(&dcomp_cs);
      if (old) object_release(&old->object);
-@@ -1065,6 +1208,10 @@
+@@ -1065,6 +1208,10 @@ static void target_destroy(struct object *object)
  {
      struct window_target *target = (struct window_target *)object;
  
@@ -339,7 +294,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      IDCompositionTarget_Release(target->target);
      if (target->root) object_release(&target->root->object);
      free(target);
-@@ -1279,6 +1426,9 @@
+@@ -1279,6 +1426,9 @@ static HRESULT STDMETHODCALLTYPE desktop_interop_CreateDesktopWindowTarget(IComp
      target->IDesktopWindowTargetInterop_iface.lpVtbl = &target_interop_vtbl;
      target->hwnd = hwnd;
      target->topmost = topmost;
@@ -349,7 +304,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      *result = &target->IDesktopWindowTarget_iface;
      return S_OK;
  }
-@@ -1295,6 +1445,283 @@
+@@ -1295,6 +1445,283 @@ static const ICompositorDesktopInteropVtbl desktop_interop_vtbl =
      desktop_interop_EnsureOnThread,
  };
  
@@ -633,7 +588,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
  static void *compositor_query(struct object *object, REFIID iid)
  {
      struct compositor *compositor = (struct compositor *)object;
-@@ -1302,6 +1729,7 @@
+@@ -1302,6 +1729,7 @@ static void *compositor_query(struct object *object, REFIID iid)
      if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_ICompositor)) return &compositor->ICompositor_iface;
      if (IsEqualGUID(iid, &IID_ICompositorInterop)) return &compositor->ICompositorInterop_iface;
      if (IsEqualGUID(iid, &IID_ICompositorDesktopInterop)) return &compositor->ICompositorDesktopInterop_iface;
@@ -641,7 +596,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      return NULL;
  }
  
-@@ -1317,6 +1745,7 @@
+@@ -1317,6 +1745,7 @@ static void compositor_destroy(struct object *object)
          /* it is of the thread that made the compositor */
          PostMessageW(compositor->window, WM_CLOSE, 0, 0);
      }
@@ -649,7 +604,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      free(compositor);
  }
  
-@@ -1332,6 +1761,8 @@
+@@ -1332,6 +1761,8 @@ static struct compositor *compositor_create(struct controller *controller)
      compositor->ICompositor_iface.lpVtbl = &compositor_vtbl;
      compositor->ICompositorInterop_iface.lpVtbl = &interop_vtbl;
      compositor->ICompositorDesktopInterop_iface.lpVtbl = &desktop_interop_vtbl;
@@ -658,7 +613,7 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
      if (!(compositor->controller = controller)) compositor->window = create_commit_window(compositor);
      return compositor;
  }
-@@ -1356,7 +1787,9 @@
+@@ -1356,7 +1787,9 @@ static HRESULT STDMETHODCALLTYPE controller_Commit(ICompositorController *iface)
  
  static HRESULT STDMETHODCALLTYPE controller_EnsurePreviousCommitCompletedAsync(ICompositorController *iface, IAsyncAction **action)
  {
@@ -669,3 +624,53 @@ diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
  }
  
  static HRESULT STDMETHODCALLTYPE controller_add_CommitNeeded(ICompositorController *iface,
+diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
+index 296abad..3e350f9 100644
+--- a/dlls/dcomp/dcomp_private.h
++++ b/dlls/dcomp/dcomp_private.h
+@@ -94,6 +94,7 @@ struct visual *unsafe_visual(IDCompositionVisual *iface);
+ 
+ HRESULT target_create(IUnknown *device, HWND hwnd, BOOL topmost, IDCompositionTarget **out);
+ void compose_device(IUnknown *device);
++void layout_window(HWND hwnd);
+ 
+ static inline D2D_MATRIX_3X2_F make_matrix(float a, float b, float c, float d, float x, float y)
+ {
+diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
+index 7d7a045..036a0c9 100644
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -492,6 +492,7 @@ static void compose_window(struct window *window)
+     HRESULT hr;
+ 
+     if (!GetClientRect(window->hwnd, &rect) || IsRectEmpty(&rect) || !IsWindowVisible(window->hwnd)) return;
++    layout_window(window->hwnd);
+     for (i = 0; i < ARRAY_SIZE(window->targets); ++i)
+     {
+         if (!window->targets[i] || !window->targets[i]->root) continue;
+diff --git a/include/windows.ui.composition.idl b/include/windows.ui.composition.idl
+index 7b471f1..9d625c9 100644
+--- a/include/windows.ui.composition.idl
++++ b/include/windows.ui.composition.idl
+@@ -874,6 +874,21 @@ namespace Windows.UI.Composition {
+         [propput] HRESULT TransformMatrix([in] Windows.Foundation.Numerics.Matrix4x4 value);
+     }
+ 
++    [
++        contract(Windows.Foundation.UniversalApiContract, 3.0),
++        exclusiveto(Windows.UI.Composition.Visual),
++        uuid(3052b611-56c3-4c3e-8bf3-f6e1ad473f06)
++    ]
++    interface IVisual2 : IInspectable
++    {
++        [propget] HRESULT ParentForTransform([out, retval] Windows.UI.Composition.Visual **value);
++        [propput] HRESULT ParentForTransform([in] Windows.UI.Composition.Visual *value);
++        [propget] HRESULT RelativeOffsetAdjustment([out, retval] Windows.Foundation.Numerics.Vector3 *value);
++        [propput] HRESULT RelativeOffsetAdjustment([in] Windows.Foundation.Numerics.Vector3 value);
++        [propget] HRESULT RelativeSizeAdjustment([out, retval] Windows.Foundation.Numerics.Vector2 *value);
++        [propput] HRESULT RelativeSizeAdjustment([in] Windows.Foundation.Numerics.Vector2 value);
++    }
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 2.0),
+         exclusiveto(Windows.UI.Composition.Visual),

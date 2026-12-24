@@ -1,12 +1,12 @@
-windows.ui: Windows.UI.Internal.Input.InputSite, where the input of a composition input
-sink arrives. The Windows App SDK's input manager asks for the site of its sink, and
-the program ends without one: PowerToys' settings. It then asks for the site's ActivationConfigurationInputObject. What it
-calls on them is in the log.
+winui3-windows-zz-zinput-site
+
+The place a WinUI window's input arrives at (windows.ui).
 
 diff --git a/dlls/windows.ui/Makefile.in b/dlls/windows.ui/Makefile.in
+index 7c2d4e5..8ba1717 100644
 --- a/dlls/windows.ui/Makefile.in
 +++ b/dlls/windows.ui/Makefile.in
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,7 @@ SOURCES = \
  	color.c \
  	corewindow.c \
  	inputpane.c \
@@ -15,12 +15,13 @@ diff --git a/dlls/windows.ui/Makefile.in b/dlls/windows.ui/Makefile.in
  	main.c \
  	uisettings.c \
 diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
+index dd9c123..9f16fe4 100644
 --- a/dlls/windows.ui/classes.idl
 +++ b/dlls/windows.ui/classes.idl
-@@ -38,3 +38,46 @@
- #include "windows.ui.core.idl"
- #include "windows.ui.input.idl"
- #include "windows.ui.viewmanagement.idl"
+@@ -54,3 +54,50 @@ namespace Windows.UI.ViewManagement {
+     runtimeclass UIViewSettings;
+     runtimeclass InputPane;
+ }
 +
 +/* no public description */
 +namespace Windows.UI.Internal.Input
@@ -31,6 +32,7 @@ diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 +    runtimeclass InputSite;
 +
 +    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
 +        exclusiveto(Windows.UI.Internal.Input.ActivationConfigurationInputObject),
 +        uuid(4d239005-3c2a-41b1-9022-536bb9cf93b1)
 +    ]
@@ -39,6 +41,7 @@ diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 +    }
 +
 +    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
 +        exclusiveto(Windows.UI.Internal.Input.InputSite),
 +        uuid(3b3e3dcf-f20f-4a83-9bf2-7684cde07861)
 +    ]
@@ -47,6 +50,7 @@ diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 +    }
 +
 +    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
 +        marshaling_behavior(agile),
 +        static(Windows.UI.Internal.Input.IInputSiteStatics, Windows.Foundation.UniversalApiContract, 1.0),
 +        threading(both)
@@ -56,6 +60,7 @@ diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 +    }
 +
 +    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
 +        marshaling_behavior(agile),
 +        static(Windows.UI.Internal.Input.IActivationConfigurationInputObjectStatics, Windows.Foundation.UniversalApiContract, 1.0),
 +        threading(both)
@@ -66,6 +71,7 @@ diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
 +}
 diff --git a/dlls/windows.ui/inputsite.c b/dlls/windows.ui/inputsite.c
 new file mode 100644
+index 0000000..2892e0a
 --- /dev/null
 +++ b/dlls/windows.ui/inputsite.c
 @@ -0,0 +1,192 @@
@@ -262,9 +268,10 @@ new file mode 100644
 +static IActivationFactory inputsite_statics = {&factory_vtbl};
 +IActivationFactory *inputsite_factory = &inputsite_statics;
 diff --git a/dlls/windows.ui/main.c b/dlls/windows.ui/main.c
+index 9cd2570..7ef0c82 100644
 --- a/dlls/windows.ui/main.c
 +++ b/dlls/windows.ui/main.c
-@@ -62,6 +62,10 @@
+@@ -62,6 +62,10 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
      if (!wcscmp( buffer, RuntimeClass_Windows_Devices_Input_KeyboardCapabilities ))
          IActivationFactory_QueryInterface( keyboardcapabilities_factory, &IID_IActivationFactory, (void **)factory );
  
@@ -276,13 +283,14 @@ diff --git a/dlls/windows.ui/main.c b/dlls/windows.ui/main.c
      return CLASS_E_CLASSNOTAVAILABLE;
  }
 diff --git a/dlls/windows.ui/private.h b/dlls/windows.ui/private.h
+index 537b4ad..66e0c93 100644
 --- a/dlls/windows.ui/private.h
 +++ b/dlls/windows.ui/private.h
-@@ -46,6 +46,7 @@
+@@ -44,6 +44,7 @@ extern IActivationFactory *accessibilitysettings_factory;
  extern IActivationFactory *uisettings_factory;
  extern IActivationFactory *uiviewsettings_factory;
  extern IActivationFactory *inputpane_factory;
 +extern IActivationFactory *inputsite_factory;
  extern IActivationFactory *corewindow_factory;
- extern IActivationFactory *keyboardcapabilities_factory;
- 
+ extern IActivationFactory *colorhelper_factory;
+ extern IActivationFactory *colors_factory;

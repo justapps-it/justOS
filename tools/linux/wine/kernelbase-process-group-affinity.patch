@@ -1,11 +1,13 @@
-kernelbase: GetProcessGroupAffinity says the process is in group 0.
+kernelbase-process-group-affinity
 
-Wine has one processor group. Java (HotSpot) asks for it at start and
-printed a warning that the call is not implemented.
+GetProcessGroupAffinity answers group 0, the only one; Java warned at start
+that the call is not implemented.
 
+diff --git a/dlls/kernelbase/process.c b/dlls/kernelbase/process.c
+index 22ca5ba..bdb4a2e 100644
 --- a/dlls/kernelbase/process.c
 +++ b/dlls/kernelbase/process.c
-@@ -845,9 +845,22 @@
+@@ -870,9 +870,22 @@ DWORD WINAPI DECLSPEC_HOTPATCH GetPriorityClass( HANDLE process )
   */
  BOOL WINAPI DECLSPEC_HOTPATCH GetProcessGroupAffinity( HANDLE process, USHORT *count, USHORT *array )
  {

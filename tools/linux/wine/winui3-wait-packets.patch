@@ -1,51 +1,159 @@
---- a/dlls/shcore/shcore.spec
-+++ b/dlls/shcore/shcore.spec
-@@ -31,7 +31,7 @@
- # @ stub IsProcessInIsolatedContainer
- # @ stub IsProcessInWDAGContainer
- # @ stub RecordFeatureError
--# @ stub RecordFeatureUsage
-+@ stdcall RecordFeatureUsage(long long long str)
- @ stdcall RegisterScaleChangeEvent(ptr ptr)
- @ stdcall RegisterScaleChangeNotifications(long ptr long ptr)
- @ stub RevokeScaleChangeNotifications
-@@ -94,7 +94,7 @@
- @ stdcall SetProcessReference(ptr)
- @ stdcall SubscribeFeatureStateChangeNotification(ptr ptr ptr)
- @ stub UnregisterScaleChangeEvent
--# @ stub UnsubscribeFeatureStateChangeNotification
-+@ stdcall UnsubscribeFeatureStateChangeNotification(ptr)
- 
- 100 stub -noname SHManagedCreateStreamOnFile
- 101 stub -noname SHManagedCreateFile
---- a/dlls/shcore/main.c
-+++ b/dlls/shcore/main.c
-@@ -2514,6 +2514,22 @@
+winui3-wait-packets
+
+What the libraries of WinUI 3 (the Windows App SDK: PowerToys' windows) call
+and Wine lacks, where the program ended: wait completion packets, in ntdll.dll
+on its thread pool, and small answers of kernelbase, user32, uxtheme, shcore
+and powrprof (no packages, no animations in the themes).
+
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index e6bb1d9..ebf6d7e 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -783,6 +783,17 @@
+ @ stdcall -import GetUserPreferredUILanguages(long ptr ptr ptr)
+ @ stdcall GetPackageFamilyName(long ptr ptr) kernelbase.GetPackageFamilyName
+ @ stdcall GetPackageFullName(long ptr ptr) kernelbase.GetPackageFullName
++@ stdcall ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr) kernelbase.FindPackagesByPackageFamily
++@ stdcall GetCurrentApplicationUserModelId(ptr ptr) kernelbase.GetCurrentApplicationUserModelId
++@ stdcall GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
++@ stdcall OfferVirtualMemory(ptr long long) kernelbase.OfferVirtualMemory
++@ stdcall OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName
++@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr) kernelbase.PackageFamilyNameFromFullName
++@ stdcall PackageFamilyNameFromId(ptr ptr ptr) kernelbase.PackageFamilyNameFromId
++@ stdcall ReclaimVirtualMemory(ptr long) kernelbase.ReclaimVirtualMemory
++@ stdcall VerifyPackageFamilyName(wstr) kernelbase.VerifyPackageFamilyName
++@ stdcall VerifyPackageFullName(wstr) kernelbase.VerifyPackageFullName
+ @ stdcall GetPackagesByPackageFamily(wstr ptr ptr ptr ptr) kernelbase.GetPackagesByPackageFamily
+ @ stdcall GetPackagePathByFullName(wstr ptr wstr) kernelbase.GetPackagePathByFullName
+ @ stdcall -import GetPhysicallyInstalledSystemMemory(ptr)
+diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
+index 3850dfd..c493991 100644
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -138,7 +138,7 @@
+ @ stdcall ClearCommError(long ptr ptr)
+ # @ stub CloseGlobalizationUserSettingsKey
+ @ stdcall CloseHandle(long)
+-# @ stub ClosePackageInfo
++@ stdcall ClosePackageInfo(ptr)
+ # @ stub ClosePrivateNamespace
+ @ stdcall ClosePseudoConsole(ptr)
+ # @ stub CloseState
+@@ -380,7 +380,7 @@
+ @ stdcall FindNextFileW(long ptr)
+ @ stdcall FindNextStreamW(long ptr)
+ @ stdcall FindNextVolumeW(long ptr long)
+-# @ stub FindPackagesByPackageFamily
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
+ @ stdcall FindResourceExW(long wstr wstr long)
+ @ stdcall FindResourceW(long wstr wstr)
+ @ stdcall FindStringOrdinal(long wstr long wstr long long)
+@@ -634,7 +634,8 @@
+ @ stdcall GetPackageFullName(long ptr ptr)
+ # @ stub GetPackageFullNameFromToken
+ # @ stub GetPackageId
+-# @ stub GetPackageInfo
++@ stdcall GetPackageInfo(ptr long ptr ptr ptr)
++@ stdcall GetEffectivePackageStatusForUserSid(ptr wstr ptr)
+ # @ stub GetPackageInstallTime
+ # @ stub GetPackageOSMaxVersionTested
+ # @ stub GetPackagePath
+@@ -728,7 +729,7 @@
+ @ stdcall GetSystemFirmwareTable(long long ptr long)
+ @ stdcall GetSystemInfo(ptr)
+ # @ stub GetSystemMetadataPath
+-# @ stub GetSystemMetadataPathForPackage
++@ stdcall GetSystemMetadataPathForPackage(wstr ptr ptr)
+ # @ stub GetSystemMetadataPathForPackageFamily
+ @ stdcall GetSystemPreferredUILanguages(long ptr ptr ptr)
+ # @ stub GetSystemStateRootFolder
+@@ -1023,7 +1024,7 @@
+ @ stdcall ObjectDeleteAuditAlarmW(wstr ptr long)
+ @ stdcall ObjectOpenAuditAlarmW(wstr ptr wstr wstr ptr long long long ptr long long ptr)
+ @ stdcall ObjectPrivilegeAuditAlarmW(wstr ptr long long ptr long)
+-# @ stub OfferVirtualMemory
++@ stdcall OfferVirtualMemory(ptr long long)
+ @ stdcall OpenEventA(long long str)
+ @ stdcall OpenEventW(long long wstr)
+ @ stdcall OpenFileById(long ptr long long ptr long)
+@@ -1031,7 +1032,7 @@
+ @ stdcall OpenFileMappingW(long long wstr)
+ # @ stub OpenGlobalizationUserSettingsKey
+ @ stdcall OpenMutexW(long long wstr)
+-# @ stub OpenPackageInfoByFullName
++@ stdcall OpenPackageInfoByFullName(wstr long ptr)
+ # @ stub OpenPackageInfoByFullNameForUser
+ # @ stub OpenPrivateNamespaceW
+ @ stdcall OpenProcess(long long long)
+@@ -1049,8 +1050,8 @@
+ @ stdcall OutputDebugStringA(str)
+ @ stdcall OutputDebugStringW(wstr)
+ # @ stub OverrideRoamingDataModificationTimesInRange
+-# @ stub PackageFamilyNameFromFullName
+-# @ stub PackageFamilyNameFromId
++@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr)
++@ stdcall PackageFamilyNameFromId(ptr ptr ptr)
+ # @ stub PackageFamilyNameFromProductId
+ @ stdcall PackageFullNameFromId(ptr ptr ptr)
+ # @ stub PackageFullNameFromProductId
+@@ -1298,7 +1299,7 @@
+ @ stdcall ReadProcessMemory(long ptr ptr long ptr)
+ # @ stub ReadStateAtomValue
+ # @ stub ReadStateContainerValue
+-# @ stub ReclaimVirtualMemory
++@ stdcall ReclaimVirtualMemory(ptr long)
+ # @ stub RefreshPolicyExInternal
+ # @ stub RefreshPolicyInternal
+ @ stdcall RegCloseKey(long)
+@@ -1715,8 +1716,8 @@
+ @ stdcall VerQueryValueW(ptr wstr ptr ptr)
+ @ stdcall -ret64 VerSetConditionMask(long long long long) ntdll.VerSetConditionMask
+ # @ stub VerifyApplicationUserModelId
+-# @ stub VerifyPackageFamilyName
+-# @ stub VerifyPackageFullName
++@ stdcall VerifyPackageFamilyName(wstr)
++@ stdcall VerifyPackageFullName(wstr)
+ # @ stub VerifyPackageId
+ # @ stub VerifyPackageRelativeApplicationId
+ # @ stub VerifyScripts
+diff --git a/dlls/kernelbase/memory.c b/dlls/kernelbase/memory.c
+index 2ce2dca..5d4b2c4 100644
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -118,6 +118,27 @@ DWORD WINAPI DECLSPEC_HOTPATCH DiscardVirtualMemory( void *addr, SIZE_T size )
  }
  
- /*************************************************************************
-+ * UnsubscribeFeatureStateChangeNotification        [SHCORE.@]
+ 
++/***********************************************************************
++ *             OfferVirtualMemory   (kernelbase.@)
 + */
-+void WINAPI UnsubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRIPTION subscription)
++DWORD WINAPI OfferVirtualMemory( void *addr, SIZE_T size, int priority )
 +{
-+    TRACE("(%p)\n", subscription);
++    /* Nobody takes it: ReclaimVirtualMemory finds it as it was. */
++    TRACE( "%p %#Ix %d\n", addr, size, priority );
++    return ERROR_SUCCESS;
 +}
 +
-+/*************************************************************************
-+ * RecordFeatureUsage        [SHCORE.@]
++
++/***********************************************************************
++ *             ReclaimVirtualMemory   (kernelbase.@)
 + */
-+void WINAPI RecordFeatureUsage(UINT32 feature, UINT32 kind, UINT32 addend, const char *origin)
++DWORD WINAPI ReclaimVirtualMemory( const void *addr, SIZE_T size )
 +{
-+    TRACE("(%u, %u, %u, %s)\n", feature, kind, addend, debugstr_a(origin));
++    TRACE( "%p %#Ix\n", addr, size );
++    return ERROR_SUCCESS;
 +}
 +
-+/*************************************************************************
-  * GetFeatureEnabledState        [SHCORE.@]
++
+ /***********************************************************************
+  *             FlushViewOfFile   (kernelbase.@)
   */
- FEATURE_ENABLED_STATE WINAPI GetFeatureEnabledState(UINT32 feature, FEATURE_CHANGE_TIME change_time)
+diff --git a/dlls/kernelbase/version.c b/dlls/kernelbase/version.c
+index 809577a..956a999 100644
 --- a/dlls/kernelbase/version.c
 +++ b/dlls/kernelbase/version.c
-@@ -1639,6 +1639,143 @@
+@@ -1651,6 +1651,143 @@ LONG WINAPI GetPackagePathByFullName(const WCHAR *name, UINT32 *len, WCHAR *path
      return APPMODEL_ERROR_NO_PACKAGE;
  }
  
@@ -189,137 +297,24 @@
  static const struct
  {
      UINT32 code;
---- a/dlls/kernelbase/kernelbase.spec
-+++ b/dlls/kernelbase/kernelbase.spec
-@@ -138,7 +138,7 @@
- @ stdcall ClearCommError(long ptr ptr)
- # @ stub CloseGlobalizationUserSettingsKey
- @ stdcall CloseHandle(long)
--# @ stub ClosePackageInfo
-+@ stdcall ClosePackageInfo(ptr)
- # @ stub ClosePrivateNamespace
- @ stdcall ClosePseudoConsole(ptr)
- # @ stub CloseState
-@@ -376,7 +376,7 @@
- @ stdcall FindNextFileW(long ptr)
- @ stdcall FindNextStreamW(long ptr)
- @ stdcall FindNextVolumeW(long ptr long)
--# @ stub FindPackagesByPackageFamily
-+@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
- @ stdcall FindResourceExW(long wstr wstr long)
- @ stdcall FindResourceW(long wstr wstr)
- @ stdcall FindStringOrdinal(long wstr long wstr long long)
-@@ -478,7 +478,7 @@
- @ stdcall GetCurrencyFormatEx(wstr long wstr ptr ptr long)
- @ stdcall GetCurrencyFormatW(long long wstr ptr ptr long)
- @ stdcall GetCurrentActCtx(ptr)
--# @ stub GetCurrentApplicationUserModelId
-+@ stdcall GetCurrentApplicationUserModelId(ptr ptr)
- @ stdcall GetCurrentConsoleFont(long long ptr)
- @ stdcall GetCurrentConsoleFontEx(long long ptr)
- @ stdcall GetCurrentDirectoryA(long ptr)
-@@ -627,7 +627,8 @@
- @ stdcall GetPackageFullName(long ptr ptr)
- # @ stub GetPackageFullNameFromToken
- # @ stub GetPackageId
--# @ stub GetPackageInfo
-+@ stdcall GetPackageInfo(ptr long ptr ptr ptr)
-+@ stdcall GetEffectivePackageStatusForUserSid(ptr wstr ptr)
- # @ stub GetPackageInstallTime
- # @ stub GetPackageOSMaxVersionTested
- # @ stub GetPackagePath
-@@ -721,7 +722,7 @@
- @ stdcall GetSystemFirmwareTable(long long ptr long)
- @ stdcall GetSystemInfo(ptr)
- # @ stub GetSystemMetadataPath
--# @ stub GetSystemMetadataPathForPackage
-+@ stdcall GetSystemMetadataPathForPackage(wstr ptr ptr)
- # @ stub GetSystemMetadataPathForPackageFamily
- @ stdcall GetSystemPreferredUILanguages(long ptr ptr ptr)
- # @ stub GetSystemStateRootFolder
-@@ -1016,7 +1017,7 @@
- @ stdcall ObjectDeleteAuditAlarmW(wstr ptr long)
- @ stdcall ObjectOpenAuditAlarmW(wstr ptr wstr wstr ptr long long long ptr long long ptr)
- @ stdcall ObjectPrivilegeAuditAlarmW(wstr ptr long long ptr long)
--# @ stub OfferVirtualMemory
-+@ stdcall OfferVirtualMemory(ptr long long)
- @ stdcall OpenEventA(long long str)
- @ stdcall OpenEventW(long long wstr)
- @ stdcall OpenFileById(long ptr long long ptr long)
-@@ -1024,7 +1025,7 @@
- @ stdcall OpenFileMappingW(long long wstr)
- # @ stub OpenGlobalizationUserSettingsKey
- @ stdcall OpenMutexW(long long wstr)
--# @ stub OpenPackageInfoByFullName
-+@ stdcall OpenPackageInfoByFullName(wstr long ptr)
- # @ stub OpenPackageInfoByFullNameForUser
- # @ stub OpenPrivateNamespaceW
- @ stdcall OpenProcess(long long long)
-@@ -1042,8 +1043,8 @@
- @ stdcall OutputDebugStringA(str)
- @ stdcall OutputDebugStringW(wstr)
- # @ stub OverrideRoamingDataModificationTimesInRange
--# @ stub PackageFamilyNameFromFullName
--# @ stub PackageFamilyNameFromId
-+@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr)
-+@ stdcall PackageFamilyNameFromId(ptr ptr ptr)
- # @ stub PackageFamilyNameFromProductId
- # @ stub PackageFullNameFromId
- # @ stub PackageFullNameFromProductId
-@@ -1290,7 +1291,7 @@
- @ stdcall ReadProcessMemory(long ptr ptr long ptr)
- # @ stub ReadStateAtomValue
- # @ stub ReadStateContainerValue
--# @ stub ReclaimVirtualMemory
-+@ stdcall ReclaimVirtualMemory(ptr long)
- # @ stub RefreshPolicyExInternal
- # @ stub RefreshPolicyInternal
- @ stdcall RegCloseKey(long)
-@@ -1707,8 +1708,8 @@
- @ stdcall VerQueryValueW(ptr wstr ptr ptr)
- @ stdcall -ret64 VerSetConditionMask(long long long long) ntdll.VerSetConditionMask
- # @ stub VerifyApplicationUserModelId
--# @ stub VerifyPackageFamilyName
--# @ stub VerifyPackageFullName
-+@ stdcall VerifyPackageFamilyName(wstr)
-+@ stdcall VerifyPackageFullName(wstr)
- # @ stub VerifyPackageId
- # @ stub VerifyPackageRelativeApplicationId
- # @ stub VerifyScripts
---- a/dlls/kernelbase/memory.c
-+++ b/dlls/kernelbase/memory.c
-@@ -111,6 +111,27 @@
+diff --git a/dlls/ntdll/Makefile.in b/dlls/ntdll/Makefile.in
+index 74ccea8..4cc54a0 100644
+--- a/dlls/ntdll/Makefile.in
++++ b/dlls/ntdll/Makefile.in
+@@ -71,6 +71,7 @@ SOURCES = \
+ 	unix/virtual.c \
+ 	unwind.c \
+ 	version.c \
++	waitpacket.c \
+ 	wcstring.c
  
- 
- /***********************************************************************
-+ *             OfferVirtualMemory   (kernelbase.@)
-+ */
-+DWORD WINAPI OfferVirtualMemory( void *addr, SIZE_T size, int priority )
-+{
-+    /* Nobody takes it: ReclaimVirtualMemory finds it as it was. */
-+    TRACE( "%p %#Ix %d\n", addr, size, priority );
-+    return ERROR_SUCCESS;
-+}
-+
-+
-+/***********************************************************************
-+ *             ReclaimVirtualMemory   (kernelbase.@)
-+ */
-+DWORD WINAPI ReclaimVirtualMemory( const void *addr, SIZE_T size )
-+{
-+    TRACE( "%p %#Ix\n", addr, size );
-+    return ERROR_SUCCESS;
-+}
-+
-+
-+/***********************************************************************
-  *             FlushViewOfFile   (kernelbase.@)
-  */
- BOOL WINAPI DECLSPEC_HOTPATCH FlushViewOfFile( const void *base, SIZE_T size )
+ EXTRA_OBJS = unix/version.o
+diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+index 14608fd..b32de04 100644
 --- a/dlls/ntdll/ntdll.spec
 +++ b/dlls/ntdll/ntdll.spec
-@@ -163,6 +163,18 @@
- # @ stub NtCloseObjectAuditAlarm
+@@ -174,6 +174,18 @@
+ @ stdcall -syscall=0x003b NtCloseObjectAuditAlarm(ptr long long)
  @ stdcall -syscall NtCommitTransaction(long long)
  # @ stub NtCompactKeys
 +@ stdcall AlpcGetMessageAttribute(ptr long)
@@ -337,152 +332,9 @@
  @ stdcall -syscall NtCompareObjects(ptr ptr)
  @ stdcall -syscall NtCompareTokens(ptr ptr ptr)
  @ stdcall -syscall NtCompleteConnectPort(ptr)
---- a/dlls/ntdll/Makefile.in
-+++ b/dlls/ntdll/Makefile.in
-@@ -68,6 +68,7 @@
- 	unix/virtual.c \
- 	unwind.c \
- 	version.c \
-+	waitpacket.c \
- 	version.rc \
- 	wcstring.c
- 
---- a/dlls/kernel32/kernel32.spec
-+++ b/dlls/kernel32/kernel32.spec
-@@ -777,6 +777,17 @@
- @ stdcall -import GetUserPreferredUILanguages(long ptr ptr ptr)
- @ stdcall GetPackageFamilyName(long ptr ptr) kernelbase.GetPackageFamilyName
- @ stdcall GetPackageFullName(long ptr ptr) kernelbase.GetPackageFullName
-+@ stdcall ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
-+@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr) kernelbase.FindPackagesByPackageFamily
-+@ stdcall GetCurrentApplicationUserModelId(ptr ptr) kernelbase.GetCurrentApplicationUserModelId
-+@ stdcall GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
-+@ stdcall OfferVirtualMemory(ptr long long) kernelbase.OfferVirtualMemory
-+@ stdcall OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName
-+@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr) kernelbase.PackageFamilyNameFromFullName
-+@ stdcall PackageFamilyNameFromId(ptr ptr ptr) kernelbase.PackageFamilyNameFromId
-+@ stdcall ReclaimVirtualMemory(ptr long) kernelbase.ReclaimVirtualMemory
-+@ stdcall VerifyPackageFamilyName(wstr) kernelbase.VerifyPackageFamilyName
-+@ stdcall VerifyPackageFullName(wstr) kernelbase.VerifyPackageFullName
- @ stdcall GetPackagesByPackageFamily(wstr ptr ptr ptr ptr) kernelbase.GetPackagesByPackageFamily
- @ stdcall GetPackagePathByFullName(wstr ptr wstr) kernelbase.GetPackagePathByFullName
- @ stdcall -import GetPhysicallyInstalledSystemMemory(ptr)
---- a/dlls/user32/user32.spec
-+++ b/dlls/user32/user32.spec
-@@ -696,7 +696,7 @@
- @ stdcall GetUserObjectSecurity(long ptr ptr long ptr)
- # @ stub GetWinStationInfo
- @ stdcall GetWindow(long long)
--# @ stub GetWindowBand
-+@ stdcall GetWindowBand(long ptr)
- # @ stub GetWindowCompositionAttribute
- # @ stub GetWindowCompositionInfo
- @ stdcall GetWindowContextHelpId(long)
-@@ -804,7 +804,7 @@
- @ stdcall IsWindow(long)
- @ stdcall IsWindowArranged(long)
- @ stdcall IsWindowEnabled(long)
--# @ stub IsWindowInDestroy
-+@ stdcall IsWindowInDestroy(long)
- @ stdcall IsWindowRedirectedForPrint(long)
- @ stdcall IsWindowUnicode(long)
- @ stdcall IsWindowVisible(long)
---- a/dlls/user32/win.c
-+++ b/dlls/user32/win.c
-@@ -1686,6 +1686,30 @@
- 
- #endif /* _WIN64 */
- 
-+/**********************************************************************
-+ *              GetWindowBand (USER32.@)
-+ */
-+BOOL WINAPI GetWindowBand( HWND hwnd, DWORD *band )
-+{
-+    TRACE( "(%p, %p)\n", hwnd, band );
-+    if (!band || !IsWindow( hwnd ))
-+    {
-+        SetLastError( band ? ERROR_INVALID_WINDOW_HANDLE : ERROR_INVALID_PARAMETER );
-+        return FALSE;
-+    }
-+    *band = 1; /* ZBID_DESKTOP */
-+    return TRUE;
-+}
-+
-+/**********************************************************************
-+ *              IsWindowInDestroy (USER32.@)
-+ */
-+BOOL WINAPI IsWindowInDestroy( HWND hwnd )
-+{
-+    TRACE( "(%p)\n", hwnd );
-+    return !IsWindow( hwnd );
-+}
-+
- /*****************************************************************************
-  *              GetWindowDisplayAffinity (USER32.@)
-  */
---- a/dlls/powrprof/powrprof.spec
-+++ b/dlls/powrprof/powrprof.spec
-@@ -17,6 +17,8 @@
- @ stdcall PowerSetActiveScheme (ptr ptr)
- @ stdcall PowerReadDCValue (ptr ptr ptr ptr ptr ptr ptr)
- @ stdcall PowerReadFriendlyName (ptr ptr ptr ptr ptr ptr)
-+@ stdcall PowerRegisterForEffectivePowerModeNotifications(long ptr ptr ptr)
-+@ stdcall PowerUnregisterFromEffectivePowerModeNotifications(ptr)
- @ stdcall PowerRegisterSuspendResumeNotification(long ptr ptr)
- @ stdcall PowerUnregisterSuspendResumeNotification(ptr)
- @ stdcall PowerSettingRegisterNotification(ptr long ptr ptr)
---- a/dlls/uxtheme/uxtheme.spec
-+++ b/dlls/uxtheme/uxtheme.spec
-@@ -75,6 +75,9 @@
- @ stdcall GetBufferedPaintTargetDC(ptr)
- @ stdcall GetBufferedPaintTargetRect(ptr ptr)
- @ stdcall GetCurrentThemeName(ptr long ptr long ptr long)
-+@ stdcall GetThemeAnimationProperty(ptr long long long ptr long ptr)
-+@ stdcall GetThemeAnimationTransform(ptr long long long ptr long ptr)
-+@ stdcall GetThemeTimingFunction(ptr long ptr long ptr)
- @ stdcall GetThemeAppProperties()
- @ stdcall GetThemeBackgroundContentRect(ptr ptr long long ptr ptr)
- @ stdcall GetThemeBackgroundExtent(ptr ptr long long ptr ptr)
---- a/dlls/uxtheme/metric.c
-+++ b/dlls/uxtheme/metric.c
-@@ -223,6 +223,37 @@
- }
- 
- /***********************************************************************
-+ *      GetThemeAnimationProperty                           (UXTHEME.@)
-+ */
-+HRESULT WINAPI GetThemeAnimationProperty(HTHEME theme, int storyboard, int target, int prop, void *buffer,
-+                                         DWORD size, DWORD *out_size)
-+{
-+    FIXME("(%p, %d, %d, %d, %p, %lu, %p): the themes have no animations\n", theme, storyboard, target, prop,
-+          buffer, size, out_size);
-+    return E_PROP_ID_UNSUPPORTED;
-+}
-+
-+/***********************************************************************
-+ *      GetThemeAnimationTransform                          (UXTHEME.@)
-+ */
-+HRESULT WINAPI GetThemeAnimationTransform(HTHEME theme, int storyboard, int target, DWORD index, void *transform,
-+                                          DWORD size, DWORD *out_size)
-+{
-+    FIXME("(%p, %d, %d, %lu, %p, %lu, %p): the themes have no animations\n", theme, storyboard, target, index,
-+          transform, size, out_size);
-+    return E_PROP_ID_UNSUPPORTED;
-+}
-+
-+/***********************************************************************
-+ *      GetThemeTimingFunction                              (UXTHEME.@)
-+ */
-+HRESULT WINAPI GetThemeTimingFunction(HTHEME theme, int id, void *function, DWORD size, DWORD *out_size)
-+{
-+    FIXME("(%p, %d, %p, %lu, %p): the themes have no animations\n", theme, id, function, size, out_size);
-+    return E_PROP_ID_UNSUPPORTED;
-+}
-+
-+/***********************************************************************
-  *      GetThemeTransitionDuration                          (UXTHEME.@)
-  */
- HRESULT WINAPI GetThemeTransitionDuration(HTHEME hTheme, int iPartId, int iStateIdFrom,
+diff --git a/dlls/ntdll/waitpacket.c b/dlls/ntdll/waitpacket.c
+new file mode 100644
+index 0000000..dbd9594
 --- /dev/null
 +++ b/dlls/ntdll/waitpacket.c
 @@ -0,0 +1,413 @@
@@ -899,21 +751,14 @@
 +    FIXME( "%p %#lx: no ALPC\n", port, flags );
 +    return STATUS_NOT_IMPLEMENTED;
 +}
+diff --git a/dlls/powrprof/powrprof.c b/dlls/powrprof/powrprof.c
+index 505e07f..a1ee844 100644
 --- a/dlls/powrprof/powrprof.c
 +++ b/dlls/powrprof/powrprof.c
-@@ -330,6 +330,21 @@
+@@ -330,6 +330,12 @@ DWORD WINAPI PowerEnumerate(HKEY key, const GUID *scheme, const GUID *subgroup,
     return ERROR_CALL_NOT_IMPLEMENTED;
  }
  
-+/* The power mode never changes here: nothing is ever told. */
-+HRESULT WINAPI PowerRegisterForEffectivePowerModeNotifications(ULONG version, void *callback, void *context, void **handle)
-+{
-+    FIXME("(%lu, %p, %p, %p): the power mode does not change\n", version, callback, context, handle);
-+    if (!callback || !handle) return E_INVALIDARG;
-+    *handle = callback;
-+    return S_OK;
-+}
-+
 +HRESULT WINAPI PowerUnregisterFromEffectivePowerModeNotifications(void *handle)
 +{
 +    TRACE("(%p)\n", handle);
@@ -923,3 +768,168 @@
  DWORD WINAPI PowerRegisterSuspendResumeNotification(DWORD flags, HANDLE recipient, PHPOWERNOTIFY handle)
  {
      FIXME("(0x%08lx,%p,%p) stub!\n", flags, recipient, handle);
+diff --git a/dlls/powrprof/powrprof.spec b/dlls/powrprof/powrprof.spec
+index 24c6d1d..5ba7c46 100644
+--- a/dlls/powrprof/powrprof.spec
++++ b/dlls/powrprof/powrprof.spec
+@@ -18,6 +18,7 @@
+ @ stdcall PowerReadDCValue (ptr ptr ptr ptr ptr ptr ptr)
+ @ stdcall PowerReadFriendlyName (ptr ptr ptr ptr ptr ptr)
+ @ stdcall PowerRegisterForEffectivePowerModeNotifications(long ptr ptr ptr)
++@ stdcall PowerUnregisterFromEffectivePowerModeNotifications(ptr)
+ @ stdcall PowerRegisterSuspendResumeNotification(long ptr ptr)
+ @ stdcall PowerUnregisterSuspendResumeNotification(ptr)
+ @ stdcall PowerSettingRegisterNotification(ptr long ptr ptr)
+diff --git a/dlls/shcore/main.c b/dlls/shcore/main.c
+index ea91128..6f258c0 100644
+--- a/dlls/shcore/main.c
++++ b/dlls/shcore/main.c
+@@ -2547,6 +2547,22 @@ void WINAPI SubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRI
+     FIXME("(%p, %p, %p) stub\n", subscription, callback, context);
+ }
+ 
++/*************************************************************************
++ * UnsubscribeFeatureStateChangeNotification        [SHCORE.@]
++ */
++void WINAPI UnsubscribeFeatureStateChangeNotification(FEATURE_STATE_CHANGE_SUBSCRIPTION subscription)
++{
++    TRACE("(%p)\n", subscription);
++}
++
++/*************************************************************************
++ * RecordFeatureUsage        [SHCORE.@]
++ */
++void WINAPI RecordFeatureUsage(UINT32 feature, UINT32 kind, UINT32 addend, const char *origin)
++{
++    TRACE("(%u, %u, %u, %s)\n", feature, kind, addend, debugstr_a(origin));
++}
++
+ /*************************************************************************
+  * GetFeatureEnabledState        [SHCORE.@]
+  */
+diff --git a/dlls/shcore/shcore.spec b/dlls/shcore/shcore.spec
+index fb36df4..30ed14d 100644
+--- a/dlls/shcore/shcore.spec
++++ b/dlls/shcore/shcore.spec
+@@ -94,7 +94,7 @@
+ @ stdcall SetProcessReference(ptr)
+ @ stdcall SubscribeFeatureStateChangeNotification(ptr ptr ptr)
+ @ stub UnregisterScaleChangeEvent
+-# @ stub UnsubscribeFeatureStateChangeNotification
++@ stdcall UnsubscribeFeatureStateChangeNotification(ptr)
+ 
+ 100 stub -noname SHManagedCreateStreamOnFile
+ 101 stub -noname SHManagedCreateFile
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 69f2a69..8ca7f9b 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -696,7 +696,7 @@
+ @ stdcall GetUserObjectSecurity(long ptr ptr long ptr)
+ # @ stub GetWinStationInfo
+ @ stdcall GetWindow(long long)
+-# @ stub GetWindowBand
++@ stdcall GetWindowBand(long ptr)
+ # @ stub GetWindowCompositionAttribute
+ # @ stub GetWindowCompositionInfo
+ @ stdcall GetWindowContextHelpId(long) NtUserGetWindowContextHelpId
+@@ -804,7 +804,7 @@
+ @ stdcall IsWindow(long)
+ @ stdcall IsWindowArranged(long)
+ @ stdcall IsWindowEnabled(long)
+-# @ stub IsWindowInDestroy
++@ stdcall IsWindowInDestroy(long)
+ @ stdcall IsWindowRedirectedForPrint(long)
+ @ stdcall IsWindowUnicode(long)
+ @ stdcall IsWindowVisible(long)
+diff --git a/dlls/user32/win.c b/dlls/user32/win.c
+index bcf88ee..d9a83fd 100644
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1579,6 +1579,30 @@ LONG_PTR WINAPI SetWindowLongPtrA( HWND hwnd, INT offset, LONG_PTR newval )
+ 
+ #endif /* _WIN64 */
+ 
++/**********************************************************************
++ *              GetWindowBand (USER32.@)
++ */
++BOOL WINAPI GetWindowBand( HWND hwnd, DWORD *band )
++{
++    TRACE( "(%p, %p)\n", hwnd, band );
++    if (!band || !IsWindow( hwnd ))
++    {
++        SetLastError( band ? ERROR_INVALID_WINDOW_HANDLE : ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    *band = 1; /* ZBID_DESKTOP */
++    return TRUE;
++}
++
++/**********************************************************************
++ *              IsWindowInDestroy (USER32.@)
++ */
++BOOL WINAPI IsWindowInDestroy( HWND hwnd )
++{
++    TRACE( "(%p)\n", hwnd );
++    return !IsWindow( hwnd );
++}
++
+ /*****************************************************************************
+  *              SetWindowDisplayAffinity (USER32.@)
+  */
+diff --git a/dlls/uxtheme/metric.c b/dlls/uxtheme/metric.c
+index 3ef199b..d23cfe6 100644
+--- a/dlls/uxtheme/metric.c
++++ b/dlls/uxtheme/metric.c
+@@ -222,6 +222,37 @@ HRESULT WINAPI GetThemeSysString(HTHEME hTheme, int iStringID,
+     return E_PROP_ID_UNSUPPORTED;
+ }
+ 
++/***********************************************************************
++ *      GetThemeAnimationProperty                           (UXTHEME.@)
++ */
++HRESULT WINAPI GetThemeAnimationProperty(HTHEME theme, int storyboard, int target, int prop, void *buffer,
++                                         DWORD size, DWORD *out_size)
++{
++    FIXME("(%p, %d, %d, %d, %p, %lu, %p): the themes have no animations\n", theme, storyboard, target, prop,
++          buffer, size, out_size);
++    return E_PROP_ID_UNSUPPORTED;
++}
++
++/***********************************************************************
++ *      GetThemeAnimationTransform                          (UXTHEME.@)
++ */
++HRESULT WINAPI GetThemeAnimationTransform(HTHEME theme, int storyboard, int target, DWORD index, void *transform,
++                                          DWORD size, DWORD *out_size)
++{
++    FIXME("(%p, %d, %d, %lu, %p, %lu, %p): the themes have no animations\n", theme, storyboard, target, index,
++          transform, size, out_size);
++    return E_PROP_ID_UNSUPPORTED;
++}
++
++/***********************************************************************
++ *      GetThemeTimingFunction                              (UXTHEME.@)
++ */
++HRESULT WINAPI GetThemeTimingFunction(HTHEME theme, int id, void *function, DWORD size, DWORD *out_size)
++{
++    FIXME("(%p, %d, %p, %lu, %p): the themes have no animations\n", theme, id, function, size, out_size);
++    return E_PROP_ID_UNSUPPORTED;
++}
++
+ /***********************************************************************
+  *      GetThemeTransitionDuration                          (UXTHEME.@)
+  */
+diff --git a/dlls/uxtheme/uxtheme.spec b/dlls/uxtheme/uxtheme.spec
+index dec298c..dcbd32b 100644
+--- a/dlls/uxtheme/uxtheme.spec
++++ b/dlls/uxtheme/uxtheme.spec
+@@ -80,6 +80,9 @@
+ @ stdcall GetBufferedPaintTargetDC(ptr)
+ @ stdcall GetBufferedPaintTargetRect(ptr ptr)
+ @ stdcall GetCurrentThemeName(ptr long ptr long ptr long)
++@ stdcall GetThemeAnimationProperty(ptr long long long ptr long ptr)
++@ stdcall GetThemeAnimationTransform(ptr long long long ptr long ptr)
++@ stdcall GetThemeTimingFunction(ptr long ptr long ptr)
+ @ stdcall GetThemeAppProperties()
+ @ stdcall GetThemeBackgroundContentRect(ptr ptr long long ptr ptr)
+ @ stdcall GetThemeBackgroundExtent(ptr ptr long long ptr ptr)

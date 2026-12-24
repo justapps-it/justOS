@@ -73,8 +73,8 @@ QEMU     ?= qemu-system-x86_64
 MEMORY   ?= 1G
 # Processors of the virtual machine of `make run`.
 CPUS     ?= 1
-# Wine 10 runs Windows programs (a double click on a .exe): it is in the
-# disk image unless WINE=0.
+# Wine runs Windows programs (a double click on a .exe): it is in the disk
+# image unless WINE=0.
 WINE     ?= 1
 # The disk image's size (SIZE, below, after WINE): the EFI partition holds
 # two system slots of SLOT_SIZE.
@@ -140,10 +140,12 @@ LINUX_LOCALES ?= en_US.UTF-8,it_IT.UTF-8,de_DE.UTF-8
 # scripts register the spelling dictionaries for other programs (Firefox
 # reads them from their folder).
 LINUX_SKIP ?= dictionaries-common
-# Wine 10 for Windows programs (unless WINE=0), 64-bit; debroot.py adds
-# the DLLs for 32-bit programs (WoW64) from libwine's i386 package. It
-# runs without the multimedia, camera, scanner, smart card and OpenCL
-# libraries its packages pull in (sound goes through libpulse, above).
+# Wine for Windows programs (unless WINE=0), of 64 and of 32 bits. Debian's
+# packages bring the Linux libraries it needs and its typefaces; Wine itself
+# is a newer one, built with justOS's changes in their place
+# (tools/linux/winebuild.sh). It runs without the multimedia, camera,
+# scanner, smart card and OpenCL libraries those packages pull in (sound
+# goes through libpulse, above).
 WINE_PKGS := wine wine64 libwine fonts-wine
 # 3D drawn by the processor, for Windows programs (Direct3D through
 # wined3d, OpenGL, Vulkan) and Firefox's WebGL: Mesa's llvmpipe behind EGL
@@ -161,7 +163,7 @@ WINE_PKGS += fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea
 # Named, since fonts-liberation alone would answer fontconfig's need for a
 # typeface and DejaVu (the terminal's, and Wine's fixed-width one) would go.
 WINE_PKGS += fonts-dejavu-core
-WINE_SKIP := libavcodec61,libavformat61,libavutil59,libcapi20-3t64,libgphoto2-6t64,libgphoto2-port12t64,libgstreamer-plugins-base1.0-0,libgstreamer1.0-0,libpcap0.8t64,libpcsclite1,libusb-1.0-0,ocl-icd-libopencl1,libopencl1,libopencl-1.2-1
+WINE_SKIP := libavcodec61,libavformat61,libavutil59,libcapi20-3t64,libgphoto2-6t64,libgphoto2-port12t64,libgstreamer-plugins-base1.0-0,libgstreamer1.0-0,libpcap0.8t64,libpcsclite1,libusb-1.0-0,libz-mingw-w64,ocl-icd-libopencl1,libopencl1,libopencl-1.2-1
 comma    := ,
 # With Wine and without, the Linux tree and the system volume's files are
 # kept apart, so that the image and the tests' image (without Wine) do not
@@ -316,21 +318,18 @@ root: live-root $(LINUX)/usr/PACKAGES
 	# Folders every Debian system has, which packages' scripts write in
 	# (Google Chrome adds its repository to sources.list.d).
 	mkdir -p $(ROOT)/var/lib/apt $(ROOT)/etc/apt/sources.list.d $(ROOT)/etc/apt/keyrings $(ROOT)/usr/local/bin $(ROOT)/usr/local/lib $(ROOT)/usr/local/share
+	# Wine, the whole of it built from its sources with justOS's changes
+	# (tools/linux/wine/), in place of the files of Debian's packages.
+	$(if $(filter 0,$(WINE)),,sh tools/linux/winebuild.sh $(ROOT) $(BUILD)/winebuild)
 	# Wine Mono and Wine Gecko, for .NET programs and HTML in programs.
 	$(if $(filter 0,$(WINE)),,sh tools/linux/wineaddons.sh $(ROOT) $(BUILD)/wineaddons)
 	# Windows programs (Wine, when there) take justOS's look too.
 	tools/linux/winelook.py $(ROOT)
-	# Wine's ntdll.dll with justOS's changes (tools/linux/wine/), built from
-	# Wine's sources: needs MinGW, flex and bison, else Debian's stays.
-	$(if $(filter 0,$(WINE)),,sh tools/linux/winentdll.sh $(ROOT) $(BUILD)/winentdll)
 	# Venus (Vulkan on virtio-gpu) from Mesa 26: Debian's (Mesa 25.0) lacks
 	# what DXVK needs, which then draws with the processor.
 	sh tools/linux/mesavenus.sh $(ROOT) $(BUILD)/mesavenus
-	# ICU (icuuc.dll, icuin.dll, icu.dll), as in Windows's system32, for
-	# programs built on Qt 6.
-	$(if $(filter 0,$(WINE)),,sh tools/linux/wineicu.sh $(ROOT) $(BUILD)/wineicu)
-	# Wine's Windows DLLs without the debugging sections Debian builds them
-	# with (812 of their 1302 MiB, copied again into every C: drive).
+	# Wine's Windows DLLs without what is left of debugging sections: they
+	# are copied again into every C: drive.
 	if [ -d $(ROOT)/usr/lib/x86_64-linux-gnu/wine ]; then tools/linux/pestrip.py $(ROOT)/usr/lib/x86_64-linux-gnu/wine; fi
 	# The alternatives the scripts of debianutils and mawk would register.
 	[ -e $(ROOT)/usr/bin/which ] || ln -s which.debianutils $(ROOT)/usr/bin/which

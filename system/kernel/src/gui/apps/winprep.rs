@@ -154,10 +154,10 @@ fn exists(path: &str) -> bool {
     fs::abs(path).is_ok_and(|p| fs::exists(&p))
 }
 
-/// Wine Mono and Wine Gecko where Wine 10 looks for them (the versions its
+/// Wine Mono and Wine Gecko where Wine 11 looks for them (the versions its
 /// appwiz.cpl asks for), with the DLL that needs each.
 const ADDONS: [(&str, &str); 2] = [
-    ("sys:/usr/share/wine/mono/wine-mono-9.4.0/bin/libmono-2.0-x86_64.dll", "mscoree"),
+    ("sys:/usr/share/wine/mono/wine-mono-11.3.0/bin/libmono-2.0-x86_64.dll", "mscoree"),
     ("sys:/usr/share/wine/gecko/wine-gecko-2.47.4-x86_64/xul.dll", "mshtml"),
 ];
 

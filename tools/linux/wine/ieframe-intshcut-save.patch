@@ -1,13 +1,13 @@
-description: an Internet shortcut is saved while its properties are open
+ieframe-intshcut-save
 
-Node.js's installer (WiX's WixCreateInternetShortcuts) opens the
-shortcut's property set to write its icon and saves the shortcut before
-releasing it: Save could not open the set again and failed with
-STG_E_ACCESSDENIED, and the installation rolled back (1603).
+An Internet shortcut (.url) is saved while its caller still holds its
+properties open (Node.js's installer, through WiX, rolled back with 1603).
 
+diff --git a/dlls/ieframe/intshcut.c b/dlls/ieframe/intshcut.c
+index fd28d8d..89465fc 100644
 --- a/dlls/ieframe/intshcut.c
 +++ b/dlls/ieframe/intshcut.c
-@@ -630,7 +630,11 @@
+@@ -625,7 +625,11 @@ static HRESULT WINAPI PersistFile_Save(IPersistFile *pFile, LPCOLESTR pszFileNam
              }
              else
              {

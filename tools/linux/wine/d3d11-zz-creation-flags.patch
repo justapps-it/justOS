@@ -1,10 +1,12 @@
-d3d11: ID3D11Device::GetCreationFlags says how the device was made. WinUI draws only
-with one that was made for BGRA pictures.
+d3d11-zz-creation-flags
+
+A graphics device says how it was made (WinUI asks before it draws).
 
 diff --git a/dlls/d3d11/d3d11_main.c b/dlls/d3d11/d3d11_main.c
+index f1581fb..6654b87 100644
 --- a/dlls/d3d11/d3d11_main.c
 +++ b/dlls/d3d11/d3d11_main.c
-@@ -137,6 +137,7 @@
+@@ -138,6 +138,7 @@ HRESULT WINAPI D3D11CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
          return E_FAIL;
      }
      d3d_device->d3d11_only = TRUE;
@@ -13,9 +15,10 @@ diff --git a/dlls/d3d11/d3d11_main.c b/dlls/d3d11/d3d11_main.c
      return S_OK;
  }
 diff --git a/dlls/d3d11/d3d11_private.h b/dlls/d3d11/d3d11_private.h
+index 6304e27..745965d 100644
 --- a/dlls/d3d11/d3d11_private.h
 +++ b/dlls/d3d11/d3d11_private.h
-@@ -572,6 +572,7 @@
+@@ -579,6 +579,7 @@ struct d3d_device
      LONG refcount;
  
      BOOL d3d11_only;
@@ -24,9 +27,10 @@ diff --git a/dlls/d3d11/d3d11_private.h b/dlls/d3d11/d3d11_private.h
      struct d3d_device_context_state *state;
      struct d3d11_device_context immediate_context;
 diff --git a/dlls/d3d11/device.c b/dlls/d3d11/device.c
+index 338a78e..67f0fd8 100644
 --- a/dlls/d3d11/device.c
 +++ b/dlls/d3d11/device.c
-@@ -5050,9 +5050,11 @@
+@@ -5171,9 +5171,11 @@ static D3D_FEATURE_LEVEL STDMETHODCALLTYPE d3d11_device_GetFeatureLevel(ID3D11De
  
  static UINT STDMETHODCALLTYPE d3d11_device_GetCreationFlags(ID3D11Device5 *iface)
  {

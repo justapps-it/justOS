@@ -1,12 +1,7 @@
-windows.storage.applicationdata: Windows.Storage.Streams.DataWriter.
+windows-storage-datawriter
 
-Telegram Desktop keeps a DataWriter as a member of its media controls
-and creates it outside any error handling when it starts; Wine 10.0 has
-no class for it, so the activation threw and Telegram closed at once.
-A DataWriter now collects what is written in memory (numbers in either
-byte order, strings in UTF-8 or UTF-16, bytes); storing it to a stream
-fails with E_NOTIMPL, which Telegram handles. The Windows.Storage.Streams
-classes are registered with this DLL; the others are still not there.
+Windows.Storage.Streams.DataWriter, which Telegram Desktop creates when it
+starts (it closed at once without it); what is written is kept in memory.
 
 diff --git a/dlls/windows.storage.applicationdata/Makefile.in b/dlls/windows.storage.applicationdata/Makefile.in
 index f712fef..fd0a07b 100644

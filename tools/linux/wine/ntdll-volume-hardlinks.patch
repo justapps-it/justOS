@@ -1,24 +1,27 @@
-ntdll: An NTFS volume says it takes hard links.
+ntdll-volume-hardlinks
 
-Wine makes hard links (FileLinkInformation) but its volumes do not say
-so, and the Office installer, which puts its files in place as hard
-links, stops at staging. Say FILE_SUPPORTS_HARD_LINKS and
-FILE_UNICODE_ON_DISK for the volumes Wine calls NTFS.
+A volume Wine calls NTFS says it takes hard links (FILE_SUPPORTS_HARD_LINKS),
+which Wine makes, so installers that put their files in place as hard links go
+ahead.
 
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index d99a9a1..e07336f 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -6978,7 +6978,13 @@
+@@ -7395,8 +7395,14 @@ NTSTATUS WINAPI NtQueryVolumeInformationFile( HANDLE handle, IO_STATUS_BLOCK *io
              memcpy(info->FileSystemName, fat32W, info->FileSystemNameLength);
              break;
          default:
--            info->FileSystemAttributes = FILE_CASE_PRESERVED_NAMES | FILE_PERSISTENT_ACLS;
+-            info->FileSystemAttributes = FILE_CASE_PRESERVED_NAMES | FILE_PERSISTENT_ACLS |
+-                                         FILE_SUPPORTS_OPEN_BY_FILE_ID;
 +            /* justOS: say what an NTFS volume under Wine does do: names keep
 +             * their case and Unicode, and a file can have more than one name
 +             * (NtSetInformationFile makes hard links). The Office installer
 +             * puts its files in place as hard links and stops when the volume
 +             * does not say it can. */
 +            info->FileSystemAttributes = FILE_CASE_PRESERVED_NAMES | FILE_PERSISTENT_ACLS
-+                                       | FILE_UNICODE_ON_DISK | FILE_SUPPORTS_HARD_LINKS;
++                                       | FILE_UNICODE_ON_DISK | FILE_SUPPORTS_HARD_LINKS
++                                       | FILE_SUPPORTS_OPEN_BY_FILE_ID;
              info->MaximumComponentNameLength = 255;
              info->FileSystemNameLength = min( sizeof(ntfsW), length - offsetof( FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName ) );
              memcpy(info->FileSystemName, ntfsW, info->FileSystemNameLength);

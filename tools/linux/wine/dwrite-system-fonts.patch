@@ -1,0 +1,48 @@
+dwrite-system-fonts
+
+DirectWrite's system collection takes the fonts in %windir%\fonts that the
+registry's font list does not name, as Windows lists every font installed
+there; with only Wine's own, programs built on Chromium (Visual Studio Code,
+Discord, Steam) found no typeface and recursed on the system font until the
+stack overflowed.
+
+diff --git a/dlls/dwrite/main.c b/dlls/dwrite/main.c
+index 02572db..48a607a 100644
+--- a/dlls/dwrite/main.c
++++ b/dlls/dwrite/main.c
+@@ -1635,6 +1635,35 @@ static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
+         index++;
+     }
+ 
++    /* justOS: the files in %windir%\\fonts, too, that the registry does not
++     * name (those it does come twice, and are skipped later). */
++    {
++        WCHAR folder[MAX_PATH], *path;
++        WIN32_FIND_DATAW data;
++        HANDLE find;
++
++        GetWindowsDirectoryW(folder, ARRAY_SIZE(folder) - 9);
++        wcscat(folder, L"\\fonts\\*");
++        if ((find = FindFirstFileW(folder, &data)) != INVALID_HANDLE_VALUE)
++        {
++            folder[wcslen(folder) - 1] = 0;
++            do
++            {
++                const WCHAR *ext = wcsrchr(data.cFileName, '.');
++
++                if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
++                if (!ext || (wcsicmp(ext, L".ttf") && wcsicmp(ext, L".otf") && wcsicmp(ext, L".ttc")
++                        && wcsicmp(ext, L".otc"))) continue;
++                if (!dwrite_array_reserve((void **)&paths, &capacity, count + 1, sizeof(*paths))) break;
++                if (!(path = malloc((wcslen(folder) + wcslen(data.cFileName) + 1) * sizeof(*path)))) break;
++                wcscpy(path, folder);
++                wcscat(path, data.cFileName);
++                paths[count++] = path;
++            } while (FindNextFileW(find, &data));
++            FindClose(find);
++        }
++    }
++
+     free(value);
+     free(name);
+ 

@@ -1,113 +1,16 @@
-d3dcompiler: Shader libraries and their linking: D3DLoadModule, the function linking
-graph and the linker. WinUI's compositor makes its pixel shaders of the functions of
-libraries that it has, and without them it draws nothing.
+winui3-windows-zz-linker
 
-diff --git a/include/d3d11shader.h b/include/d3d11shader.h
---- a/include/d3d11shader.h
-+++ b/include/d3d11shader.h
-@@ -150,6 +150,24 @@
- #endif
- } D3D11_SIGNATURE_PARAMETER_DESC;
- 
-+#define D3D_RETURN_PARAMETER_INDEX (-1)
-+
-+typedef struct _D3D11_PARAMETER_DESC
-+{
-+    LPCSTR Name;
-+    LPCSTR SemanticName;
-+    D3D_SHADER_VARIABLE_TYPE Type;
-+    D3D_SHADER_VARIABLE_CLASS Class;
-+    UINT Rows;
-+    UINT Columns;
-+    D3D_INTERPOLATION_MODE InterpolationMode;
-+    D3D_PARAMETER_FLAGS Flags;
-+    UINT FirstInRegister;
-+    UINT FirstInComponent;
-+    UINT FirstOutRegister;
-+    UINT FirstOutComponent;
-+} D3D11_PARAMETER_DESC;
-+
- DEFINE_GUID(IID_ID3D11ShaderReflectionType, 0x6e6ffa6a, 0x9bae, 0x4613, 0xa5, 0x1e, 0x91, 0x65, 0x2d, 0x50, 0x8c, 0x21);
- 
- #define INTERFACE ID3D11ShaderReflectionType
-@@ -287,4 +305,36 @@
- };
- #undef INTERFACE
- 
-+DEFINE_GUID(IID_ID3D11LinkingNode, 0xd80dd70c, 0x8d2f, 0x4751, 0x94, 0xa1, 0x3, 0xc7, 0x9b, 0x35, 0x56, 0xdb);
-+
-+#define INTERFACE ID3D11LinkingNode
-+DECLARE_INTERFACE_(ID3D11LinkingNode, IUnknown)
-+{
-+    STDMETHOD(QueryInterface)(THIS_ REFIID iid, void **out) PURE;
-+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
-+    STDMETHOD_(ULONG, Release)(THIS) PURE;
-+};
-+#undef INTERFACE
-+
-+DEFINE_GUID(IID_ID3D11FunctionLinkingGraph, 0x54133220, 0x1ce8, 0x43d3, 0x82, 0x36, 0x98, 0x55, 0xc5, 0xce, 0xec, 0xff);
-+
-+#define INTERFACE ID3D11FunctionLinkingGraph
-+DECLARE_INTERFACE_(ID3D11FunctionLinkingGraph, IUnknown)
-+{
-+    STDMETHOD(QueryInterface)(THIS_ REFIID iid, void **out) PURE;
-+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
-+    STDMETHOD_(ULONG, Release)(THIS) PURE;
-+
-+    /* ID3D11FunctionLinkingGraph methods */
-+    STDMETHOD(CreateModuleInstance)(THIS_ ID3D11ModuleInstance **instance, ID3DBlob **error) PURE;
-+    STDMETHOD(SetInputSignature)(THIS_ const D3D11_PARAMETER_DESC *parameter_desc, UINT parameter_count, ID3D11LinkingNode **input_node) PURE;
-+    STDMETHOD(SetOutputSignature)(THIS_ const D3D11_PARAMETER_DESC *parameter_desc, UINT parameter_count, ID3D11LinkingNode **output_node) PURE;
-+    STDMETHOD(CallFunction)(THIS_ LPCSTR _namespace, ID3D11Module *module, LPCSTR function_name, ID3D11LinkingNode **call_node) PURE;
-+    STDMETHOD(PassValue)(THIS_ ID3D11LinkingNode *src_node, INT src_parameter_index, ID3D11LinkingNode *dst_node, INT dst_parameter_index) PURE;
-+    STDMETHOD(PassValueWithSwizzle)(THIS_ ID3D11LinkingNode *src_node, INT src_parameter_index, LPCSTR src_swizzle, ID3D11LinkingNode *dst_node, INT dst_parameter_index,LPCSTR dst_swizzle) PURE;
-+    STDMETHOD(GetLastError)(THIS_ ID3DBlob **error) PURE;
-+    STDMETHOD(GenerateHlsl)(THIS_ UINT flags, ID3DBlob **buffer) PURE;
-+};
-+#undef INTERFACE
-+
- #endif
-diff --git a/include/d3dcompiler.h b/include/d3dcompiler.h
---- a/include/d3dcompiler.h
-+++ b/include/d3dcompiler.h
-@@ -153,6 +153,7 @@
-         const D3D_SHADER_MACRO *defines, ID3DInclude *include,
-         ID3DBlob **shader, ID3DBlob **error_messages);
- 
-+HRESULT WINAPI D3DCreateFunctionLinkingGraph(UINT flags, ID3D11FunctionLinkingGraph **graph);
- HRESULT WINAPI D3DCreateLinker(ID3D11Linker **linker);
- HRESULT WINAPI D3DLoadModule(const void *data, SIZE_T size, ID3D11Module **module);
- 
-diff --git a/dlls/d3dcompiler_47/Makefile.in b/dlls/d3dcompiler_47/Makefile.in
---- a/dlls/d3dcompiler_47/Makefile.in
-+++ b/dlls/d3dcompiler_47/Makefile.in
-@@ -14,6 +14,7 @@
- 	blob.c \
- 	bytecodewriter.c \
- 	compiler.c \
-+	linker.c \
- 	reflection.c \
- 	utils.c \
- 	version.rc
+The linking of shader libraries, which WinUI's compositor makes its pixel
+shaders with.
+
 diff --git a/dlls/d3dcompiler_43/compiler.c b/dlls/d3dcompiler_43/compiler.c
+index 986522e..b2ad7f6 100644
 --- a/dlls/d3dcompiler_43/compiler.c
 +++ b/dlls/d3dcompiler_43/compiler.c
-@@ -786,21 +786,3 @@
+@@ -489,9 +489,3 @@ end:
      CloseHandle(file);
      return hr;
  }
--
--HRESULT WINAPI D3DCreateLinker(ID3D11Linker **linker)
--{
--    FIXME("linker %p stub!\n", linker);
--    return E_NOTIMPL;
--}
--
--HRESULT WINAPI D3DCreateFunctionLinkingGraph(UINT flags, void **graph)
--{
--    FIXME("flags %#x, graph %p stub!\n", flags, graph);
--    return E_NOTIMPL;
--}
 -
 -HRESULT WINAPI D3DLoadModule(const void *data, SIZE_T size, ID3D11Module **module)
 -{
@@ -115,27 +18,22 @@ diff --git a/dlls/d3dcompiler_43/compiler.c b/dlls/d3dcompiler_43/compiler.c
 -    return E_NOTIMPL;
 -}
 diff --git a/dlls/d3dcompiler_43/linker.c b/dlls/d3dcompiler_43/linker.c
-new file mode 100644
---- /dev/null
+index ddc953b..fe9aaa0 100644
+--- a/dlls/d3dcompiler_43/linker.c
 +++ b/dlls/d3dcompiler_43/linker.c
-@@ -0,0 +1,1988 @@
-+/*
+@@ -1,5 +1,5 @@
+ /*
+- * Copyright 2025 Zhiyi Zhang for CodeWeavers
 + * Linking of shader libraries: modules, function linking graphs and the linker
-+ *
-+ * This library is free software; you can redistribute it and/or
-+ * modify it under the terms of the GNU Lesser General Public
-+ * License as published by the Free Software Foundation; either
-+ * version 2.1 of the License, or (at your option) any later version.
-+ *
-+ * This library is distributed in the hope that it will be useful,
-+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-+ * Lesser General Public License for more details.
-+ *
-+ * You should have received a copy of the GNU Lesser General Public
-+ * License along with this library; if not, write to the Free Software
-+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
-+ */
+  *
+  * This library is free software; you can redistribute it and/or
+  * modify it under the terms of the GNU Lesser General Public
+@@ -15,31 +15,840 @@
+  * License along with this library; if not, write to the Free Software
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+-#define COBJMACROS
+-#include "wine/debug.h"
 +
 +/* A library is a container with a LIBF section for each function, which holds a
 + * container of its own, and a LIBH section with the names of the functions. The
@@ -148,10 +46,10 @@ new file mode 100644
 + * after the other. Each call has temporary registers of its own, also in place of
 + * its input and output registers, and what is passed is copied between them. */
 +
-+#include "d3dcompiler_private.h"
-+
-+WINE_DEFAULT_DEBUG_CHANNEL(d3dcompiler);
-+
+ #include "d3dcompiler_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d3dcompiler);
+ 
 +#define OP_BREAK            0x02
 +#define OP_BREAKC           0x03
 +#define OP_ENDLOOP          0x16
@@ -335,10 +233,10 @@ new file mode 100644
 +    BYTE src_components[4], dst_components[4];
 +};
 +
-+struct d3d11_function_linking_graph
-+{
-+    ID3D11FunctionLinkingGraph ID3D11FunctionLinkingGraph_iface;
-+    LONG refcount;
+ struct d3d11_function_linking_graph
+ {
+     ID3D11FunctionLinkingGraph ID3D11FunctionLinkingGraph_iface;
+     LONG refcount;
 +
 +    struct d3d11_linking_node **nodes;
 +    unsigned int node_count;
@@ -909,8 +807,8 @@ new file mode 100644
 +    d3d11_linking_node_QueryInterface,
 +    d3d11_linking_node_AddRef,
 +    d3d11_linking_node_Release,
-+};
-+
+ };
+ 
 +static struct d3d11_linking_node *linking_node_create(enum node_type type)
 +{
 +    struct d3d11_linking_node *node;
@@ -943,14 +841,16 @@ new file mode 100644
 +    return NULL;
 +}
 +
-+static inline struct d3d11_function_linking_graph *impl_from_ID3D11FunctionLinkingGraph(ID3D11FunctionLinkingGraph *iface)
-+{
-+    return CONTAINING_RECORD(iface, struct d3d11_function_linking_graph, ID3D11FunctionLinkingGraph_iface);
-+}
-+
+ static inline struct d3d11_function_linking_graph *impl_from_ID3D11FunctionLinkingGraph(ID3D11FunctionLinkingGraph *iface)
+ {
+     return CONTAINING_RECORD(iface, struct d3d11_function_linking_graph, ID3D11FunctionLinkingGraph_iface);
+ }
+ 
+-static HRESULT WINAPI d3d11_function_linking_graph_QueryInterface(ID3D11FunctionLinkingGraph *iface, REFIID riid, void **object)
 +static HRESULT graph_add_node(struct d3d11_function_linking_graph *graph, struct d3d11_linking_node *node,
 +        ID3D11LinkingNode **out)
-+{
+ {
+-    struct d3d11_function_linking_graph *graph = impl_from_ID3D11FunctionLinkingGraph(iface);
 +    if (!grow_array(&graph->nodes, graph->node_count, sizeof(*graph->nodes)))
 +    {
 +        IUnknown_Release(&node->ID3D11LinkingNode_iface);
@@ -964,48 +864,56 @@ new file mode 100644
 +    }
 +    return S_OK;
 +}
-+
+ 
+-    TRACE("graph %p, riid %s, object %p.\n", graph, debugstr_guid(riid), object);
 +static HRESULT WINAPI d3d11_function_linking_graph_QueryInterface(ID3D11FunctionLinkingGraph *iface, REFIID riid, void **object)
 +{
 +    TRACE("iface %p, riid %s, object %p.\n", iface, debugstr_guid(riid), object);
-+
+ 
+-    if (IsEqualGUID(riid, &IID_ID3D11FunctionLinkingGraph)
+-            || IsEqualGUID(riid, &IID_IUnknown))
 +    if (IsEqualGUID(riid, &IID_ID3D11FunctionLinkingGraph) || IsEqualGUID(riid, &IID_IUnknown))
-+    {
-+        IUnknown_AddRef(iface);
-+        *object = iface;
-+        return S_OK;
-+    }
-+
-+    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-+    *object = NULL;
-+    return E_NOINTERFACE;
-+}
-+
-+static ULONG WINAPI d3d11_function_linking_graph_AddRef(ID3D11FunctionLinkingGraph *iface)
-+{
+     {
+         IUnknown_AddRef(iface);
+         *object = iface;
+@@ -53,82 +862,241 @@ static HRESULT WINAPI d3d11_function_linking_graph_QueryInterface(ID3D11Function
+ 
+ static ULONG WINAPI d3d11_function_linking_graph_AddRef(ID3D11FunctionLinkingGraph *iface)
+ {
+-    struct d3d11_function_linking_graph *graph = impl_from_ID3D11FunctionLinkingGraph(iface);
+-    ULONG refcount = InterlockedIncrement(&graph->refcount);
+-
+-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+-
+-    return refcount;
 +    return InterlockedIncrement(&impl_from_ID3D11FunctionLinkingGraph(iface)->refcount);
-+}
-+
-+static ULONG WINAPI d3d11_function_linking_graph_Release(ID3D11FunctionLinkingGraph *iface)
-+{
-+    struct d3d11_function_linking_graph *graph = impl_from_ID3D11FunctionLinkingGraph(iface);
-+    ULONG refcount = InterlockedDecrement(&graph->refcount);
+ }
+ 
+ static ULONG WINAPI d3d11_function_linking_graph_Release(ID3D11FunctionLinkingGraph *iface)
+ {
+     struct d3d11_function_linking_graph *graph = impl_from_ID3D11FunctionLinkingGraph(iface);
+     ULONG refcount = InterlockedDecrement(&graph->refcount);
+-
+-    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
 +    unsigned int i;
-+
-+    if (!refcount)
+ 
+     if (!refcount)
 +    {
 +        for (i = 0; i < graph->node_count; ++i)
 +            IUnknown_Release(&graph->nodes[i]->ID3D11LinkingNode_iface);
 +        free(graph->nodes);
 +        free(graph->values);
-+        free(graph);
+         free(graph);
+-
 +    }
-+    return refcount;
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_CreateModuleInstance(ID3D11FunctionLinkingGraph *iface,
-+        ID3D11ModuleInstance **instance, ID3DBlob **error)
-+{
+     return refcount;
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_CreateModuleInstance(ID3D11FunctionLinkingGraph *iface,
+         ID3D11ModuleInstance **instance, ID3DBlob **error)
+ {
+-    FIXME("iface %p, instance %p, error %p stub!\n", iface, instance, error);
+-    return E_NOTIMPL;
 +    struct d3d11_function_linking_graph *graph = impl_from_ID3D11FunctionLinkingGraph(iface);
 +
 +    TRACE("iface %p, instance %p, error %p.\n", iface, instance, error);
@@ -1064,31 +972,39 @@ new file mode 100644
 +    if (SUCCEEDED(hr = graph_add_node(graph, node, out)))
 +        *signature = node;
 +    return hr;
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_SetInputSignature(ID3D11FunctionLinkingGraph *iface,
-+        const D3D11_PARAMETER_DESC *parameter_desc, UINT parameter_count, ID3D11LinkingNode **input_node)
-+{
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_SetInputSignature(ID3D11FunctionLinkingGraph *iface,
+         const D3D11_PARAMETER_DESC *parameter_desc, UINT parameter_count, ID3D11LinkingNode **input_node)
+ {
+-    FIXME("iface %p, parameter_desc %p, parameter_count %u, input_node %p stub!\n", iface,
 +    TRACE("iface %p, parameter_desc %p, parameter_count %u, input_node %p.\n", iface,
 +            parameter_desc, parameter_count, input_node);
 +
 +    return graph_set_signature(impl_from_ID3D11FunctionLinkingGraph(iface), NODE_INPUT,
-+            parameter_desc, parameter_count, input_node);
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_SetOutputSignature(ID3D11FunctionLinkingGraph *iface,
-+        const D3D11_PARAMETER_DESC *parameter_desc, UINT parameter_count, ID3D11LinkingNode **output_node)
-+{
+             parameter_desc, parameter_count, input_node);
+-    return E_NOTIMPL;
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_SetOutputSignature(ID3D11FunctionLinkingGraph *iface,
+         const D3D11_PARAMETER_DESC *parameter_desc, UINT parameter_count, ID3D11LinkingNode **output_node)
+ {
+-    FIXME("iface %p, parameter_desc %p, parameter_count %u, output_node %p stub!\n", iface,
 +    TRACE("iface %p, parameter_desc %p, parameter_count %u, output_node %p.\n", iface,
 +            parameter_desc, parameter_count, output_node);
 +
 +    return graph_set_signature(impl_from_ID3D11FunctionLinkingGraph(iface), NODE_OUTPUT,
-+            parameter_desc, parameter_count, output_node);
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_CallFunction(ID3D11FunctionLinkingGraph *iface,
+             parameter_desc, parameter_count, output_node);
+-    return E_NOTIMPL;
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_CallFunction(ID3D11FunctionLinkingGraph *iface,
+-        LPCSTR namespace, ID3D11Module *module, LPCSTR function_name, ID3D11LinkingNode **call_node)
 +        LPCSTR namespace, ID3D11Module *module_iface, LPCSTR function_name, ID3D11LinkingNode **call_node)
-+{
+ {
+-    FIXME("iface %p, namespace %s, module %p, function_name %s, call_node %p stub!\n", iface,
+-            wine_dbgstr_a(namespace), module, wine_dbgstr_a(function_name), call_node);
+-    return E_NOTIMPL;
 +    struct d3d11_function_linking_graph *graph = impl_from_ID3D11FunctionLinkingGraph(iface);
 +    struct d3d11_linking_node *node;
 +    struct d3d11_module *module;
@@ -1182,24 +1098,31 @@ new file mode 100644
 +        return E_OUTOFMEMORY;
 +    graph->values[graph->value_count++] = value;
 +    return S_OK;
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_PassValue(ID3D11FunctionLinkingGraph *iface,
-+        ID3D11LinkingNode *src_node, INT src_parameter_index, ID3D11LinkingNode *dst_node,
-+        INT dst_parameter_index)
-+{
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_PassValue(ID3D11FunctionLinkingGraph *iface,
+         ID3D11LinkingNode *src_node, INT src_parameter_index, ID3D11LinkingNode *dst_node,
+         INT dst_parameter_index)
+ {
+-    FIXME("iface %p, src_node %p, src_parameter_index %d, dst_node %p, dst_parameter_index %d stub!\n",
+-            iface, src_node, src_parameter_index, dst_node, dst_parameter_index);
+-    return E_NOTIMPL;
 +    HRESULT hr = graph_pass_value(impl_from_ID3D11FunctionLinkingGraph(iface), src_node, src_parameter_index,
 +            NULL, dst_node, dst_parameter_index, NULL);
 +
 +    TRACE("iface %p, src_node %p, src_parameter_index %d, dst_node %p, dst_parameter_index %d: %#lx.\n",
 +            iface, src_node, src_parameter_index, dst_node, dst_parameter_index, hr);
 +    return hr;
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_PassValueWithSwizzle(ID3D11FunctionLinkingGraph *iface,
-+        ID3D11LinkingNode *src_node, INT src_parameter_index, LPCSTR src_swizzle,
-+        ID3D11LinkingNode *dst_node, INT dst_parameter_index, LPCSTR dst_swizzle)
-+{
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_PassValueWithSwizzle(ID3D11FunctionLinkingGraph *iface,
+         ID3D11LinkingNode *src_node, INT src_parameter_index, LPCSTR src_swizzle,
+         ID3D11LinkingNode *dst_node, INT dst_parameter_index, LPCSTR dst_swizzle)
+ {
+-    FIXME("iface %p, src_node %p, src_parameter_index %d, src_swizzle %s, dst_node %p, "
+-          "dst_parameter_index %d, dst_swizzle %s stub!\n", iface, src_node, src_parameter_index,
+-          wine_dbgstr_a(src_swizzle), dst_node, dst_parameter_index, wine_dbgstr_a(dst_swizzle));
+-    return E_NOTIMPL;
 +    HRESULT hr = graph_pass_value(impl_from_ID3D11FunctionLinkingGraph(iface), src_node, src_parameter_index,
 +            src_swizzle, dst_node, dst_parameter_index, dst_swizzle);
 +
@@ -1207,64 +1130,42 @@ new file mode 100644
 +            "dst_parameter_index %d, dst_swizzle %s: %#lx.\n", iface, src_node, src_parameter_index,
 +            debugstr_a(src_swizzle), dst_node, dst_parameter_index, debugstr_a(dst_swizzle), hr);
 +    return hr;
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_GetLastError(ID3D11FunctionLinkingGraph *iface,
-+        ID3DBlob **error)
-+{
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_GetLastError(ID3D11FunctionLinkingGraph *iface,
+         ID3DBlob **error)
+ {
+-    FIXME("iface %p, error %p stub!\n", iface, error);
+-    return E_NOTIMPL;
 +    TRACE("iface %p, error %p.\n", iface, error);
 +
 +    if (!error)
 +        return E_INVALIDARG;
 +    *error = NULL;
 +    return S_OK;
-+}
-+
-+static HRESULT WINAPI d3d11_function_linking_graph_GenerateHlsl(ID3D11FunctionLinkingGraph *iface,
-+        UINT flags, ID3DBlob **buffer)
-+{
-+    FIXME("iface %p, flags %#x, buffer %p stub!\n", iface, flags, buffer);
-+    return E_NOTIMPL;
-+}
-+
-+static const struct ID3D11FunctionLinkingGraphVtbl d3d11_function_linking_graph_vtbl =
-+{
-+    d3d11_function_linking_graph_QueryInterface,
-+    d3d11_function_linking_graph_AddRef,
-+    d3d11_function_linking_graph_Release,
-+    d3d11_function_linking_graph_CreateModuleInstance,
-+    d3d11_function_linking_graph_SetInputSignature,
-+    d3d11_function_linking_graph_SetOutputSignature,
-+    d3d11_function_linking_graph_CallFunction,
-+    d3d11_function_linking_graph_PassValue,
-+    d3d11_function_linking_graph_PassValueWithSwizzle,
-+    d3d11_function_linking_graph_GetLastError,
-+    d3d11_function_linking_graph_GenerateHlsl,
-+};
-+
-+HRESULT WINAPI D3DCreateFunctionLinkingGraph(UINT flags, ID3D11FunctionLinkingGraph **graph)
-+{
-+    struct d3d11_function_linking_graph *object;
-+
-+    TRACE("flags %#x, graph %p.\n", flags, graph);
-+
+ }
+ 
+ static HRESULT WINAPI d3d11_function_linking_graph_GenerateHlsl(ID3D11FunctionLinkingGraph *iface,
+@@ -159,7 +1127,7 @@ HRESULT WINAPI D3DCreateFunctionLinkingGraph(UINT flags, ID3D11FunctionLinkingGr
+ 
+     TRACE("flags %#x, graph %p.\n", flags, graph);
+ 
+-    if (flags != 0 || !graph)
 +    if (flags || !graph)
-+        return E_INVALIDARG;
-+
-+    if (!(object = calloc(1, sizeof(*object))))
-+        return E_OUTOFMEMORY;
-+
-+    object->ID3D11FunctionLinkingGraph_iface.lpVtbl = &d3d11_function_linking_graph_vtbl;
-+    object->refcount = 1;
-+
-+    *graph = &object->ID3D11FunctionLinkingGraph_iface;
-+    return S_OK;
-+}
-+
+         return E_INVALIDARG;
+ 
+     if (!(object = calloc(1, sizeof(*object))))
+@@ -172,12 +1140,715 @@ HRESULT WINAPI D3DCreateFunctionLinkingGraph(UINT flags, ID3D11FunctionLinkingGr
+     return S_OK;
+ }
+ 
+-struct d3d11_linker
 +/* Linking */
 +
 +struct link_declaration
-+{
+ {
+-    ID3D11Linker ID3D11Linker_iface;
+-    LONG refcount;
 +    /* Which one it is: the kind of register and its number. */
 +    unsigned int type, slot;
 +    DWORD tokens[8];
@@ -1285,8 +1186,8 @@ new file mode 100644
 +
 +    /* Those of the call. */
 +    unsigned int temp_base, indexable_base, icb_base;
-+};
-+
+ };
+ 
 +static unsigned int map_slot(const struct link_context *context, unsigned int type, unsigned int slot,
 +        unsigned int *offset)
 +{
@@ -1970,51 +1871,62 @@ new file mode 100644
 +    return hr;
 +}
 +
-+static inline struct d3d11_linker *impl_from_ID3D11Linker(ID3D11Linker *iface)
-+{
-+    return CONTAINING_RECORD(iface, struct d3d11_linker, ID3D11Linker_iface);
-+}
-+
-+static HRESULT WINAPI d3d11_linker_QueryInterface(ID3D11Linker *iface, REFIID riid, void **object)
-+{
+ static inline struct d3d11_linker *impl_from_ID3D11Linker(ID3D11Linker *iface)
+ {
+     return CONTAINING_RECORD(iface, struct d3d11_linker, ID3D11Linker_iface);
+@@ -185,12 +1856,9 @@ static inline struct d3d11_linker *impl_from_ID3D11Linker(ID3D11Linker *iface)
+ 
+ static HRESULT WINAPI d3d11_linker_QueryInterface(ID3D11Linker *iface, REFIID riid, void **object)
+ {
+-    struct d3d11_linker *linker = impl_from_ID3D11Linker(iface);
 +    TRACE("iface %p, riid %s, object %p.\n", iface, debugstr_guid(riid), object);
-+
+ 
+-    TRACE("linker %p, riid %s, object %p.\n", linker, debugstr_guid(riid), object);
+-
+-    if (IsEqualGUID(riid, &IID_ID3D11Linker)
+-            || IsEqualGUID(riid, &IID_IUnknown))
 +    if (IsEqualGUID(riid, &IID_ID3D11Linker) || IsEqualGUID(riid, &IID_IUnknown))
-+    {
-+        IUnknown_AddRef(iface);
-+        *object = iface;
-+        return S_OK;
-+    }
-+
-+    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-+    *object = NULL;
-+    return E_NOINTERFACE;
-+}
-+
-+static ULONG WINAPI d3d11_linker_AddRef(ID3D11Linker *iface)
-+{
+     {
+         IUnknown_AddRef(iface);
+         *object = iface;
+@@ -204,39 +1872,83 @@ static HRESULT WINAPI d3d11_linker_QueryInterface(ID3D11Linker *iface, REFIID ri
+ 
+ static ULONG WINAPI d3d11_linker_AddRef(ID3D11Linker *iface)
+ {
+-    struct d3d11_linker *linker = impl_from_ID3D11Linker(iface);
+-    ULONG refcount = InterlockedIncrement(&linker->refcount);
+-
+-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+-
+-    return refcount;
 +    return InterlockedIncrement(&impl_from_ID3D11Linker(iface)->refcount);
-+}
-+
-+static ULONG WINAPI d3d11_linker_Release(ID3D11Linker *iface)
-+{
-+    struct d3d11_linker *linker = impl_from_ID3D11Linker(iface);
-+    ULONG refcount = InterlockedDecrement(&linker->refcount);
+ }
+ 
+ static ULONG WINAPI d3d11_linker_Release(ID3D11Linker *iface)
+ {
+     struct d3d11_linker *linker = impl_from_ID3D11Linker(iface);
+     ULONG refcount = InterlockedDecrement(&linker->refcount);
+-
+-    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
 +    unsigned int i;
-+
-+    if (!refcount)
+ 
+     if (!refcount)
 +    {
 +        for (i = 0; i < linker->library_count; ++i)
 +            IUnknown_Release(linker->libraries[i]);
 +        free(linker->libraries);
-+        free(linker);
+         free(linker);
+-
 +    }
-+    return refcount;
-+}
-+
-+static HRESULT WINAPI d3d11_linker_Link(ID3D11Linker *iface, ID3D11ModuleInstance *instance,
-+        LPCSTR instance_name, LPCSTR target_name, UINT flags, ID3DBlob **shader, ID3DBlob **error)
-+{
+     return refcount;
+ }
+ 
+ static HRESULT WINAPI d3d11_linker_Link(ID3D11Linker *iface, ID3D11ModuleInstance *instance,
+         LPCSTR instance_name, LPCSTR target_name, UINT flags, ID3DBlob **shader, ID3DBlob **error)
+ {
+-    FIXME("iface %p, instance %p, instance_name %s, target_name %s, flags %#x, shader %p, error %p stub!\n",
+-            iface, instance, wine_dbgstr_a(instance_name), wine_dbgstr_a(target_name), flags, shader, error);
+-    return E_NOTIMPL;
 +    struct d3d11_module_instance *entry;
 +    DWORD version;
 +    HRESULT hr;
@@ -2055,10 +1967,12 @@ new file mode 100644
 +        return error_blob(error, hr, "The functions cannot be linked");
 +    }
 +    return S_OK;
-+}
-+
-+static HRESULT WINAPI d3d11_linker_UseLibrary(ID3D11Linker *iface, ID3D11ModuleInstance *instance)
-+{
+ }
+ 
+ static HRESULT WINAPI d3d11_linker_UseLibrary(ID3D11Linker *iface, ID3D11ModuleInstance *instance)
+ {
+-    FIXME("iface %p, instance %p stub!\n", iface, instance);
+-    return E_NOTIMPL;
 +    struct d3d11_linker *linker = impl_from_ID3D11Linker(iface);
 +
 +    TRACE("iface %p, instance %p.\n", iface, instance);
@@ -2070,40 +1984,19 @@ new file mode 100644
 +    IUnknown_AddRef(instance);
 +    linker->libraries[linker->library_count++] = instance;
 +    return S_OK;
-+}
+ }
+ 
+ static HRESULT WINAPI d3d11_linker_AddClipPlaneFromCBuffer(ID3D11Linker *iface, UINT buffer_slot,
+diff --git a/include/d3d11shader.h b/include/d3d11shader.h
+index f1bfbd5..84c846e 100644
+--- a/include/d3d11shader.h
++++ b/include/d3d11shader.h
+@@ -150,6 +150,8 @@ typedef struct _D3D11_SIGNATURE_PARAMETER_DESC
+ #endif
+ } D3D11_SIGNATURE_PARAMETER_DESC;
+ 
++#define D3D_RETURN_PARAMETER_INDEX (-1)
 +
-+static HRESULT WINAPI d3d11_linker_AddClipPlaneFromCBuffer(ID3D11Linker *iface, UINT buffer_slot,
-+        UINT buffer_entry)
-+{
-+    FIXME("iface %p, buffer_slot %u, buffer_entry %u stub!\n", iface, buffer_slot, buffer_entry);
-+    return E_NOTIMPL;
-+}
-+
-+static const struct ID3D11LinkerVtbl d3d11_linker_vtbl =
-+{
-+    d3d11_linker_QueryInterface,
-+    d3d11_linker_AddRef,
-+    d3d11_linker_Release,
-+    d3d11_linker_Link,
-+    d3d11_linker_UseLibrary,
-+    d3d11_linker_AddClipPlaneFromCBuffer,
-+};
-+
-+HRESULT WINAPI D3DCreateLinker(ID3D11Linker **linker)
-+{
-+    struct d3d11_linker *object;
-+
-+    TRACE("linker %p.\n", linker);
-+
-+    if (!linker)
-+        return E_INVALIDARG;
-+
-+    if (!(object = calloc(1, sizeof(*object))))
-+        return E_OUTOFMEMORY;
-+
-+    object->ID3D11Linker_iface.lpVtbl = &d3d11_linker_vtbl;
-+    object->refcount = 1;
-+
-+    *linker = &object->ID3D11Linker_iface;
-+    return S_OK;
-+}
+ typedef struct _D3D11_PARAMETER_DESC
+ {
+     LPCSTR Name;

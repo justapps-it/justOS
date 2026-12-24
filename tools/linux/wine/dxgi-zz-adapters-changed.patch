@@ -1,10 +1,13 @@
-dxgi: IDXGIFactory7::RegisterAdaptersChangedEvent works. WinUI's compositor makes its
-devices again before every picture when it fails.
+dxgi-zz-adapters-changed
+
+A program can ask to hear of new graphics cards (WinUI's compositor, before
+every picture).
 
 diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
+index aa5ed39..4cf44cb 100644
 --- a/dlls/dxgi/factory.c
 +++ b/dlls/dxgi/factory.c
-@@ -505,17 +505,22 @@
+@@ -511,17 +511,22 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumAdapterByGpuPreference(IWineDX
  static HRESULT STDMETHODCALLTYPE dxgi_factory_RegisterAdaptersChangedEvent(IWineDXGIFactory *iface,
          HANDLE event, DWORD *cookie)
  {

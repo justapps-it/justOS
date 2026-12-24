@@ -1,10 +1,12 @@
-Which library or function a delayed import (MSVC's) did not find: the exception's
-code does not say.
+failfast-says-why-zz-delayed
+
+Which library or function a delayed import did not find (ntdll).
 
 diff --git a/dlls/ntdll/exception.c b/dlls/ntdll/exception.c
+index 84ad897..a78bbaa 100644
 --- a/dlls/ntdll/exception.c
 +++ b/dlls/ntdll/exception.c
-@@ -221,6 +221,32 @@
+@@ -287,6 +287,32 @@ NTSTATUS WINAPI dispatch_exception( EXCEPTION_RECORD *rec, CONTEXT *context )
          }
          break;
  

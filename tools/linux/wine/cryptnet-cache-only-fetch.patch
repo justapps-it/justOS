@@ -1,13 +1,14 @@
-description: revocation checked from the cache alone fetches the status
+cryptnet-cache-only-fetch
 
-Discord's updater (reqwest over Schannel) asks for revocation from the
-cache only, and got CERT_E_REVOCATION_FAILURE for updates.discord.com:
-Windows has the status from the OCSP response stapled to the handshake,
-Wine has nothing cached and reported it offline.
+A revocation check asked of the cache alone fetches the status (Windows has it
+from the OCSP response the server staples to the handshake; Discord's updater
+failed with CERT_E_REVOCATION_FAILURE for updates.discord.com).
 
+diff --git a/dlls/cryptnet/cryptnet_main.c b/dlls/cryptnet/cryptnet_main.c
+index 9a74e0e..7f8d940 100644
 --- a/dlls/cryptnet/cryptnet_main.c
 +++ b/dlls/cryptnet/cryptnet_main.c
-@@ -2176,6 +2176,13 @@
+@@ -2219,6 +2219,13 @@ static DWORD verify_cert_revocation(const CERT_CONTEXT *cert, FILETIME *pTime,
      FILETIME next_update = {0};
      PCERT_EXTENSION ext;
  

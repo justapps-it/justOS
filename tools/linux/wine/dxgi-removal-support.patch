@@ -1,3 +1,10 @@
+dxgi-removal-support
+
+A program can say that it copes with a card which goes away, and ask whether
+an output puts pictures together.
+
+diff --git a/dlls/dxgi/dxgi.spec b/dlls/dxgi/dxgi.spec
+index 130ec24..556e0e3 100644
 --- a/dlls/dxgi/dxgi.spec
 +++ b/dlls/dxgi/dxgi.spec
 @@ -3,6 +3,7 @@
@@ -8,9 +15,11 @@
  @ stdcall DXGIGetDebugInterface1(long ptr ptr)
  @ cdecl wine_dxgi_get_shared_resource(ptr ptr)
  @ cdecl wine_dxgi_join_shared(ptr ptr)
+diff --git a/dlls/dxgi/dxgi_main.c b/dlls/dxgi/dxgi_main.c
+index 0e2c238..7ccac54 100644
 --- a/dlls/dxgi/dxgi_main.c
 +++ b/dlls/dxgi/dxgi_main.c
-@@ -243,6 +243,16 @@
+@@ -243,6 +243,16 @@ HRESULT WINAPI DXGID3D10RegisterLayers(const struct dxgi_device_layer *layers, U
      return S_OK;
  }
  
@@ -27,9 +36,11 @@
  HRESULT WINAPI DXGIGetDebugInterface1(UINT flags, REFIID iid, void **debug)
  {
      TRACE("flags %#x, iid %s, debug %p.\n", flags, debugstr_guid(iid), debug);
+diff --git a/dlls/dxgi/output.c b/dlls/dxgi/output.c
+index e828ed0..996f533 100644
 --- a/dlls/dxgi/output.c
 +++ b/dlls/dxgi/output.c
-@@ -657,9 +657,14 @@
+@@ -657,9 +657,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface,
  static HRESULT STDMETHODCALLTYPE dxgi_output_CheckHardwareCompositionSupport(IDXGIOutput6 *iface,
          UINT *flags)
  {

@@ -350,28 +350,6 @@ def unpack(deb, out, keep_docs, names, listing=None, languages=()):
     return files
 
 
-# The longest name JustFS keeps (bytes); Linux allows 255.
-MAX_NAME = 56
-
-
-def drop_long_names(out):
-    """Leaves out what JustFS cannot name (so far only some of the MIME
-    database's per-type descriptions, which programs can do without)."""
-    gone = []
-    for root, dirs, files in os.walk(out, topdown=True):
-        for name in list(dirs) + files:
-            if len(name.encode()) > MAX_NAME:
-                p = os.path.join(root, name)
-                if os.path.isdir(p) and not os.path.islink(p):
-                    shutil.rmtree(p)
-                    dirs.remove(name)
-                else:
-                    os.remove(p)
-                gone.append(os.path.relpath(p, out))
-    for rel in gone:
-        print(f"debroot: left out {rel} (its name is longer than {MAX_NAME} bytes)", file=sys.stderr)
-
-
 def run_tool(out, tool, *args, env=None):
     """Runs one of the tree's programs with the tree's loader and libraries;
     its output, or None if it cannot run here."""
@@ -429,17 +407,6 @@ def caches(out):
                     n += 1
         if n:
             made.append(f"{n} icon caches")
-    # Wine: libwine's script copies MinGW's zlib1.dll among Wine's own
-    # DLLs, marked as a builtin one (Debian's user32.dll needs it).
-    for mingw, arch in (("i686", "i386"), ("x86_64", "x86_64")):
-        src = os.path.join(out, f"usr/{mingw}-w64-mingw32/lib/zlib1.dll")
-        dst = os.path.join(out, lib, f"wine/{arch}-windows")
-        if os.path.exists(src) and os.path.isdir(dst):
-            with open(src, "rb") as f:
-                dll = f.read()
-            with open(os.path.join(dst, "zlib1.dll"), "wb") as f:
-                f.write(dll[:64] + b"Wine builtin DLL" + bytes(16) + dll[96:])
-            made.append(f"Wine's {arch} zlib1.dll")
     if made:
         print("debroot: made " + ", ".join(made))
 
@@ -534,47 +501,6 @@ def dpkg_database(out, chosen, pkgs, lists):
     print(f"debroot: dpkg database with {len(chosen)} packages")
 
 
-def wine32(a, pkgs, names):
-    """Wine's DLLs for 32-bit Windows programs. Debian keeps them in the
-    i386 build of libwine, next to 32-bit Linux libraries a 64-bit system
-    has no use for; Wine's 64-bit loader runs 32-bit programs with the DLLs
-    alone (its "new WoW64" mode), looking for them beside the 64-bit ones.
-    So only those files are taken, from the package of the same version."""
-    version = pkgs["libwine"]["Version"]
-    path = os.path.join(a.cache, f"{a.dist}-main-i386-Packages.xz")
-    if a.refresh or not os.path.exists(path):
-        print(f"debroot: index {a.dist}/main (i386)", file=sys.stderr)
-        fetch(f"{a.mirror}/dists/{a.dist}/main/binary-i386/Packages.xz", path)
-    fields = None
-    for block in lzma.open(path, "rt", encoding="utf-8", errors="replace").read().split("\n\n"):
-        if block.startswith("Package: libwine\n"):
-            f = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(" "))
-            if f.get("Version") == version:
-                fields = f
-    if fields is None:
-        print(f"debroot: no i386 libwine {version}: 32-bit Windows programs will not run", file=sys.stderr)
-        return 0
-    deb = deb_file(a, "libwine:i386", fields)
-    src, dst = "usr/lib/i386-linux-gnu/wine/i386-windows/", "usr/lib/x86_64-linux-gnu/wine/i386-windows/"
-    files = 0
-    with data_tar(deb) as tar:
-        for m in tar.getmembers():
-            rel = usr_path(m.name)
-            if not m.isfile() or not rel.startswith(src) or "/" in rel[len(src):]:
-                continue
-            rel = names.place(dst + rel[len(src):], False)
-            if rel is None:
-                continue
-            dest = os.path.join(a.out, rel)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with tar.extractfile(m) as s, open(dest, "wb") as f:
-                shutil.copyfileobj(s, f)
-            os.chmod(dest, 0o644)
-            files += 1
-    print(f"debroot: {files} DLLs for 32-bit Windows programs (libwine:i386 {version})")
-    return files
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("packages", nargs="+")
@@ -612,8 +538,6 @@ def main():
         listing = []
         total += unpack(deb, a.out, a.keep_docs, names, listing, languages)
         lists[n] = listing
-    if "libwine" in chosen:
-        total += wine32(a, pkgs, names)
     # /bin/sh is dash, as Debian's install scripts would make it.
     sh = os.path.join(a.out, "usr", "bin", "sh")
     if os.path.exists(os.path.join(a.out, "usr", "bin", "dash")) and not os.path.lexists(sh):
@@ -624,7 +548,6 @@ def main():
     if locales:
         compile_locales(a, pkgs, locales)
     caches(a.out)
-    drop_long_names(a.out)
     if "dpkg" in chosen:
         # The locales compiled above are what the `locales` package is for:
         # dpkg counts it as installed (without its 13 MiB of definitions),

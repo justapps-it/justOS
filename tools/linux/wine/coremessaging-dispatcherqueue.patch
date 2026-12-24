@@ -1,70 +1,29 @@
-coremessaging: implement Windows.System.DispatcherQueue.
+coremessaging-dispatcherqueue
 
-Wine 10.0 has no DispatcherQueue: CreateDispatcherQueueController returns
-E_NOTIMPL and no dll registers the runtime classes, so Office 2019 / 365
-(Word, Excel) throws right after RoGetActivationFactory fails for
-Windows.System.DispatcherQueue on its first start.
+The Windows.System.DispatcherQueue classes and a real
+CreateDispatcherQueueController (a queue per thread on a message-only window,
+with timers); Word and Excel of Office 2019 / 365 stopped on their first start
+without them.
 
-A queue belongs to one thread: work items are messages posted to a
-message-only window of that thread and run by its message loop; timers
-are window timers of the same window. CreateDispatcherQueueController
-makes a queue on the current thread or on a dedicated thread with its
-own loop (STA when asked). DispatcherQueue.GetForCurrentThread and
-DispatcherQueueController.CreateOnDedicatedThread come from the
-activation factories, registered by classes.idl.
-
-diff -ruN a/dlls/coremessaging/Makefile.in b/dlls/coremessaging/Makefile.in
---- a/dlls/coremessaging/Makefile.in	2026-12-20 02:54:44.848258250 +0000
-+++ b/dlls/coremessaging/Makefile.in	2026-12-20 02:54:44.850425473 +0000
-@@ -1,4 +1,6 @@
- MODULE = coremessaging.dll
-+IMPORTS = combase user32
+diff --git a/dlls/coremessaging/Makefile.in b/dlls/coremessaging/Makefile.in
+index 4df45c4..b8aea2b 100644
+--- a/dlls/coremessaging/Makefile.in
++++ b/dlls/coremessaging/Makefile.in
+@@ -1,9 +1,7 @@
+ MODULE    = coremessaging.dll
+-IMPORTS   = combase
++IMPORTS   = combase user32
+ IMPORTLIB = coremessaging
  
  SOURCES = \
-+	classes.idl \
+-	async.c \
+-	async_private.idl \
+ 	classes.idl \
  	main.c
-diff -ruN a/dlls/coremessaging/classes.idl b/dlls/coremessaging/classes.idl
---- a/dlls/coremessaging/classes.idl	1970-01-01 00:00:00.000000000 +0000
-+++ b/dlls/coremessaging/classes.idl	2026-12-20 02:54:44.850375496 +0000
-@@ -0,0 +1,23 @@
-+/*
-+ * Runtime Classes for coremessaging.dll
-+ *
-+ * Copyright 2026 justOS contributors
-+ *
-+ * This library is free software; you can redistribute it and/or
-+ * modify it under the terms of the GNU Lesser General Public
-+ * License as published by the Free Software Foundation; either
-+ * version 2.1 of the License, or (at your option) any later version.
-+ *
-+ * This library is distributed in the hope that it will be useful,
-+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
-+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-+ * Lesser General Public License for more details.
-+ *
-+ * You should have received a copy of the GNU Lesser General Public
-+ * License along with this library; if not, write to the Free Software
-+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
-+ */
-+
-+#pragma makedep register
-+
-+#include "windows.system.idl"
-diff -ruN a/dlls/coremessaging/coremessaging.spec b/dlls/coremessaging/coremessaging.spec
---- a/dlls/coremessaging/coremessaging.spec	2026-12-20 02:54:44.848415278 +0000
-+++ b/dlls/coremessaging/coremessaging.spec	2026-12-20 02:54:44.850345575 +0000
-@@ -18,7 +18,7 @@
- @ stdcall CreateDispatcherQueueController(long long long ptr)
- @ stub CreateDispatcherQueueForCurrentThread
- @ stdcall -private DllCanUnloadNow()
--@ stub DllGetActivationFactory
-+@ stdcall -private DllGetActivationFactory(ptr ptr)
- @ stub DllGetClassObject
- @ stub GetDispatcherQueueForCurrentThread
- @ stub MsgBlobCreateShared
-diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
---- a/dlls/coremessaging/main.c	2026-12-20 02:54:44.848453333 +0000
-+++ b/dlls/coremessaging/main.c	2026-12-20 02:54:44.850388863 +0000
+diff --git a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
+index 6fa2e28..4c356e9 100644
+--- a/dlls/coremessaging/main.c
++++ b/dlls/coremessaging/main.c
 @@ -1,6 +1,7 @@
  /* WinRT CoreMessaging Implementation
   *
@@ -73,14 +32,15 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
   *
   * This library is free software; you can redistribute it and/or
   * modify it under the terms of the GNU Lesser General Public
-@@ -17,14 +18,962 @@
+@@ -17,271 +18,962 @@
   * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
   */
  
 +#include <stdarg.h>
 +
 +#define COBJMACROS
-+#include "initguid.h"
+ #include "initguid.h"
+-#include "private.h"
 +#include "windef.h"
 +#include "winbase.h"
 +#include "winuser.h"
@@ -93,12 +53,13 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +#define WIDL_using_Windows_System
 +#include "windows.system.h"
  #include "dispatcherqueue.h"
-+
- #include "wine/debug.h"
-+#include "wine/list.h"
  
++#include "wine/debug.h"
++#include "wine/list.h"
++
  WINE_DEFAULT_DEBUG_CHANNEL(messaging);
  
+-struct dispatcher_queue_controller_statics
 +/* A dispatcher queue belongs to one thread: its work items are messages
 + * posted to a message-only window of that thread, run by the thread's
 + * own message loop. Timers are window timers of the same window. */
@@ -111,7 +72,9 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +#define MAX_TICK_HANDLERS 16
 +
 +struct queue
-+{
+ {
+-    IActivationFactory IActivationFactory_iface;
+-    IDispatcherQueueControllerStatics IDispatcherQueueControllerStatics_iface;
 +    IDispatcherQueue IDispatcherQueue_iface;
 +    IDispatcherQueue2 IDispatcherQueue2_iface;
 +    LONG ref;
@@ -138,14 +101,16 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +struct controller
 +{
 +    IDispatcherQueueController IDispatcherQueueController_iface;
-+    LONG ref;
+     LONG ref;
 +    struct queue *queue;
-+};
-+
+ };
+ 
+-static inline struct dispatcher_queue_controller_statics *impl_from_IActivationFactory( IActivationFactory *iface )
 +static struct list queues = LIST_INIT( queues );
 +static CRITICAL_SECTION queues_cs;
 +static CRITICAL_SECTION_DEBUG queues_cs_debug =
-+{
+ {
+-    return CONTAINING_RECORD( iface, struct dispatcher_queue_controller_statics, IActivationFactory_iface );
 +    0, 0, &queues_cs,
 +    { &queues_cs_debug.ProcessLocksList, &queues_cs_debug.ProcessLocksList },
 +      0, 0, { (DWORD_PTR)(__FILE__ ": queues_cs") }
@@ -214,10 +179,12 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +        return 0;
 +    }
 +    return DefWindowProcW( hwnd, msg, wparam, lparam );
-+}
-+
+ }
+ 
+-static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
 +static BOOL WINAPI register_class( INIT_ONCE *once, void *param, void **context )
-+{
+ {
+-    struct dispatcher_queue_controller_statics *impl = impl_from_IActivationFactory( iface );
 +    WNDCLASSW class = {0};
 +
 +    class.lpfnWndProc = queue_wndproc;
@@ -252,20 +219,27 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +static HRESULT WINAPI queue_QueryInterface( IDispatcherQueue *iface, REFIID iid, void **out )
 +{
 +    struct queue *impl = impl_from_IDispatcherQueue( iface );
-+
-+    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
-+
+ 
+     TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+ 
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_IActivationFactory ))
 +    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
 +        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDispatcherQueue ))
 +        *out = &impl->IDispatcherQueue_iface;
 +    else if (IsEqualGUID( iid, &IID_IDispatcherQueue2 ))
 +        *out = &impl->IDispatcherQueue2_iface;
 +    else
-+    {
+     {
+-        *out = &impl->IActivationFactory_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
 +        *out = NULL;
 +        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
 +        return E_NOINTERFACE;
-+    }
+     }
 +    IInspectable_AddRef( (IInspectable *)*out );
 +    return S_OK;
 +}
@@ -280,21 +254,26 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +{
 +    struct queue *impl = impl_from_IDispatcherQueue( iface );
 +    ULONG ref;
-+
+ 
+-    if (IsEqualGUID( iid, &IID_IDispatcherQueueControllerStatics ))
 +    EnterCriticalSection( &queues_cs );
 +    ref = InterlockedDecrement( &impl->ref );
 +    if (!ref) list_remove( &impl->entry );
 +    LeaveCriticalSection( &queues_cs );
 +
 +    if (!ref)
-+    {
+     {
+-        *out = &impl->IDispatcherQueueControllerStatics_iface;
+-        IInspectable_AddRef( *out );
+-        return S_OK;
 +        if (impl->thread == GetCurrentThreadId()) DestroyWindow( impl->hwnd );
 +        else PostMessageW( impl->hwnd, WM_DQ_CLOSE, 0, 0 );
 +        free( impl );
-+    }
+     }
 +    return ref;
 +}
-+
+ 
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
 +static HRESULT WINAPI queue_GetIids( IDispatcherQueue *iface, ULONG *iid_count, IID **iids )
 +{
 +    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
@@ -485,20 +464,28 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +        IInspectable_AddRef( (IInspectable *)*out );
 +        return S_OK;
 +    }
-+    *out = NULL;
+     *out = NULL;
 +    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
-+    return E_NOINTERFACE;
-+}
-+
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
 +static ULONG WINAPI timer_AddRef( IDispatcherQueueTimer *iface )
-+{
+ {
+-    struct dispatcher_queue_controller_statics *impl = impl_from_IActivationFactory( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing ref to %lu.\n", iface, ref );
+-    return ref;
 +    return InterlockedIncrement( &impl_from_IDispatcherQueueTimer( iface )->ref );
-+}
-+
+ }
+ 
+-static ULONG WINAPI factory_Release( IActivationFactory *iface )
 +static ULONG WINAPI timer_Release( IDispatcherQueueTimer *iface )
-+{
+ {
+-    struct dispatcher_queue_controller_statics *impl = impl_from_IActivationFactory( iface );
 +    struct timer *impl = impl_from_IDispatcherQueueTimer( iface );
-+    ULONG ref = InterlockedDecrement( &impl->ref );
+     ULONG ref = InterlockedDecrement( &impl->ref );
+-    TRACE( "iface %p decreasing ref to %lu.\n", iface, ref );
 +    int i;
 +
 +    if (!ref)
@@ -508,37 +495,60 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +        IDispatcherQueue_Release( &impl->queue->IDispatcherQueue_iface );
 +        free( impl );
 +    }
-+    return ref;
-+}
-+
+     return ref;
+ }
+ 
+-static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
 +static HRESULT WINAPI timer_GetIids( IDispatcherQueueTimer *iface, ULONG *iid_count, IID **iids )
-+{
-+    return E_NOTIMPL;
-+}
-+
+ {
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
 +static HRESULT WINAPI timer_GetRuntimeClassName( IDispatcherQueueTimer *iface, HSTRING *class_name )
-+{
+ {
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
 +    return WindowsCreateString( RuntimeClass_Windows_System_DispatcherQueueTimer,
 +                                wcslen( RuntimeClass_Windows_System_DispatcherQueueTimer ), class_name );
-+}
-+
+ }
+ 
+-static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
 +static HRESULT WINAPI timer_GetTrustLevel( IDispatcherQueueTimer *iface, TrustLevel *trust_level )
-+{
+ {
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
 +    *trust_level = BaseTrust;
 +    return S_OK;
-+}
-+
+ }
+ 
+-static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
 +static HRESULT WINAPI timer_get_Interval( IDispatcherQueueTimer *iface, TimeSpan *value )
-+{
+ {
+-    FIXME( "iface %p, instance %p stub!\n", iface, instance );
+-    return E_NOTIMPL;
 +    if (!value) return E_POINTER;
 +    *value = impl_from_IDispatcherQueueTimer( iface )->interval;
 +    return S_OK;
-+}
-+
+ }
+ 
+-static const struct IActivationFactoryVtbl factory_vtbl =
 +static HRESULT WINAPI timer_put_Interval( IDispatcherQueueTimer *iface, TimeSpan value )
-+{
+ {
+-    factory_QueryInterface,
+-    factory_AddRef,
+-    factory_Release,
+-    /* IInspectable methods */
+-    factory_GetIids,
+-    factory_GetRuntimeClassName,
+-    factory_GetTrustLevel,
+-    /* IActivationFactory methods */
+-    factory_ActivateInstance,
+-};
 +    struct timer *impl = impl_from_IDispatcherQueueTimer( iface );
-+
+ 
+-struct dispatcher_queue_controller
 +    if (value.Duration < 0) return E_INVALIDARG;
 +    impl->interval = value;
 +    if (impl->running)
@@ -550,7 +560,9 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +}
 +
 +static HRESULT WINAPI timer_get_IsRunning( IDispatcherQueueTimer *iface, boolean *value )
-+{
+ {
+-    IDispatcherQueueController IDispatcherQueueController_iface;
+-    LONG ref;
 +    if (!value) return E_POINTER;
 +    *value = impl_from_IDispatcherQueueTimer( iface )->running;
 +    return S_OK;
@@ -645,10 +657,12 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    timer_Stop,
 +    timer_add_Tick,
 +    timer_remove_Tick,
-+};
-+
+ };
+ 
+-static inline struct dispatcher_queue_controller *impl_from_IDispatcherQueueController( IDispatcherQueueController *iface )
 +static void timer_tick( struct timer *timer )
-+{
+ {
+-    return CONTAINING_RECORD( iface, struct dispatcher_queue_controller, IDispatcherQueueController_iface );
 +    ITypedEventHandler_DispatcherQueueTimer_IInspectable *handlers[MAX_TICK_HANDLERS];
 +    int i, count = 0;
 +
@@ -677,68 +691,98 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    IDispatcherQueue_AddRef( &queue->IDispatcherQueue_iface );
 +    *result = &timer->IDispatcherQueueTimer_iface;
 +    return S_OK;
-+}
-+
+ }
+ 
+-static HRESULT WINAPI dispatcher_queue_controller_QueryInterface( IDispatcherQueueController *iface, REFIID iid, void **out )
 +/* IDispatcherQueueController */
 +
 +static inline struct controller *impl_from_IDispatcherQueueController( IDispatcherQueueController *iface )
-+{
+ {
+-    struct dispatcher_queue_controller *impl = impl_from_IDispatcherQueueController( iface );
 +    return CONTAINING_RECORD( iface, struct controller, IDispatcherQueueController_iface );
 +}
-+
+ 
 +static HRESULT WINAPI controller_QueryInterface( IDispatcherQueueController *iface, REFIID iid, void **out )
 +{
-+    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
-+
+     TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+ 
+-    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+-        IsEqualGUID( iid, &IID_IInspectable ) ||
+-        IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, &IID_IDispatcherQueueController ))
 +    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
 +        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDispatcherQueueController ))
-+    {
+     {
+-        *out = &impl->IDispatcherQueueController_iface;
+-        IInspectable_AddRef( *out );
 +        *out = iface;
 +        IInspectable_AddRef( (IInspectable *)*out );
-+        return S_OK;
-+    }
-+    *out = NULL;
+         return S_OK;
+     }
+-
+-    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+     *out = NULL;
 +    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
-+    return E_NOINTERFACE;
-+}
-+
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG WINAPI dispatcher_queue_controller_AddRef( IDispatcherQueueController *iface )
 +static ULONG WINAPI controller_AddRef( IDispatcherQueueController *iface )
-+{
+ {
+-    struct dispatcher_queue_controller *impl = impl_from_IDispatcherQueueController( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
+-    TRACE( "iface %p increasing ref to %lu.\n", iface, ref );
+-    return ref;
 +    return InterlockedIncrement( &impl_from_IDispatcherQueueController( iface )->ref );
-+}
-+
+ }
+ 
+-static ULONG WINAPI dispatcher_queue_controller_Release( IDispatcherQueueController *iface )
 +static ULONG WINAPI controller_Release( IDispatcherQueueController *iface )
-+{
+ {
+-    struct dispatcher_queue_controller *impl = impl_from_IDispatcherQueueController( iface );
 +    struct controller *impl = impl_from_IDispatcherQueueController( iface );
-+    ULONG ref = InterlockedDecrement( &impl->ref );
-+
+     ULONG ref = InterlockedDecrement( &impl->ref );
+ 
+-    TRACE( "iface %p decreasing ref to %lu.\n", iface, ref );
+-
+-    if (!ref) free( impl );
 +    if (!ref)
 +    {
 +        IDispatcherQueue_Release( &impl->queue->IDispatcherQueue_iface );
 +        free( impl );
 +    }
-+    return ref;
-+}
-+
+     return ref;
+ }
+ 
+-static HRESULT WINAPI dispatcher_queue_controller_GetIids( IDispatcherQueueController *iface, ULONG *iid_count, IID **iids )
 +static HRESULT WINAPI controller_GetIids( IDispatcherQueueController *iface, ULONG *iid_count, IID **iids )
-+{
-+    return E_NOTIMPL;
-+}
-+
+ {
+-    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT WINAPI dispatcher_queue_controller_GetRuntimeClassName( IDispatcherQueueController *iface, HSTRING *class_name )
 +static HRESULT WINAPI controller_GetRuntimeClassName( IDispatcherQueueController *iface, HSTRING *class_name )
-+{
+ {
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
 +    return WindowsCreateString( RuntimeClass_Windows_System_DispatcherQueueController,
 +                                wcslen( RuntimeClass_Windows_System_DispatcherQueueController ), class_name );
-+}
-+
+ }
+ 
+-static HRESULT WINAPI dispatcher_queue_controller_GetTrustLevel( IDispatcherQueueController *iface, TrustLevel *trust_level )
 +static HRESULT WINAPI controller_GetTrustLevel( IDispatcherQueueController *iface, TrustLevel *trust_level )
-+{
+ {
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
 +    *trust_level = BaseTrust;
 +    return S_OK;
-+}
-+
+ }
+ 
+-static HRESULT WINAPI dispatcher_queue_controller_get_DispatcherQueue( IDispatcherQueueController *iface, IDispatcherQueue **value )
 +static HRESULT WINAPI controller_get_DispatcherQueue( IDispatcherQueueController *iface, IDispatcherQueue **value )
-+{
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
 +    struct controller *impl = impl_from_IDispatcherQueueController( iface );
 +
 +    if (!value) return E_POINTER;
@@ -750,11 +794,13 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +static HRESULT WINAPI controller_ShutdownQueueAsync( IDispatcherQueueController *iface, IAsyncAction **operation )
 +{
 +    FIXME( "iface %p, operation %p stub!\n", iface, operation );
-+    return E_NOTIMPL;
-+}
-+
+     return E_NOTIMPL;
+ }
+ 
+-static HRESULT shutdown_queue_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
 +static const struct IDispatcherQueueControllerVtbl controller_vtbl =
-+{
+ {
+-    if (!called_async) return STATUS_PENDING;
 +    controller_QueryInterface,
 +    controller_AddRef,
 +    controller_Release,
@@ -774,11 +820,13 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    controller->ref = 1;
 +    controller->queue = queue;
 +    *out = &controller->IDispatcherQueueController_iface;
-+    return S_OK;
-+}
-+
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI dispatcher_queue_controller_ShutdownQueueAsync( IDispatcherQueueController *iface, IAsyncAction **operation )
 +struct dedicated_params
-+{
+ {
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
 +    DISPATCHERQUEUE_THREAD_APARTMENTTYPE apartment;
 +    HANDLE ready;
 +    HRESULT hr;
@@ -812,7 +860,9 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +{
 +    struct queue *queue;
 +    HRESULT hr;
-+
+ 
+-    if (!operation) return E_POINTER;
+-    *operation = NULL;
 +    if (type == DQTYPE_THREAD_CURRENT)
 +    {
 +        if ((queue = queue_for_thread( GetCurrentThreadId() )))
@@ -840,15 +890,15 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +        queue = params.queue;
 +    }
 +    else return E_INVALIDARG;
-+
+ 
+-    return async_action_create( NULL, shutdown_queue_async, operation );
 +    if (FAILED(hr = controller_create( queue, out ))) IDispatcherQueue_Release( &queue->IDispatcherQueue_iface );
 +    return hr;
-+}
-+
- HRESULT WINAPI CreateDispatcherQueueController( DispatcherQueueOptions options, PDISPATCHERQUEUECONTROLLER *queue_controller )
- {
--    FIXME( "options.dwSize = %lu, options.threadType = %d, options.apartmentType = %d, queue_controller %p stub!\n",
--            options.dwSize, options.threadType, options.apartmentType, queue_controller );
+ }
+ 
+-static const struct IDispatcherQueueControllerVtbl dispatcher_queue_controller_vtbl =
++HRESULT WINAPI CreateDispatcherQueueController( DispatcherQueueOptions options, PDISPATCHERQUEUECONTROLLER *queue_controller )
++{
 +    TRACE( "options.dwSize = %lu, options.threadType = %d, options.apartmentType = %d, queue_controller %p.\n",
 +           options.dwSize, options.threadType, options.apartmentType, queue_controller );
 +
@@ -859,18 +909,30 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +/* Activation factories, with the statics of each class. */
 +
 +struct factory
-+{
+ {
+-    dispatcher_queue_controller_QueryInterface,
+-    dispatcher_queue_controller_AddRef,
+-    dispatcher_queue_controller_Release,
+-    /* IInspectable methods */
+-    dispatcher_queue_controller_GetIids,
+-    dispatcher_queue_controller_GetRuntimeClassName,
+-    dispatcher_queue_controller_GetTrustLevel,
+-    /* IDispatcherQueueController methods */
+-    dispatcher_queue_controller_get_DispatcherQueue,
+-    dispatcher_queue_controller_ShutdownQueueAsync,
 +    IActivationFactory IActivationFactory_iface;
 +    IInspectable statics;
 +    const GUID *statics_iid;
 +    const WCHAR *name;
-+};
-+
+ };
+ 
+-DEFINE_IINSPECTABLE( dispatcher_queue_controller_statics, IDispatcherQueueControllerStatics, struct dispatcher_queue_controller_statics, IActivationFactory_iface )
 +static inline struct factory *impl_from_IActivationFactory( IActivationFactory *iface )
 +{
 +    return CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
 +}
-+
+ 
+-static HRESULT WINAPI dispatcher_queue_controller_statics_CreateOnDedicatedThread( IDispatcherQueueControllerStatics *iface, IDispatcherQueueController **result )
 +static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
 +{
 +    struct factory *impl = impl_from_IActivationFactory( iface );
@@ -902,12 +964,24 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +}
 +
 +static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
-+{
-+    return E_NOTIMPL;
-+}
-+
+ {
+-    FIXME( "iface %p, result %p stub!\n", iface, result );
+     return E_NOTIMPL;
+ }
+ 
+-static const struct IDispatcherQueueControllerStaticsVtbl dispatcher_queue_controller_statics_vtbl =
 +static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
-+{
+ {
+-    dispatcher_queue_controller_statics_QueryInterface,
+-    dispatcher_queue_controller_statics_AddRef,
+-    dispatcher_queue_controller_statics_Release,
+-    /* IInspectable methods */
+-    dispatcher_queue_controller_statics_GetIids,
+-    dispatcher_queue_controller_statics_GetRuntimeClassName,
+-    dispatcher_queue_controller_statics_GetTrustLevel,
+-    /* IDispatcherQueueControllerStatics methods */
+-    dispatcher_queue_controller_statics_CreateOnDedicatedThread,
+-};
 +    const WCHAR *name = impl_from_IActivationFactory( iface )->name;
 +    return WindowsCreateString( name, wcslen( name ), class_name );
 +}
@@ -921,11 +995,15 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
 +{
 +    FIXME( "iface %p, instance %p: not activatable.\n", iface, instance );
-     return E_NOTIMPL;
- }
-+
++    return E_NOTIMPL;
++}
+ 
+-static struct dispatcher_queue_controller_statics dispatcher_queue_controller_statics =
 +static const struct IActivationFactoryVtbl factory_vtbl =
-+{
+ {
+-    {&factory_vtbl},
+-    {&dispatcher_queue_controller_statics_vtbl},
+-    1,
 +    factory_QueryInterface,
 +    factory_AddRef,
 +    factory_Release,
@@ -933,13 +1011,15 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    factory_GetRuntimeClassName,
 +    factory_GetTrustLevel,
 +    factory_ActivateInstance,
-+};
-+
+ };
+ 
+-static IActivationFactory *dispatcher_queue_controller_factory = &dispatcher_queue_controller_statics.IActivationFactory_iface;
 +static inline struct factory *impl_from_statics( void *iface )
 +{
 +    return CONTAINING_RECORD( (IInspectable *)iface, struct factory, statics );
 +}
-+
+ 
+-HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
 +#define DEFINE_STATICS_IINSPECTABLE( pfx, iface_type )                                                   \
 +    static HRESULT WINAPI pfx##_QueryInterface( iface_type *iface, REFIID iid, void **out )              \
 +    { return factory_QueryInterface( &impl_from_statics( iface )->IActivationFactory_iface, iid, out ); } \
@@ -955,16 +1035,21 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +DEFINE_STATICS_IINSPECTABLE( queue_statics, IDispatcherQueueStatics )
 +
 +static HRESULT WINAPI queue_statics_GetForCurrentThread( IDispatcherQueueStatics *iface, IDispatcherQueue **result )
-+{
+ {
+-    const WCHAR *name = WindowsGetStringRawBuffer( classid, NULL );
 +    struct queue *queue = queue_for_thread( GetCurrentThreadId() );
-+
+ 
+-    TRACE( "classid %s, factory %p.\n", debugstr_hstring( classid ), factory );
 +    TRACE( "iface %p, result %p.\n", iface, result );
-+
+ 
+-    *factory = NULL;
 +    if (!result) return E_POINTER;
 +    *result = queue ? &queue->IDispatcherQueue_iface : NULL;
 +    return S_OK;
 +}
-+
+ 
+-    if (!wcscmp( name, RuntimeClass_Windows_System_DispatcherQueueController ))
+-        IActivationFactory_QueryInterface( dispatcher_queue_controller_factory, &IID_IActivationFactory, (void **)factory );
 +static const struct IDispatcherQueueStaticsVtbl queue_statics_vtbl =
 +{
 +    queue_statics_QueryInterface,
@@ -975,7 +1060,9 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    queue_statics_GetTrustLevel,
 +    queue_statics_GetForCurrentThread,
 +};
-+
+ 
+-    if (*factory) return S_OK;
+-    return CLASS_E_CLASSNOTAVAILABLE;
 +DEFINE_STATICS_IINSPECTABLE( controller_statics, IDispatcherQueueControllerStatics )
 +
 +static HRESULT WINAPI controller_statics_CreateOnDedicatedThread( IDispatcherQueueControllerStatics *iface,
@@ -985,10 +1072,12 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +
 +    if (!result) return E_POINTER;
 +    return create_controller( DQTYPE_THREAD_DEDICATED, DQTAT_COM_NONE, result );
-+}
-+
+ }
+ 
+-HRESULT WINAPI CreateDispatcherQueueController( DispatcherQueueOptions options, PDISPATCHERQUEUECONTROLLER *queue_controller )
 +static const struct IDispatcherQueueControllerStaticsVtbl controller_statics_vtbl =
-+{
+ {
+-    struct dispatcher_queue_controller *impl;
 +    controller_statics_QueryInterface,
 +    controller_statics_AddRef,
 +    controller_statics_Release,
@@ -997,7 +1086,9 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    controller_statics_GetTrustLevel,
 +    controller_statics_CreateOnDedicatedThread,
 +};
-+
+ 
+-    FIXME( "options.dwSize = %lu, options.threadType = %d, options.apartmentType = %d, queue_controller %p semi-stub!\n",
+-            options.dwSize, options.threadType, options.apartmentType, queue_controller );
 +static struct factory queue_factory =
 +{
 +    { &factory_vtbl },
@@ -1005,7 +1096,11 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    &IID_IDispatcherQueueStatics,
 +    RuntimeClass_Windows_System_DispatcherQueue,
 +};
-+
+ 
+-    if (!queue_controller) return E_POINTER;
+-    if (options.dwSize != sizeof( DispatcherQueueOptions )) return E_INVALIDARG;
+-    if (options.threadType != DQTYPE_THREAD_DEDICATED && options.threadType != DQTYPE_THREAD_CURRENT) return E_INVALIDARG;
+-    if (!(impl = calloc( 1, sizeof( *impl ) ))) return E_OUTOFMEMORY;
 +static struct factory controller_factory =
 +{
 +    { &factory_vtbl },
@@ -1013,11 +1108,16 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +    &IID_IDispatcherQueueControllerStatics,
 +    RuntimeClass_Windows_System_DispatcherQueueController,
 +};
-+
+ 
+-    impl->IDispatcherQueueController_iface.lpVtbl = &dispatcher_queue_controller_vtbl;
+-    impl->ref = 1;
 +HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
 +{
 +    const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
-+
+ 
+-    *queue_controller = &impl->IDispatcherQueueController_iface;
+-    TRACE( "created IDispatcherQueueController %p.\n", *queue_controller );
+-    return S_OK;
 +    TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
 +
 +    *factory = NULL;
@@ -1037,4 +1137,4 @@ diff -ruN a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
 +        DisableThreadLibraryCalls( inst );
 +    }
 +    return TRUE;
-+}
+ }

@@ -1,3 +1,10 @@
+windowscodecs-format-colors
+
+The colours (an ICC profile) a pixel format is in, sRGB or scRGB; without,
+those of Paint.NET's effects that convert colours were not made.
+
+diff --git a/dlls/windowscodecs/info.c b/dlls/windowscodecs/info.c
+index 4063196..98ee495 100644
 --- a/dlls/windowscodecs/info.c
 +++ b/dlls/windowscodecs/info.c
 @@ -18,6 +18,7 @@
@@ -8,7 +15,7 @@
  
  #define COBJMACROS
  
-@@ -1338,11 +1339,125 @@
+@@ -1331,11 +1332,125 @@ static HRESULT WINAPI PixelFormatInfo_GetFormatGUID(IWICPixelFormatInfo2 *iface,
      return S_OK;
  }
  
@@ -121,7 +128,7 @@
 +    }
 +
 +    /* Numbers with a fraction are linear, integers have sRGB's curve. */
-+    if (FAILED(hr = ComponentInfo_GetUINTValue(This->classkey, L"NumericRepresentation", &representation))) return hr;
++    if (FAILED(hr = ComponentInfo_GetUINTValue(&This->base, L"NumericRepresentation", &representation))) return hr;
 +    if (!(data = icc_profile_create(representation == WICPixelFormatNumericRepresentationFloat ||
 +                                    representation == WICPixelFormatNumericRepresentationFixed ? &icc_scrgb : &icc_srgb, &size)))
 +        return E_OUTOFMEMORY;

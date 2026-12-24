@@ -1,38 +1,14 @@
---- a/dlls/shell32/shellole.c
-+++ b/dlls/shell32/shellole.c
-@@ -87,6 +87,7 @@
- 	{&CLSID_ShellImageDataFactory, ShellImageDataFactory_Constructor},
- 	{&CLSID_FileOperation, IFileOperation_Constructor},
- 	{&CLSID_ActiveDesktop, ActiveDesktop_Constructor},
-+	{&CLSID_VirtualDesktopManager, VirtualDesktopManager_Constructor},
- 	{NULL, NULL}
- };
- 
---- a/dlls/shell32/shell32_classes.idl
-+++ b/dlls/shell32/shell32_classes.idl
-@@ -194,3 +194,9 @@
-     threading(apartment),
-     uuid(9ac9fbe1-e0a2-4ad6-b4ee-e212013ea917)
- ] coclass ShellItem { interface IShellItem2; }
-+
-+[
-+    helpstring("Virtual Desktop Manager"),
-+    threading(both),
-+    uuid(aa509086-5ca9-4c25-8f95-589d3c07b48a)
-+] coclass VirtualDesktopManager { interface IVirtualDesktopManager; }
---- a/dlls/shell32/shell32_main.h
-+++ b/dlls/shell32/shell32_main.h
-@@ -103,6 +103,7 @@
- HRESULT WINAPI KnownFolderManager_Constructor(IUnknown *pUnkOuter, REFIID riid, LPVOID *ppv);
- HRESULT WINAPI IFileOperation_Constructor(IUnknown *outer, REFIID riid, void **out);
- HRESULT WINAPI ActiveDesktop_Constructor(IUnknown *outer, REFIID riid, void **out);
-+HRESULT WINAPI VirtualDesktopManager_Constructor(IUnknown *outer, REFIID riid, void **out);
- 
- extern HRESULT CPanel_GetIconLocationW(LPCITEMIDLIST, LPWSTR, UINT, int*);
- HRESULT WINAPI CPanel_ExtractIconA(LPITEMIDLIST pidl, LPCSTR pszFile, UINT nIconIndex, HICON *phiconLarge, HICON *phiconSmall, UINT nIconSize);
+winui3-small-classes
+
+Two classes PowerToys ended without: the virtual desktops
+(IVirtualDesktopManager: there is one, with every window on it) in
+shell32.dll, Windows.UI.ColorHelper and Colors in windows.ui.dll.
+
+diff --git a/dlls/shell32/Makefile.in b/dlls/shell32/Makefile.in
+index 84615e2..665b756 100644
 --- a/dlls/shell32/Makefile.in
 +++ b/dlls/shell32/Makefile.in
-@@ -6,6 +6,7 @@
+@@ -9,6 +9,7 @@ VER_OLESELFREGISTER = 1
  
  SOURCES = \
  	appbar.c \
@@ -40,6 +16,47 @@
  	assoc.c \
  	autocomplete.c \
  	brsfolder.c \
+diff --git a/dlls/shell32/shell32_classes.idl b/dlls/shell32/shell32_classes.idl
+index 9e2df63..d38f3c4 100644
+--- a/dlls/shell32/shell32_classes.idl
++++ b/dlls/shell32/shell32_classes.idl
+@@ -199,3 +199,9 @@ coclass NewMenu {}
+     threading(apartment),
+     uuid(2d3468c1-36a7-43b6-ac24-d3f02fd9607a)
+ ] coclass EnumerableObjectCollection {}
++
++[
++    helpstring("Virtual Desktop Manager"),
++    threading(both),
++    uuid(aa509086-5ca9-4c25-8f95-589d3c07b48a)
++] coclass VirtualDesktopManager { interface IVirtualDesktopManager; }
+diff --git a/dlls/shell32/shell32_main.h b/dlls/shell32/shell32_main.h
+index 299fc19..82ba054 100644
+--- a/dlls/shell32/shell32_main.h
++++ b/dlls/shell32/shell32_main.h
+@@ -104,6 +104,7 @@ HRESULT WINAPI KnownFolderManager_Constructor(IUnknown *pUnkOuter, REFIID riid,
+ HRESULT WINAPI IFileOperation_Constructor(IUnknown *outer, REFIID riid, void **out);
+ HRESULT WINAPI ActiveDesktop_Constructor(IUnknown *outer, REFIID riid, void **out);
+ HRESULT WINAPI EnumerableObjectCollection_Constructor(IUnknown *outer, REFIID riid, void **obj);
++HRESULT WINAPI VirtualDesktopManager_Constructor(IUnknown *outer, REFIID riid, void **out);
+ 
+ extern HRESULT CPanel_GetIconLocationW(LPCITEMIDLIST, LPWSTR, UINT, int*);
+ HRESULT WINAPI CPanel_ExtractIconA(LPITEMIDLIST pidl, LPCSTR pszFile, UINT nIconIndex, HICON *phiconLarge, HICON *phiconSmall, UINT nIconSize);
+diff --git a/dlls/shell32/shellole.c b/dlls/shell32/shellole.c
+index fc3f6b0..e515425 100644
+--- a/dlls/shell32/shellole.c
++++ b/dlls/shell32/shellole.c
+@@ -88,6 +88,7 @@ static const struct {
+ 	{&CLSID_FileOperation, IFileOperation_Constructor},
+ 	{&CLSID_ActiveDesktop, ActiveDesktop_Constructor},
+ 	{&CLSID_EnumerableObjectCollection, EnumerableObjectCollection_Constructor},
++	{&CLSID_VirtualDesktopManager, VirtualDesktopManager_Constructor},
+ 	{NULL, NULL}
+ };
+ 
+diff --git a/dlls/shell32/virtualdesktop.c b/dlls/shell32/virtualdesktop.c
+new file mode 100644
+index 0000000..7126b02
 --- /dev/null
 +++ b/dlls/shell32/virtualdesktop.c
 @@ -0,0 +1,132 @@
@@ -175,95 +192,45 @@
 +    IVirtualDesktopManager_Release(&manager->IVirtualDesktopManager_iface);
 +    return hr;
 +}
---- a/include/shobjidl.idl
-+++ b/include/shobjidl.idl
-@@ -2125,6 +2125,21 @@
- }
- 
- /*****************************************************************************
-+ *    IVirtualDesktopManager interface
-+ */
-+[
-+    object,
-+    uuid(a5cd92ff-29be-454c-8d04-d82879fb3f1b),
-+    pointer_default(unique)
-+]
-+interface IVirtualDesktopManager : IUnknown
-+{
-+    HRESULT IsWindowOnCurrentVirtualDesktop([in] HWND window, [out] BOOL *on_current);
-+    HRESULT GetWindowDesktopId([in] HWND window, [out] GUID *id);
-+    HRESULT MoveWindowToDesktop([in] HWND window, [in] REFGUID id);
-+}
-+
-+/*****************************************************************************
-  *    ITaskbarList interface
-  */
- [
-@@ -4018,6 +4033,14 @@
-     }
- 
-     [
-+        uuid(aa509086-5ca9-4c25-8f95-589d3c07b48a)
-+    ]
-+    coclass VirtualDesktopManager
-+    {
-+        [default] interface IVirtualDesktopManager;
-+    }
-+
-+    [
-         uuid(3ad05575-8857-4850-9277-11b85bdb8e09)
-     ]
-     coclass FileOperation
+diff --git a/dlls/windows.ui/Makefile.in b/dlls/windows.ui/Makefile.in
+index a2eae42..9c10853 100644
 --- a/dlls/windows.ui/Makefile.in
 +++ b/dlls/windows.ui/Makefile.in
-@@ -3,6 +3,7 @@
- 
+@@ -4,6 +4,7 @@ IMPORTS = combase advapi32 user32
  SOURCES = \
+ 	accessibilitysettings.c \
  	classes.idl \
 +	color.c \
+ 	corewindow.c \
  	inputpane.c \
  	main.c \
- 	uisettings.c \
+diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
+index 0f79fdc..35cedcc 100644
 --- a/dlls/windows.ui/classes.idl
 +++ b/dlls/windows.ui/classes.idl
-@@ -31,10 +31,10 @@
+@@ -28,13 +28,18 @@ import "windowscontracts.idl";
  import "windows.foundation.idl";
  import "windows.system.idl";
  import "windows.devices.enumeration.idl";
 -import "windows.ui.idl";
  import "windows.devices.input.idl";
++import "windows.ui.idl";
+ import "windows.ui.core.idl";
+ import "windows.ui.input.idl";
+ import "windows.ui.windowmanagement.idl";
+ import "windows.ui.viewmanagement.idl";
  
- #define DO_NO_IMPORTS
-+#include "windows.ui.idl"
- #include "windows.ui.core.idl"
- #include "windows.ui.input.idl"
- #include "windows.ui.viewmanagement.idl"
---- a/dlls/windows.ui/main.c
-+++ b/dlls/windows.ui/main.c
-@@ -47,6 +47,12 @@
-     if (!wcscmp( buffer, RuntimeClass_Windows_UI_ViewManagement_InputPane ))
-         IActivationFactory_QueryInterface( inputpane_factory, &IID_IActivationFactory, (void **)factory );
- 
-+    if (!wcscmp( buffer, RuntimeClass_Windows_UI_ColorHelper ))
-+        IActivationFactory_QueryInterface( colorhelper_factory, &IID_IActivationFactory, (void **)factory );
++namespace Windows.UI {
++    runtimeclass ColorHelper;
++    runtimeclass Colors;
++}
 +
-+    if (!wcscmp( buffer, RuntimeClass_Windows_UI_Colors ))
-+        IActivationFactory_QueryInterface( colors_factory, &IID_IActivationFactory, (void **)factory );
-+
-     if (*factory) return S_OK;
-     return CLASS_E_CLASSNOTAVAILABLE;
+ namespace Windows.UI.Core {
+     runtimeclass CoreWindow;
  }
---- a/dlls/windows.ui/private.h
-+++ b/dlls/windows.ui/private.h
-@@ -39,6 +39,8 @@
- extern IActivationFactory *uisettings_factory;
- extern IActivationFactory *uiviewsettings_factory;
- extern IActivationFactory *inputpane_factory;
-+extern IActivationFactory *colorhelper_factory;
-+extern IActivationFactory *colors_factory;
- 
- #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
-     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/dlls/windows.ui/color.c b/dlls/windows.ui/color.c
+new file mode 100644
+index 0000000..1ffbbb3
 --- /dev/null
 +++ b/dlls/windows.ui/color.c
 @@ -0,0 +1,397 @@
@@ -664,3 +631,74 @@
 +
 +IActivationFactory *colorhelper_factory = &color_helper_statics.IActivationFactory_iface;
 +IActivationFactory *colors_factory = &colors_class_statics.IActivationFactory_iface;
+diff --git a/dlls/windows.ui/main.c b/dlls/windows.ui/main.c
+index 9c76661..e18571c 100644
+--- a/dlls/windows.ui/main.c
++++ b/dlls/windows.ui/main.c
+@@ -53,6 +53,12 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+     if (!wcscmp( buffer, RuntimeClass_Windows_UI_Core_CoreWindow ))
+         IActivationFactory_QueryInterface( corewindow_factory, &IID_IActivationFactory, (void **)factory );
+ 
++    if (!wcscmp( buffer, RuntimeClass_Windows_UI_ColorHelper ))
++        IActivationFactory_QueryInterface( colorhelper_factory, &IID_IActivationFactory, (void **)factory );
++
++    if (!wcscmp( buffer, RuntimeClass_Windows_UI_Colors ))
++        IActivationFactory_QueryInterface( colors_factory, &IID_IActivationFactory, (void **)factory );
++
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+ }
+diff --git a/dlls/windows.ui/private.h b/dlls/windows.ui/private.h
+index 64566fd..8dd3e59 100644
+--- a/dlls/windows.ui/private.h
++++ b/dlls/windows.ui/private.h
+@@ -43,6 +43,8 @@ extern IActivationFactory *uisettings_factory;
+ extern IActivationFactory *uiviewsettings_factory;
+ extern IActivationFactory *inputpane_factory;
+ extern IActivationFactory *corewindow_factory;
++extern IActivationFactory *colorhelper_factory;
++extern IActivationFactory *colors_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/include/shobjidl.idl b/include/shobjidl.idl
+index e62ef6f..554d350 100644
+--- a/include/shobjidl.idl
++++ b/include/shobjidl.idl
+@@ -2120,6 +2120,21 @@ interface IFileSystemBindData : IUnknown
+                 [out] WIN32_FIND_DATAW *pfd);
+ }
+ 
++/*****************************************************************************
++ *    IVirtualDesktopManager interface
++ */
++[
++    object,
++    uuid(a5cd92ff-29be-454c-8d04-d82879fb3f1b),
++    pointer_default(unique)
++]
++interface IVirtualDesktopManager : IUnknown
++{
++    HRESULT IsWindowOnCurrentVirtualDesktop([in] HWND window, [out] BOOL *on_current);
++    HRESULT GetWindowDesktopId([in] HWND window, [out] GUID *id);
++    HRESULT MoveWindowToDesktop([in] HWND window, [in] REFGUID id);
++}
++
+ /*****************************************************************************
+  *    ITaskbarList interface
+  */
+@@ -4013,6 +4028,14 @@ library ShellObjects
+         interface IApplicationActivationManager;
+     }
+ 
++    [
++        uuid(aa509086-5ca9-4c25-8f95-589d3c07b48a)
++    ]
++    coclass VirtualDesktopManager
++    {
++        [default] interface IVirtualDesktopManager;
++    }
++
+     [
+         uuid(3ad05575-8857-4850-9277-11b85bdb8e09)
+     ]

@@ -1,16 +1,13 @@
-kernel32: add SetFileShortNameA and SetFileShortNameW.
+kernel32-set-file-short-name
 
-Microsoft 365 calls SetFileShortNameW while Word starts; Wine left both
-functions out of kernel32, so the process ended at the call. They now
-pass the name to NtSetInformationFile (FileShortNameInformation). Wine
-makes the short names of its files from their long ones and keeps none
-of its own, so where ntdll does not take the class the call fails as on
-a Windows volume without short names
-(ERROR_SHORT_NAMES_NOT_ENABLED_ON_VOLUME).
+SetFileShortNameA/W, which Word calls at start, exist and fail as on a volume
+without short names.
 
---- a/dlls/kernel32/file.c	2026-12-11 00:40:58.112364881 +0000
-+++ b/dlls/kernel32/file.c	2026-12-11 00:41:12.261035338 +0000
-@@ -264,6 +264,73 @@
+diff --git a/dlls/kernel32/file.c b/dlls/kernel32/file.c
+index 40a4d38..1b61b74 100644
+--- a/dlls/kernel32/file.c
++++ b/dlls/kernel32/file.c
+@@ -266,6 +266,73 @@ BOOL WINAPI SetFileCompletionNotificationModes( HANDLE file, UCHAR flags )
  }
  
  
@@ -84,9 +81,11 @@ a Windows volume without short names
  /*************************************************************************
   *           SetHandleCount   (KERNEL32.@)
   */
---- a/dlls/kernel32/kernel32.spec	2026-12-11 00:40:58.116286555 +0000
-+++ b/dlls/kernel32/kernel32.spec	2026-12-11 00:40:58.132471933 +0000
-@@ -1436,8 +1436,8 @@
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index 4705654..46f255f 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1449,8 +1449,8 @@
  # @ stub SetFileIoOverlappedRange
  @ stdcall -import SetFilePointer(long long ptr long)
  @ stdcall -import SetFilePointerEx(long int64 ptr long)

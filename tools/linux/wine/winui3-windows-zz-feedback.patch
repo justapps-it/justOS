@@ -1,10 +1,13 @@
-Paint.NET turns off the marks of touches on its windows, for which user32 had
-no functions.
+winui3-windows-zz-feedback
+
+User32 has the settings of the marks under a finger (there are none), which
+Paint.NET calls for each window.
 
 diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
+index a415a6c..018a3c5 100644
 --- a/dlls/user32/misc.c
 +++ b/dlls/user32/misc.c
-@@ -649,3 +649,23 @@
+@@ -588,3 +588,23 @@ UINT_PTR WINAPI user32_undocumented( void *p1, void *p2, void *p3, void *p4 )
      FIXME( "%p, %p, %p, %p: stub\n", p1, p2, p3, p4 );
      return 0;
  }
@@ -29,10 +32,11 @@ diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
 +    return FALSE; /* never set */
 +}
 diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 18b62dd..8ed1e00 100644
 --- a/dlls/user32/user32.spec
 +++ b/dlls/user32/user32.spec
 @@ -704,7 +704,7 @@
- @ stdcall GetWindowDisplayAffinity(long ptr)
+ @ stdcall GetWindowDisplayAffinity(long ptr) NtUserGetWindowDisplayAffinity
  @ stdcall GetWindowDpiAwarenessContext(long)
  @ stdcall GetWindowDpiHostingBehavior(long)
 -# @ stub GetWindowFeedbackSetting
@@ -42,7 +46,7 @@ diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
  @ stdcall -arch=win64 GetWindowLongPtrA(long long)
 @@ -1108,7 +1108,7 @@
  # @ stub SetWindowCompositionTransition
- @ stdcall SetWindowContextHelpId(long long)
+ @ stdcall SetWindowContextHelpId(long long) NtUserSetWindowContextHelpId
  @ stdcall SetWindowDisplayAffinity(long long)
 -# @ stub SetWindowFeedbackSetting
 +@ stdcall SetWindowFeedbackSetting(long long long long ptr)

@@ -36,12 +36,13 @@ prefix's DLL overrides here (also for programs started in the terminal),
 and by WINEDLLOVERRIDES in system/kernel/src/gui/apps/mod.rs for prefixes
 the new wine.inf has not reached yet.
 """
-import re
 import struct
 import sys
 from pathlib import Path
 
 SECTION = "JustOSLook"
+# The part of wine.inf that every kind of C: drive is made with.
+BASE = "[BaseInstall]"
 
 COLORS = {
     # The title bars: markers (see above), next to justOS's ink.
@@ -202,14 +203,14 @@ def patch(text: str, metric: bool = False, fonts: list[str] = (), names: dict[st
     lines = text.split("\n")
     out = []
     i = 0
-    # wineboot installs [DefaultInstall] and its per-platform variants: the
-    # section goes last in each one's AddReg list, after Wine's own values.
-    header = re.compile(r"^\[DefaultInstall(\.NT|\.ntamd64|\.ntarm64)?\]\s*$")
+    # wineboot installs [DefaultInstall.ntamd64], which needs [BaseInstall]:
+    # the section goes last in the AddReg list of that, after Wine's own
+    # values.
     in_install = False
     while i < len(lines):
         line = lines[i]
         if line.startswith("["):
-            in_install = bool(header.match(line))
+            in_install = line.strip() == BASE
         out.append(line)
         i += 1
         if in_install and line.replace(" ", "").startswith("AddReg=\\"):
@@ -228,14 +229,12 @@ def patch(text: str, metric: bool = False, fonts: list[str] = (), names: dict[st
 
 
 def add_copy(text: str) -> str:
-    """Adds the typefaces' section to the CopyFiles of [DefaultInstall]
-    and its per-platform variants."""
-    header = re.compile(r"^\[DefaultInstall(\.NT|\.ntamd64|\.ntarm64)?\]\s*$")
+    """Adds the typefaces' section to the CopyFiles of BASE."""
     out = []
     in_install = False
     for line in text.split("\n"):
         if line.startswith("["):
-            in_install = bool(header.match(line))
+            in_install = line.strip() == BASE
         if in_install and line.replace(" ", "").startswith("CopyFiles=") and FONTS_SECTION not in line:
             line = line.rstrip() + "," + FONTS_SECTION
         out.append(line)
@@ -320,6 +319,9 @@ def main() -> int:
     metric = all((Path(sys.argv[1]) / d).is_dir() for d in FONT_DIRS)
     fonts = copy_fonts(Path(sys.argv[1]))
     patched = patch(text, metric, fonts, font_names(Path(sys.argv[1]), fonts))
+    if f"\n    {SECTION}\n" not in patched or (fonts and f",{FONTS_SECTION}" not in patched):
+        print(f"winelook: no list of {BASE} to add to in {inf}: is it of another Wine?", file=sys.stderr)
+        return 1
     if patched != text:
         inf.write_text(patched, encoding="utf-8", errors="surrogateescape")
         print(f"winelook: justOS's look for Windows programs in {inf}")

@@ -1,19 +1,13 @@
-mspatcha: patches of 32-bit x86 PE files (normalization and rift transform).
+mspatcha-pa19-pe32
 
-Adobe Reader's updates (.msp) patch their 32-bit DLLs and EXEs with PA19
-deltas, and Wine's mspatcha took none: the old file must first be
-normalized (COFF time stamp, image base and PE checksum of the new file)
-before its CRC matches, and when the patch has a rift table the encoder
-compressed against an old image moved to the new layout (absolute
-addresses, import, export and resource tables, E9/E8 displacements and the
-.reloc table). This parses the rift table and the rebase fields, does both
-steps, and seeds a large old file's window with its first bytes, as the
-encoder did. 380 of the 403 patches of Reader 26.003.22210 that meet an
-installed file now apply (17 of the rest are for another VC runtime build;
-6 32-bit DLLs still fail their CRC check).
+Patches (PA19) of 32-bit PE files apply: the old file is normalized and, with
+a rift table, moved to the new layout as the encoder did (Adobe Reader's
+updates).
 
---- a/dlls/mspatcha/pa19.c	2026-12-12 08:32:03.006562759 +0000
-+++ b/dlls/mspatcha/pa19.c	2026-12-12 08:32:03.007924222 +0000
+diff --git a/dlls/mspatcha/pa19.c b/dlls/mspatcha/pa19.c
+index 4b21b19..ffbaa65 100644
+--- a/dlls/mspatcha/pa19.c
++++ b/dlls/mspatcha/pa19.c
 @@ -17,19 +17,19 @@
   * License along with this library; if not, write to the Free Software
   * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
@@ -46,7 +40,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
   */
  
  #include <stdarg.h>
-@@ -68,7 +68,9 @@
+@@ -68,7 +68,9 @@ static UINT32 compute_zero_crc32(UINT32 crc, INT_PTR len)
   *  UINT32 options;
   *  UINT32 options_2; (present if PATCH_OPTION_EXTRA_FLAGS set)
   *  UINT32 timestamp; (if PATCH_OPTION_NO_TIMESTAMP is SET in options)
@@ -57,7 +51,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
   *  UVLI unpatched_size;
   *  UINT32 crc32_patched;
   *  BYTE input_file_count;
-@@ -85,8 +87,11 @@
+@@ -85,8 +87,11 @@ static UINT32 compute_zero_crc32(UINT32 crc, INT_PTR len)
   *          SVLI (OffsetInOldFile - (prevOffsetInOldFile + prevLengthInBytes));
   *          SVLI (OffsetInNewFile - OffsetInOldFile);
   *          UVLI LengthInBytes;
@@ -71,7 +65,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
   *      UVLI interleave_count; (present only if PATCH_OPTION_INTERLEAVE_FILES is set in options)
   *          UVLI interleave_values[interleave_count * 3 - 1];
   *      UVLI lzxd_input_size;
-@@ -100,6 +105,11 @@
+@@ -100,6 +105,11 @@ static UINT32 compute_zero_crc32(UINT32 crc, INT_PTR len)
  
  #define MAX_RANGES 255
  
@@ -83,7 +77,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
  struct input_file_info {
      size_t input_size;
      DWORD crc32;
-@@ -107,7 +117,8 @@
+@@ -107,7 +117,8 @@ struct input_file_info {
      BYTE retain_range_count;
      PATCH_IGNORE_RANGE ignore_table[MAX_RANGES];
      PATCH_RETAIN_RANGE retain_table[MAX_RANGES];
@@ -93,7 +87,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
      size_t stream_size;
      const BYTE *stream_start;
      int next_i;
-@@ -116,7 +127,14 @@
+@@ -116,7 +127,14 @@ struct input_file_info {
  
  struct patch_file_header {
      DWORD flags;
@@ -108,7 +102,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
      size_t patched_size;
      DWORD patched_crc32;
      unsigned input_file_count;
-@@ -143,9 +161,31 @@
+@@ -143,9 +161,31 @@ struct patch_file_header {
      | PATCH_OPTION_NO_TIMESTAMP \
      | PATCH_OPTION_EXTRA_FLAGS)
  
@@ -140,7 +134,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
  static inline UINT32 read_raw_uint32(struct patch_file_header *ph)
  {
      const BYTE *src = ph->src;
-@@ -283,28 +323,40 @@
+@@ -283,28 +323,40 @@ static int read_header(struct patch_file_header *ph, const BYTE *buf, size_t siz
      }
  
      /* additional 32-bit flag field */
@@ -161,14 +155,13 @@ installed file now apply (17 of the rest are for another VC runtime build;
 -    /* not sure what this value is for, but its absence seems to mean only that timestamps
 -     * in the decompressed 32-bit exe are not modified */
 -    if (!(ph->flags & PATCH_OPTION_NO_REBASE))
--    {
--        TRACE("skipping rebase field\n");
--        (void)read_uvli(ph);
 +    /* the image base and COFF time of the new file, which a 32-bit PE old file
 +     * takes before it is patched */
 +    ph->has_rebase = !(ph->flags & PATCH_OPTION_NO_REBASE);
 +    if (ph->has_rebase)
-+    {
+     {
+-        TRACE("skipping rebase field\n");
+-        (void)read_uvli(ph);
 +        ph->new_image_base = (ULONG)read_raw_uint16(ph) << 16;
 +        ph->coff_time_delta = read_svli(ph);
      }
@@ -192,7 +185,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
      ph->input_file_count = *ph->src;
      ++ph->src;
      TRACE("patch supports %u old file(s)\n", ph->input_file_count);
-@@ -397,12 +449,30 @@
+@@ -397,12 +449,30 @@ static int read_header(struct patch_file_header *ph, const BYTE *buf, size_t siz
              }
          }
  
@@ -228,7 +221,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
          }
          fi->stream_size = (size_t)read_uvli(ph);
      }
-@@ -521,6 +591,608 @@
+@@ -521,6 +591,608 @@ static ULONG next_zeroed_range(struct input_file_info *fi, size_t index, ULONG o
      return start;
  }
  
@@ -837,7 +830,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
  /* Use the crc32 of the input file to match the file with an entry in the patch file table
   */
  struct input_file_info *find_matching_old_file(const struct patch_file_header *ph, const BYTE *old_file_view, ULONG old_file_size)
-@@ -629,7 +1301,12 @@
+@@ -629,7 +1301,12 @@ DWORD apply_patch_to_file_by_buffers(const BYTE *patch_file_view, const ULONG pa
      size_t buf_size;
      BYTE *new_file_buf = NULL;
      BYTE *decode_buf = NULL;
@@ -850,7 +843,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
      if (pnew_file_buf == NULL)
      {
          if (!test_header_only && !(apply_option_flags & APPLY_OPTION_TEST_ONLY))
-@@ -658,7 +1335,28 @@
+@@ -658,7 +1335,28 @@ DWORD apply_patch_to_file_by_buffers(const BYTE *patch_file_view, const ULONG pa
          goto free_patch_header;
      }
  
@@ -880,7 +873,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
      if (file_info == NULL)
      {
          err = ERROR_PATCH_WRONG_FILE;
-@@ -674,14 +1372,6 @@
+@@ -674,14 +1372,6 @@ DWORD apply_patch_to_file_by_buffers(const BYTE *patch_file_view, const ULONG pa
          err = ERROR_PATCH_NOT_NECESSARY;
          goto free_patch_header;
      }
@@ -895,7 +888,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
  
      if (test_header_only)
          goto free_patch_header;
-@@ -707,16 +1397,29 @@
+@@ -707,16 +1397,29 @@ DWORD apply_patch_to_file_by_buffers(const BYTE *patch_file_view, const ULONG pa
          }
      }
  
@@ -928,7 +921,7 @@ installed file now apply (17 of the rest are for another VC runtime build;
              ph.flags & PATCH_OPTION_USE_LZX_LARGE,
              progress_fn, progress_ctx);
      }
-@@ -781,6 +1484,14 @@
+@@ -781,6 +1484,14 @@ free_decode_buf:
          VirtualFree(decode_buf, 0, MEM_RELEASE);
  
  free_patch_header:

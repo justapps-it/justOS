@@ -1,10 +1,12 @@
-user32: function 2557 gives a point of the screen as threads of another DPI awareness
-see it. WinUI's title bar and input use it.
+winui3-windows-zz-point-dpi
+
+A point of the screen in another DPI awareness (WinUI's title bar).
 
 diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
+index 018a3c5..fdb453d 100644
 --- a/dlls/user32/misc.c
 +++ b/dlls/user32/misc.c
-@@ -644,6 +644,47 @@
+@@ -583,6 +583,47 @@ BOOL WINAPI HandleDelegatedInput( void *p1, void *p2 )
      return FALSE;
  }
  
@@ -53,14 +55,15 @@ diff --git a/dlls/user32/misc.c b/dlls/user32/misc.c
  {
      FIXME( "%p, %p, %p, %p: stub\n", p1, p2, p3, p4 );
 diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 8ed1e00..b427a72 100644
 --- a/dlls/user32/user32.spec
 +++ b/dlls/user32/user32.spec
 @@ -68,7 +68,7 @@
  2554 stub @
  2555 stub @
- 2556 stub @
+ 2556 stub -noname SetActivationFilter  # NtUserSetActivationFilter
 -2557 stdcall @(ptr ptr ptr ptr) user32_undocumented
 +2557 stdcall @(ptr ptr ptr ptr) user32_2557
  2558 stub @
- 2559 stub @
+ 2559 stub -noname GetOwnerTransformedMonitorRect  # NtUserGetOwnerTransformedMonitorRect
  2560 stub @

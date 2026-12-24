@@ -1,6 +1,13 @@
+d2d1-shared-locks
+
+Bitmaps of the locked pixels of a WIC bitmap (CreateSharedBitmap), with which
+Paint.NET draws its background.
+
+diff --git a/dlls/d2d1/bitmap.c b/dlls/d2d1/bitmap.c
+index 4a04526..07a1797 100644
 --- a/dlls/d2d1/bitmap.c
 +++ b/dlls/d2d1/bitmap.c
-@@ -569,6 +569,73 @@
+@@ -569,6 +569,73 @@ unsigned int d2d_get_bitmap_options_for_surface(IDXGISurface *surface)
      return options;
  }
  
@@ -74,7 +81,7 @@
  HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid, void *data,
          const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap)
  {
-@@ -700,6 +767,9 @@
+@@ -700,6 +767,9 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
          return S_OK;
      }
  
@@ -84,7 +91,7 @@
      WARN("Unhandled interface %s.\n", debugstr_guid(iid));
  
      return E_INVALIDARG;
-@@ -713,25 +783,11 @@
+@@ -713,25 +783,11 @@ HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IW
      WICPixelFormatGUID wic_format;
      unsigned int bpp, data_size;
      D2D1_SIZE_U size;
@@ -110,7 +117,7 @@
      if (FAILED(hr = IWICBitmapSource_GetSize(bitmap_source, &size.width, &size.height)))
      {
          WARN("Failed to get bitmap size, hr %#lx.\n", hr);
-@@ -758,15 +814,7 @@
+@@ -758,15 +814,7 @@ HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IW
          return hr;
      }
  
@@ -127,7 +134,7 @@
      if (!d2d_format)
      {
          WARN("Unsupported WIC bitmap format %s.\n", debugstr_guid(&wic_format));
-@@ -785,6 +833,19 @@
+@@ -785,6 +833,19 @@ HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IW
              bpp = 4;
              break;
  

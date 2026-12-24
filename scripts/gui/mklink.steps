@@ -1,6 +1,6 @@
-# cmd's mklink /J and CreateSymbolicLinkW (tools/linux/wine/kernelbase-symlinks.patch):
-# a junction for a folder, as AutoCAD's Identity Manager makes, in a path
-# with spaces; the file inside must be read through the link.
+# cmd's mklink /J: a junction for a folder, as AutoCAD's Identity Manager
+# makes, in a path with spaces (Wine writes where it goes in an extended
+# attribute); the file inside must be read through the link.
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
