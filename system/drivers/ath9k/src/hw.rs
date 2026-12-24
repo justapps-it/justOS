@@ -17,7 +17,7 @@ pub const fn phy(n: u32) -> u32 {
 
 /// The column of a five-column table used for 2.4 GHz, 20 MHz
 /// (modesIndex 4).
-const MODES_2G20: usize = 4;
+pub(crate) const MODES_2G20: usize = 4;
 
 /// AR_PHY_TIMING_CTRL4(0) of ar9002_phy.h (chain 1 is 0x1000 further).
 pub const TIMING_CTRL4_0: u32 = 0x9920;
@@ -148,7 +148,7 @@ const PWR_TABLE_SHIFT: u32 = 10;
 
 /// Writes one column of a table, with the pauses ath9k makes: 100 us after
 /// each analog shift register, 1 us every 64 writes (`DO_DELAY`).
-fn write_table<const N: usize>(io: &impl Io, table: &[[u32; N]], column: usize) {
+pub(crate) fn write_table<const N: usize>(io: &impl Io, table: &[[u32; N]], column: usize) {
     for (i, row) in table.iter().enumerate() {
         io.write(row[0], row[column]);
         if (0x7800..0x78a0).contains(&row[0]) {
@@ -278,6 +278,74 @@ fn rf_claim(io: &impl Io) -> Res<()> {
     }
 }
 
+/// Every key cache entry empty (`ath_hw_keyreset`).
+pub(crate) fn clear_keys(io: &impl Io) {
+    for e in 0..KEY_ENTRIES {
+        let base = r::AR_KEYTABLE_0 + e * 32;
+        for off in (0..20).step_by(4) {
+            io.write(base + off, 0);
+        }
+        io.write(base + 20, r::AR_KEYTABLE_TYPE_CLR);
+        io.write(base + 24, 0);
+        io.write(base + 28, 0);
+    }
+}
+
+/// Timings in MAC clock ticks: SIFS 10 us, slot 9 us, ACK and CTS
+/// timeouts for 2.4 GHz (`ath9k_hw_init_global_settings`).
+pub(crate) fn global_settings(io: &impl Io, clk: u32, async_fifo: bool) {
+    let (eifs, usec) = if async_fifo {
+        (r::AR_D_GBL_IFS_EIFS_ASYNC_FIFO, r::AR_USEC_ASYNC_FIFO)
+    } else {
+        (io.read(r::AR_D_GBL_IFS_EIFS) / clk, io.read(r::AR_USEC))
+    };
+    let (sifs, slot) = (10, 9);
+    // slot + SIFS plus the 2.4 GHz correction of 64 - SIFS - slot (ACK)
+    // and 48 - SIFS - slot (CTS).
+    let (ack, cts) = (64, 48);
+    io.write(r::AR_D_GBL_IFS_SIFS, ((sifs - 2) * clk).min(0xffff));
+    io.write(r::AR_D_GBL_IFS_SLOT, (slot * clk).min(0xffff));
+    field(io, r::AR_TIME_OUT, r::AR_TIME_OUT_ACK, (ack * clk).min(crate::ms(u32::MAX, r::AR_TIME_OUT_ACK)));
+    field(io, r::AR_TIME_OUT, r::AR_TIME_OUT_CTS, (cts * clk).min(crate::ms(u32::MAX, r::AR_TIME_OUT_CTS)));
+    io.write(r::AR_D_GBL_IFS_EIFS, eifs * clk);
+    let lat = usec & (r::AR_USEC_TX_LAT | r::AR_USEC_RX_LAT);
+    rmw(io, r::AR_USEC, (clk - 1) | lat, r::AR_USEC_TX_LAT | r::AR_USEC_RX_LAT | r::AR_USEC_USEC);
+}
+
+/// The station's address and the access point (`ath_hw_setbssidmask`,
+/// `ath9k_hw_write_associd`).
+pub(crate) fn write_addresses(io: &impl Io, m: [u8; 6], b: [u8; 6], aid: u16) {
+    io.write(r::AR_STA_ID0, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
+    let id1 = io.read(r::AR_STA_ID1) & !r::AR_STA_ID1_SADH_MASK;
+    io.write(r::AR_STA_ID1, id1 | u16::from_le_bytes([m[4], m[5]]) as u32);
+    io.write(r::AR_BSSMSKL, u32::MAX);
+    io.write(r::AR_BSSMSKU, 0xffff);
+    io.write(r::AR_BSS_ID0, u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    io.write(r::AR_BSS_ID1, u16::from_le_bytes([b[4], b[5]]) as u32 | sm(aid as u32, r::AR_BSS_ID1_AID));
+}
+
+/// Station mode after a reset (`ath9k_hw_reset_opmode`), without the addresses.
+pub(crate) fn station_mode(io: &impl Io, sta_id1: u32, antenna: u32) {
+    let defaults = r::AR_STA_ID1_CRPT_MIC_ENABLE | r::AR_STA_ID1_MCAST_KSRCH;
+    rmw(io, r::AR_STA_ID1, sta_id1 | r::AR_STA_ID1_RTS_USE_DEF | defaults, !r::AR_STA_ID1_SADH_MASK);
+    io.write(r::AR_DEF_ANTENNA, antenna);
+    io.write(r::AR_ISR, u32::MAX);
+    io.write(r::AR_RSSI_THR, r::INIT_RSSI_THR);
+    clr_bit(io, r::AR_CFG, r::AR_CFG_AP_ADHOC_INDICATION);
+    rmw(io, r::AR_STA_ID1, r::AR_STA_ID1_KSRCH_MODE, r::AR_STA_ID1_STA_AP | r::AR_STA_ID1_ADHOC);
+}
+
+/// `ath9k_hw_init_qos`.
+pub(crate) fn init_qos(io: &impl Io) {
+    io.write(r::AR_MIC_QOS_CONTROL, 0x100aa);
+    io.write(r::AR_MIC_QOS_SELECT, 0x3210);
+    io.write(r::AR_QOS_NO_ACK, sm(2, r::AR_QOS_NO_ACK_TWO_BIT) | sm(5, r::AR_QOS_NO_ACK_BIT_OFF));
+    io.write(r::AR_TXOP_X, r::AR_TXOP_X_VAL);
+    for reg in [r::AR_TXOP_0_3, r::AR_TXOP_4_7, r::AR_TXOP_8_11, r::AR_TXOP_12_15] {
+        io.write(reg, u32::MAX);
+    }
+}
+
 impl<I: Io> Ath<I> {
     /// Power on, the card's identity, its EEPROM (`ath9k_hw_init`).
     pub fn attach(io: I, expected: Chip) -> Res<Ath<I>> {
@@ -308,7 +376,7 @@ impl<I: Io> Ath<I> {
         let silent = eep.rf_silent();
         let rfkill = (silent as u32 & r::EEP_RFSILENT_ENABLED != 0)
             .then(|| (crate::ms(silent as u32, r::EEP_RFSILENT_GPIO_SEL), crate::ms(silent as u32, r::EEP_RFSILENT_POLARITY)));
-        let mut ath = Ath {
+        let ath = Ath {
             io,
             chip,
             rev,
@@ -330,26 +398,13 @@ impl<I: Io> Ath<I> {
             power_on_done: true,
             clockrate: 44,
         };
-        ath.clear_keys();
+        clear_keys(&ath.io);
         Ok(ath)
     }
 
     /// The AR9287 1.3 and later run the MAC at 117 MHz through a FIFO.
     fn async_fifo(&self) -> bool {
         self.chip == Chip::Ar9287 && self.rev >= r::AR_SREV_REVISION_9287_13
-    }
-
-    /// Every key cache entry empty (`ath_hw_keyreset`).
-    fn clear_keys(&mut self) {
-        for e in 0..KEY_ENTRIES {
-            let base = r::AR_KEYTABLE_0 + e * 32;
-            for off in (0..20).step_by(4) {
-                self.io.write(base + off, 0);
-            }
-            self.io.write(base + 20, r::AR_KEYTABLE_TYPE_CLR);
-            self.io.write(base + 24, 0);
-            self.io.write(base + 28, 0);
-        }
     }
 
     /// Whether the kill switch is off.
@@ -535,48 +590,10 @@ impl<I: Io> Ath<I> {
         self.io.delay_us(delay / 10 + r::BASE_ACTIVATE_DELAY);
     }
 
-    /// Timings in MAC clock ticks: SIFS 10 us, slot 9 us, ACK and CTS
-    /// timeouts for 2.4 GHz (`ath9k_hw_init_global_settings`).
-    fn global_settings(&self) {
-        let io = &self.io;
-        let clk = self.clockrate;
-        let (eifs, usec) = if self.async_fifo() {
-            (r::AR_D_GBL_IFS_EIFS_ASYNC_FIFO, r::AR_USEC_ASYNC_FIFO)
-        } else {
-            (io.read(r::AR_D_GBL_IFS_EIFS) / clk, io.read(r::AR_USEC))
-        };
-        let (sifs, slot) = (10, 9);
-        // slot + SIFS plus the 2.4 GHz correction of 64 - SIFS - slot (ACK)
-        // and 48 - SIFS - slot (CTS).
-        let (ack, cts) = (64, 48);
-        io.write(r::AR_D_GBL_IFS_SIFS, ((sifs - 2) * clk).min(0xffff));
-        io.write(r::AR_D_GBL_IFS_SLOT, (slot * clk).min(0xffff));
-        field(io, r::AR_TIME_OUT, r::AR_TIME_OUT_ACK, (ack * clk).min(crate::ms(u32::MAX, r::AR_TIME_OUT_ACK)));
-        field(io, r::AR_TIME_OUT, r::AR_TIME_OUT_CTS, (cts * clk).min(crate::ms(u32::MAX, r::AR_TIME_OUT_CTS)));
-        io.write(r::AR_D_GBL_IFS_EIFS, eifs * clk);
-        let lat = usec & (r::AR_USEC_TX_LAT | r::AR_USEC_RX_LAT);
-        rmw(io, r::AR_USEC, (clk - 1) | lat, r::AR_USEC_TX_LAT | r::AR_USEC_RX_LAT | r::AR_USEC_USEC);
-    }
-
-    /// The station's address and the access point (`ath_hw_setbssidmask`,
-    /// `ath9k_hw_write_associd`).
-    fn write_addresses(&self) {
-        let io = &self.io;
-        let m = self.mac;
-        io.write(r::AR_STA_ID0, u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
-        let id1 = io.read(r::AR_STA_ID1) & !r::AR_STA_ID1_SADH_MASK;
-        io.write(r::AR_STA_ID1, id1 | u16::from_le_bytes([m[4], m[5]]) as u32);
-        io.write(r::AR_BSSMSKL, u32::MAX);
-        io.write(r::AR_BSSMSKU, 0xffff);
-        let b = self.bssid;
-        io.write(r::AR_BSS_ID0, u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        io.write(r::AR_BSS_ID1, u16::from_le_bytes([b[4], b[5]]) as u32 | sm(self.aid as u32, r::AR_BSS_ID1_AID));
-    }
-
     pub fn set_bssid(&mut self, bssid: [u8; 6], aid: u16) {
         self.bssid = bssid;
         self.aid = aid & 0x3fff;
-        self.write_addresses();
+        write_addresses(&self.io, self.mac, self.bssid, self.aid);
     }
 
     fn set_dma(&self) {
@@ -622,35 +639,21 @@ impl<I: Io> Ath<I> {
         self.spur_mitigate(freq);
         self.eep.set_board_values(&self.io);
 
-        // ath9k_hw_reset_opmode, station mode.
-        let defaults = r::AR_STA_ID1_CRPT_MIC_ENABLE | r::AR_STA_ID1_MCAST_KSRCH;
-        rmw(&self.io, r::AR_STA_ID1, sta_id1 | r::AR_STA_ID1_RTS_USE_DEF | defaults, !r::AR_STA_ID1_SADH_MASK);
-        self.write_addresses();
-        self.io.write(r::AR_DEF_ANTENNA, antenna);
-        self.io.write(r::AR_ISR, u32::MAX);
-        self.io.write(r::AR_RSSI_THR, r::INIT_RSSI_THR);
-        clr_bit(&self.io, r::AR_CFG, r::AR_CFG_AP_ADHOC_INDICATION);
-        rmw(&self.io, r::AR_STA_ID1, r::AR_STA_ID1_KSRCH_MODE, r::AR_STA_ID1_STA_AP | r::AR_STA_ID1_ADHOC);
+        station_mode(&self.io, sta_id1, antenna);
+        write_addresses(&self.io, self.mac, self.bssid, self.aid);
 
         self.set_frequency(freq);
         self.freq = freq;
         self.set_clockrate();
         crate::mac::init_queues(&self.io);
         crate::mac::init_interrupt_masks(&self.io);
-        // ath9k_hw_init_qos.
-        self.io.write(r::AR_MIC_QOS_CONTROL, 0x100aa);
-        self.io.write(r::AR_MIC_QOS_SELECT, 0x3210);
-        self.io.write(r::AR_QOS_NO_ACK, sm(2, r::AR_QOS_NO_ACK_TWO_BIT) | sm(5, r::AR_QOS_NO_ACK_BIT_OFF));
-        self.io.write(r::AR_TXOP_X, r::AR_TXOP_X_VAL);
-        for reg in [r::AR_TXOP_0_3, r::AR_TXOP_4_7, r::AR_TXOP_8_11, r::AR_TXOP_12_15] {
-            self.io.write(reg, u32::MAX);
-        }
+        init_qos(&self.io);
         if let Some((gpio, _)) = self.rfkill {
             // The pin is an input.
             rmw(&self.io, r::AR_GPIO_OE_OUT, 0, r::AR_GPIO_OE_OUT_DRV << (gpio * 2));
         }
         set_bit(&self.io, r::AR_PCU_MISC, r::AR_PCU_MIC_NEW_LOC_ENA);
-        self.global_settings();
+        global_settings(&self.io, self.clockrate, self.async_fifo());
         if self.async_fifo() {
             set_bit(&self.io, r::AR_MAC_PCU_LOGIC_ANALYZER, r::AR_MAC_PCU_LOGIC_ANALYZER_DISBUG20768);
             field(&self.io, r::AR_AHB_MODE, r::AR_AHB_CUSTOM_BURST_EN, r::AR_AHB_CUSTOM_BURST_ASYNC_FIFO_VAL);
@@ -687,9 +690,9 @@ impl<I: Io> Ath<I> {
         let delay = self.io.read(r::AR_PHY_RX_DELAY) & r::AR_PHY_RX_DELAY_DELAY;
         self.io.delay_us(delay / 10 + r::BASE_ACTIVATE_DELAY);
         self.io.write(r::AR_PHY_RFBUS_REQ, 0);
-        self.nf.reset(self.chip);
+        self.nf.reset();
         self.load_nf()?;
-        calib::start_nf(&self.io, true);
+        calib::start_nf(&self.io, r::AR9002_PHY_AGC_CONTROL, true);
         Ok(())
     }
 }

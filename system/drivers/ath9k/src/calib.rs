@@ -49,13 +49,16 @@ pub struct NfHistory {
 
 impl NfHistory {
     pub fn new(chip: Chip) -> NfHistory {
-        let limits = nf_limits(chip);
+        NfHistory::with(nf_limits(chip))
+    }
+
+    pub fn with(limits: NfLimits) -> NfHistory {
         let chain = Chain { buffer: [limits.nominal; HIST], next: 0, value: limits.nominal, unfiltered: 5 };
         NfHistory { limits, chains: [chain; 2] }
     }
 
-    pub fn reset(&mut self, chip: Chip) {
-        *self = NfHistory::new(chip);
+    pub fn reset(&mut self) {
+        *self = NfHistory::with(self.limits);
     }
 
     /// Takes a reading of one chain: out of range readings are corrected
@@ -141,8 +144,7 @@ fn nf_regs(chain: u32) -> u32 {
 }
 
 /// `ath9k_hw_start_nfcal`.
-pub fn start_nf(io: &impl Io, update: bool) {
-    let reg = r::AR9002_PHY_AGC_CONTROL;
+pub fn start_nf(io: &impl Io, reg: u32, update: bool) {
     set_bit(io, reg, r::AR_PHY_AGC_CONTROL_ENABLE_NF);
     if update {
         clr_bit(io, reg, r::AR_PHY_AGC_CONTROL_NO_UPDATE_NF);
@@ -150,6 +152,41 @@ pub fn start_nf(io: &impl Io, update: bool) {
         set_bit(io, reg, r::AR_PHY_AGC_CONTROL_NO_UPDATE_NF);
     }
     set_bit(io, reg, r::AR_PHY_AGC_CONTROL_NF);
+}
+
+/// Tells the baseband the noise floor to use (`ath9k_hw_loadnf`).
+pub fn load_nf(io: &impl Io, agc: u32, chains: &[(u32, i16)]) -> Res<()> {
+    let before = io.read(agc);
+    for &(reg, nf) in chains {
+        rmw(io, reg, nf_register(nf), 0x1ff);
+    }
+    if before & r::AR_PHY_AGC_CONTROL_NF != 0 {
+        clr_bit(io, agc, r::AR_PHY_AGC_CONTROL_NF);
+    }
+    clr_bit(io, agc, r::AR_PHY_AGC_CONTROL_ENABLE_NF);
+    clr_bit(io, agc, r::AR_PHY_AGC_CONTROL_NO_UPDATE_NF);
+    set_bit(io, agc, r::AR_PHY_AGC_CONTROL_NF);
+    // Up to 222 ms, as ath9k waits.
+    let mut loaded = false;
+    for _ in 0..22200 {
+        if io.read(agc) & r::AR_PHY_AGC_CONTROL_NF == 0 {
+            loaded = true;
+            break;
+        }
+        io.delay_us(10);
+    }
+    if before & r::AR_PHY_AGC_CONTROL_NF != 0 {
+        let keep = before & (r::AR_PHY_AGC_CONTROL_ENABLE_NF | r::AR_PHY_AGC_CONTROL_NO_UPDATE_NF);
+        set_bit(io, agc, keep);
+        set_bit(io, agc, r::AR_PHY_AGC_CONTROL_NF);
+    }
+    if !loaded {
+        return Err(Fail("the noise floor does not load", io.read(agc)));
+    }
+    for &(reg, _) in chains {
+        rmw(io, reg, nf_register(-50), 0x1ff);
+    }
+    Ok(())
 }
 
 /// Starts an I/Q measurement.
@@ -298,9 +335,9 @@ impl<I: Io> Ath<I> {
             }
         }
         self.pa_cal(true);
-        self.nf.reset(self.chip);
+        self.nf.reset();
         self.load_nf()?;
-        start_nf(&self.io, true);
+        start_nf(&self.io, r::AR9002_PHY_AGC_CONTROL, true);
         self.cal.iq_running = false;
         Ok(())
     }
@@ -322,40 +359,10 @@ impl<I: Io> Ath<I> {
 
     /// Tells the baseband the noise floor to use (`ath9k_hw_loadnf`).
     pub(crate) fn load_nf(&mut self) -> Res<()> {
-        let io = &self.io;
-        let agc = r::AR9002_PHY_AGC_CONTROL;
-        let chains = (0..2u32).filter(|c| self.rx_chainmask & (1 << c) != 0);
-        let before = io.read(agc);
-        for c in chains.clone() {
-            rmw(io, nf_regs(c), nf_register(self.nf.value(c as usize)), 0x1ff);
-        }
-        if before & r::AR_PHY_AGC_CONTROL_NF != 0 {
-            clr_bit(io, agc, r::AR_PHY_AGC_CONTROL_NF);
-        }
-        clr_bit(io, agc, r::AR_PHY_AGC_CONTROL_ENABLE_NF);
-        clr_bit(io, agc, r::AR_PHY_AGC_CONTROL_NO_UPDATE_NF);
-        set_bit(io, agc, r::AR_PHY_AGC_CONTROL_NF);
-        // Up to 222 ms, as ath9k waits.
-        let mut loaded = false;
-        for _ in 0..22200 {
-            if io.read(agc) & r::AR_PHY_AGC_CONTROL_NF == 0 {
-                loaded = true;
-                break;
-            }
-            io.delay_us(10);
-        }
-        if before & r::AR_PHY_AGC_CONTROL_NF != 0 {
-            let keep = before & (r::AR_PHY_AGC_CONTROL_ENABLE_NF | r::AR_PHY_AGC_CONTROL_NO_UPDATE_NF);
-            set_bit(io, agc, keep);
-            set_bit(io, agc, r::AR_PHY_AGC_CONTROL_NF);
-        }
-        if !loaded {
-            return Err(Fail("the noise floor does not load", io.read(agc)));
-        }
-        for c in chains {
-            rmw(io, nf_regs(c), nf_register(-50), 0x1ff);
-        }
-        Ok(())
+        let values = [(nf_regs(0), self.nf.value(0)), (nf_regs(1), self.nf.value(1))];
+        let from = if self.rx_chainmask & 1 != 0 { 0 } else { 1 };
+        let to = if self.rx_chainmask & 2 != 0 { 2 } else { 1 };
+        load_nf(&self.io, r::AR9002_PHY_AGC_CONTROL, &values[from..to])
     }
 
     /// The periodic calibration (`ar9002_hw_calibrate`). `long` is asked
@@ -368,7 +375,7 @@ impl<I: Io> Ath<I> {
             if self.read_nf() {
                 self.load_nf()?;
             }
-            start_nf(&self.io, false);
+            start_nf(&self.io, r::AR9002_PHY_AGC_CONTROL, false);
             self.pa_cal(false);
             self.temp_compensation();
         }

@@ -27,6 +27,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod ar9003;
 pub mod calib;
 pub mod eeprom;
 pub mod hw;
