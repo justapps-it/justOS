@@ -225,7 +225,8 @@ Contributors e Cole Bemis. ISC License (testo completo in
 
 ## Noto Sans Arabic
 
-I glifi persiani di `fonts.bin` (le lettere e le cifre che Allo non ha)
+I glifi persiani e arabi (le lettere e le cifre che Allo non ha), in
+`rootfs/system/gui/persian.bin` e `persian@2x.bin`,
 sono rasterizzati da Noto Sans Arabic (https://fonts.google.com/noto/specimen/Noto+Sans+Arabic)
 — Copyright The Noto Project Authors. SIL Open Font License 1.1 (testo
 completo nella sezione Allo qui sopra).

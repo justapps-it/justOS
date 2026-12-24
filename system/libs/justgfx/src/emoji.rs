@@ -44,7 +44,7 @@ pub fn has(c: char) -> bool {
 /// Characters that join or vary emoji and take no room of their own
 /// (variation selectors, the zero-width joiner, skin tones).
 pub fn invisible(c: char) -> bool {
-    matches!(c as u32, 0xFE0E | 0xFE0F | 0x200D | 0x1F3FB..=0x1F3FF)
+    matches!(c as u32, 0xFE0E | 0xFE0F | 0x200C..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0x1F3FB..=0x1F3FF)
 }
 
 impl Emoji {

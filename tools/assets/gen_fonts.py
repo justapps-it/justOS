@@ -4,7 +4,10 @@
 The kernel has no font rasterizer: it draws text from alpha masks rendered
 here, once, with Pillow. Output: system/kernel/assets/fonts.bin, and with
 --sharp the same faces at twice the size for screens with two pixels per
-unit (system/kernel/assets/fonts@2x.bin.gz, gzipped).
+unit (system/kernel/assets/fonts@2x.bin.gz, gzipped). With --persian the
+Persian and Arabic letters that go with those faces, gzipped, which the
+system reads from its volume only when a text has them
+(rootfs/system/gui/persian.bin, and persian@2x.bin with --sharp).
 
 Format (little-endian):
     "JFNT" u16 version=1, u16 font count
@@ -21,7 +24,7 @@ optical size each use asks for), DejaVu Sans Mono (Bitstream Vera licence)
 for the terminal, and Noto Sans Arabic (SIL Open Font License) for the
 Persian glyphs Allo does not have; see system/kernel/assets/LICENSES.md.
 
-Usage: tools/assets/gen_fonts.py [--sharp] [output]
+Usage: tools/assets/gen_fonts.py [--sharp] [--persian] [output]
 """
 import struct
 import sys
@@ -32,28 +35,26 @@ import os
 
 SANS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Allo.ttf")
 DEJAVU = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
-# Allo has no Arabic-script glyphs, so the Persian characters the Fa
-# keyboard layout types are rendered from Noto Sans Arabic instead.
+# Allo has no Arabic letters: they come from Noto Sans Arabic (Debian's
+# fonts-noto-core). The terminal's font has its own.
 NOTO_ARABIC = "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf"
 NOTO_ARABIC_BOLD = "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf"
 
-TEXT = [chr(c) for c in range(0x20, 0x7F)] + list("àèéìòùÀÈÉÌÒÙçÇ°·…–—€«»‘’“”×÷±²³•©−★→›£§äöüÄÖÜß„´µ\u2010")
+TEXT = [chr(c) for c in range(0x20, 0x7F)] + list("àèéìòùÀÈÉÌÒÙçÇ°·…–—€«»‘’“”×÷±²³•©−★→›£§äöüÄÖÜß„´µ")
 DIGITS = list(" 0123456789:.,-")
-# Every character the Persian (ISIRI 9147) layout can type that TEXT does
-# not already carry: the letters, Persian digits, punctuation, the vowel
-# marks and Arabic variants on Shift/AltGr, and the zero-width joiners.
-# They are drawn as isolated forms: joining/shaping and RTL layout are
-# not implemented yet, so Persian text reads letter by letter for now.
-PERSIAN = (
-    [chr(c) for c in range(0x060C, 0x060D)]          # ،
-    + [chr(c) for c in range(0x061B, 0x061C)]        # ؛
-    + [chr(c) for c in range(0x061F, 0x0620)]        # ؟
-    + [chr(c) for c in range(0x0621, 0x0657)]        # letters and vowel marks
-    + list("٪٫٬ٰٱپچژکگۀی")                            # ٪ ٫ ٬ ٰ ٱ پ چ ژ ک گ ۀ ی
-    + [chr(c) for c in range(0x06F0, 0x06FA)]        # ۰۱۲۳۴۵۶۷۸۹
-    + ["\u200c", "\u200d", "﴾", "﴿", "﷼"]          # ZWNJ, ZWJ, ornate parens, rial
-)
-TEXT = TEXT + [c for c in PERSIAN if c not in TEXT]
+# Persian and Arabic: the shapes the letters take next to each other, which
+# system/libs/justgfx/src/rtl.rs chooses from (Unicode's presentation
+# forms; the letters themselves are not needed), the digits, the
+# punctuation and the vowels of the Persian keyboard (ISIRI 9147).
+PERSIAN = [chr(c) for r in (
+    (0x0640, 0x0640), (0x060C, 0x060C), (0x061B, 0x061B), (0x061F, 0x061F),
+    (0x064B, 0x0656), (0x0670, 0x0670),                     # vowels
+    (0x0660, 0x066C), (0x06F0, 0x06F9),                     # digits, ٪ ٫ ٬
+    (0xFB50, 0xFB51), (0xFB56, 0xFB59), (0xFB7A, 0xFB7D), (0xFB8A, 0xFB8B),
+    (0xFB8E, 0xFB95), (0xFBA4, 0xFBA5), (0xFBE8, 0xFBE9), (0xFBFC, 0xFBFF),
+    (0xFD3E, 0xFD3F), (0xFDFC, 0xFDFC), (0xFE80, 0xFEFC),
+) for c in range(r[0], r[1] + 1)]
+VOWELS = {chr(c) for c in range(0x064B, 0x0657)} | {"\u0670"}
 
 # (file, pixel size, characters, weight) — the order is the font id in the
 # kernel. The weight applies to the variable Allo only.
@@ -107,16 +108,19 @@ def load(path, size, weight, optical=None):
 
 def render(path, size, chars, weight=None, optical=None):
     font = load(path, size, weight, optical)
-    fallback = ImageFont.truetype(NOTO_ARABIC_BOLD if (weight or 400) >= 560 else NOTO_ARABIC, size)
+    # One letter at a time: no shaping by Pillow.
+    noto = ImageFont.truetype(NOTO_ARABIC_BOLD if (weight or 400) >= 560 else NOTO_ARABIC, size, layout_engine=ImageFont.Layout.BASIC)
     ascent, descent = font.getmetrics()
     glyphs = []
     for ch in chars:
+        face = font
         if ch in PERSIAN:
-            font, main = fallback, font
-        else:
-            main = None
-        left, top, right, bottom = font.getbbox(ch, anchor="ls")
-        advance = round(font.getlength(ch))
+            if path == SANS:
+                face = noto
+            elif not has(font, ch):
+                continue
+        left, top, right, bottom = face.getbbox(ch, anchor="ls")
+        advance = 0 if ch in VOWELS else round(face.getlength(ch))
         if ch == " ":
             # Spaces rounded down to whole pixels run words together at the
             # small sizes.
@@ -126,21 +130,35 @@ def render(path, size, chars, weight=None, optical=None):
             glyphs.append((ord(ch), 0, 0, 0, 0, advance, b""))
             continue
         img = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(img).text((-left, -top), ch, font=font, fill=255, anchor="ls")
+        ImageDraw.Draw(img).text((-left, -top), ch, font=face, fill=255, anchor="ls")
         glyphs.append((ord(ch), w, h, left, top, advance, img.tobytes()))
-        if main is not None:
-            font = main
     return ascent, ascent + descent, glyphs
 
 
+def has(font, ch):
+    """Has the font a glyph for `ch`? (Else it draws the one it draws for
+    a character that does not exist.)"""
+    a, b = font.getmask(ch), font.getmask("\U000F1234")
+    return a.size != b.size or bytes(a) != bytes(b)
+
+
 def main():
-    sharp = len(sys.argv) > 1 and sys.argv[1] == "--sharp"
-    args = sys.argv[2:] if sharp else sys.argv[1:]
-    out = args[0] if args else ("system/kernel/assets/fonts@2x.bin.gz" if sharp else "system/kernel/assets/fonts.bin")
+    options = [a for a in sys.argv[1:] if a.startswith("--")]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    sharp, persian = "--sharp" in options, "--persian" in options
+    out = args[0] if args else {
+        (False, False): "system/kernel/assets/fonts.bin",
+        (True, False): "system/kernel/assets/fonts@2x.bin.gz",
+        (False, True): "rootfs/system/gui/persian.bin",
+        (True, True): "rootfs/system/gui/persian@2x.bin",
+    }[sharp, persian]
+    # The Persian letters for the same faces, in the same order: a face with
+    # digits only has none.
+    faces = [(p, s, (PERSIAN if c is TEXT or p == DEJAVU else []) if persian else c, wt) for p, s, c, wt in FONTS]
     if sharp:
-        fonts = [(p, s * 2, c, s * 2, wt, s) for p, s, c, wt in FONTS]
+        fonts = [(p, s * 2, c, s * 2, wt, s) for p, s, c, wt in faces]
     else:
-        fonts = [(p, s, c, s, wt, None) for p, s, c, wt in FONTS]
+        fonts = [(p, s, c, s, wt, None) for p, s, c, wt in faces]
     header = bytearray(b"JFNT" + struct.pack("<HH", 1, len(fonts)))
     data = bytearray()
     tables = bytearray()
@@ -155,7 +173,7 @@ def main():
             tables += struct.pack("<IBBbbBBI", code, w, h, x, y + up, adv, up, len(data))
             data += mask
     blob = bytes(header + tables + data)
-    if sharp:
+    if sharp or persian:
         import gzip
         blob = gzip.compress(blob, 9, mtime=0)
     with open(out, "wb") as f:
