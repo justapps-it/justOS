@@ -998,10 +998,15 @@ fn build_stack(info: &Loaded, interp_base: u64, argv: &[String], envp: &[String]
         }
         p
     };
-    let arg_ptrs: Vec<u64> = argv.iter().map(|a| push_str(a)).collect();
-    let env_ptrs: Vec<u64> = envp.iter().map(|e| push_str(e)).collect();
-    let platform = push_str("x86_64");
+    // As Linux lays them: the arguments one after the other going up, then
+    // the environment, then the program's path. Programs that rename
+    // themselves write over them (wine-preloader moves them down by one).
     let execfn = push_str(exe);
+    let mut env_ptrs: Vec<u64> = envp.iter().rev().map(|e| push_str(e)).collect();
+    env_ptrs.reverse();
+    let mut arg_ptrs: Vec<u64> = argv.iter().rev().map(|a| push_str(a)).collect();
+    arg_ptrs.reverse();
+    let platform = push_str("x86_64");
     // 16 random bytes for AT_RANDOM (stack protector and pointer guard).
     let mut seed = [0u8; 16];
     crate::rand::fill(&mut seed);

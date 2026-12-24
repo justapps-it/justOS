@@ -303,6 +303,12 @@ int main(int argc, char **argv) {
         ssize_t n = readlink("/proc/self/exe", me, sizeof me - 1);
         me[n > 0 ? n : 0] = 0;
         printf("dt: link exe real=%d\n", strcmp(me, argv[2]) == 0);
+        /* The arguments follow each other in memory, then the environment:
+           wine-preloader and programs that rename themselves count on it. */
+        int row = environ[0] == argv[argc - 1] + strlen(argv[argc - 1]) + 1;
+        for (int i = 1; i < argc; i++)
+            row &= argv[i] == argv[i - 1] + strlen(argv[i - 1]) + 1;
+        printf("dt: arguments in a row=%d\n", row);
         return 0;
     }
     if (argc > 2 && strcmp(argv[1], "fdcheck") == 0) {

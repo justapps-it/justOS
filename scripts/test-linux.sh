@@ -164,7 +164,7 @@ fi
         'dt: writes together 9000 600 append 9000 600' \
         'dt: xattr set=4 got=3,one,600,0 list=18 exists=17 none=61 other=95 link=1,61 small=34 nofile=9' \
         'dt: xattr removed=1 gone=61 left=9 new=0' \
-        'dt: low 8g free=1 code=1 heap=1 libs=1' \
+        'dt: low 8g free=1 code=1 heap=1 libs=1' 'dt: arguments in a row=1' \
         'dt: locks flock 0 11 0 record 0 11 0 0 child=0 ofd 0 11 0' \
         'dt: prompt wake pipe=1 unix=1 futex=1'
     [ $B = 1 ] && printf '%s\n' 'bt: version 8 nowrite=1' 'bt: ping ping pid=1 euid=1 e=0 busy=1' \
