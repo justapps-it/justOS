@@ -37,6 +37,8 @@ static void hr_ok(HRESULT hr, const char *what)
 
 /* the methods by their place, as programs built with Microsoft's headers call them */
 #define VTBL(p) (*(void ***)(p))
+/* whole numbers and pointers only */
+#define CALL(p, n, ...) ((HRESULT (WINAPI *)(void *, ...))VTBL(p)[n])(p, __VA_ARGS__)
 #define CALL0(p, n) ((HRESULT (WINAPI *)(void *))VTBL(p)[n])(p)
 #define CALLP(p, n, a) ((HRESULT (WINAPI *)(void *, void *))VTBL(p)[n])(p, (void *)(a))
 #define CALLF(p, n, a) ((HRESULT (WINAPI *)(void *, float))VTBL(p)[n])(p, a)
