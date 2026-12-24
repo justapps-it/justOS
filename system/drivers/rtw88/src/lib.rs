@@ -1399,6 +1399,62 @@ pub static POWER_OFF_8723D_USB: [Pwr; 26] = [
     W(0x1C, 0xff, 0x0E),
 ];
 
+/// RTL8821A over USB: card disabled to card emulation to active
+/// (card_enable_flow_8821a, the USB steps only).
+pub static POWER_ON_8821A_USB: [Pwr; 24] = [
+    W(0x05, 0x88, 0),
+    W(0x4A, 0x01, 0),
+    W(0x05, 0x18, 0),
+    W(0x20, 0x01, 0x01),
+    W(0x67, 0x10, 0),
+    Delay(1000),
+    W(0x00, 0x20, 0),
+    W(0x05, 0x1C, 0),
+    Poll(0x06, 0x02, 0x02),
+    W(0x06, 0x01, 0x01),
+    W(0x05, 0x80, 0),
+    W(0x05, 0x18, 0),
+    W(0x05, 0x01, 0x01),
+    Poll(0x05, 0x01, 0),
+    W(0x4F, 0x01, 0x01),
+    W(0x67, 0x30, 0x30),
+    W(0x25, 0x40, 0),
+    W(0x49, 0x02, 0x02),
+    W(0x63, 0x02, 0x02),
+    W(0x62, 0x02, 0),
+    W(0x58, 0x01, 0x01),
+    W(0x5A, 0x02, 0x02),
+    W(0x2E, 0xFF, 0x82),
+    W(0x10, 0x40, 0x40),
+];
+
+/// RTL8821A over USB: low power, then card emulation and card disable.
+/// A reset of the 8051 goes between the two parts when its firmware runs
+/// from RAM; these steps do not include it.
+pub static POWER_OFF_8821A_USB: [Pwr; 21] = [
+    W(0x522, 0xFF, 0xFF),
+    Poll(0x5F8, 0xFF, 0),
+    Poll(0x5F9, 0xFF, 0),
+    Poll(0x5FA, 0xFF, 0),
+    Poll(0x5FB, 0xFF, 0),
+    W(0x02, 0x01, 0),
+    Delay(2),
+    W(0x02, 0x02, 0),
+    W(0x100, 0xFF, 0x03),
+    W(0x101, 0x02, 0),
+    W(0x553, 0x20, 0x20),
+    W(0x1F, 0xFF, 0),
+    W(0x4F, 0x01, 0),
+    W(0x49, 0x02, 0),
+    W(0x06, 0x01, 0x01),
+    W(0x05, 0x02, 0x02),
+    Poll(0x05, 0x02, 0),
+    W(0x00, 0x20, 0x20),
+    W(0x20, 0x01, 0),
+    W(0x05, 0x18, 0x08),
+    W(0x4A, 0x01, 0x01),
+];
+
 // ---------------------------------------------------------------------------
 // Descriptors.
 
@@ -2329,6 +2385,13 @@ mod tests {
         assert_eq!(POWER_OFF.len(), 12);
         assert!(Chip::Rtl8822c.power_on().iter().any(|p| matches!(p, Pwr::W(0x1064, 2, 2))));
         assert!(Chip::Rtl8822c.power_off().iter().any(|p| matches!(p, Pwr::Poll(0x05, 2, 0))));
+    }
+
+    #[test]
+    fn rtl8821a_power() {
+        assert!(POWER_ON_8821A_USB.contains(&Pwr::Poll(0x05, 1, 0)));
+        assert!(POWER_OFF_8821A_USB.contains(&Pwr::Poll(0x05, 2, 0)));
+        assert!(POWER_ON_8821A_USB.contains(&Pwr::Delay(1000)));
     }
 
     #[test]
