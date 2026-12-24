@@ -110,6 +110,8 @@
 #  - kernelbase-process-group-affinity.patch: GetProcessGroupAffinity
 #    answers group 0, the only one; Java warned at start that the call is
 #    not implemented;
+#  - gdi32-zz-adapter-info.patch: the display driver's model, which WinUI's
+#    compositor asks for before it draws;
 #  - gdi32-d3dkmt-scheduling-priority.patch:
 #    D3DKMTSetProcessSchedulingPriorityClass and its Get counterpart, which
 #    OBS Studio calls once Direct3D 11 is up (it stopped there);

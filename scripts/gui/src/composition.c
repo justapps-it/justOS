@@ -303,6 +303,42 @@ static void windows_ui_composition(HWND hwnd)
     hr_ok(CALL0(controller, 7), "the next commit");
 }
 
+/* What the display driver says of itself through gdi32. */
+static HRESULT driver_model(ID3D11Device *device)
+{
+    struct { LUID luid; UINT adapter; } open = {{0}};
+    struct { UINT adapter; INT type; void *data; UINT size; } query = {0};
+    LONG (WINAPI *open_luid)(void *), (WINAPI *ask)(void *), (WINAPI *close)(void *);
+    HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+    INT version = 0, updating = -1;
+    DXGI_ADAPTER_DESC desc;
+    IDXGIAdapter *adapter;
+    IDXGIDevice *dxgi;
+    LONG first, second;
+
+    open_luid = (void *)GetProcAddress(gdi, "D3DKMTOpenAdapterFromLuid");
+    ask = (void *)GetProcAddress(gdi, "D3DKMTQueryAdapterInfo");
+    close = (void *)GetProcAddress(gdi, "D3DKMTCloseAdapter");
+    if (FAILED(ID3D11Device_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi))) return E_NOINTERFACE;
+    IDXGIDevice_GetAdapter(dxgi, &adapter);
+    IDXGIDevice_Release(dxgi);
+    IDXGIAdapter_GetDesc(adapter, &desc);
+    IDXGIAdapter_Release(adapter);
+    open.luid = desc.AdapterLuid;
+    if (open_luid(&open)) return E_HANDLE;
+    query.adapter = open.adapter;
+    query.type = 13;                /* KMTQAITYPE_DRIVERVERSION */
+    query.data = &version;
+    query.size = sizeof(version);
+    first = ask(&query);
+    query.type = 11;                /* KMTQAITYPE_CHECKDRIVERUPDATESTATUS */
+    query.data = &updating;
+    second = ask(&query);
+    close(&open.adapter);
+    printf("composition: driver model %d, being replaced %d\n", version, updating);
+    return !first && !second && version >= 1000 && !updating ? S_OK : E_FAIL;
+}
+
 int main(void)
 {
     D3D_FEATURE_LEVEL level;
@@ -326,6 +362,7 @@ int main(void)
     hr_ok(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
             D3D11_SDK_VERSION, &device, &level, &context), "Direct3D");
     if (device) hr_ok(ID3D11Device_GetCreationFlags(device) == D3D11_CREATE_DEVICE_BGRA_SUPPORT ? S_OK : E_FAIL, "how it was made");
+    if (device) hr_ok(driver_model(device), "the driver model");
     hr_ok(CreateDXGIFactory1(&IID_IDXGIFactory2, (void **)&factory), "DXGI");
     if (!device || !factory || !(red = chain(100, 100, 1.0f, 0.0f, 0.0f))) goto done;
 
