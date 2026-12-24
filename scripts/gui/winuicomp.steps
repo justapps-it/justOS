@@ -23,11 +23,11 @@ wait 20
 shot winuicomp2
 wait 35
 # What Microsoft's libraries say of themselves: each kind of event once, then the errors, then the start.
-serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/wc.log | grep -a 'level' | grep -a -v 922cdcf3 | sed 's/^.*:etw:[a-z_]* //' | sort | uniq -c | sort -rn | head -n 150 | cut -c1-160"
+serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/wc.log | grep -a 'level' | grep -a -v 922cdcf3 | sed 's/^.*:etw:[a-z_]* //; s/, level.*//' | sort | uniq -c | sort -rn | head -n 150 | cut -c1-160"
 wait 6
-serial ./sh -c "echo etwerrors; grep -a -A 14 -i -E ':etw:.*(error|fail|warn)' /home/wc.log | cut -c1-200 | head -n 260"
+serial ./sh -c "echo etwerrors; grep -a -i -E ':etw:.*(error|fail|warn)' /home/wc.log | cut -c1-600 | head -n 120"
 wait 10
-serial ./sh -c "echo etwlast; grep -a -E ':(etw|dcomp|dxgi):' /home/wc.log | sed 's/:fixme:/:fxm:/' | cut -c1-170 | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|PartA_Priv|Version|SDKChannel|IsDebugging|SessionGuid' | grep -a -v -F '    \"\" ' | tail -n 850"
+serial ./sh -c "echo etwlast; grep -a -E ':(etw|dcomp|dxgi):' /home/wc.log | sed 's/:fixme:/:fxm:/' | cut -c1-290 | grep -a -v -E 'IsCurrent|AddRef|Release|QueryInterface|922cdcf3|0ae962db' | tail -n 850"
 wait 20
 serial ./sh -c "echo wclog; grep -a -v -E 'winediag|init_peb|find_builtin|AlpcGetHeaderSize|AlpcGetMessageAttribute|AlpcInitializeMess|GetCurrentProcessorNumberEx|EtwEventSetInformation' /home/wc.log | sed 's/:fixme:/:fxm:/' | uniq | grep -v trace_argument | tail -n 60 | cut -c1-210"
 wait 20

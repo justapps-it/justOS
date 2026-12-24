@@ -13,7 +13,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
  
  LPCSTR debugstr_us( const UNICODE_STRING *us )
  {
-@@ -292,13 +293,123 @@
+@@ -292,13 +293,132 @@
      return ERROR_SUCCESS;
  }
  
@@ -80,6 +80,8 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
 +{
 +    const char *meta = NULL, *end = NULL;
 +    const GUID *provider = get_event_provider( handle );
++    char line[900];
++    int len;
 +    ULONG i;
 +
 +    if (!TRACE_ON(etw)) return;
@@ -91,19 +93,23 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
 +        end = meta + data[1].Size;
 +        meta += sizeof(WORD);
 +        while (meta < end && *meta++ & 0x80);
-+        TRACE_(etw)( "%s: %s, level %u\n", debugstr_a( name ), debugstr_an( meta, strnlen( meta, end - meta )), descriptor->Level );
++        len = _snprintf( line, sizeof(line) - 1, "%s: %s, level %u:", debugstr_a( name ),
++                         debugstr_an( meta, strnlen( meta, end - meta )), descriptor->Level );
 +        meta += strnlen( meta, end - meta ) + 1;
 +        data += 2;
 +        count -= 2;
 +    }
-+    else TRACE_(etw)( "%s: event %u, task %u, opcode %u, level %u\n", debugstr_guid( provider ), descriptor->Id,
-+                      descriptor->Task, descriptor->Opcode, descriptor->Level );
++    else len = _snprintf( line, sizeof(line) - 1, "%s: event %u, task %u, opcode %u, level %u:", debugstr_guid( provider ),
++                          descriptor->Id, descriptor->Task, descriptor->Opcode, descriptor->Level );
 +
-+    for (i = 0; i < count && i < 24; i++)
++    for (i = 0; i < count && i < 40; i++)
 +    {
 +        const char *name = "";
 +        BYTE type = 0, flags;
++        int value;
 +
++        if (len < 0 || len >= sizeof(line) - 1) break;
++        if (LOBYTE(data[i].Reserved) == 2) continue;  /* the provider's name */
 +        while (meta && meta < end)
 +        {
 +            name = meta;
@@ -123,8 +129,11 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
 +            if ((flags == 0x40 || type == 14 || type == 22 || type == 23) && data[i].Size == sizeof(WORD) && i + 1 < count) i++;
 +            break;
 +        }
-+        TRACE_(etw)( "    %s %s\n", debugstr_a( name ), debugstr_event_data( &data[i], type ));
++        value = _snprintf( line + len, sizeof(line) - 1 - len, *name ? " %s=%s" : " %s%s", name, debugstr_event_data( &data[i], type ));
++        len = value < 0 ? -1 : len + value;
 +    }
++    line[sizeof(line) - 1] = 0;
++    TRACE_(etw)( "%s\n", line );
 +}
 +
  /******************************************************************************
@@ -138,7 +147,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
  }
  
  /******************************************************************************
-@@ -312,6 +423,16 @@
+@@ -312,6 +432,16 @@
      if (!handle) return ERROR_INVALID_PARAMETER;
  
      *handle = 0xdeadbeef;
@@ -155,7 +164,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
      return ERROR_SUCCESS;
  }
  
-@@ -350,6 +471,11 @@
+@@ -350,6 +480,11 @@
  ULONG WINAPI EtwEventWriteTransfer( REGHANDLE handle, PCEVENT_DESCRIPTOR descriptor, LPCGUID activity,
                                      LPCGUID related, ULONG count, PEVENT_DATA_DESCRIPTOR data )
  {
@@ -167,7 +176,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
      FIXME("%s, %p, %s, %s, %lu, %p: stub\n", wine_dbgstr_longlong(handle), descriptor,
            debugstr_guid(activity), debugstr_guid(related), count, data);
      return ERROR_SUCCESS;
-@@ -429,7 +555,7 @@
+@@ -429,7 +564,7 @@
  BOOLEAN WINAPI EtwEventEnabled( REGHANDLE handle, const EVENT_DESCRIPTOR *descriptor )
  {
      WARN("(%s, %p): stub\n", wine_dbgstr_longlong(handle), descriptor);
@@ -176,7 +185,7 @@ diff --git a/dlls/ntdll/misc.c b/dlls/ntdll/misc.c
  }
  
  /******************************************************************************
-@@ -438,6 +564,11 @@
+@@ -438,6 +573,11 @@
  ULONG WINAPI EtwEventWrite( REGHANDLE handle, const EVENT_DESCRIPTOR *descriptor, ULONG count,
      EVENT_DATA_DESCRIPTOR *data )
  {
