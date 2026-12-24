@@ -13,6 +13,10 @@ pub mod templates;
 #[cfg(test)]
 mod tests;
 
+/// Bytes of BAR 0 the driver reaches: the analog registers are above the
+/// first 64 KiB.
+pub const WINDOW: usize = 0x20000;
+
 /// The AR9485 boards, as PCI subsystem ids, that do not stand PCIe stopping
 /// its PLL (`ATH9K_PCI_NO_PLL_PWRSAVE` in Linux).
 pub const NO_PLL_POWERSAVE: [(u16, u16); 17] = [

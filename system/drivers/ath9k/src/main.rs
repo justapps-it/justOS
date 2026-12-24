@@ -41,7 +41,7 @@ justdrv::driver! {
 /// The card's registers.
 pub(crate) struct Regs(pub(crate) Mmio);
 
-/// Bytes of BAR 0 that hold registers.
+/// Bytes of BAR 0 that hold the registers of the AR9002 family.
 const BAR_SIZE: usize = 0x10000;
 
 impl Io for Regs {
@@ -113,8 +113,9 @@ fn probe(dev: &DeviceInfo) -> Status {
         dev.subsystem
     );
     let bar = dev.resources[0];
-    if bar.kind != RES_MEMORY || (bar.size as usize) < BAR_SIZE {
-        justdrv::warn!("stage 1 failed: BAR 0 is not 64 KiB of memory");
+    let window = if chip.is_some() { BAR_SIZE } else { ar9003::WINDOW };
+    if bar.kind != RES_MEMORY || (bar.size as usize) < window {
+        justdrv::warn!("stage 1 failed: BAR 0 is not {} KiB of memory", window >> 10);
         return E_IO;
     }
     let pci = Pci(dev.id);
@@ -125,7 +126,7 @@ fn probe(dev: &DeviceInfo) -> Status {
     if v & 0x0000_ff00 != 0 {
         pci.write32(0x40, v & 0xffff_00ff);
     }
-    let Some(map) = Mmio::map(bar.base, BAR_SIZE) else { return E_NOMEM };
+    let Some(map) = Mmio::map(bar.base, window) else { return E_NOMEM };
 
     let Some(mut card) = attach(Regs(map), chip, dev) else { return E_IO };
 

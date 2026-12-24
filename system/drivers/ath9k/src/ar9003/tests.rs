@@ -177,6 +177,7 @@ fn chip(stuck: bool) -> Chip {
 
 impl Io for Chip {
     fn read(&self, reg: u32) -> u32 {
+        assert!((reg as usize) < super::WINDOW, "{reg:#x}");
         let v = self.regs.borrow().get(&reg).copied().unwrap_or(0);
         match reg {
             r::AR_SREV => 0x240 << 12 | 1 << 8 | 0xff,
@@ -199,6 +200,7 @@ impl Io for Chip {
         }
     }
     fn write(&self, reg: u32, value: u32) {
+        assert!((reg as usize) < super::WINDOW, "{reg:#x}");
         self.regs.borrow_mut().insert(reg, value);
     }
     fn delay_us(&self, _us: u32) {}
