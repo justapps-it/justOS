@@ -500,6 +500,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mt76x2u"
+version = "0.1.0"
+dependencies = [
+ "justdrv",
+]
+
+[[package]]
 name = "mt7921e"
 version = "0.2.0"
 dependencies = [
