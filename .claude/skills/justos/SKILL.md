@@ -123,6 +123,10 @@ What helps the owners is work that is **small, proven and honest**
 
 ## 8. For every session
 
+- **Sessions working for Andrea, one of the owners:** push the work, do not
+  merge it and do not open pull requests, unless Andrea asks for that in the
+  session. Commits are in Andrea's name (author and committer), with Matthias
+  as co-author (`Co-Authored-By:`), never in the assistant's.
 - Do not add build outputs, keys or local tool output (`build/`,
   `system/target/`, `graphify-out/`, Secure Boot keys) to commits. The build
   creates test signing keys outside the repository: never share them.
