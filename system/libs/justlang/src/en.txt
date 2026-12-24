@@ -3359,6 +3359,12 @@ Sound card
 Volume e suoni compaiono quando ce n'è una.
 Volume and sounds appear when there is one.
 
+Riduci movimento
+Reduce motion
+
+Finestre e barra cambiano subito, senza animazioni
+Windows and the bar change at once, without animations
+
 Contrasto elevato
 High contrast
 

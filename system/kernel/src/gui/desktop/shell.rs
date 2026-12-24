@@ -5363,7 +5363,7 @@ impl Desktop {
                 let old = was.iter().find(|(k, _)| *k == kind)?.1;
                 (old != x).then_some((kind, (old - x) as f32, now))
             });
-            self.sh.dock_slides = slides.collect();
+            self.sh.dock_slides = if justshell::anim::reduced() { Vec::new() } else { slides.collect() };
         }
         self.damage_bar(l);
     }
@@ -5417,6 +5417,7 @@ impl Desktop {
             && !self.bar_hidden()
             && self.carry.is_none()
             && self.dock_moving().is_none()
+            && !justshell::anim::reduced()
         {
             let g = self.sh.bar.final_geometry();
             let bar = self.geom_rect(g);

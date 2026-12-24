@@ -3362,6 +3362,12 @@ Soundkarte
 Volume e suoni compaiono quando ce n'è una.
 Lautstärke und Töne erscheinen, wenn eine da ist.
 
+Riduci movimento
+Bewegung reduzieren
+
+Finestre e barra cambiano subito, senza animazioni
+Fenster und Leiste ändern sich sofort, ohne Animationen
+
 Contrasto elevato
 Hoher Kontrast
 

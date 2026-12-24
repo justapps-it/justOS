@@ -258,7 +258,7 @@ impl Popup {
             .clamp(230, 420);
         let h = items.iter().map(|(_, a)| if a.is_some() { 34 } else { 11 }).sum::<i32>() + 12;
         let rect = Rect::new(x.min(area.right() - w - 10).max(area.x + 10), y, w, h);
-        Popup { kind: PopupKind::Menu, rect, items, anim: Anim::new(140), up: false, settled: false, sel: None, of: None }
+        Popup { kind: PopupKind::Menu, rect, items, anim: Anim::motion(140), up: false, settled: false, sel: None, of: None }
     }
 
     /// The same popup, moved to end `gap` above `top` and unfolding upwards.
@@ -1000,7 +1000,7 @@ impl Desktop {
             self.backdrop.give(kept);
         }
         l.damage_over(at);
-        self.fx.push(Fx { id, kind, anim: Anim::new(Fx::ms(kind)), snap, at, dock, last: at });
+        self.fx.push(Fx { id, kind, anim: Anim::motion(Fx::ms(kind)), snap, at, dock, last: at });
     }
 
     fn open(&mut self, l: &mut Looper, mut app: Box<dyn App>, single: bool) -> u32 {
@@ -1075,7 +1075,7 @@ impl Desktop {
     }
 
     fn bounce_icon(&mut self, kind: &str) {
-        self.bounce = Some((String::from(kind), Anim::new(650)));
+        self.bounce = Some((String::from(kind), Anim::motion(650)));
     }
 
     /// Where a new window `w` x `h` goes in `area`: in the middle (a little
@@ -1410,7 +1410,7 @@ impl Desktop {
                 Some(n) if s.off.abs() > w / 5 => n,
                 _ => (0, space),
             };
-            s.settle = Some((Anim::new(SWIPE_SETTLE_MS), s.off, to, then));
+            s.settle = Some((Anim::motion(SWIPE_SETTLE_MS), s.off, to, then));
         } else {
             let open = if s.was_open { s.shown > 700 } else { s.shown > 300 };
             let shown = s.shown;
@@ -1483,7 +1483,7 @@ impl Desktop {
             let (pic, at) = w.snapshot(&self.blur, Some(w.id) == focused, None);
             snaps.push((w.id, shrink(pic, half), at, w.rect));
         }
-        self.overview = Some(Overview { anim: Anim::new(460), closing: false, settled: false, snaps, held: None, follow: None });
+        self.overview = Some(Overview { anim: Anim::motion(460), closing: false, settled: false, snaps, held: None, follow: None });
         l.damage(self.screen());
     }
 
@@ -1491,7 +1491,7 @@ impl Desktop {
         if let Some(o) = &mut self.overview {
             if !o.closing {
                 o.closing = true;
-                o.anim = Anim::new(300);
+                o.anim = Anim::motion(300);
                 o.held = None;
             }
         }
@@ -1825,7 +1825,7 @@ impl Desktop {
                         self.damage_bar(l);
                     }
                     Some(icon) => self.bounce_icon(&icon),
-                    None => self.bounce = Some((format!("@{}", s.key), Anim::new(900))),
+                    None => self.bounce = Some((format!("@{}", s.key), Anim::motion(900))),
                 }
             }
             Err(e) => self.notify(l, s.name, format!("Non si è potuto avviare: {}", e.as_str()), String::from("window")),

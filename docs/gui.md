@@ -510,7 +510,12 @@ averli chiesti. La finestra della domanda è in `gui/apps/prompt.rs`.
 La sezione *Accessibilità* ha il **contrasto elevato** (finestre opache,
 testo bianco o nero pieno, bordi più netti, nel tema chiaro e in quello
 scuro), la dimensione dell'interfaccia, la lente d'ingrandimento (spenta,
-2×, 3×, 4×) e «Apri» per la tastiera su schermo.
+2×, 3×, 4×) e «Apri» per la tastiera su schermo. **Riduci movimento**
+(`less-motion=on` nelle impostazioni) toglie le animazioni: finestre, barra,
+launchpad e panoramica cambiano subito e le icone del dock non si ingrandiscono
+né rimbalzano; restano le dissolvenze e ciò che dura per farsi leggere, come
+le notifiche. Lo decidono `justshell::anim::reduced` per le curve e
+`Anim::motion` per il resto.
 
 La sezione *Bluetooth* ha l'adattatore con il suo interruttore, «Cerca»
 (otto secondi, BR/EDR e LE insieme) e i dispositivi: quelli associati

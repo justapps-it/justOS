@@ -80,6 +80,8 @@ pub struct Settings {
     pub auto_theme: bool,
     /// High contrast: opaque window backgrounds, stronger text and lines.
     pub contrast: bool,
+    /// Less motion: windows and the bar change at once.
+    pub less_motion: bool,
     /// The first start's notification about "Da Windows a justOS" was shown.
     pub welcomed: bool,
     /// The app chosen for a kind of file ([`super::apps::defaults`]): the
@@ -130,6 +132,7 @@ impl Default for Settings {
             accent: 0,
             auto_theme: false,
             contrast: false,
+            less_motion: false,
             welcomed: false,
             open_with: Vec::new(),
             bar_autohide: false,
@@ -182,6 +185,7 @@ fn apply(s: &Settings) {
     justkit::color::set_accent(s.accent);
     super::apps::wine_theme(true);
     super::ui::set_contrast(s.contrast);
+    justshell::anim::set_reduced(s.less_motion);
     super::pace::set_choice(s.fluidity);
     crate::host::set(&s.device_name);
     crate::time::set_zone(&s.timezone, s.rtc_utc);
@@ -255,6 +259,7 @@ fn load() -> Settings {
             "ip-gateway" => s.ip_gateway = String::from(v),
             "ip-dns" => s.ip_dns = String::from(v),
             "contrast" => s.contrast = v == "on",
+            "less-motion" => s.less_motion = v == "on",
             "welcomed" => s.welcomed = v == "yes",
             "bar" => s.bar_autohide = v == "autohide",
             "profiles" => s.profiles = v.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect(),
@@ -358,6 +363,9 @@ pub fn update(f: impl FnOnce(&mut Settings)) {
     }
     if s.accent != 0 {
         text.push_str(&format!("accent=#{:06X}\n", s.accent));
+    }
+    if s.less_motion {
+        text.push_str("less-motion=on\n");
     }
     if s.contrast {
         text.push_str("contrast=on\n");

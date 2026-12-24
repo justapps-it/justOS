@@ -343,7 +343,7 @@ impl Photos {
             self.photos[i].dims = Some((img.w, img.h));
             fit(&img, st.w, st.h)
         });
-        self.open = Some(Open { i, img, stage: (st.w, st.h), anim: Anim::new(220) });
+        self.open = Some(Open { i, img, stage: (st.w, st.h), anim: Anim::motion(220) });
         self.sel = self.shown().iter().position(|&n| n == i);
     }
 
