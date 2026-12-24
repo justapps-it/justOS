@@ -15,7 +15,8 @@ dettagli solo sulla porta seriale.
    di puntini che mostra a che punto sei e uno scorrimento di 200 ms tra un
    passo e l'altro:
    1. *Benvenuto* (pulsante **INIZIA**; la lingua per ora è solo l'italiano);
-   2. *Tastiera*: Italiano o English (US), con un campo per provarla;
+   2. *Tastiera*: Italiano, English (US), Deutsch o فارسی (persiano), con
+      un campo per provarla;
    3. *Rete*: per ogni scheda trovata mostra "Connesso" con l'indirizzo DHCP,
       "Cerco la rete…" oppure "Nessuna risposta" con il pulsante **Riprova**
       (rifà il DHCP); una riga dice se *Internet funziona* o c'è la *Rete
@@ -225,7 +226,7 @@ Presa a modello da macOS:
   altro doppio clic la riporta com'era). Si ridimensionano da tutti e
   quattro i lati e gli angoli (otto maniglie), fino a 460 × 320 al minimo.
   Ridotta, la finestra si piega a **genio** dentro la sua icona nella barra
-  (450 ms) e ne riesce allo stesso modo. A **schermo intero** (il pulsante
+  (380 ms) e ne riesce allo stesso modo. A **schermo intero** (il pulsante
   centrale o **F11**) la finestra prende tutto lo schermo e la barra si
   nasconde: torna portando il puntatore sul bordo in basso o premendo da
   solo il tasto logo; Esc o F11 escono. **Alt+Tab** passa alla finestra
@@ -319,8 +320,8 @@ tramite `justui::ui`.
   (`justkit::corners`).
 - **Il gioco degli angoli** (`justkit::group_corners`): nei gruppi di
   pulsanti (la barra laterale di File, Impostazioni e Negozio, i controlli
-  segmentati) l'elemento scelto diventa una pillola bianca e gli angoli dei
-  vicini si piegano verso di lui.
+  segmentati) l'elemento scelto è una pillola di vetro più chiaro e gli
+  angoli dei vicini si piegano verso di lui.
 - **Controlli**: il pulsante principale è una pillola bianca con il testo
   nero, gli altri bianchi trasparenti con una linea sottile, quello
   pericoloso rosso tenue (`ui::button`, `button_danger`); l'interruttore ha
@@ -340,8 +341,8 @@ tramite `justui::ui`.
 
 Le tavolozze sono due, `ui::DARK` e `ui::LIGHT`. Il tema si sceglie in
 Impostazioni → Aspetto (*Scuro* o *Chiaro*, `theme=light` in
-`settings.txt`) e vale solo per le finestre delle app di sistema e i loro
-menu: la barra, il dock, i widget e la schermata di blocco restano scuri.
+`settings.txt`) e vale per le finestre delle app di sistema, i loro menu, la
+barra dinamica e i widget.
 In `justkit::color` ci sono la scelta (`set_light`) e un interruttore,
 `themed`, che `Window::draw` e il disegno dei menu accendono mentre
 disegnano; `light()` è vero solo con tutti e due. I colori «bianchi a una
@@ -357,6 +358,28 @@ justScript lo controllano ogni due secondi e si ridisegnano quando cambia
 (`arc_vm::theme::set_light`: le parole dei colori, `text`, `muted`,
 `content`..., diventano quelle chiare). Ai programmi GTK il kernel dà il
 tema `justOS` (vedi [compat.md](compat.md)), che resta scuro.
+
+### Persiano e arabo
+
+I caratteri sono disegnati lettera per lettera, quindi un testo in persiano
+o in arabo passa prima da `justgfx::rtl`: le lettere prendono la forma che
+hanno accanto alle vicine (le *presentation forms* di Unicode) e la riga va
+nell'ordine in cui si legge, da destra a sinistra, con i numeri e le parole
+latine nel loro verso (l'algoritmo UAX #9, senza gli inserti espliciti). Lo
+fanno da sé `Fonts::draw`, `width`, `fit` e `wrap`; chi disegna un cursore usa
+`text::caret`, non la larghezza del testo. Le lettere stanno in un atlante a
+parte (`sys:/system/gui/persian.bin`), letto la prima volta che un testo ne ha
+bisogno: chi non le usa non occupa memoria. Nel Terminale ogni lettera sta
+nella sua cella, da sinistra a destra e staccata.
+
+Con la tastiera persiana **Alt+Maiusc** (premuti e lasciati, senza altri
+tasti) passa alle lettere latine e torna indietro; con Ctrl, Alt o il tasto
+Just le lettere sono quelle latine, così le scorciatoie restano le stesse. La
+barra dice «Tastiera persiana» o «Tastiera inglese», e il campo della password
+sulla schermata di blocco ha accanto فا o EN. Le cifre persiane valgono come le
+altre in un PIN. Con le altre tastiere Alt+Maiusc non fa niente.
+
+### Le funzioni dei colori
 
 I colori si leggono con le funzioni di `ui`: `ui::text()`, `text_dim()`,
 `text_faint()`, `well()`, `pane()`, `line()`, `sheen()`, `sel()`,
@@ -535,7 +558,7 @@ l'azione in `act`. Se cambia qualcosa dei colori, `act` restituisce
 La scrivania ha una sola superficie di sistema: la **barra dinamica**, in
 basso al centro dello schermo principale, a 28 unità dal bordo. Non ci sono
 altri pannelli: quando succede qualcosa la barra **cambia forma** (larghezza,
-altezza e raggio degli angoli, 520 ms con un leggero rimbalzo) e il suo
+altezza e raggio degli angoli, 600 ms con un leggero rimbalzo) e il suo
 contenuto si scambia (quello che esce sbiadisce in 200 ms e si rimpicciolisce
 del 3%, quello che entra aspetta 80 ms e cresce fino alla misura piena).
 Disegno e misure vengono da `docs/design/dynamic-bar/` (il documento e la
@@ -615,11 +638,11 @@ si vedono meno fotogrammi ma l'animazione dura uguale.
 |---|---|
 | finestra che si apre | cresce dal 86% e compare in dissolvenza |
 | finestra che si chiude | si rimpicciolisce e svanisce |
-| riduci / riapri | la finestra si piega a genio nella sua icona della barra e ne esce (450 ms) |
+| riduci / riapri | la finestra si piega a genio nella sua icona della barra e ne esce (380 ms) |
 | ingrandisci / ripristina | la finestra si allarga fino alla barra (o a tutto lo schermo) e torna |
 | launchpad | lo sfondo si sfoca sotto un velo, la barra diventa la ricerca |
 | dock | rimbalzo dell'icona all'avvio di un'app |
-| barra dinamica | cambia forma in 520 ms con un leggero rimbalzo, il contenuto si scambia in dissolvenza; a schermo intero scende sotto il bordo e risale |
+| barra dinamica | cambia forma in 600 ms con un leggero rimbalzo, il contenuto si scambia in dissolvenza; a schermo intero scende sotto il bordo e risale |
 | menu | si aprono in un attimo, dalla barra verso l'alto |
 | notifiche | la barra diventa la notifica e poi torna il dock |
 | vista d'insieme | le finestre scivolano dal loro posto alla griglia, i desktop scendono dall'alto |
@@ -934,6 +957,10 @@ servono.
   `sys:/system/fonts.bin` per i programmi. Con `--sharp` gli stessi
   caratteri al doppio della misura (`fonts@2x.bin.gz`, per gli schermi ad
   alta densità; i programmi lo trovano in `sys:/system/fonts@2x.bin`).
+  Con `--persian` le lettere persiane e arabe che vanno con quei caratteri
+  (`rootfs/system/gui/persian.bin` e `persian@2x.bin`): da Noto Sans Arabic
+  (il pacchetto `fonts-noto-core` di Debian), quelle del Terminale da DejaVu
+  Sans Mono.
   Allo va anche in `/usr/share/fonts/truetype/justos` per i programmi Linux
   (il tema GTK e Wine lo usano).
 - `gen_pixicons.py` → `rootfs/system/gui/icons.qoi`: le icone di app,

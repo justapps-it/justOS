@@ -9,6 +9,8 @@
 
 extern crate alloc;
 
+pub mod volume;
+
 use alloc::vec;
 use alloc::vec::Vec;
 

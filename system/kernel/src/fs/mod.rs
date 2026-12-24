@@ -432,7 +432,7 @@ fn changed(v: &Volume) -> Result<()> {
         crate::task::spawn("fs-flush", || loop {
             crate::task::sleep_ms(1000);
             for v in volumes() {
-                flush_volume(&v);
+                let _ = flush_volume(&v); // It has said so.
             }
         });
     }
@@ -479,7 +479,7 @@ pub fn start_reclaim() {
 /// Writes out what changed on the volume and has its disk make it durable.
 /// Only the writing holds the volume: a disk takes a while to empty its
 /// cache, and programs like Firefox fsync many times a second.
-fn flush_volume(v: &Volume) {
+fn flush_volume(v: &Volume) -> Result<()> {
     if v.dirty.swap(false, Ordering::SeqCst) {
         let written = v.fs.lock().write_back();
         let flushed = match (&written, &v.disk) {
@@ -488,8 +488,10 @@ fn flush_volume(v: &Volume) {
         };
         if let Err(e) = flushed {
             crate::warn!("fs", "{}: {e}", v.name);
+            return Err(e);
         }
     }
+    Ok(())
 }
 
 // ----------------------------------------------------------------------------
@@ -584,10 +586,8 @@ pub fn touched(path: &Path, mask: u32) {
 }
 
 /// Makes what was written to the volume of `path` reach the disk (fsync).
-pub fn flush(path: &Path) {
-    if let Ok(v) = vol(path) {
-        flush_volume(&v);
-    }
+pub fn flush(path: &Path) -> Result<()> {
+    vol(path).map_or(Ok(()), |v| flush_volume(&v))
 }
 
 // ----------------------------------------------------------------------------

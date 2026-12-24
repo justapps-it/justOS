@@ -207,7 +207,11 @@ pub fn sys_fsync(fd: i32) -> i64 {
     let Some(d) = get(fd) else { return -err::EBADF };
     if let Kind::File { path, .. } = &d.kind {
         super::mm::sync_file(path);
-        crate::fs::flush(path);
+        // A database trusts this answer: a disk that did not write must
+        // not pass for one that did.
+        if let Err(e) = crate::fs::flush(path) {
+            return -errno(user::fs_error(e));
+        }
     }
     0
 }

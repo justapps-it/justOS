@@ -197,7 +197,7 @@ pub fn panel(c: &mut Canvas, r: Rect, rad: i32) {
 /// just UI's rows.
 pub fn well_pane(c: &mut Canvas, r: Rect, rad: i32) {
     c.fill_round(r, rad, pane());
-    c.stroke_round(r, rad, 1, 0x14FF_FFFF);
+    c.stroke_round(r, rad, 1, justkit::color::fg_pm(78));
 }
 
 /// A tile: a rounded rectangle with a vertical gradient (`grad`: top,

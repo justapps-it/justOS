@@ -110,6 +110,11 @@
 #  - kernelbase-process-group-affinity.patch: GetProcessGroupAffinity
 #    answers group 0, the only one; Java warned at start that the call is
 #    not implemented;
+#  - winui3-windows-zz-linker.patch: the linking of shader libraries, which WinUI's
+#    compositor makes its pixel shaders with;
+#  - failfast-zz-where.patch: where the error of a program that ends itself was;
+#  - gdi32-zz-adapter-info.patch: the display driver's model, which WinUI's
+#    compositor asks for before it draws;
 #  - gdi32-d3dkmt-scheduling-priority.patch:
 #    D3DKMTSetProcessSchedulingPriorityClass and its Get counterpart, which
 #    OBS Studio calls once Direct3D 11 is up (it stopped there);
@@ -169,6 +174,7 @@
 #    under a finger (there are none), which Paint.NET calls for each window;
 #  - winui3-windows-zz-own-message.patch: a message sent to a window of the
 #    same thread, as WinUI's queues wake themselves, waits its turn;
+#    ScheduleDispatchNotification (user32's 2582) answers as on Windows;
 #  - winui3-windows-zz-start.patch: what WinUI asks for as a program starts:
 #    CoreApplication, the program's languages, whether there is a keyboard
 #    (twinapi.appcore, windows.globalization, windows.ui);
@@ -176,8 +182,25 @@
 #    IAgileObject (combase): .NET's WinRT asked for one without end;
 #  - winui3-windows-zz-coreui.patch: CoreUICreate, which WinUI opens a port for
 #    Visual Studio with (coremessaging), and user32's function 2582;
-#  - winui3-windows-zz-input-window.patch: user32's function 2582, for the
-#    window WinUI takes its input with;
+#  - winui3-windows-zz-dcomp-shared.patch: the handle of a visual that WinUI's own
+#    compositor shares with dcomp;
+#  - winui3-windows-zz-input-sink.patch: win32u makes what the input over a
+#    WinUI content goes to (only its Windows side: the system calls and their
+#    numbers stay those of Debian's win32u.so);
+#  - dxgi-zz-adapters-changed.patch: a program can ask to hear of new graphics
+#    cards (WinUI's compositor, before every picture);
+#  - dxgi-zz-frames.patch: a program can wait for the screen's next picture, and
+#    ask to hear when its window is covered (WinUI's compositor does both);
+#  - winui3-windows-zz-in-destroy.patch: a window that is being destroyed says so
+#    (the buttons of WinUI's title bar);
+#  - ntdll-zz-etw-log.patch: WINEDEBUG=+etw logs the events programs write of
+#    themselves;
+#  - d3d11-zz-creation-flags.patch: a graphics device says how it was made (WinUI
+#    asks before it draws);
+#  - winui3-windows-zz-point-dpi.patch: a point of the screen in another DPI
+#    awareness (WinUI's title bar);
+#  - winui3-windows-zz-zinput-site.patch: the place a WinUI window's input arrives
+#    at (windows.ui);
 #  - winui3-windows-zz-ports.patch: the context sent with an ALPC request comes
 #    back with its reply; WINEDEBUG=+alpc shows the messages;
 #  - winui3-windows-waits.patch: a wait completion packet lets its object go
@@ -285,6 +308,10 @@
 #    newer/d2d1-text-on-dc.patch: drawing on a GDI device context goes over
 #    what it has, also when begun through ID2D1DeviceContext (the black boxes
 #    behind the texts of Paint.NET's menus);
+#    newer/d2d1-zz-compositor.patch: an interface of the factory that the
+#    Windows App SDK's compositor (every WinUI 3 window) must find to start;
+#    newer/d2d1-zzz-compositor-device.patch: the Direct2D device that
+#    compositor asks that interface for, before it draws;
 #    newer/d2d1-shared-locks.patch: bitmaps of the locked pixels of a WIC
 #    bitmap (CreateSharedBitmap), with which Paint.NET draws its background;
 #
@@ -327,8 +354,8 @@ NEWER=11.23
 NEWER_SUM=b3eeee8837383b3eefb65e5b95851a2568d1dc54702cb100207dd0082b1a227f
 KHRONOS=khronos-api_4.6+git20220505-1_all.deb
 KHRONOS_SUM=8564a5c60381df8b5dd789429e1fcac88901401ec4da40acdf6d64ded227ca81
-DLLS="ntdll coremessaging gdi32 cryptnet shell32 ieframe user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11 mspatcha msi windows.storage.applicationdata dwrite bcp47langs d2d1 comctl32 uianimation windows.web uxtheme shcore powrprof windows.ui windows.globalization twinapi.appcore windowscodecs d3dcompiler_47 ninput dcomp profapi bcp47mrm elscore wintypes dwmapi apisetschema"
-DLLS32="ntdll shell32 dwrite riched20 d2d1 comctl32 uianimation"
+DLLS="ntdll coremessaging gdi32 cryptnet shell32 ieframe user32 advapi32 userenv uiautomationcore wintrust kernelbase rpcrt4 riched20 msxml3 sppc appxdeploymentclient combase ole32 kernel32 msvcp140_atomic_wait dxgi d3d11 mspatcha msi windows.storage.applicationdata dwrite bcp47langs d2d1 d3dcompiler_47 comctl32 uianimation windows.web uxtheme shcore powrprof windows.ui windows.globalization twinapi.appcore windowscodecs d3dcompiler_47 ninput dcomp win32u profapi bcp47mrm elscore wintypes dwmapi apisetschema"
+DLLS32="ntdll shell32 dwrite riched20 d2d1 d3dcompiler_47 comctl32 uianimation"
 PROGRAMS="cmd taskkill winemenubuilder services bcdboot"
 WIN32=$OUT/usr/lib/x86_64-linux-gnu/wine/i386-windows
 

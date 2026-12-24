@@ -409,6 +409,13 @@ in `scripts/test-install.sh`, fase 7.
    accanto a quello che c'è (consigliato) o su tutto il disco. Accanto,
    la conferma non chiede la casella perché non si cancella niente;
    finita l'installazione `BootNext` fa partire justOS al riavvio.
+   La conferma dice che cosa resta com'è («Windows 180 GB») e quanto prende
+   justOS. Se accanto non si può (disco MBR, avvio dal BIOS, niente spazio
+   libero, nessuna partizione EFI) la scelta resta, spenta, con il perché. I
+   file system degli altri sistemi si riconoscono dal contenuto
+   (`justpart::volume`: APFS, HFS+, btrfs, XFS, F2FS, LUKS, LVM, UFS, ZFS,
+   RedSea) e non si toccano mai. Restringere una partizione da qui non si
+   può: manca un modo provato di farlo senza rischiare i file.
 7. *Tornare a Windows.* Se il firmware ha una voce «Windows», il menu del
    logo ha «Riavvia in Windows» (con `BootNext`, una volta sola).
 

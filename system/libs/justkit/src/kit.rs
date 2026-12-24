@@ -619,7 +619,7 @@ impl<'a> Kit<'a> {
         let mid = r.y + r.h / 2;
         let mut x = r.x + ROW_PAD_X;
         if let Some(ch) = row.icon {
-            self.glyph(c, ch, 20, x, mid - 10, ROW_ICON);
+            self.glyph(c, ch, 20, x, mid - 10, row_icon());
             x += 20 + 14;
         }
         let end = r.right() - ROW_PAD_X - reserve;
@@ -809,22 +809,24 @@ impl<'a> Kit<'a> {
             }
             if f.focused && f.caret {
                 let (cx, cy) = match wrapped.last() {
-                    Some(l) => (inner.x + self.width(font, l) + 1, y - line),
+                    Some(l) => (inner.x + self.fonts.caret(font, l, l.len()) + 1, y - line),
                     None => (inner.x, top),
                 };
                 c.fill(Rect::new(cx, cy + 2, 1, line - 4), text());
             }
         } else {
             let w = justlang::raw(|| self.width(font, shown));
-            // The end of a long text stays in sight while typing.
-            let x = if w > inner.w - 2 { inner.right() - 2 - w } else { inner.x };
+            // The end of a long text stays in sight while typing (the left
+            // end already, for one from right to left).
+            let end = justlang::raw(|| self.fonts.caret(font, shown, shown.len()));
+            let x = if w > inner.w - 2 && end > 0 { inner.right() - 2 - w } else { inner.x };
             if shown.is_empty() {
                 self.text(c, font, inner.x, top, f.placeholder, faint());
             } else {
                 justlang::raw(|| self.text(c, font, x, top, shown, ink));
             }
             if f.focused && f.caret {
-                c.fill(Rect::new(x + w + 1, top + 2, 1, line - 4), text());
+                c.fill(Rect::new(x + if end == w { w + 1 } else { end }, top + 2, 1, line - 4), text());
             }
         }
         c.set_clip(old);

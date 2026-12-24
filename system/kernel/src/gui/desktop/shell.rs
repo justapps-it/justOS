@@ -339,6 +339,15 @@ fn wifi_icon() -> (&'static str, bool) {
     }
 }
 
+/// What the short message of the bar says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Said {
+    /// A notification came and "Non disturbare" kept it silent.
+    Silenced,
+    /// Alt+Shift changed the keyboard's alphabet.
+    Layout,
+}
+
 /// Which slider a drag moves.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Level {
@@ -528,6 +537,8 @@ pub(super) struct Shell {
     merge_at: u64,
     merge_from: Drop,
     level: Level,
+    /// What the bar's short message is about.
+    said: Said,
     /// The volume and the brightness last seen.
     pub levels: (u32, u32),
     pub battery: Option<(u8, bool)>,
@@ -664,6 +675,7 @@ impl Shell {
             merge_at: 0,
             merge_from: Drop::IN,
             level: Level::Volume,
+            said: Said::Silenced,
             levels: (crate::dev::audio::volume(), crate::gui::brightness()),
             battery: crate::acpi::power::battery(),
             battery_at: 0,
@@ -1495,7 +1507,7 @@ impl Desktop {
         } else {
             let q = text::fit(Font::Body, &self.sh.clip_query, f.right() - 14 - tx);
             text::draw(c, Font::Body, tx, ty, &q, th::white());
-            c.fill(Rect::new(tx + text::width(Font::Body, &q) + 1, f.y + 11, 2, f.h - 22), BRAND);
+            c.fill(Rect::new(tx + text::caret(Font::Body, &q, q.len()) + 1, f.y + 11, 2, f.h - 22), BRAND);
         }
         if self.sh.clips.is_empty() {
             let cy = f.bottom() + (CLIP_H - CLIP_FIELD.bottom() - 40) / 2;
@@ -1688,7 +1700,11 @@ impl Desktop {
         }
         if self.sh.pin_len > 0 {
             match k.key {
-                Key::Char(c) if c.is_ascii_digit() => self.pin_digit(l, Some(c as u8 - b'0')),
+                Key::Char(c) => {
+                    if let Some(d) = justgfx::rtl::latin_digit(c).to_digit(10) {
+                        self.pin_digit(l, Some(d as u8));
+                    }
+                }
                 Key::Backspace => self.pin_digit(l, None),
                 _ => {}
             }
@@ -1751,6 +1767,7 @@ impl Desktop {
     /// "Non disturbare" the bar only says that one came.
     pub(super) fn shell_notify(&mut self, l: &mut Looper, title: String, body: String, icon: String) {
         if self.quiet {
+            self.sh.said = Said::Silenced;
             self.transient(l, BarState::Silent, SILENT_MS);
             return;
         }
@@ -2980,6 +2997,13 @@ impl Desktop {
         if crate::acpi::kbdlight::take_changed() {
             self.show_hud(l, Level::Keyboard);
         }
+        if crate::dev::input::take_switched() {
+            self.sh.said = Said::Layout;
+            if !self.transient(l, BarState::Silent, SILENT_MS) {
+                // The password's field says it.
+                self.damage_bar(l);
+            }
+        }
         let now = ms();
         if self.sh.merge_at != 0 && self.merge_drop().is_none() {
             self.sh.merge_at = 0;
@@ -3857,12 +3881,17 @@ impl Desktop {
             BarState::Hud => self.draw_hud(c, o),
             BarState::Notify => self.draw_note(c, o),
             BarState::Silent => {
+                let (icon, said) = match self.sh.said {
+                    Said::Silenced => ("moon", "Notifica silenziata"),
+                    Said::Layout if crate::dev::input::layout().latin() => ("keyboard", "Tastiera inglese"),
+                    Said::Layout => ("keyboard", "Tastiera persiana"),
+                };
                 let (h, _) = text::metrics(Font::Title15);
-                let w = 30 + 10 + text::width(Font::Title15, "Notifica silenziata");
+                let w = 30 + 10 + text::width(Font::Title15, said);
                 let x = o.0 + (300 - w) / 2;
                 c.fill_circle(x + 15, o.1 + 28, 15, th::white());
-                icons::centered(c, "moon", 16, x + 15, o.1 + 28, th::ink());
-                text::draw(c, Font::Title15, x + 40, o.1 + (56 - h) / 2, "Notifica silenziata", th::white());
+                icons::centered(c, icon, 16, x + 15, o.1 + 28, th::ink());
+                text::draw(c, Font::Title15, x + 40, o.1 + (56 - h) / 2, said, th::white());
             }
             BarState::Music => {
                 // On its own dark violet, whatever the theme.
@@ -4002,7 +4031,11 @@ impl Desktop {
             0
         } else {
             // What was typed, as it is.
-            justlang::raw(|| text::draw(c, Font::Text17, x, y, &text::fit(Font::Text17, q, max), th::white()))
+            justlang::raw(|| {
+                let shown = text::fit(Font::Text17, q, max);
+                text::draw(c, Font::Text17, x, y, &shown, th::white());
+                text::caret(Font::Text17, &shown, shown.len())
+            })
         };
         c.fill(Rect::new(x + w + 1, o.1 + 20, 2, 20), th::white());
         let kr = Rect::new(o.0 + 540 - 18 - kw, o.1 + 18, kw, 24);
@@ -4114,11 +4147,18 @@ impl Desktop {
             text::draw(c, Font::Body, tx, f.y + (f.h - text::metrics(Font::Body).0) / 2, "Scrivi la password", th::t3());
             0
         } else {
-            let shown = text::fit(Font::Text17, &dots, f.w - 40);
+            let shown = text::fit(Font::Text17, &dots, f.w - 40 - 28);
             text::draw(c, Font::Text17, tx, f.y + (f.h - h) / 2, &shown, th::white())
         };
         if self.sh.ok_at == 0 {
             c.fill(Rect::new(tx + w + if w > 0 { 2 } else { -2 }, f.y + 12, 2, 20), th::white());
+        }
+        // Which alphabet the hidden letters are of, for who has two
+        // (Alt+Shift).
+        if !crate::dev::input::chosen_layout().latin() {
+            let now = if crate::dev::input::layout().latin() { "EN" } else { "فا" };
+            let y = f.y + (f.h - text::metrics(Font::Strong).0) / 2;
+            justlang::raw(|| text::draw_right(c, Font::Strong, f.right() - 16, y, now, th::t2()));
         }
         // The arrow.
         let a = Rect::new(o.0 + UNLOCK_FIELD_X + UNLOCK_FIELD_W + 8, o.1 + 10, 44, 44);

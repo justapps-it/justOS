@@ -188,15 +188,22 @@ pub fn check(t: &Target) -> Result<(u64, u64), String> {
     if t.disk.sector_size as usize != SECTOR && t.disk.sector_size != 4096 {
         return Err(format!("il disco ha settori da {} byte", t.disk.sector_size));
     }
+    if !t.gpt {
+        return Err(String::from("il disco ha partizioni di vecchio tipo (MBR), non GPT"));
+    }
+    if !efi::available() {
+        return Err(String::from("ora justOS è partito in modalità BIOS: riavvia e scegli la voce UEFI della chiavetta"));
+    }
     let gpt = Gpt::read(&t.disk)?;
     if gpt.esp().is_none() {
-        return Err(String::from("il disco non ha una partizione EFI: Windows non vi è installato in modalità UEFI"));
+        return Err(String::from("il disco non ha una partizione EFI: quello che c'è non parte in modalità UEFI"));
     }
-    let (first, sectors) = t.free.ok_or("sul disco non c'è spazio libero: fanne in Windows, riducendo C: con Gestione disco")?;
+    let (first, sectors) =
+        t.free.ok_or("sul disco non c'è spazio libero: creane riducendo una partizione (in Windows: Gestione disco, «Riduci volume»)")?;
     let need = (super::used() * 11 / 10 + ROOM) * 129 / 128;
     if sectors * (SECTOR as u64) < need {
         return Err(format!(
-            "lo spazio libero sul disco è {}, ne servono almeno {}: fanne di più in Windows, riducendo C: con Gestione disco",
+            "lo spazio libero sul disco è {}, ne servono almeno {}: creane riducendo una partizione (in Windows: Gestione disco, «Riduci volume»)",
             size_text(sectors * SECTOR as u64),
             size_text(need)
         ));
@@ -214,11 +221,6 @@ pub fn run(name: &str, code: &str, report: &mut dyn FnMut(&Progress)) -> Result<
         .ok_or_else(|| early(format!("{name} non è un disco su cui installare justOS")))?;
     if !t.code.eq_ignore_ascii_case(code) {
         return Err(early(format!("il codice di conferma per {} non è {code}: il disco è cambiato o il codice è sbagliato", t.disk.name)));
-    }
-    if !efi::available() {
-        return Err(early(String::from(
-            "per installare accanto a Windows justOS deve essere avviato in modalità UEFI (con il caricatore UEFI, che dà accesso alle voci di avvio del firmware)",
-        )));
     }
     let (part_lba, part_sectors) = check(&t).map_err(early)?;
     let part_sectors = part_sectors / 8 * 8;
