@@ -288,15 +288,10 @@ elencati: decide chi cura il design.
    mano. Potrebbero stare in `justkit`.
 5. **`WINDOW_RADIUS` (18) non è usato**: le finestre hanno 26.
 6. **Barre laterali** da 196 a 280 unità, una misura per app.
-7. **`gui.md` da aggiornare**: la barra dinamica cambia forma in 600 ms (dice
-   520) e la finestra si riduce in 380 (dice 450); la barra e i widget seguono
-   il tema (dice che restano scuri); l'elemento scelto di un gruppo è vetro
-   chiaro, non una pillola bianca. Anche il commento in testa a `gui/ui.rs`
-   dice che il tema chiaro non c'è più.
-8. **Nessuna impostazione «riduci movimento»** trovata nelle Impostazioni.
-9. **Colori scritti a mano nelle app**: `#60A5FA`, `#A78BFA`, `#FB923C`,
+7. **Nessuna impostazione «riduci movimento»** trovata nelle Impostazioni.
+8. **Colori scritti a mano nelle app**: `#60A5FA`, `#A78BFA`, `#FB923C`,
     `#FF3B30`, `#EF4444`, `#DC2626`, `#34C759`, `#8E8E93`. Alcuni sono scelte
     dell'app (le tinte di Disegno), altri sono rossi e verdi di stato che non
     passano da `DANGER` e `SUCCESS`.
-10. **Il colore del marchio.** `BRAND` è viola (`#8652FF`) e segna il cursore
+9. **Il colore del marchio.** `BRAND` è viola (`#8652FF`) e segna il cursore
     della ricerca e alcune scelte della scrivania; il logo è arancione.
