@@ -52,6 +52,7 @@ mod tty;
 mod unix;
 mod v4l2;
 pub mod wayland;
+mod xattr;
 
 use crate::arch::idt::TrapFrame;
 use crate::fs::Path;
@@ -86,6 +87,7 @@ pub mod err {
     pub const EBADF: i64 = 9;
     pub const ECHILD: i64 = 10;
     pub const EAGAIN: i64 = 11;
+    pub const ENODATA: i64 = 61;
     pub const EOVERFLOW: i64 = 75;
     pub const ENOMEM: i64 = 12;
     pub const EACCES: i64 = 13;
@@ -1072,6 +1074,7 @@ fn may_wait(n: u64) -> bool {
 fn traced_path(n: u64, a: &[u64; 6]) -> String {
     let ptr = match n {
         2 | 4 | 6 | 21 | 59 | 80 | 82 | 83 | 84 | 85 | 87 | 89 | 90 => a[0],
+        188 | 189 | 191 | 192 | 194 | 195 | 197 | 198 => a[0],
         257 | 258 | 262 | 263 | 264 | 267 | 268 | 269 | 316 | 332 | 439 | 452 => a[1],
         266 => a[2],
         _ => return String::new(),
@@ -1224,9 +1227,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         47 => sock::sys_recvmsg(fd0, a[1], a[2]),
         299 => sys_mmsg(fd0, a[1], a[2], a[3], false), // recvmmsg
         307 => sys_mmsg(fd0, a[1], a[2], a[3], true),  // sendmmsg
-        // Extended attributes: the volumes keep none (as a file system
-        // without them answers).
-        188..=199 => -err::EOPNOTSUPP,
+        188..=199 => xattr::call(n - 188, &a), // setxattr ... fremovexattr
         48 => sock::sys_shutdown(fd0, a[1]),
         49 => sock::sys_bind(fd0, a[1], a[2]),
         50 => sock::sys_listen(fd0, a[1]),

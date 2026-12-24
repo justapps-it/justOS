@@ -721,6 +721,32 @@ pub fn set_mode(path: &Path, mode: u16) -> Result<()> {
     changed(&v)
 }
 
+/// The extended attributes of what `path` names (`follow`: through a link at
+/// its end); None on a volume that keeps none.
+pub fn xattrs(path: &Path, follow: bool) -> Result<Option<justfs::Xattrs>> {
+    let v = vol(path)?;
+    let mut fs = v.fs.lock();
+    let id = find(&v, &mut fs, &path.inner, if follow { Follow::Yes } else { Follow::No })?;
+    fs.xattrs(id)
+}
+
+/// Has `edit` change the extended attributes of what `path` names (through
+/// links): they are written if it answers 0. Its answer, or None on a volume
+/// that keeps none.
+pub fn edit_xattrs(path: &Path, edit: impl FnOnce(&mut justfs::Xattrs) -> i64) -> Result<Option<i64>> {
+    let v = vol(path)?;
+    let mut fs = v.fs.lock();
+    let id = find(&v, &mut fs, &path.inner, Follow::Yes)?;
+    let Some(mut list) = fs.xattrs(id)? else { return Ok(None) };
+    let answer = edit(&mut list);
+    if answer == 0 {
+        fs.set_xattrs(id, &list)?;
+        tell_path(&v, &mut fs, &path.inner, id, change::ATTRIB);
+        changed(&v)?;
+    }
+    Ok(Some(answer))
+}
+
 /// Like [`stat`], but a symbolic link at the end of the path describes
 /// itself (kind [`Kind::Link`]).
 pub fn lstat(path: &Path) -> Result<Stat> {
@@ -997,7 +1023,20 @@ pub fn rename(from: &Path, to: &Path) -> Result<()> {
 /// Copies a file (across volumes too).
 pub fn copy_file(from: &Path, to: &Path) -> Result<()> {
     let data = read_file(from)?;
-    write_file(to, &data)
+    write_file(to, &data)?;
+    copy_xattrs(from, to)
+}
+
+/// Gives a copy the extended attributes of what it was made from, if its
+/// volume keeps them.
+fn copy_xattrs(from: &Path, to: &Path) -> Result<()> {
+    if let Some(list) = xattrs(from, true)?.filter(|l| !l.is_empty()) {
+        edit_xattrs(to, |new| {
+            *new = list;
+            0
+        })?;
+    }
+    Ok(())
 }
 
 /// Copies a file or a folder with everything in it (across volumes too).
@@ -1006,6 +1045,7 @@ pub fn copy_all(from: &Path, to: &Path) -> Result<()> {
         return copy_file(from, to);
     }
     make_dir(to)?;
+    copy_xattrs(from, to)?;
     for (e, _) in list_dir(from)? {
         copy_all(&from.join(&e.name), &to.join(&e.name))?;
     }

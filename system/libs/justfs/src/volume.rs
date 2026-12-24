@@ -5,10 +5,11 @@
 //!
 //! Nodes are numbered ([`NodeId`]), the root is [`ROOT`]; a node is
 //! described as a JustFS [`Node`] (a file system without extents leaves
-//! them empty). Only `read_link`, `set_mode` and `symlink` have no meaning
-//! everywhere: they have defaults, as have the path helpers.
+//! them empty). Only `read_link`, `set_mode`, `symlink` and the extended
+//! attributes have no meaning everywhere: they have defaults, as have the
+//! path helpers.
 
-use crate::{BlockDevice, DirEntry, Error, Kind, Node, NodeId, Result, BLOCK_SIZE, MAX_LINKS, ROOT};
+use crate::{BlockDevice, DirEntry, Error, Kind, Node, NodeId, Result, Xattrs, BLOCK_SIZE, MAX_LINKS, ROOT};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -55,6 +56,19 @@ pub trait FileSystem {
     fn symlink(&mut self, path: &str, target: &str) -> Result<NodeId> {
         let _ = (path, target);
         Err(Error::InvalidName)
+    }
+
+    /// The extended attributes of a node; None on a file system that keeps
+    /// none.
+    fn xattrs(&mut self, id: NodeId) -> Result<Option<Xattrs>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Gives a node these extended attributes, in place of those it has.
+    fn set_xattrs(&mut self, id: NodeId, list: &[(String, Vec<u8>)]) -> Result<()> {
+        let _ = (id, list);
+        Err(Error::ReadOnly)
     }
 
     /// A consistency check: the problems found.

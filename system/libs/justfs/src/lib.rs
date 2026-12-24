@@ -203,6 +203,18 @@ impl Kind {
 pub const FLAG_SYSTEM: u8 = 1;
 pub const FLAG_HIDDEN: u8 = 2;
 pub const FLAG_READONLY: u8 = 4;
+/// The node has extended attributes ([`Fs::xattrs`]).
+pub const FLAG_XATTR: u8 = 8;
+
+/// The folder of the root with the extended attributes: one file for each
+/// node that has some ([`FLAG_XATTR`]), by its number, in folders by the
+/// number's last two hexadecimal digits. An older system knows nothing of
+/// it: what it leaves there for a file it removed is never read again, since
+/// the next node with that number starts without the flag.
+pub const XATTR_DIR: &str = ".attributes";
+
+/// Extended attributes: names ("user.name") and values.
+pub type Xattrs = Vec<(String, Vec<u8>)>;
 
 /// `Node::mode`: set on a node whose Unix permission bits (the low 12) were
 /// given; a node without it has none (programs see the usual defaults).
@@ -1406,6 +1418,7 @@ impl<D: BlockDevice> Fs<D> {
         }
         let extents = self.load_extents(&node)?;
         let indirect = node.indirect;
+        let xattrs = node.flags & FLAG_XATTR != 0;
         self.dir_remove(dir, id)?;
         node.kind = Kind::Free;
         node.size = 0;
@@ -1420,6 +1433,9 @@ impl<D: BlockDevice> Fs<D> {
             self.set_used(e.start as u64, e.len as u64, false)?;
         }
         self.freed_node(id);
+        if xattrs {
+            self.forget_xattrs(id)?;
+        }
         Ok(())
     }
 
@@ -1476,6 +1492,93 @@ impl<D: BlockDevice> Fs<D> {
         let mut node = self.node(id)?;
         node.mode = MODE_SET | (mode & 0o7777);
         self.write_node(id, &node)
+    }
+
+    // ------------------------------------------------------------------
+    // Extended attributes
+
+    /// Where the extended attributes of a node are: a folder of
+    /// [`XATTR_DIR`] and the file's name in it.
+    fn xattr_place(id: NodeId) -> (String, String) {
+        (alloc::format!("{XATTR_DIR}/{:02x}", id & 0xff), alloc::format!("{id}"))
+    }
+
+    /// The extended attributes of a node.
+    pub fn xattrs(&mut self, id: NodeId) -> Result<Xattrs> {
+        let mut out = Vec::new();
+        if self.node(id)?.flags & FLAG_XATTR == 0 {
+            return Ok(out);
+        }
+        let (dir, name) = Self::xattr_place(id);
+        let file = self.lookup(&dir).and_then(|dir| self.find(dir, &name));
+        let data = match file {
+            Ok(file) => self.read_all(file)?,
+            Err(Error::NotFound) => return Ok(out),
+            Err(e) => return Err(e),
+        };
+        // The length of what follows, then each one: the lengths of its name
+        // and of its value, and the two.
+        if data.len() < 4 {
+            return Ok(out);
+        }
+        let mut rest = &data[4..data.len().min(4 + le32(&data, 0) as usize)];
+        while rest.len() >= 6 {
+            let (n, v) = (le16(rest, 0) as usize, le32(rest, 2) as usize);
+            if rest.len() - 6 < n + v {
+                break;
+            }
+            let (entry, more) = rest[6..].split_at(n + v);
+            out.push((String::from_utf8_lossy(&entry[..n]).into_owned(), entry[n..].to_vec()));
+            rest = more;
+        }
+        Ok(out)
+    }
+
+    /// Gives a node these extended attributes, in place of those it has.
+    pub fn set_xattrs(&mut self, id: NodeId, list: &[(String, Vec<u8>)]) -> Result<()> {
+        self.check_writable()?;
+        if !list.is_empty() {
+            let mut data = vec![0u8; 4];
+            for (name, value) in list {
+                data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                data.extend_from_slice(&(value.len() as u32).to_le_bytes());
+                data.extend_from_slice(name.as_bytes());
+                data.extend_from_slice(value);
+            }
+            let len = data.len() as u64;
+            put32(&mut data, 0, len as u32 - 4);
+            let (dir, name) = Self::xattr_place(id);
+            if self.find(ROOT, XATTR_DIR) == Err(Error::NotFound) {
+                let top = self.create(ROOT, XATTR_DIR, Kind::Dir)?;
+                self.set_flags(top, FLAG_SYSTEM | FLAG_HIDDEN)?;
+            }
+            let dir = self.create_dirs(&dir)?;
+            let file = match self.find(dir, &name) {
+                Err(Error::NotFound) => self.create(dir, &name, Kind::File)?,
+                r => r?,
+            };
+            self.write(file, 0, &data)?;
+            self.truncate(file, len)?;
+        }
+        let mut node = self.node(id)?;
+        let flags = if list.is_empty() { node.flags & !FLAG_XATTR } else { node.flags | FLAG_XATTR };
+        if flags != node.flags {
+            node.flags = flags;
+            self.write_node(id, &node)?;
+            if list.is_empty() {
+                self.forget_xattrs(id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the file with the extended attributes of a node.
+    fn forget_xattrs(&mut self, id: NodeId) -> Result<()> {
+        let (dir, name) = Self::xattr_place(id);
+        match self.lookup(&dir).and_then(|dir| self.remove(dir, &name)) {
+            Err(Error::NotFound) => Ok(()),
+            r => r,
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1634,6 +1737,12 @@ impl<D: BlockDevice> FileSystem for Fs<D> {
     fn symlink(&mut self, path: &str, target: &str) -> Result<NodeId> {
         Fs::symlink(self, path, target)
     }
+    fn xattrs(&mut self, id: NodeId) -> Result<Option<Xattrs>> {
+        Fs::xattrs(self, id).map(Some)
+    }
+    fn set_xattrs(&mut self, id: NodeId, list: &[(String, Vec<u8>)]) -> Result<()> {
+        Fs::set_xattrs(self, id, list)
+    }
     fn check(&mut self) -> Result<usize> {
         Fs::check(self)
     }
@@ -1740,6 +1849,45 @@ mod tests {
         // Removing a link leaves the target.
         fs.remove(ROOT, "lib").unwrap();
         assert!(fs.lookup("usr/lib").is_ok());
+        assert_eq!(fs.check().unwrap(), 0);
+    }
+
+    #[test]
+    fn extended_attributes() {
+        let mut fs = fs(256);
+        let f = fs.write_file("a.txt", b"text").unwrap();
+        let d = fs.create_dirs("folder/link?").unwrap();
+        assert_eq!(fs.xattrs(f).unwrap(), []);
+        assert!(fs.lookup(XATTR_DIR).is_err());
+        let one = [(String::from("user.one"), b"first".to_vec())];
+        let two = [(String::from("user.one"), vec![7u8; 9000]), (String::from("user.none"), Vec::new())];
+        fs.set_xattrs(f, &two).unwrap();
+        fs.set_xattrs(d, &one).unwrap();
+        assert_eq!(fs.xattrs(f).unwrap(), two);
+        // Fewer of them than before; the file, its flags and its mode stay.
+        let flags = fs.node(f).unwrap().flags;
+        fs.set_flags(f, flags | FLAG_READONLY).unwrap();
+        fs.set_xattrs(f, &one).unwrap();
+        assert_eq!(fs.xattrs(f).unwrap(), one);
+        assert_eq!(fs.node(f).unwrap().flags, FLAG_READONLY | FLAG_XATTR);
+        assert_eq!(fs.read_file("a.txt").unwrap(), b"text");
+        // They go with a file that moves, and with one that is removed.
+        let folder = fs.lookup("folder").unwrap();
+        fs.rename(ROOT, "a.txt", folder, "b.txt").unwrap();
+        fs.sync().unwrap();
+        let mut fs = Fs::mount(fs.into_device(), &NoClock).unwrap();
+        let f = fs.lookup("folder/b.txt").unwrap();
+        assert_eq!(fs.xattrs(f).unwrap(), one);
+        let (place, name) = Fs::<MemDisk>::xattr_place(f);
+        let place = fs.lookup(&place).unwrap();
+        assert!(fs.find(place, &name).is_ok());
+        fs.remove(folder, "b.txt").unwrap();
+        assert_eq!(fs.find(place, &name), Err(Error::NotFound));
+        let new = fs.write_file("folder/c.txt", b"").unwrap();
+        assert_eq!(fs.xattrs(new).unwrap(), []);
+        // None left: the flag goes.
+        fs.set_xattrs(d, &[]).unwrap();
+        assert_eq!((fs.xattrs(d).unwrap(), fs.node(d).unwrap().flags), (vec![], 0));
         assert_eq!(fs.check().unwrap(), 0);
     }
 

@@ -19,6 +19,9 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 const MFD_CLOEXEC: u32 = 1;
 const MFD_ALLOW_SEALING: u32 = 2;
+/// Accepted, with no difference here: huge pages (and their size), memory
+/// never to be run, memory that may be.
+const MFD_OTHERS: u32 = 4 | 8 | 0x10 | 0xfc00_0000;
 
 pub const F_SEAL_SEAL: u32 = 1;
 const F_SEAL_SHRINK: u32 = 2;
@@ -162,7 +165,7 @@ pub fn sys_memfd_create(name_ptr: u64, flags: u32) -> i64 {
         Ok(n) => n,
         Err(e) => return -super::errno(e),
     };
-    if flags & !(MFD_CLOEXEC | MFD_ALLOW_SEALING | 4 | 8 | 0xfc00_0000) != 0 {
+    if flags & !(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_OTHERS) != 0 {
         return -err::EINVAL;
     }
     // Without MFD_ALLOW_SEALING, no seals can be added.

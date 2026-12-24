@@ -445,8 +445,13 @@ dati                 contenuto di file e cartelle
 - Blocchi da 4 KiB.
 - Ogni nodo descrive il contenuto con fino a 11 extent nel nodo, più 512 in
   un blocco indiretto.
-- Le cartelle sono elenchi di voci da 64 byte; i nomi arrivano a 56 byte e
-  non distinguono maiuscole e minuscole.
+- Le cartelle sono elenchi di voci da 64 byte; un nome fino a 56 byte sta in
+  una voce, uno più lungo (fino a 255) continua in quelle dopo. I nomi non
+  distinguono maiuscole e minuscole.
+- Un nodo può avere attributi estesi (nomi e valori, come `user.DOSATTRIB` di
+  Wine): stanno in un file per nodo dentro la cartella nascosta
+  `/.attributes`, e un bit nel nodo dice che ci sono. Un sistema più vecchio
+  legge il volume lo stesso.
 - Un collegamento simbolico è un nodo il cui contenuto è il percorso a cui
   punta: la ricerca di un percorso lo segue (fino a 40 collegamenti), da
   radice del volume se il percorso è assoluto, dalla sua cartella se è

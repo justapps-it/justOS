@@ -232,6 +232,24 @@ pub fn volume_of(path_ptr: Option<u64>, fd: i32) -> Option<String> {
     }
 }
 
+/// The file or folder a path names, for what is kept with it; None for the
+/// virtual ones (/proc, /dev, /sys), which no volume has.
+pub fn place_at(ptr: u64) -> Result<Option<Path>, i64> {
+    let text = super::path_text_at(AT_FDCWD, ptr)?;
+    if virtual_stat(&text, true).is_some() {
+        return Ok(None);
+    }
+    path_arg(AT_FDCWD, ptr).map(|(p, _)| Some(p))
+}
+
+/// The file or folder open as `fd`; None for pipes, sockets and the like.
+pub fn place_of(fd: i32) -> Result<Option<Path>, i64> {
+    match &get(fd).ok_or(-err::EBADF)?.kind {
+        Kind::File { path, .. } | Kind::Dir { path, .. } => Ok(Some(path.clone())),
+        _ => Ok(None),
+    }
+}
+
 pub fn sys_close(fd: i32) -> i64 {
     // Dropped outside the state lock: closing a socket talks to the network.
     let d = with_state(|st| st.fds.remove(&fd));

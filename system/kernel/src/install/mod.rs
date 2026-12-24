@@ -58,7 +58,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
-use justfs::{Block, BlockDevice, Fs, Kind, BLOCK_SIZE};
+use justfs::{Block, BlockDevice, Fs, Kind, BLOCK_SIZE, FLAG_XATTR};
 use justtls::sha2::Sha256;
 
 /// The unit the installer counts in, whatever the disk's sectors are.
@@ -91,7 +91,11 @@ const PAYLOAD: &str = "sys:/system/install";
 /// writes (the settings, permissions given to apps, the proxy), test
 /// leftovers and the installer's own files.
 const SKIP: &[&str] =
-    &["/system/settings", "/system/permissions.json", "/system/proxy", "/system/updates-test", "/system/install", MARKER, "/home/.dnd-test"];
+    &["/system/settings", "/system/permissions.json", "/system/proxy", "/system/updates-test", "/system/install", MARKER, "/home/.dnd-test", XATTRS];
+/// The extended attributes of the volume's files, by their numbers there:
+/// each file is copied with its own.
+const XATTRS: &str = "/.attributes";
+const _: () = assert!(XATTRS.len() == justfs::XATTR_DIR.len() + 1);
 /// Folders copied empty: what is in them belongs to the session that runs
 /// (temporary files, downloads of updates, programs' caches).
 const EMPTY: &[&str] = &["/tmp", "/system/updates", "/home/.cache"];
@@ -1214,8 +1218,12 @@ fn fill_volume(disk: &Arc<Disk>, part: &Arc<Disk>, items: &mut [Item], boot: &Bo
             }
             Kind::Free => continue,
         };
-        if item.flags != 0 {
-            tfs.set_flags(id, item.flags).map_err(&err)?;
+        if item.flags & !FLAG_XATTR != 0 {
+            tfs.set_flags(id, item.flags & !FLAG_XATTR).map_err(&err)?;
+        }
+        if item.flags & FLAG_XATTR != 0 && !item.extra {
+            let list = fs::xattrs(&sys(&item.path), false).map_err(&err)?.unwrap_or_default();
+            tfs.set_xattrs(id, &list).map_err(&err)?;
         }
         if item.mode & justfs::MODE_SET != 0 {
             tfs.set_mode(id, item.mode).map_err(&err)?;

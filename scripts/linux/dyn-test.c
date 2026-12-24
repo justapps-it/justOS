@@ -45,6 +45,7 @@
 #include <sys/un.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -1291,6 +1292,40 @@ int main(int argc, char **argv) {
         }
         printf("dt: writes together %d %d append %d %d\n", size[0], whole[0], size[1], whole[1]);
         unlink("wr");
+    }
+
+    /* Extended attributes stay with a file or a folder, by path or by
+       descriptor, whatever its name becomes, and go with it. A link has
+       none, and only names in "user." are kept. (Where Wine's junctions go
+       and which files are hidden is written there.) */
+    {
+        char v[8] = "", names[64], big[600];
+        int f = open("xa", O_RDWR | O_CREAT | O_TRUNC, 0644);
+        mkdir("xd", 0755);
+        symlink("xa", "xl");
+        memset(big, 'b', sizeof big);
+        int set = !fsetxattr(f, "user.one", "first", 5, XATTR_CREATE) + !setxattr("xl", "user.two", big, sizeof big, 0) +
+                  !setxattr("xd", "user.dir", "", 0, 0) + !setxattr("xa", "user.one", "one", 3, XATTR_REPLACE);
+        int exists = setxattr("xa", "user.one", "", 0, XATTR_CREATE) ? errno : 0;
+        int none = setxattr("xa", "user.no", "", 0, XATTR_REPLACE) ? errno : 0;
+        int other = setxattr("xa", "other.one", "", 0, 0) ? errno : 0;
+        int link = lsetxattr("xl", "user.one", "", 0, 0) ? errno : 0;
+        int linkget = lgetxattr("xl", "user.one", v, sizeof v) < 0 ? errno : 0;
+        int small = fgetxattr(f, "user.two", v, sizeof v) < 0 ? errno : 0;
+        int nofile = fsetxattr(999, "user.one", "", 0, 0) ? errno : 0;
+        rename("xa", "xb");
+        int got = getxattr("xb", "user.one", v, sizeof v), whole = getxattr("xb", "user.two", NULL, 0);
+        int list = listxattr("xb", names, sizeof names), empty = getxattr("xd", "user.dir", v + 4, 0);
+        printf("dt: xattr set=%d got=%d,%.3s,%d,%d list=%d exists=%d none=%d other=%d link=%d,%d small=%d nofile=%d\n", set, got, v, whole, empty,
+               list, exists, none, other, link, linkget, small, nofile);
+        int removed = !removexattr("xb", "user.two"), gone = fremovexattr(f, "user.two") ? errno : 0;
+        int left = flistxattr(f, NULL, 0);
+        close(f);
+        unlink("xb"), unlink("xl");
+        f = open("xb", O_RDWR | O_CREAT, 0644);
+        printf("dt: xattr removed=%d gone=%d left=%d new=%d\n", removed, gone, left, (int)flistxattr(f, NULL, 0));
+        close(f);
+        unlink("xb"), rmdir("xd");
     }
 
     /* Locks keep other programs out: flock between two openings (shared
