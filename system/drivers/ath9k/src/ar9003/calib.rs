@@ -1,15 +1,20 @@
-//! Calibration of the AR9485 (`ar9003_calib.c`): receive offsets and peak
+//! Calibration of the AR9485 and AR9565 (`ar9003_calib.c`): receive offsets and peak
 //! detector, transmit and receive I/Q mismatch, noise floor.
 //!
 //! PAPRD, the predistortion of the power amplifier, is not here: without it
 //! the amplifier is only less linear at the highest power.
 
-use super::regs as a;
+use super::{regs as a, Layout, Model};
 use crate::calib::{sign_extend9, NfHistory, NfLimits};
 use crate::{field, ms, set_bit, wait, Fail, Io, Res};
 
-pub const NF_LIMITS: NfLimits =
-    NfLimits { min: a::AR_PHY_CCA_MIN_GOOD_VAL_9300_2GHZ as i16, max: a::AR_PHY_CCA_MAX_GOOD_VAL_9300_2GHZ as i16, nominal: a::AR_PHY_CCA_NOM_VAL_9300_2GHZ as i16 };
+pub fn nf_limits(model: Model) -> NfLimits {
+    let (min, nominal) = match model {
+        Model::Ar9485 => (a::AR_PHY_CCA_MIN_GOOD_VAL_9300_2GHZ, a::AR_PHY_CCA_NOM_VAL_9300_2GHZ),
+        Model::Ar9565 { .. } => (a::AR_PHY_CCA_MIN_GOOD_VAL_9462_2GHZ, a::AR_PHY_CCA_NOM_VAL_9462_2GHZ),
+    };
+    NfLimits { min: min as i16, max: a::AR_PHY_CCA_MAX_GOOD_VAL_9300_2GHZ as i16, nominal: nominal as i16 }
+}
 
 const DELPT: i32 = 32;
 const MAX_MEASUREMENT: usize = 8;
@@ -20,10 +25,6 @@ const MAX_PHS_DELTA: i32 = 10;
 const GAINSTAGES: u32 = a::AR_PHY_65NM_BASE + 0x8;
 const RXRF_AGC: u32 = a::AR_PHY_65NM_BASE + 0xc;
 const RXTX2: u32 = a::AR_PHY_65NM_BASE + 0x104;
-
-const fn tx_coefficient(n: usize) -> u32 {
-    a::AR_SM_BASE + 0x3d0 + ((n as u32) << 2)
-}
 
 /// `ar9003_hw_find_mag_approx`: |re, im| without a square root.
 fn magnitude(re: i32, im: i32) -> i32 {
@@ -152,12 +153,12 @@ fn peak_detector(io: &impl Io) {
 /// `ar9003_hw_tx_iq_cal_post_proc`: the transmit correction of every gain the
 /// hardware measured. With a measurement that failed the correction stays as
 /// it was, as in Linux.
-fn tx_iq(io: &impl Io) {
-    let status = io.read(a::AR_PHY_TX_IQCAL_STATUS_B0);
+fn tx_iq(io: &impl Io, l: &Layout) {
+    let status = io.read(l.tx_iq_status);
     let n = (ms(status, a::AR_PHY_CALIBRATED_GAINS_0) as usize).min(MAX_MEASUREMENT);
     let (mut mag, mut phs) = ([0i32; MAX_MEASUREMENT], [0i32; MAX_MEASUREMENT]);
     for im in 0..n {
-        if io.read(a::AR_PHY_TX_IQCAL_STATUS_B0) & a::AR_PHY_TX_IQCAL_STATUS_FAILED != 0 {
+        if io.read(l.tx_iq_status) & a::AR_PHY_TX_IQCAL_STATUS_FAILED != 0 {
             return;
         }
         let mut words = [0; 6];
@@ -179,7 +180,7 @@ fn tx_iq(io: &impl Io) {
     }
     for im in 0..n {
         let half = if im % 2 == 0 { a::AR_PHY_TX_IQCAL_CORR_COEFF_00_COEFF_TABLE } else { a::AR_PHY_TX_IQCAL_CORR_COEFF_01_COEFF_TABLE };
-        field(io, tx_coefficient(im / 2), half, (phs[im] & 0x7f | (mag[im] & 0x7f) << 7) as u32);
+        field(io, l.tx_iq_coefficients + 4 * (im / 2) as u32, half, (phs[im] & 0x7f | (mag[im] & 0x7f) << 7) as u32);
     }
     field(io, a::AR_PHY_TX_IQCAL_CONTROL_3, a::AR_PHY_TX_IQCAL_CONTROL_3_IQCORR_EN, 1);
     field(io, a::AR_PHY_RX_IQCAL_CORR_B0, a::AR_PHY_RX_IQCAL_CORR_B0_LOOPBACK_IQCORR_EN, 1);
@@ -187,11 +188,17 @@ fn tx_iq(io: &impl Io) {
 
 /// The calibration after a reset (`ar9003_hw_init_cal_pcoem`), leaving a
 /// receive I/Q measurement running.
-pub fn init_cal(io: &impl Io) -> Res<()> {
+pub fn init_cal(io: &impl Io, model: Model) -> Res<()> {
+    let l = model.layout();
     // The carrier leak calibration, if the tables enable it.
     let leak = io.read(a::AR_PHY_CL_CAL_CTL) & a::AR_PHY_CL_CAL_ENABLE != 0;
-    field(io, a::AR_PHY_TX_IQCAL_CONTROL_1, a::AR_PHY_TX_IQCAL_CONTROL_1_IQCORR_I_Q_COFF_DELPT, DELPT as u32);
-    set_bit(io, a::AR_PHY_TX_IQCAL_CONTROL_0, a::AR_PHY_TX_IQCAL_CONTROL_0_ENABLE_TXIQ_CAL);
+    // On the AR9565 the tables decide about the transmit I/Q one, too.
+    let iq = a::AR_PHY_TX_IQCAL_CONTROL_0_ENABLE_TXIQ_CAL;
+    let transmit = !model.is_9565() || io.read(l.tx_iq_control_0) & iq != 0;
+    if transmit {
+        field(io, l.tx_iq_control_1, a::AR_PHY_TX_IQCAL_CONTROL_1_IQCORR_I_Q_COFF_DELPT, DELPT as u32);
+        set_bit(io, l.tx_iq_control_0, iq);
+    }
     let rx_delay = io.read(a::AR_PHY_RX_DELAY);
     if leak {
         io.write(a::AR_PHY_ACTIVE, a::AR_PHY_ACTIVE_DIS);
@@ -209,7 +216,9 @@ pub fn init_cal(io: &impl Io) -> Res<()> {
     if !done {
         return Err(Fail("offset calibration does not end", io.read(a::AR_PHY_AGC_CONTROL)));
     }
-    tx_iq(io);
+    if transmit {
+        tx_iq(io, l);
+    }
     start_iq(io);
     Ok(())
 }
@@ -222,12 +231,16 @@ pub fn start_iq(io: &impl Io) {
 }
 
 /// Applies the measurement [`start_iq`] began: false while it runs.
-pub fn finish_iq(io: &impl Io) -> bool {
+pub fn finish_iq(io: &impl Io, model: Model) -> bool {
     if io.read(a::AR_PHY_TIMING4) & a::AR_PHY_TIMING4_DO_CAL != 0 {
         return false;
     }
     let [i, q, corr] = [a::AR_PHY_IQ_ADC_MEAS_0_B0, a::AR_PHY_IQ_ADC_MEAS_1_B0, a::AR_PHY_IQ_ADC_MEAS_2_B0].map(|m| io.read(m));
     if let Some((qi, qq)) = rx_coefficients(i, q, corr) {
+        // At the end of the range the AR9565 keeps what it had.
+        if model.is_9565() && [qi, qq].iter().any(|v| matches!(v & 0x7f, 0x3f | 0x41)) {
+            return true;
+        }
         field(io, a::AR_PHY_RX_IQCAL_CORR_B0, a::AR_PHY_RX_IQCAL_CORR_IQCORR_Q_I_COFF, qi);
         field(io, a::AR_PHY_RX_IQCAL_CORR_B0, a::AR_PHY_RX_IQCAL_CORR_IQCORR_Q_Q_COFF, qq);
     }

@@ -1,4 +1,4 @@
-//! Host tests of the AR9485. The sums come from ar9485_initvals.h, the I/Q
+//! Host tests of the AR9485 and AR9565. The sums come from the headers, the I/Q
 //! corrections from `ar9003_hw_calc_iq_corr` compiled and run on its own.
 
 use alloc::collections::BTreeMap;
@@ -9,7 +9,7 @@ use super::calib::{replace_outlier, rx_coefficients, tx_correction};
 use super::eeprom::{restore, Powers};
 use super::hw::{cck_spur, channel_word, ofdm_spur, Ath};
 use super::mac::{rx_status, tx_descriptor, tx_status, RXS_WORDS, TXS_WORDS};
-use super::{board, regs as a, tables, templates as t};
+use super::{board, regs as a, tables, templates as t, Model};
 use crate::mac::{Series, TxStatus};
 use crate::rate::HT;
 use crate::{ms, r, Fail, Io};
@@ -28,6 +28,13 @@ fn tables_match_the_header() {
     check(&tables::AR9485MODES_HIGH_OB_DB_TX_GAIN_1_1, 90, 0xef1c_05f2);
     check(&tables::AR9331_1P1_MAC_POSTAMBLE, 8, 0x931a_1f20);
     check(&tables::AR9485_1_1_PLL_ON_CDR_ON_CLKREQ_DISABLE_L1, 3, 0x180d_d44e);
+    check(&tables::AR9565_1P0_BASEBAND_CORE, 137, 0xb35d_c746);
+    check(&tables::AR9565_1P0_BASEBAND_POSTAMBLE, 42, 0x327c_75fd);
+    check(&tables::AR9565_1P0_RADIO_CORE, 40, 0x53fe_38c3);
+    check(&tables::AR9565_1P1_RADIO_POSTAMBLE, 5, 0x892e_fed4);
+    check(&tables::AR9565_1P0_COMMON_RX_GAIN_TABLE, 259, 0x4452_4d07);
+    check(&tables::AR9565_1P0_MODES_LOW_OB_DB_TX_GAIN_TABLE, 56, 0xe338_c230);
+    check(&tables::AR9565_1P0_PCIEPHY_CLKREQ_DISABLE_L1, 3, 0x1831_4cce);
 }
 
 /// A block as the EEPROM holds it, first byte first.
@@ -48,13 +55,13 @@ fn memory(blocks: &[Vec<u8>]) -> impl Fn(u32) -> Result<u8, Fail> {
 
 #[test]
 fn eeprom_blocks() {
-    assert!(restore(TOP, memory(&[])).unwrap().is_none());
+    assert!(restore(TOP, 1088, memory(&[])).unwrap().is_none());
     // The address, two bytes in, over the first template.
     let reference = t::TEMPLATES[0][t::TEMPLATE_VERSION];
     let mac = [0x00, 0x03, 0x7f, 0x11, 0x22, 0x33];
     let change = [&[t::MAC_ADDR as u8, 6][..], &mac].concat();
     let first = block(3, reference, &change);
-    let e = restore(TOP, memory(&[first.clone()])).unwrap().unwrap();
+    let e = restore(TOP, 1088, memory(&[first.clone()])).unwrap().unwrap();
     assert_eq!(e.mac(), mac);
     assert_eq!(e.u8(t::MAC_ADDR + 6), t::TEMPLATES[0][t::MAC_ADDR + 6]);
 
@@ -63,12 +70,12 @@ fn eeprom_blocks() {
     let mut wrong = block(3, 0, &[t::MAC_ADDR as u8 + 5, 1, 0x55]);
     *wrong.last_mut().unwrap() ^= 1;
     let later = block(3, 0, &[t::MAC_ADDR as u8 + 4, 1, 0x44]);
-    let e = restore(TOP, memory(&[first, wrong, later])).unwrap().unwrap();
+    let e = restore(TOP, 1088, memory(&[first, wrong, later])).unwrap().unwrap();
     assert_eq!(e.mac(), [0x00, 0x03, 0x7f, 0x11, 0x44, 0x33]);
 
     // A reference nobody knows, and a change past the end.
-    assert!(restore(TOP, memory(&[block(3, 63, &change)])).is_err());
-    assert!(restore(TOP, memory(&[block(3, reference, &[250, 0, 250, 0, 250, 0, 250, 0, 250, 1, 7])])).unwrap().is_none());
+    assert!(restore(TOP, 1088, memory(&[block(3, 63, &change)])).is_err());
+    assert!(restore(TOP, 1088, memory(&[block(3, reference, &[250, 0, 250, 0, 250, 0, 250, 0, 250, 1, 7])])).unwrap().is_none());
 }
 
 #[test]
@@ -87,9 +94,11 @@ fn power_words() {
 fn descriptors_and_status() {
     let mut series = [Series { rate: HT[0], tries: 0 }; 4];
     series[0] = Series { rate: HT[7], tries: 3 };
-    let d = tx_descriptor(0x1234_5000, 100, 104, &series, false, 1, 0x2a);
+    let d = tx_descriptor(Model::Ar9485.descriptor_words(), 0x1234_5000, 100, 104, &series, false, 1, 0x2a);
     // Atheros, transmit, control, queue 0, 23 words.
     assert_eq!(d[0], 0x168c_c017);
+    let words = Model::Ar9565 { later: true }.descriptor_words();
+    assert_eq!(tx_descriptor(words, 0x1234_5000, 100, 104, &series, false, 1, 0x2a)[0], 0x168c_c018);
     assert_eq!(d[2], 0x1234_5000);
     assert_eq!(ms(d[3], a::AR_BufLen), 104);
     let sum = d[..10].iter().fold(0u32, |s, &v| s.wrapping_add(v));
@@ -158,13 +167,17 @@ fn iq_corrections() {
     assert_eq!(rx_coefficients(100, 0, 9), None);
 }
 
-/// An idle AR9485: registers read back, except the bits the hardware clears,
+/// An idle chip: registers read back, except the bits the hardware clears,
 /// and an EEPROM with the first template and an address.
 struct Chip {
     regs: RefCell<BTreeMap<u32, u32>>,
     eeprom: Vec<u8>,
     /// The offset calibration never ends.
     stuck: bool,
+    /// Version and revision, as AR_SREV has them.
+    srev: u32,
+    /// Bytes mapped.
+    window: usize,
 }
 
 const MAC: [u8; 6] = [0x00, 0x03, 0x7f, 0x11, 0x22, 0x33];
@@ -172,15 +185,15 @@ const MAC: [u8; 6] = [0x00, 0x03, 0x7f, 0x11, 0x22, 0x33];
 fn chip(stuck: bool) -> Chip {
     let change = [&[t::MAC_ADDR as u8, 6][..], &MAC].concat();
     let eeprom = block(3, t::TEMPLATES[0][t::TEMPLATE_VERSION], &change);
-    Chip { regs: RefCell::default(), eeprom, stuck }
+    Chip { regs: RefCell::default(), eeprom, stuck, srev: 0x240 << 12 | 1 << 8, window: Model::from_pci(0x168c, 0x32).unwrap().1 }
 }
 
 impl Io for Chip {
     fn read(&self, reg: u32) -> u32 {
-        assert!((reg as usize) < super::WINDOW, "{reg:#x}");
+        assert!((reg as usize) < self.window, "{reg:#x}");
         let v = self.regs.borrow().get(&reg).copied().unwrap_or(0);
         match reg {
-            r::AR_SREV => 0x240 << 12 | 1 << 8 | 0xff,
+            r::AR_SREV => self.srev | 0xff,
             r::AR_RTC_STATUS => r::AR_RTC_STATUS_ON,
             a::AR_PHY_AGC_CONTROL if self.stuck => v,
             a::AR_PHY_AGC_CONTROL => v & !(a::AR_PHY_AGC_CONTROL_CAL | a::AR_PHY_AGC_CONTROL_NF),
@@ -200,7 +213,7 @@ impl Io for Chip {
         }
     }
     fn write(&self, reg: u32, value: u32) {
-        assert!((reg as usize) < super::WINDOW, "{reg:#x}");
+        assert!((reg as usize) < self.window, "{reg:#x}");
         self.regs.borrow_mut().insert(reg, value);
     }
     fn delay_us(&self, _us: u32) {}
@@ -221,4 +234,42 @@ fn attach_reset_and_channel_change() {
 
     let mut ath = Ath::attach(chip(true), false).unwrap();
     assert_eq!(ath.reset(2437).unwrap_err().0, "offset calibration does not end");
+}
+
+/// An AR9565 with spurs at 2437 and 2442 MHz.
+fn chip_9565(revision: u32) -> Chip {
+    let spurs = [(t::SPUR_CHANS - t::MAC_ADDR - 6) as u8, 3, 137, 142, 0];
+    let change = [&[t::MAC_ADDR as u8, 6][..], &MAC, &spurs].concat();
+    let eeprom = block(3, t::TEMPLATES[0][t::TEMPLATE_VERSION], &change);
+    Chip { regs: RefCell::default(), eeprom, stuck: false, srev: 0x2c0 << 12 | revision << 8, window: Model::from_pci(0x168c, 0x36).unwrap().1 }
+}
+
+#[test]
+fn attach_and_reset_of_the_ar9565() {
+    for revision in [1, 2] {
+        let mut ath = Ath::attach(chip_9565(revision), true).unwrap();
+        assert_eq!(ath.model, Model::Ar9565 { later: revision == 2 });
+        assert_eq!(ath.mac, MAC);
+        assert_ne!(ath.io.read(a::AR_WA) & a::AR_WA_BIT22, 0);
+        ath.reset(2437).unwrap();
+        let io = &ath.io;
+        assert_eq!(io.read(a::AR_PHY_65NM_CH0_SYNTH7), channel_word(2437) << 2 | 3 << 30);
+        assert_eq!(io.read(a::AR_GLB_SWREG_DISCONT_MODE), 3);
+        assert_ne!(io.read(a::AR_PHY_GLB_CONTROL) & a::AR_BTCOEX_CTRL_SPDT_ENABLE, 0);
+        // The radio table is what differs between the two.
+        assert_eq!(io.read(0x160ac), if revision == 2 { 0x2464_5808 } else { 0xa464_6c08 });
+        // Nothing where only the AR9485 has its regulator and crystal.
+        for other in [a::AR_PHY_PMU1, a::AR_PHY_PMU2, a::AR_CH0_XTAL] {
+            let ours = tables::AR9565_1P0_RADIO_CORE.iter().any(|row| row[0] == other) || tables::AR9565_1P0_RADIO_POSTAMBLE.iter().any(|row| row[0] == other);
+            assert!(ours || !io.regs.borrow().contains_key(&other), "{other:#x}");
+        }
+        // Both spurs are masked, and the filter is off on this channel.
+        let (first, second) = (ofdm_spur(0).2, ofdm_spur(5).2);
+        let mask = io.read(a::AR_PHY_PILOT_SPUR_MASK);
+        assert_eq!(ms(mask, a::AR_PHY_PILOT_SPUR_MASK_CF_PILOT_MASK_IDX_A), first & 0x7f);
+        assert_eq!(ms(mask, a::AR_PHY_PILOT_SPUR_MASK_CF_PILOT_MASK_IDX_B), second & 0x7f);
+        assert_eq!(ms(io.read(a::AR_PHY_SPUR_REG), a::AR_PHY_SPUR_REG_EN_VIT_SPUR_RSSI), 1);
+        ath.change_channel(2412).unwrap();
+        ath.periodic(true, true).unwrap();
+    }
 }

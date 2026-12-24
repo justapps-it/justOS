@@ -29,9 +29,6 @@ mod radio;
 
 use radio::Card;
 
-/// The one card of the AR9003 family that is written.
-const AR9485: (u16, u16) = (0x168c, 0x0032);
-
 justdrv::driver! {
     name: "ath9k",
     version: "0.1.0",
@@ -89,7 +86,7 @@ fn attach(regs: Regs, chip: Option<Chip>, dev: &DeviceInfo) -> Option<Card> {
         None => {
             let powersave = !ar9003::NO_PLL_POWERSAVE.contains(&(dev.subsystem_vendor, dev.subsystem));
             let a = ar9003::hw::Ath::attach(regs, powersave).map_err(failed).ok()?;
-            (String::from("AR9485, calibration data restored"), Card::Ar9003(a))
+            (alloc::format!("{}, calibration data restored", a.model.name()), Card::Ar9003(a))
         }
     };
     let (tx, rx) = card.chains();
@@ -99,10 +96,12 @@ fn attach(regs: Regs, chip: Option<Chip>, dev: &DeviceInfo) -> Option<Card> {
 
 fn probe(dev: &DeviceInfo) -> Status {
     let chip = Chip::from_pci(dev.vendor, dev.device);
-    let name = match chip {
-        Some(c) => c.name(),
-        None if (dev.vendor, dev.device) == AR9485 => "AR9485",
-        None => return E_NODEV,
+    let (name, window) = match chip {
+        Some(c) => (c.name(), BAR_SIZE),
+        None => match ar9003::Model::from_pci(dev.vendor, dev.device) {
+            Some(card) => card,
+            None => return E_NODEV,
+        },
     };
     justdrv::info!(
         "stage 1: {} {:04x}:{:04x}, subsystem {:04x}:{:04x}",
@@ -113,7 +112,6 @@ fn probe(dev: &DeviceInfo) -> Status {
         dev.subsystem
     );
     let bar = dev.resources[0];
-    let window = if chip.is_some() { BAR_SIZE } else { ar9003::WINDOW };
     if bar.kind != RES_MEMORY || (bar.size as usize) < window {
         justdrv::warn!("stage 1 failed: BAR 0 is not {} KiB of memory", window >> 10);
         return E_IO;

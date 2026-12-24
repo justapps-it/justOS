@@ -463,8 +463,8 @@ impl State {
         let series = if data && !group { self.rate.choose() } else { self.rate.slow() };
         let chains = self.card.tx_chainmask();
         let (at, len) = (self.tx.ring.buf_phys(i), frame.len());
-        if self.card.ar9003() {
-            let d = ar9003::mac::tx_descriptor(at, len, len + pad, &series, group, chains, i as u16);
+        if let Card::Ar9003(a) = &self.card {
+            let d = ar9003::mac::tx_descriptor(a.model.descriptor_words(), at, len, len + pad, &series, group, chains, i as u16);
             self.tx.ring.put(i, &d);
         } else {
             self.tx.ring.put(i, &mac::tx_descriptor(at, len, len + pad, &series, group, chains));

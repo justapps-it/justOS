@@ -1,7 +1,8 @@
-# ath9k: Wi-Fi Atheros 802.11n, AR9285, AR9287 e AR9485
+# ath9k: Wi-Fi Atheros 802.11n, AR9285, AR9287, AR9485 e AR9565
 
-Schede PCIe AR9285 (`168c:002b`), AR9287 (`168c:002e`) e AR9485
-(`168c:0032`), presenti in molti portatili del 2009-2013. Non serve nessun file di firmware.
+Schede PCIe AR9285 (`168c:002b`), AR9287 (`168c:002e`), AR9485
+(`168c:0032`) e AR9565 (`168c:0036`), presenti in molti portatili del
+2009-2015. Non serve nessun file di firmware.
 
 **Non provato su hardware.** Nessuno di noi ha la scheda: il codice è stato
 controllato solo con i test sulla macchina di sviluppo, anche con un chip
@@ -10,8 +11,8 @@ simulato.
 ## Cosa fa
 
 - accensione, reset e identificazione del chip (AR9285 1.2, AR9287 1.1 e
-  successivi, AR9485 1.1; le altre revisioni sono rifiutate con una riga nel registro);
-- lettura e controllo dell'EEPROM (magic, somma, versione); per l'AR9485 i dati
+  successivi, AR9485 1.1, AR9565 1.0 e 1.1; le altre revisioni sono rifiutate con una riga nel registro);
+- lettura e controllo dell'EEPROM (magic, somma, versione); per AR9485 e AR9565 i dati
   di fabbrica compressi, da EEPROM o OTP, ricostruiti sui modelli di Linux;
 - tabelle di inizializzazione, canali 1-13 a 2,4 GHz, 20 MHz;
 - calibrazioni (offset e perdita di portante, amplificatore dell'AR9285,
@@ -28,9 +29,11 @@ dove arriva.
 
 ## Cosa manca
 
-- **AR9380, AR9580, AR9462, AR9565** (famiglia AR9003, `168c:0030`, `0033`,
-  `0034`, `0036`): non sono scritti e non sono nel manifesto;
-- AR9485: linearizzazione dell'amplificatore (PAPRD) e scelta fra le due
+- **AR9380, AR9580, AR9462** (famiglia AR9003, `168c:0030`, `0033`,
+  `0034`): non sono scritti e non sono nel manifesto;
+- AR9565: convivenza con il Bluetooth della stessa scheda (MCI): usati
+  insieme si possono disturbare;
+- AR9485 e AR9565: linearizzazione dell'amplificatore (PAPRD) e scelta fra le due
   antenne;
 - 40 MHz, intervallo di guardia corto, A-MPDU in trasmissione, RTS/CTS e
   protezione 802.11b;
@@ -45,7 +48,7 @@ dove arriva.
 - Il codice regionale dell'EEPROM non viene tradotto in un dominio: per ogni
   modo vale il limite più basso fra tutte le tabelle di banda.
 - Il controllo della velocità è uno semplice, scritto per questo driver.
-- L'AR9485 cambia canale sempre con un reset completo, più lento del cambio
+- AR9485 e AR9565 cambiano canale sempre con un reset completo, più lento del cambio
   rapido di Linux.
 
 ## Fonti
@@ -60,7 +63,7 @@ Copyright (c) 2008-2011 Atheros Communications Inc.; l'avviso è in
 
     python3 -I tools/gen.py <cartella con gli header di ath9k> <cartella del driver>
 
-Quelli dell'AR9485 (`src/ar9003/`, da Linux v7.0, stessa licenza) con
+Quelli di AR9485 e AR9565 (`src/ar9003/`, da Linux v7.0, stessa licenza) con
 `tools/gen9003.py`, dagli stessi argomenti, e `tools/templates.py`.
 
 La cartella degli header contiene i file di `ath9k/`, e `ath/reg.h` nella

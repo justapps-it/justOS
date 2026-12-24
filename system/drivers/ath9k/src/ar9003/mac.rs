@@ -35,11 +35,11 @@ fn checksum(d: &TxDesc) -> u32 {
 
 /// A transmit descriptor for one frame (`ar9003_set_txdesc`). `len` is the
 /// frame without padding and FCS, `buf_len` the bytes in the buffer; `id`
-/// comes back in the status.
-pub fn tx_descriptor(buffer: u32, len: usize, buf_len: usize, series: &[Series; 4], group: bool, chains: u8, id: u16) -> TxDesc {
+/// comes back in the status, `words` is [`super::Model::descriptor_words`].
+#[allow(clippy::too_many_arguments)]
+pub fn tx_descriptor(words: u32, buffer: u32, len: usize, buf_len: usize, series: &[Series; 4], group: bool, chains: u8, id: u16) -> TxDesc {
     let mut d = [0u32; TX_WORDS];
-    // 0x17: the length of the descriptor in words.
-    d[0] = sm(ATHEROS, a::AR_DescId) | a::AR_TxRxDesc | a::AR_CtrlStat | sm(QUEUE, a::AR_TxQcuNum) | 0x17;
+    d[0] = sm(ATHEROS, a::AR_DescId) | a::AR_TxRxDesc | a::AR_CtrlStat | sm(QUEUE, a::AR_TxQcuNum) | words;
     d[2] = buffer;
     d[3] = sm(buf_len as u32, a::AR_BufLen);
     d[10] = checksum(&d) | sm(id as u32, a::AR_TxDescId);

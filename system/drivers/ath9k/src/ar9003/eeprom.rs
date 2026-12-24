@@ -10,8 +10,6 @@ use crate::{ms, Fail, Io, Res};
 
 const HEADER: u32 = 4;
 const CHECKSUM: u32 = 2;
-/// The biggest block an AR9485 carries (`EEPROM_DATA_LEN_9485`).
-const MAX_BLOCK: u32 = 1088;
 const NUM_CTLS: usize = 12;
 const EDGES: usize = 4;
 const PIERS: usize = 3;
@@ -108,7 +106,7 @@ fn otp_byte(io: &impl Io, address: u32) -> Res<u8> {
 
 /// Rebuilds the contents from the blocks written downwards from `start`
 /// (`ar9300_eeprom_restore_internal`). `None` if there is no usable block.
-pub fn restore(mut start: u32, byte: impl Fn(u32) -> Res<u8>) -> Res<Option<Eeprom>> {
+pub fn restore(mut start: u32, max_block: u32, byte: impl Fn(u32) -> Res<u8>) -> Res<Option<Eeprom>> {
     let mut b = t::TEMPLATES[0];
     let mut used = false;
     // `count` bytes from `at` downwards.
@@ -125,7 +123,7 @@ pub fn restore(mut start: u32, byte: impl Fn(u32) -> Res<u8>) -> Res<Option<Eepr
         let reference = h[0] & 0x1f | h[1] >> 2 & 0x20;
         let length = (h[1] as u32) << 4 & 0x7f0 | h[2] as u32 >> 4;
         let whole = HEADER + length + CHECKSUM;
-        if length > MAX_BLOCK || whole > start + 1 {
+        if length > max_block || whole > start + 1 {
             start -= HEADER;
             continue;
         }
@@ -164,15 +162,15 @@ pub fn restore(mut start: u32, byte: impl Fn(u32) -> Res<u8>) -> Res<Option<Eepr
 }
 
 impl Eeprom {
-    pub fn read(io: &impl Io) -> Res<Eeprom> {
+    pub fn read(io: &impl Io, max_block: u32) -> Res<Eeprom> {
         for start in [a::AR9300_BASE_ADDR_4K, a::AR9300_BASE_ADDR_512] {
             // A card with one-time memory has nothing that answers here.
-            if let Ok(Some(e)) = restore(start, |at| eeprom_byte(io, at)) {
+            if let Ok(Some(e)) = restore(start, max_block, |at| eeprom_byte(io, at)) {
                 return Ok(e);
             }
         }
         for start in [a::AR9300_BASE_ADDR, a::AR9300_BASE_ADDR_512] {
-            if let Some(e) = restore(start, |at| otp_byte(io, at))? {
+            if let Some(e) = restore(start, max_block, |at| otp_byte(io, at))? {
                 return Ok(e);
             }
         }
