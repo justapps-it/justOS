@@ -27,24 +27,16 @@ serial cd sys:/usr/bin
 serial ./sh -c "ls -d /home/.wine/drive_c/Program*Files/PowerToys/PowerToys.*exe /home/.wine/drive_c/Program*Files/PowerToys/*FindMyMouse*"
 wait 3
 serial cd sys:/usr/lib/wine
-serial ./wine64 reg add "HKCU\Software\Wine\Debug" /v RelayFromInclude /d "Microsoft.UI.Windowing.Core.dll" /f
-serial ./wine64 reg add "HKCU\Software\Wine\Debug" /v RelayInclude /d "user32.*;combase.*;comctl32.*;dwmapi.*;uxtheme.*;gdi32.*;shcore.*;kernelbase.GetLastError;kernel32.GetLastError;microsoft.internal.frameworkudk.*;microsoft.ui.input.*" /f
 wait 20
 serial cd sys:/usr/bin
-serial export WINEDEBUG=err+all,fixme+all,warn+module,warn+dcomp,+relay
-serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>/home/ptrun.log; echo ptrun-ended=$?" &
-wait 180
+# The calls of the system by the two libraries that fail, and by no other.
+serial ./sh -c "cd /usr/lib/wine && ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayFromInclude /d 'Microsoft.UI.Windowing.Core.dll;dcompi.dll' /f; echo relay-set"
+wait 20
+serial export WINEDEBUG=err+all,fixme+all,warn+module,+dcomp,+dxgi,+loaddll,+etw,+relay
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>&1 | grep -a --line-buffered -v -E ':Call |:Ret .*retval=(0{0,8}[0-7]|00000000|ffffffff[0-7]|ffffffffffffff|[0-9a-f]{9})' >> /home/ptrun.log; echo ptrun-ended" &
+wait 260
 shot powertoys
-# WinUI's drawing library by itself: what it asks for as it starts.
-serial cd sys:/usr/lib/wine
-serial ./wine64 reg delete "HKCU\Software\Wine\Debug" /f
 serial cd sys:/usr/bin
-serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,warn+module,+relay ./wine64 'Z:\home\loadone.exe' 'C:\Program Files\PowerToys\WinUI3Apps\dwmcorei.dll' 2>/home/one.log; echo one-ended"
-wait 60
-serial ./sh -c "echo onefail; grep -a -n 'Initialization of' /home/one.log | cut -c1-200"
-wait 3
-serial ./sh -c "echo onerelay; sed -n '1,/Initialization of/p' /home/one.log | grep -a -v -E 'RtlEnterCrit|RtlLeaveCrit|RtlAllocateHeap|RtlFreeHeap|RtlSetLastWin32Error|RtlGetLastWin32Error|SRWLock|memset|memcpy|strlen|wcslen|LdrGetProc|HeapAlloc|HeapFree|GetProcAddress|RtlInitUnicode|RtlInitAnsi|find_builtin' | tail -n 260 | cut -c1-210"
-wait 20
 serial ./sh -c "echo missing; grep -a -E 'import_dll|not found|Failed to find library|unimplemented|could not load|entry point' /home/ptrun.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-260 | sort | uniq -c | sort -rn | head -n 120"
 wait 10
 # A library that is there and does not load: what came just before.
@@ -55,10 +47,24 @@ serial ./sh -c "echo absent; grep -a 'delayed import' /home/ptrun.log | cut -c1-
 wait 5
 serial ./sh -c "echo fails; grep -a -v -E 'trace_argument|method 46|AdaptersChanged|warn:module|TextScale|surface_Query|GetCurrentPackage|AppPolicy|semi-stub|stub: |wbemprox|visual_more' /home/ptrun.log | sed 's/:fixme:/:fxm:/' | grep -a -B 90 -A 4 -E 'RaiseFailFastException code|unimplemented function' | cut -c1-200 | head -n 330"
 wait 10
+# Where the program's libraries are, to tell whose the address is.
+serial ./sh -c "echo modules; grep -a -E 'loaddll.*WinUI3Apps' /home/ptrun.log | sed 's/^.*Loaded L//' | cut -c1-150 | sort -u | grep -a -i -E 'manip|input|xaml|dcomp|dwmcore|messaging|windowing|udk' | head -n 60"
+wait 5
+# What Microsoft's libraries say of themselves: the kinds of events, then the errors.
+serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/ptrun.log | grep -a 'level' | grep -a -v 922cdcf3 | sed 's/^.*:etw:[a-z_]* //; s/, level.*//' | sort | uniq -c | sort -rn | head -n 40 | cut -c1-160"
+wait 6
+serial ./sh -c "echo etwerrors; grep -a -i -E ':etw:.*(error|fail)' /home/ptrun.log | cut -c1-600 | head -n 150"
+wait 15
+serial ./sh -c "echo sites; grep -a -E ':(ui|win32u):' /home/ptrun.log | sed 's/:fixme:/:fxm:/' | grep -a -v 'uisettings\|corewindow_static' | cut -c1-240 | head -n 100"
+wait 5
 # Everything the thread that fails did before.
 serial ./sh -c "grep -a -m1 'RaiseFailFastException code' /home/ptrun.log | cut -c1-5 | sed 's/^/^/' > /home/tid"
 wait 5
-serial ./sh -c "echo thread; grep -a -f /home/tid /home/ptrun.log | sed '/RaiseFailFastException code/q' | sed 's/:fixme:/:fxm:/' | grep -a -v -E 'Rgn|GetLastError|trace_argument|visual_more|DeleteObject' | cut -c1-190 | tail -n 420; echo thread-ended"
+serial ./sh -c "echo errors; grep -a 'RaiseFailFastException' /home/ptrun.log | grep -a -v ' from .*user32\|COMCTL32' | sed 's/:fixme:/:fxm:/' | cut -c1-200 | head -n 110"
+wait 8
+serial ./sh -c "echo calls; for t in $(grep -a 'RaiseFailFastException code' /home/ptrun.log | cut -c1-4 | sort -u); do echo thread $t; grep -a ^$t:Ret /home/ptrun.log | cut -c1-150 | tail -n 70; done; echo calls-ended"
+wait 25
+serial ./sh -c "echo thread; grep -a -f /home/tid /home/ptrun.log | sed '/RaiseFailFastException code/q' | sed 's/:fixme:/:fxm:/' | grep -a -v -E ':Call |:Ret |922cdcf3|trace_argument|visual_more|AddRef|Release|QueryInterface' | cut -c1-260 | tail -n 160; echo thread-ended"
 wait 15
 serial ./sh -c "echo rest; grep -a -v -E 'winediag|init_peb|warn:module|AlpcGetHeaderSize|AlpcGetMessageAttribute|AlpcInitializeMess|GetCurrentProcessorNumberEx|ThreadIsIoPending|PROCESSOR_PERFORMANCE|EtwEventSetInformation|Windows.Data.Json|trace:|CreateFile2 Ign|IsApiContract|ftmarshaler_inner|:(Call|Ret) ' /home/ptrun.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 420"
 wait 30
