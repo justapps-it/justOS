@@ -1000,16 +1000,21 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
         return 0;
     }
     match &d.kind {
-        Kind::File { path, pos, .. } => {
+        Kind::File { path, pos, .. } => loop {
             let at = *pos.lock();
             match read_file(path, at, buf) {
                 Ok(n) => {
-                    *pos.lock() = at + n as u64;
-                    n as i64
+                    // Another thread or process read with this descriptor
+                    // meanwhile: this one gets what follows, not the same.
+                    let mut p = pos.lock();
+                    if *p == at {
+                        *p = at + n as u64;
+                        return n as i64;
+                    }
                 }
-                Err(e) => e,
+                Err(e) => return e,
             }
-        }
+        },
         Kind::Virtual { data, pos, .. } => {
             let mut p = pos.lock();
             let at = (*p as usize).min(data.len());
@@ -1084,15 +1089,38 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
     }
 }
 
+/// Takes the next `len` bytes of an open file for a write, before it is
+/// made: of several threads or processes that write with one descriptor (a
+/// program and its children, to one log) none writes over another.
+fn take_place(pos: &IrqLock<u64>, len: usize) -> u64 {
+    let mut p = pos.lock();
+    let at = *p;
+    *p = at + len as u64;
+    at
+}
+
+/// Of the `len` bytes taken at `at` only `written` were used: the next write
+/// goes after them, if none has come yet.
+fn give_back(pos: &IrqLock<u64>, at: u64, len: usize, written: usize) {
+    let mut p = pos.lock();
+    if *p == at + len as u64 {
+        *p = at + written as u64;
+    }
+}
+
 pub fn write_desc(d: &Desc, data: &[u8]) -> i64 {
     match &d.kind {
         Kind::File { path, pos, append } => {
-            let at = if *append { fs::stat(path).map(|s| s.size).unwrap_or(0) } else { *pos.lock() };
             super::mm::forget_file(path);
-            match fs::write_at(path, at, data) {
-                Ok(()) => {
+            let written = if *append {
+                fs::append_at(path, data).inspect(|at| *pos.lock() = at + data.len() as u64)
+            } else {
+                let at = take_place(pos, data.len());
+                fs::write_at(path, at, data).map(|()| at).inspect_err(|_| give_back(pos, at, data.len(), 0))
+            };
+            match written {
+                Ok(at) => {
                     super::mm::file_written(path, at, data);
-                    *pos.lock() = at + data.len() as u64;
                     data.len() as i64
                 }
                 Err(e) => -errno(user::fs_error(e)),
@@ -1136,14 +1164,10 @@ pub fn write_desc(d: &Desc, data: &[u8]) -> i64 {
             8
         }
         Kind::Memfd { shm, pos } => {
-            let at = *pos.lock();
-            match shm.write_at(at, data) {
-                Ok(n) => {
-                    *pos.lock() = at + n as u64;
-                    n as i64
-                }
-                Err(e) => e,
-            }
+            let at = take_place(pos, data.len());
+            let r = shm.write_at(at, data);
+            give_back(pos, at, data.len(), *r.as_ref().unwrap_or(&0));
+            r.map_or_else(|e| e, |n| n as i64)
         }
         Kind::Socket(s) => s.send(d, data, 0),
         Kind::Netlink(n) => n.send(data),

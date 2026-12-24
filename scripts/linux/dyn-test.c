@@ -1257,6 +1257,42 @@ int main(int argc, char **argv) {
     unlink("nsroot/inside");
     rmdir("nsroot");
 
+    /* Programs that write to one file at once, with one descriptor they all
+       have (a program's log and its children) or appending each with its
+       own: every line is there, whole. */
+    {
+        int size[2], whole[2];
+        for (int k = 0; k < 2; k++) {
+            int f = open("wr", O_RDWR | O_CREAT | O_TRUNC | (k ? O_APPEND : 0), 0644), kids[3];
+            fflush(stdout);
+            for (int i = 0; i < 3; i++)
+                if ((kids[i] = fork()) == 0) {
+                    int d = k ? open("wr", O_WRONLY | O_APPEND) : f, bad = 0;
+                    char line[17];
+                    for (int n = 0; n < 200; n++) {
+                        snprintf(line, sizeof line, "line %d %07d\n", i, n);
+                        bad |= write(d, line, 15) != 15;
+                    }
+                    _exit(bad);
+                }
+            for (int i = 0; i < 3; i++)
+                waitpid(kids[i], NULL, 0);
+            char all[9001];
+            size[k] = pread(f, all, sizeof all, 0);
+            int next[3] = {0};
+            whole[k] = 0;
+            for (int at = 0; at + 15 <= size[k]; at += 15) {
+                int i = -1, n = -1;
+                all[at + 14] = 0;
+                if (sscanf(all + at, "line %d %d", &i, &n) == 2 && i >= 0 && i < 3 && n == next[i])
+                    next[i]++, whole[k]++;
+            }
+            close(f);
+        }
+        printf("dt: writes together %d %d append %d %d\n", size[0], whole[0], size[1], whole[1]);
+        unlink("wr");
+    }
+
     /* Locks keep other programs out: flock between two openings (shared
        ones go together), record locks between processes, by range, gone when
        any descriptor of the file closes; an open file's own (OFD); a wait

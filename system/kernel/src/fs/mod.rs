@@ -868,6 +868,12 @@ pub fn truncate(path: &Path, len: u64) -> Result<()> {
 
 /// Appends to a file, creating it if needed.
 pub fn append_file(path: &Path, data: &[u8]) -> Result<()> {
+    append_at(path, data).map(|_| ())
+}
+
+/// The same, saying where the data went: the end of the file at that moment,
+/// that no other write can take meanwhile.
+pub fn append_at(path: &Path, data: &[u8]) -> Result<u64> {
     let v = vol(path)?;
     let mut fs = v.fs.lock();
     let known = find(&v, &mut fs, &path.inner, Follow::Yes);
@@ -889,7 +895,8 @@ pub fn append_file(path: &Path, data: &[u8]) -> Result<()> {
     if !data.is_empty() {
         tell_path(&v, &mut fs, &path.inner, id, change::MODIFY);
     }
-    changed(&v)
+    changed(&v)?;
+    Ok(size)
 }
 
 pub fn list_dir(path: &Path) -> Result<Vec<(DirEntry, Stat)>> {
