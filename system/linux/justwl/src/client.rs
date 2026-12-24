@@ -548,8 +548,10 @@ impl Surface {
             return self.scale;
         }
         let (_, _, sw, _) = self.source_px();
-        let (w, _) = self.size();
-        ((sw + w - 1) / w.max(1)).clamp(1, gfx::MAX_SCALE)
+        let w = self.size().0.max(1);
+        let near = (sw + w / 2) / w;
+        let k = if near > 0 && as_drawn(sw, w * near, near) { near } else { (sw + w - 1) / w };
+        k.clamp(1, gfx::MAX_SCALE)
     }
 
     fn xdg(&self) -> Option<&Xdg> {
@@ -2938,6 +2940,13 @@ impl Client {
     }
 }
 
+/// Are `have` pixels of content shown on `room` pixels as they are? Yes when
+/// only the rounding to units (of `k` pixels) sets them apart: stretched,
+/// one column in the middle would come twice.
+fn as_drawn(have: i32, room: i32, k: i32) -> bool {
+    (have - room).abs() <= k
+}
+
 /// Copies a buffer into a surface's content: what `damage` covers (buffer
 /// pixels), or all of it when its size changed. True when it was all.
 fn import(s: &mut Surface, b: &Buf, damage: Rect) -> bool {
@@ -3050,7 +3059,8 @@ fn windows_frame(s: &Surface) -> Option<[i32; 4]> {
         return None;
     }
     let (uw, _) = s.size();
-    let units = |v: i32| (v as i64 * uw as i64 / w.max(1) as i64) as i32;
+    // Up to the next unit: no line of the frame stays in sight.
+    let units = |v: i32| ((v as i64 * uw as i64 + w as i64 - 1) / w.max(1) as i64) as i32;
     Some([units(b), units(bottom), units(b), units(b)])
 }
 
@@ -3212,16 +3222,22 @@ fn blit(frame: &mut Canvas, clip: Rect, s: &Surface, x: i32, y: i32) {
         // Cropped and scaled: each pixel of the frame from the nearest one
         // of the part shown.
         let (sx0, sy0, sw, sh) = s.source_px();
-        let (dw, dh) = ((w * k).max(1) as i64, (h * k).max(1) as i64);
+        let from = |d: i32, have: i32, room: i32| {
+            if as_drawn(have, room, k) {
+                d.min(have - 1)
+            } else {
+                (d as i64 * have as i64 / room.max(1) as i64) as i32
+            }
+        };
         for dy in dst.y..dst.bottom() {
-            let sy = sy0 + ((dy - y * k) as i64 * sh as i64 / dh) as i32;
+            let sy = sy0 + from(dy - y * k, sh, h * k);
             if sy < 0 || sy >= s.ph {
                 continue;
             }
             let src_row = (sy * s.pw) as usize;
             let dst_row = (dy * fw) as usize;
             for dx in dst.x..dst.right() {
-                let sx = sx0 + ((dx - x * k) as i64 * sw as i64 / dw) as i32;
+                let sx = sx0 + from(dx - x * k, sw, w * k);
                 if sx < 0 || sx >= s.pw {
                     continue;
                 }
@@ -3551,6 +3567,32 @@ mod tests {
         let moved: Vec<_> = calls.iter().filter(|c| c.0 == wb::PLACE).map(|c| (c.1[0], c.1[1], c.1[2])).collect();
         assert_eq!(moved, [(2, 1, 300 | 250 << 32)]);
         assert!(calls.iter().all(|c| c.0 != wb::PARENT), "still its owner's");
+    }
+
+    /// Wine's windows at two pixels a unit, whose sizes in pixels may be
+    /// odd: each pixel once, nothing stretched.
+    #[test]
+    fn two_pixels_a_unit() {
+        let mut s = Surface::new(1);
+        (s.pw, s.ph) = (64, 4);
+        s.px = (0..256).map(|i| 0xff00_0000 | i).collect();
+        for (w, units) in [(41, 21), (41, 20), (40, 20), (39, 20)] {
+            s.view_src = Some([0, 0, w << 8, 4 << 8]);
+            s.view_dst = Some((units, 2));
+            assert_eq!(s.pixel_scale(), 2, "{w} in {units}");
+            let mut frame = Canvas::new_at(units, 2, 0, 2);
+            let all = Rect::new(0, 0, units * 2, 4);
+            blit(&mut frame, all, &s, 0, 0);
+            for x in 0..units * 2 {
+                assert_eq!(frame.px[x as usize], s.px[x.min(w - 1) as usize], "{w} in {units}: column {x}");
+            }
+        }
+        // Really stretched, and one pixel a unit.
+        s.view_src = Some([0, 0, 40 << 8, 4 << 8]);
+        s.view_dst = Some((30, 4));
+        assert_eq!(s.pixel_scale(), 2);
+        s.view_dst = Some((40, 4));
+        assert_eq!(s.pixel_scale(), 1);
     }
 
     /// A Wine client with the globals the tests use: 3 the compositor, 4

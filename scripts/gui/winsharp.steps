@@ -1,0 +1,32 @@
+# Windows programs on a sharp screen (2560x1440, two pixels a unit: start it
+# with screen=2560x1440). Those that know DPI (Notepad, winecfg) draw at the
+# screen's pixels; menus.exe does not, and is doubled. Positions in pixels.
+# download menus.exe cc:scripts/gui/src/menus.c
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/bin
+serial ./cat /dev/justos/scale
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial ./wine64 reg query HKLM\Software\Wine\Session
+wait 15
+serial ./wine64 notepad &
+wait 25
+shot notepad
+serial ./wine64 winecfg &
+wait 25
+shot winecfg
+serial ./wine64 'Z:\home\menus.exe' &
+until 60 menus:open
+wait 6
+shot menus
+find ff00fe
+click @20 @-24
+wait 3
+shot menu
+serial shutdown
+wait 20

@@ -675,6 +675,8 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/dev/null" => Some(Kind::Null),
         "/dev/zero" => Some(Kind::Zero),
         "/dev/justos/open" => Some(Kind::Virtual { data: Vec::new(), pos: IrqLock::new(0), sink: Some(super::ns::Sink::Open) }),
+        // The pixels of a unit of the screen: Wine draws for it.
+        "/dev/justos/scale" => data(alloc::format!("{}\n", crate::gui::scale())),
         "/dev/urandom" | "/dev/random" => Some(Kind::Random),
         "/dev/tty" | "/dev/console" | "/dev/stdin" | "/dev/stdout" | "/dev/stderr" => Some(Kind::Console),
         _ if super::binder::device(text).is_some() => super::binder::device(text).map(|ctx| Kind::Binder(super::binder::open(ctx))),

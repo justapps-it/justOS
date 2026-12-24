@@ -1,0 +1,222 @@
+winewayland-window-scale
+
+justOS: programs draw at the pixels of the screen. Where a unit of the
+desktop is two pixels, wineserver notes it as the session starts (from
+/dev/justos/scale, in HKLM\Software\Wine\Session), win32u's DPI is as many
+times 96, and the driver's screen and windows have as many pixels.
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index 97936e9..61ce527 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -4778,6 +4778,7 @@ static UINT init_font_options(void)
+         NtClose( key );
+     }
+     if (!dpi) dpi = 96;
++    dpi *= get_session_scale();
+ 
+     font_gamma_ramp.gamma = gamma;
+     TRACE( "gamma %d screen dpi %u\n", font_gamma_ramp.gamma, dpi );
+diff --git a/dlls/win32u/sysparams.c b/dlls/win32u/sysparams.c
+index a79d7ad..341ab53 100644
+--- a/dlls/win32u/sysparams.c
++++ b/dlls/win32u/sysparams.c
+@@ -6004,6 +6004,25 @@ static char *get_app_compat_flags( const WCHAR *appname )
+     return compat_flags;
+ }
+ 
++/* The pixels a unit of justOS's desktop had when the session started, noted
++ * by wineserver (server/registry.c): the DPI is that many times the user's. */
++UINT get_session_scale(void)
++{
++    static const WCHAR sessionW[] = {'\\','R','e','g','i','s','t','r','y','\\','M','a','c','h','i','n','e','\\',
++                                     'S','o','f','t','w','a','r','e','\\','W','i','n','e','\\',
++                                     'S','e','s','s','i','o','n'};
++    char buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data[sizeof(DWORD)])];
++    KEY_VALUE_PARTIAL_INFORMATION *value = (void *)buffer;
++    UINT scale = 1;
++    HKEY hkey;
++
++    if (!(hkey = reg_open_key( NULL, sessionW, sizeof(sessionW) ))) return 1;
++    if (query_reg_ascii_value( hkey, "Scale", value, sizeof(buffer) ) && value->Type == REG_DWORD)
++        scale = *(const DWORD *)value->Data;
++    NtClose( hkey );
++    return min( max( scale, 1 ), 4 );
++}
++
+ void sysparams_init(void)
+ {
+     WCHAR buffer[MAX_PATH+16], *p, *appname;
+@@ -6061,6 +6080,7 @@ void sysparams_init(void)
+         }
+     }
+     if (!system_dpi) system_dpi = USER_DEFAULT_SCREEN_DPI;
++    system_dpi *= get_session_scale();
+ 
+     /* FIXME: what do the DpiScalingVer flags mean? */
+     get_dword_entry( (union sysparam_all_entry *)&entry_DPISCALINGVER, 0, &dpi_scaling, 0 );
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index d2ddf12..f856024 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -178,6 +178,7 @@ extern COLORREF get_sys_color( int index );
+ extern HBRUSH get_sys_color_brush( unsigned int index );
+ extern HPEN get_sys_color_pen( unsigned int index );
+ extern UINT get_system_dpi(void);
++extern UINT get_session_scale(void);
+ extern int get_system_metrics( int index );
+ extern UINT get_thread_dpi(void);
+ extern UINT set_thread_dpi_awareness_context( UINT context );
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index f0a1475..c8314c0 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -289,6 +289,32 @@ static const struct wl_registry_listener registry_listener = {
+     registry_handle_global_remove
+ };
+ 
++/* Noted by wineserver (server/registry.c); win32u's DPI is as many times 96. */
++static int get_session_scale(void)
++{
++    static const WCHAR sessionW[] = {'\\','R','e','g','i','s','t','r','y','\\','M','a','c','h','i','n','e','\\',
++                                     'S','o','f','t','w','a','r','e','\\','W','i','n','e','\\',
++                                     'S','e','s','s','i','o','n',0};
++    static const WCHAR scaleW[] = {'S','c','a','l','e',0};
++    char buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data[sizeof(DWORD)])];
++    KEY_VALUE_PARTIAL_INFORMATION *value = (void *)buffer;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING name;
++    ULONG size;
++    int scale = 1;
++    HANDLE key;
++
++    RtlInitUnicodeString(&name, sessionW);
++    InitializeObjectAttributes(&attr, &name, OBJ_CASE_INSENSITIVE, 0, NULL);
++    if (NtOpenKeyEx(&key, KEY_QUERY_VALUE, &attr, 0)) return 1;
++    RtlInitUnicodeString(&name, scaleW);
++    if (!NtQueryValueKey(key, &name, KeyValuePartialInformation, value, sizeof(buffer), &size) &&
++        value->Type == REG_DWORD)
++        scale = *(DWORD *)value->Data;
++    NtClose(key);
++    return min(max(scale, 1), 4);
++}
++
+ /**********************************************************************
+  *          wayland_process_init
+  *
+@@ -299,6 +325,8 @@ BOOL wayland_process_init(void)
+ {
+     struct wl_display *wl_display_wrapper;
+ 
++    process_wayland.session_scale = get_session_scale();
++
+     process_wayland.wl_display = wl_display_connect(NULL);
+     if (!process_wayland.wl_display)
+         return FALSE;
+diff --git a/dlls/winewayland.drv/wayland_output.c b/dlls/winewayland.drv/wayland_output.c
+index f76881a..40b0a34 100644
+--- a/dlls/winewayland.drv/wayland_output.c
++++ b/dlls/winewayland.drv/wayland_output.c
+@@ -211,6 +211,10 @@ static void output_handle_mode(void *data, struct wl_output *wl_output,
+     /* Windows apps don't expect a zero refresh rate, so use a default value. */
+     if (refresh == 0) refresh = default_refresh;
+ 
++    /* justOS tells its size in units. */
++    width *= process_wayland.session_scale;
++    height *= process_wayland.session_scale;
++
+     wayland_output_state_add_mode(&output->pending, width, height, refresh,
+                                   (flags & WL_OUTPUT_MODE_CURRENT));
+ 
+diff --git a/dlls/winewayland.drv/wayland_pointer.c b/dlls/winewayland.drv/wayland_pointer.c
+index 1db30e8..f5d1a80 100644
+--- a/dlls/winewayland.drv/wayland_pointer.c
++++ b/dlls/winewayland.drv/wayland_pointer.c
+@@ -802,6 +802,9 @@ static void wayland_set_cursor(HWND hwnd, HCURSOR hcursor, BOOL use_hcursor)
+             return;
+         }
+         scale = surface->window.scale;
++        /* Programs that know nothing of DPI have cursors for 96. */
++        if (NtUserGetDpiForWindow(hwnd) == USER_DEFAULT_SCREEN_DPI)
++            scale /= process_wayland.session_scale;
+         if (use_hcursor) surface->hcursor = hcursor;
+         else hcursor = surface->hcursor;
+         use_hcursor = TRUE;
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index 9c006a9..f0582f0 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -324,7 +324,7 @@ struct wayland_surface *wayland_surface_create(HWND hwnd)
+         wayland_surface_set_opacity(surface, alpha, flags);
+     }
+ 
+-    surface->window.scale = 1.0;
++    surface->window.scale = process_wayland.session_scale;
+ 
+     return surface;
+ 
+@@ -541,7 +541,7 @@ void wayland_surface_make_toplevel(struct wayland_surface *surface, const POINT
+ 
+     if (spot) wayland_surface_set_spot(surface, *spot);
+ 
+-    wayland_surface_init_fractional_scale(surface, 1.0);
++    wayland_surface_init_fractional_scale(surface, process_wayland.session_scale);
+ 
+     wl_surface_commit(surface->wl_surface);
+     wl_display_flush(process_wayland.wl_display);
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 557149e..7d28d96 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -202,6 +202,8 @@ struct wayland
+ #ifdef WL_FIXES_ACK_GLOBAL_REMOVE
+     struct wl_fixes *wl_fixes;
+ #endif
++    /* The pixels a unit of justOS's desktop had when the session started. */
++    int session_scale;
+     struct wl_list output_list;
+     /* Protects the output_list and the wayland_output.current states. */
+     pthread_mutex_t output_mutex;
+diff --git a/server/registry.c b/server/registry.c
+index e71d023..0a8ac11 100644
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -1826,6 +1826,29 @@ static void init_supported_machines(void)
+ }
+ 
+ /* registry initialisation */
++/* justOS: the pixels a unit of its desktop has as the session starts.
++ * Programs draw for that until the session ends, whatever the user changes
++ * meanwhile. Made anew each time, never saved. */
++static void init_session_scale( struct key *hklm )
++{
++    static const WCHAR sessionW[] = {'S','o','f','t','w','a','r','e','\\','W','i','n','e','\\',
++                                     'S','e','s','s','i','o','n'};
++    static const WCHAR scaleW[] = {'S','c','a','l','e'};
++    static const struct unicode_str session_name = { sessionW, sizeof(sessionW) };
++    static const struct unicode_str scale_name = { scaleW, sizeof(scaleW) };
++    unsigned int scale = 0;
++    struct key *key;
++    FILE *f;
++
++    if (!(f = fopen( "/dev/justos/scale", "r" ))) return;
++    if (fscanf( f, "%u", &scale ) != 1) scale = 0;
++    fclose( f );
++    if (!scale || !(key = create_key_recursive( hklm, session_name, current_time ))) return;
++    key->flags |= KEY_VOLATILE;
++    set_value( key, scale_name, REG_DWORD, &scale, sizeof(scale) );
++    release_object( key );
++}
++
+ void init_registry(void)
+ {
+     static const WCHAR REGISTRY[] = {'\\','R','E','G','I','S','T','R','Y'};
+@@ -1941,6 +1964,8 @@ void init_registry(void)
+         release_object( key );
+     }
+ 
++    init_session_scale( hklm );
++
+     release_object( hklm );
+     release_object( hkcu );
+ 
