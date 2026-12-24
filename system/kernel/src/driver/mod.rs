@@ -179,8 +179,15 @@ impl Manager {
         }
         let path = fs::abs(&pkg.path).map_err(|e| e.to_string())?;
         let (bytes, _) = read_package(&path)?;
-        let module = Package::parse(&bytes).map_err(String::from)?.module;
-        let image = elf::load(module).map_err(|e| alloc::format!("{name}: {e}"))?;
+        let package = Package::parse(&bytes).map_err(String::from)?;
+        let inflated = match package.inflated {
+            Some(len) => match justzip::inflate_raw(package.module) {
+                Some((m, _)) if m.len() == len => Some(m),
+                _ => return Err(alloc::format!("{name}: the compressed module is damaged")),
+            },
+            None => None,
+        };
+        let image = elf::load(inflated.as_deref().unwrap_or(package.module)).map_err(|e| alloc::format!("{name}: {e}"))?;
         // SAFETY: the entry point of a verified module; it only stores the
         // table pointer and returns its static DriverInfo.
         let info = unsafe {

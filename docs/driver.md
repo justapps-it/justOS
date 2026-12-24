@@ -1181,11 +1181,16 @@ Formato `.jdp` (interi little-endian):
 ```text
 offset  dim.  campo
      0     8  "JUSTDRVP"
-     8     4  versione del formato (1)
+     8     4  versione del formato (1; 2 se il modulo è compresso)
     12     4  versione dell'ABI dei driver
     16     4  posizione del manifesto    20  4  lunghezza
     24     4  posizione del modulo       28  4  lunghezza
     32     4  CRC-32 di tutto ciò che segue l'intestazione
-    36     4  riservato
+    36     4  versione 2: lunghezza del modulo decompresso; versione 1: 0
     40        manifesto (UTF-8), modulo (ELF64)
 ```
+
+`justtool pack` scrive sempre la versione 1. Quando prepara il pacchetto di
+avvio, `justtool image` comprime i moduli (DEFLATE, versione 2): kernel e
+driver devono stare insieme in uno slot di sistema. Il manifesto resta in
+chiaro, così il gestore sceglie il driver senza decomprimere gli altri.

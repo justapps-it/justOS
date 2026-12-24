@@ -103,7 +103,7 @@ fn cmd_inspect(args: &[String]) -> Result<()> {
     let [file] = args else { return Err("usage: justtool inspect <file.jdp>".into()) };
     let bytes = read(file)?;
     let p = Package::parse(&bytes).map_err(|e| format!("{file}: {e}"))?;
-    println!("driver ABI {}, module {} bytes", p.abi_version, p.module.len());
+    println!("driver ABI {}, module {} bytes", p.abi_version, p.inflated.unwrap_or(p.module.len()));
     print!("{}", p.manifest.text());
     Ok(())
 }
@@ -144,9 +144,29 @@ fn load_drivers(dir: &Path) -> Result<Vec<DriverFile>> {
             name: p.manifest.name().to_string(),
             file_name: path.file_name().unwrap().to_string_lossy().to_lowercase(),
             boot: p.manifest.is_boot(),
-            bytes: bytes.clone(),
+            bytes: deflate_package(&bytes).map_err(|e| format!("{}: {e}", path.display()))?,
         });
     }
+    Ok(out)
+}
+
+/// The package `bytes` with its module compressed, or as it is where that
+/// saves nothing.
+fn deflate_package(bytes: &[u8]) -> Result<Vec<u8>> {
+    let p = Package::parse(bytes)?;
+    if p.inflated.is_some() {
+        return Ok(bytes.to_vec());
+    }
+    let module = justzip::deflate_raw(p.module);
+    if module.len() >= p.module.len() {
+        return Ok(bytes.to_vec());
+    }
+    // What the system will read must be what was built.
+    if justzip::inflate_raw(&module).is_none_or(|(m, _)| m != p.module) {
+        return Err(format!("{}: the compressed module does not read back", p.manifest.name()));
+    }
+    let mut out = vec![0u8; package::packed_size(p.manifest.text(), &module)];
+    package::write_deflated(&mut out, p.abi_version, p.manifest.text(), &module, p.module.len());
     Ok(out)
 }
 
