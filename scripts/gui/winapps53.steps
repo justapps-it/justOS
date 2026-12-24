@@ -33,8 +33,8 @@ serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine && ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayFromInclude /d 'Microsoft.UI.Windowing.Core.dll;dcompi.dll' /f; echo relay-set"
 wait 20
 serial export WINEDEBUG=err+all,fixme+all,warn+module,+dcomp,+dxgi,+loaddll,+etw,+relay
-serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>>/home/ptrun.log; echo ptrun-ended=$?" &
-wait 180
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>&1 | grep -a --line-buffered -v -E ':Call |:Ret .*retval=(0{0,8}[0-7]|00000000|ffffffff[0-7]|ffffffffffffff|[0-9a-f]{9})' >> /home/ptrun.log; echo ptrun-ended" &
+wait 260
 shot powertoys
 serial cd sys:/usr/bin
 serial ./sh -c "echo missing; grep -a -E 'import_dll|not found|Failed to find library|unimplemented|could not load|entry point' /home/ptrun.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-260 | sort | uniq -c | sort -rn | head -n 120"
