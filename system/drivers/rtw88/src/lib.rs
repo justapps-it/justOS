@@ -25,6 +25,7 @@ pub mod table8188e;
 pub mod table8192c;
 pub mod table8723d;
 pub mod table8812a;
+pub mod table8814a;
 pub mod table8821a;
 pub mod table8821c;
 pub mod table8822b;
@@ -147,6 +148,9 @@ pub enum Chip {
     Rtl8821a,
     /// 802.11ac, one or two paths, USB only, the same CPU.
     Rtl8812a,
+    /// 802.11ac, four radio paths of which two streams are used, USB only
+    /// here, the later chips' CPU.
+    Rtl8814a,
     Rtl8821c,
     Rtl8822b,
     Rtl8822c,
@@ -235,6 +239,15 @@ impl Chip {
             | (0x2357, 0x0101 | 0x0103 | 0x010d..=0x010f | 0x0122)
             | (0x2604, 0x0012)
             | (0x7392, 0xa822) => Chip::Rtl8812a,
+            (0x0bda, 0x8813)
+            | (0x056e, 0x400b | 0x400d)
+            | (0x0846, 0x9054)
+            | (0x0b05, 0x1817 | 0x1852 | 0x1853)
+            | (0x0e66, 0x0026)
+            | (0x2001, 0x331a)
+            | (0x20f4, 0x809a | 0x809b)
+            | (0x2357, 0x0106)
+            | (0x7392, 0xa833 | 0xa834) => Chip::Rtl8814a,
             (0x0bda, 0x2006 | 0x8731 | 0x8811 | 0xb820 | 0xb82b | 0xc80c | 0xc811 | 0xc820 | 0xc821 | 0xc82a | 0xc82b)
             | (0x2001, 0x331d)
             | (0x7392, 0xc811 | 0xd811) => Chip::Rtl8821c,
@@ -261,6 +274,7 @@ impl Chip {
             Chip::Rtl8192c => "RTL8192CU/RTL8188CUS",
             Chip::Rtl8821a => "RTL8821AU",
             Chip::Rtl8812a => "RTL8812AU",
+            Chip::Rtl8814a => "RTL8814AU",
             Chip::Rtl8821c => "RTL8821CU",
             Chip::Rtl8822b => "RTL8822BU",
             Chip::Rtl8822c => "RTL8822CU",
@@ -271,6 +285,7 @@ impl Chip {
         match self {
             Chip::Rtl8822c => 0x157,
             Chip::Rtl8812a | Chip::Rtl8188e => 0xd7,
+            Chip::Rtl8814a => 0xd8,
             Chip::Rtl8192c => 0x16,
             _ => 0x107,
         }
@@ -288,6 +303,8 @@ impl Chip {
             (Chip::Rtl8821a, false) => &POWER_OFF_8821A_USB,
             (Chip::Rtl8812a, true) => &POWER_ON_8812A_USB,
             (Chip::Rtl8812a, false) => &POWER_OFF_8812A_USB,
+            (Chip::Rtl8814a, true) => &POWER_ON_8814A_USB,
+            (Chip::Rtl8814a, false) => &POWER_OFF_8814A_USB,
             (Chip::Rtl8821c, true) => &POWER_ON_8821C_USB,
             (Chip::Rtl8821c, false) => &POWER_OFF_8821C_USB,
             (Chip::Rtl8822b, true) => &POWER_ON_8822B_USB,
@@ -305,6 +322,8 @@ impl Chip {
             Chip::Rtl8192c => return fifo_8192c(bulk_out),
             Chip::Rtl8821a => return fifo_8821a(bulk_out),
             Chip::Rtl8812a => return fifo_8812a(bulk_out),
+            // The same pages for any number of endpoints.
+            Chip::Rtl8814a => return FIFO_8814A,
             Chip::Rtl8821c => 16,
             Chip::Rtl8822b | Chip::Rtl8822c => 64,
         };
@@ -345,6 +364,7 @@ impl Chip {
             Chip::Rtl8192c => "RTL8192CU/RTL8188CUS",
             Chip::Rtl8821a => "RTL8821AU",
             Chip::Rtl8812a => "RTL8812AU",
+            Chip::Rtl8814a => "RTL8814AU",
             Chip::Rtl8821c => "RTL8821CE",
             Chip::Rtl8822b => "RTL8822BE",
             Chip::Rtl8822c => "RTL8822CE",
@@ -358,6 +378,7 @@ impl Chip {
             Chip::Rtl8192c => "rtw88/rtl8192cufw_TMSC.bin",
             Chip::Rtl8821a => "rtw88/rtw8821a_fw.bin",
             Chip::Rtl8812a => "rtw88/rtw8812a_fw.bin",
+            Chip::Rtl8814a => "rtw88/rtw8814a_fw.bin",
             Chip::Rtl8821c => "rtw88/rtw8821c_fw.bin",
             Chip::Rtl8822b => "rtw88/rtw8822b_fw.bin",
             Chip::Rtl8822c => "rtw88/rtw8822c_fw.bin",
@@ -370,6 +391,7 @@ impl Chip {
             Chip::Rtl8188e => (256, 512, 0),
             Chip::Rtl8192c => (512, 128, 0),
             Chip::Rtl8821a | Chip::Rtl8812a => (512, 512, 0),
+            Chip::Rtl8814a => (1024, 512, 0),
             Chip::Rtl8821c => (512, 512, 96),
             Chip::Rtl8822b => (1024, 768, 96),
             Chip::Rtl8822c => (512, 768, 124),
@@ -382,6 +404,7 @@ impl Chip {
             Chip::Rtl8192c => fifo_8192c(3),
             Chip::Rtl8821a => fifo_8821a(4),
             Chip::Rtl8812a => fifo_8812a(4),
+            Chip::Rtl8814a => FIFO_8814A,
             Chip::Rtl8821c => FIFO_8821C,
             Chip::Rtl8822b => FIFO_8822B,
             Chip::Rtl8822c => FIFO_8822C,
@@ -394,6 +417,7 @@ impl Chip {
             Chip::Rtl8192c => &[],
             Chip::Rtl8821a => &POWER_ON_8821A_USB,
             Chip::Rtl8812a => &POWER_ON_8812A_USB,
+            Chip::Rtl8814a => &POWER_ON_8814A_USB,
             Chip::Rtl8821c => &POWER_ON,
             Chip::Rtl8822b => &POWER_ON_8822B,
             Chip::Rtl8822c => &POWER_ON_8822C,
@@ -406,6 +430,7 @@ impl Chip {
             Chip::Rtl8192c => &[],
             Chip::Rtl8821a => &POWER_OFF_8821A_USB,
             Chip::Rtl8812a => &POWER_OFF_8812A_USB,
+            Chip::Rtl8814a => &POWER_OFF_8814A_USB,
             Chip::Rtl8821c => &POWER_OFF,
             Chip::Rtl8822b => &POWER_OFF_8822B,
             Chip::Rtl8822c => &POWER_OFF_8822C,
@@ -422,7 +447,7 @@ impl Chip {
     /// What init_system_cfg sets in the high byte of SYS_FUNC_EN.
     pub fn sys_func_en(self) -> u8 {
         match self {
-            Chip::Rtl8822b => 0xDC,
+            Chip::Rtl8822b | Chip::Rtl8814a => 0xDC,
             Chip::Rtl8188e | Chip::Rtl8192c | Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8812a => 0xFD,
             _ => 0xD8,
         }
@@ -436,6 +461,10 @@ impl Chip {
             Chip::Rtl8723d | Chip::Rtl8188e | Chip::Rtl8192c => ([0x0840, 0x0844][b], 0),
             Chip::Rtl8821a => (0x0C90, 0),
             Chip::Rtl8812a => ([0x0C90, 0x0E90][b], 0),
+            Chip::Rtl8814a => {
+                let p = path as usize & 3;
+                ([0x0C90, 0x0E90, 0x1890, 0x1A90][p], [0x2800, 0x2C00, 0x3800, 0x3C00][p])
+            }
             Chip::Rtl8821c => (0x0C90, 0x2800),
             Chip::Rtl8822b => ([0x0C90, 0x0E90][b], [0x2800, 0x2C00][b]),
             Chip::Rtl8822c => ([0x1808, 0x4108][b], [0x3C00, 0x4C00][b]),
@@ -460,7 +489,7 @@ impl Chip {
     pub fn tx_desc_size(self) -> usize {
         if self.own_rate() {
             TX_DESC_8188E
-        } else if self.wcpu_11n() {
+        } else if self.wcpu_11n() || self == Chip::Rtl8814a {
             TX_DESC_11N
         } else {
             TX_DESC
@@ -609,6 +638,7 @@ pub fn tables(chip: Chip, c: Cond) -> Vec<Op> {
         Chip::Rtl8192c => Vec::new(),
         Chip::Rtl8821a => tables_8821a(c),
         Chip::Rtl8812a => tables_8812a(c),
+        Chip::Rtl8814a => tables_8814a(c),
         Chip::Rtl8821c => tables_8821c(c),
         Chip::Rtl8822b => tables_8822b(c),
         Chip::Rtl8822c => tables_8822c(c),
@@ -877,6 +907,28 @@ pub fn agc_diff_8812a(ch: u8, c: Cond) -> Vec<Op> {
 
 /// RTL8822B: MAC, baseband, AGC, radio A; radio B comes from
 /// [`rf_b_8822b`] on two-path cards (Linux loads rf_path_num paths).
+/// RTL8814A: baseband, AGC, the four radios.
+fn tables_8814a(c: Cond) -> Vec<Op> {
+    let mut v = Vec::new();
+    walk(&table8814a::BB, c, |a, d| v.push(bb_op(a, d)));
+    walk(&table8814a::AGC, c, |a, d| v.push(bb_op(a, d)));
+    let rf = [&table8814a::RF_A[..], &table8814a::RF_B, &table8814a::RF_C, &table8814a::RF_D];
+    for (path, t) in (0..).zip(rf) {
+        walk(t, c, |a, d| {
+            v.push(rf_op(path, a, d));
+            v.push(Op::Delay(1));
+        });
+    }
+    v
+}
+
+/// The RTL8814A MAC table, loaded right after the firmware.
+pub fn mac_ops_8814a(c: Cond) -> Vec<Op> {
+    let mut v = Vec::new();
+    walk(&table8814a::MAC, c, |a, d| v.push(mac_op(a, d)));
+    v
+}
+
 fn tables_8822b(c: Cond) -> Vec<Op> {
     let mut v = Vec::new();
     walk(&table8822b::MAC, c, |a, d| v.push(mac_op(a, d)));
@@ -1013,6 +1065,8 @@ pub struct Efuse {
     pub power: TxPower,
     /// Path B (RTL8822C).
     pub power_b: TxPower,
+    /// Paths C and D (RTL8814A).
+    pub power_cd: [TxPower; 2],
     /// RTL8723D: the AFE option (0x04) and the Bluetooth setting (0xc3,
     /// bit 0 the antenna shared, bit 6 the auxiliary antenna).
     pub afe: u8,
@@ -1158,6 +1212,30 @@ pub fn efuse_parse(log: &[u8], chip: Chip) -> Option<Efuse> {
                 bt_setting: log[0xc3],
                 ext,
                 amp,
+                ..Efuse::default()
+            })
+        }
+        Chip::Rtl8814a => {
+            if log.len() < 0xde {
+                return None;
+            }
+            let blank = |v: u8, d: u8| if v == 0xff { d } else { v };
+            let mut mac = [0u8; 6];
+            mac.copy_from_slice(&log[0xd8..0xde]);
+            let power = |p: usize| txpwr(log, path(p), path(p) + 15);
+            Some(Efuse {
+                mac,
+                // rtw8814a_read_rfe_type; 1 is the USB default.
+                rfe: if log[0xca] & 0x80 != 0 { 1 } else { log[0xca] & 0x3f },
+                xtal: blank(log[0xb9], 0x20),
+                thermal: log[0xba],
+                swing_2g: blank(log[0xc6], 0),
+                swing_5g: blank(log[0xc7], 0),
+                channel_plan: log[0xb8],
+                power: power(0),
+                power_b: power(1),
+                power_cd: [power(2), power(3)],
+                bt_setting: log[0xc3],
                 ..Efuse::default()
             })
         }
@@ -1441,6 +1519,7 @@ const fn fifo(txff_size: u32, rxff_size: u32, drv: u32, csi: u32, queues: [u32; 
     Fifo { txff_pages, rxff_size, boundary, h2cq, fw_txbuf, queues, pub_pages }
 }
 
+pub const FIFO_8814A: Fifo = fifo((2048 - 10) * PAGE, 23552, 8, 0, [32, 32, 32, 32]);
 pub const FIFO_8821C: Fifo = fifo(65536, 16384, 8, 0, [16, 16, 16, 14]);
 pub const FIFO_8822B: Fifo = fifo(262144, 24576, 8, 0, [64, 64, 64, 64]);
 pub const FIFO_8822C: Fifo = fifo(262144, 24576, 16, 50, [64, 64, 64, 64]);
@@ -1517,8 +1596,9 @@ pub fn rqpn(chip: Chip, bulk_out: usize) -> [u8; 6] {
         1 if chip.own_rate() => [3; 6],
         2 if chip.own_rate() => [3, 3, 2, 2, 3, 3],
         3 if chip.own_rate() => [3, 2, 1, 1, 3, 3],
-        1 | 2 if chip.is_88xxa() => [3, 3, 2, 2, 3, 3],
+        1 | 2 if chip.is_88xxa() || chip == Chip::Rtl8814a => [3, 3, 2, 2, 3, 3],
         3 if chip.is_88xxa() => [3, 2, 1, 1, 3, 3],
+        _ if chip == Chip::Rtl8814a => [3, 2, 1, 1, 3, 3],
         2 => [2, 2, 2, 3, 3, 3],
         3 => [2, 2, 1, 1, 3, 3],
         _ => [2, 2, 1, 1, 0, 3],
@@ -2097,6 +2177,61 @@ pub static POWER_OFF_8188E_USB: [Pwr; 31] = [
     W(0x67, 0xFF, 0),
 ];
 
+/// RTL8814A over USB: card disable to emulation, then active.
+pub static POWER_ON_8814A_USB: [Pwr; 15] = [
+    W(0x10C2, 0x02, 0x02),
+    W(0x12, 0x40, 0x40),
+    W(0x15, 0x20, 0),
+    W(0x15, 0x40, 0),
+    W(0x23, 0x10, 0),
+    W(0x46, 0xFF, 0),
+    W(0x62, 0xFF, 0),
+    W(0x05, 0x08, 0),
+    W(0x05, 0x04, 0),
+    Poll(0x06, 0x02, 0x02),
+    W(0x05, 0x08, 0),
+    W(0xF0, 0x80, 0),
+    W(0x81, 0x30, 0x20),
+    W(0x05, 0x01, 0x01),
+    Poll(0x05, 0x01, 0),
+];
+
+/// RTL8814A over USB: active to emulation, then card disable.
+pub static POWER_OFF_8814A_USB: [Pwr; 32] = [
+    W(0xC00, 0xFF, 0x04),
+    W(0xE00, 0xFF, 0x04),
+    Delay(2),
+    W(0x1F, 0xFF, 0),
+    W(0x07, 0xFF, 0x28),
+    W(0x08, 0x02, 0),
+    W(0x66, 0x80, 0),
+    W(0x41, 0x10, 0),
+    W(0x42, 0x02, 0),
+    W(0x4E, 0x20, 0x20),
+    W(0x41, 0x01, 0),
+    W(0x05, 0x02, 0x02),
+    Poll(0x05, 0x02, 0),
+    W(0x03, 0x04, 0),
+    W(0x80, 0xFF, 0x01),
+    W(0x81, 0xFF, 0x30),
+    W(0x45, 0xFF, 0),
+    W(0x46, 0xFF, 0xFF),
+    W(0x47, 0xFF, 0),
+    W(0x15, 0x40, 0x40),
+    W(0x15, 0x20, 0x20),
+    W(0x12, 0x40, 0),
+    W(0x23, 0x10, 0x10),
+    W(0x08, 0x02, 0),
+    W(0x07, 0xFF, 0x20),
+    W(0x1F, 0x02, 0),
+    W(0x20, 0x02, 0),
+    W(0x21, 0x02, 0),
+    W(0x76, 0x02, 0),
+    W(0x91, 0xA0, 0xA0),
+    W(0x70, 0x08, 0x08),
+    W(0x05, 0x08, 0x08),
+];
+
 /// RTL8812A over USB: low power, then card emulation and card disable.
 pub static POWER_OFF_8812A_USB: [Pwr; 37] = [
     W(0x522, 0xFF, 0x7F),
@@ -2574,11 +2709,48 @@ pub fn rx_rssi_8812a(phy: &[u8], rate: u8, paths: u8) -> i8 {
     p.clamp(-100, 0) as i8
 }
 
+/// The RTL8814A received signal in dBm: the second best of the four paths
+/// on OFDM and faster (rtw8814a_query_phy_status).
+pub fn rx_rssi_8814a(phy: &[u8], rate: u8) -> i8 {
+    if phy.len() < 28 {
+        return -100;
+    }
+    let p = if rate <= 3 {
+        let w1 = le32(phy, 4);
+        let vga = ((w1 >> 8) & 0x1f) as i32;
+        match (w1 >> 13) & 7 {
+            7 => -38 - 2 * vga,
+            5 => -28 - 2 * vga,
+            3 => -8 - 2 * vga,
+            2 => -1 - 2 * vga,
+            _ => 0,
+        }
+    } else {
+        let (a, b) = (phy[0] & 0x7f, phy[1] & 0x7f);
+        let (c, d) = (phy[23] & 0x7f, phy[24] & 0x7f);
+        a.max(b).min(c.max(d)) as i32 - 110
+    };
+    p.clamp(-100, 0) as i8
+}
+
+/// RTL8814A: the oscillator leakage the engine reports (0x1BFC), as the two
+/// fields the radio's register 0x08 takes (rtw8814a_lok_one_shot).
+pub fn lok_8814a(report: u32) -> (u32, u32) {
+    let trim = |v: u32| {
+        let mut t = (v & 0x1f).wrapping_add(0x10) & 0x1f;
+        for i in 1..5 {
+            t += (t & 1 << (4 - i)) << (i * 2);
+        }
+        t >> 4
+    };
+    (trim(report >> 1), trim(report >> 17))
+}
+
 /// The baseband swing of a path from the 8821A eFuse byte, two bits a path
 /// (rtw88xxa_get_bb_swing).
 pub fn swing_88xxa(setting: u8, path: u8) -> u32 {
     const T: [u32; 4] = [0x200, 0x16a, 0x101, 0x0b6];
-    T[((setting >> (2 * (path & 1))) & 3) as usize]
+    T[((setting >> (2 * (path & 3))) & 3) as usize]
 }
 
 /// The RTL8821A calibration's answer from its rounds: the mean of the
@@ -2737,6 +2909,13 @@ pub fn media_status(on: bool) -> [u8; 8] {
 pub fn ra_info(p: &Peer) -> [u8; 8] {
     let m = p.mask.to_le_bytes();
     [0x40, 0, p.rate_id | 1 << 5 | (p.short_gi as u8) << 7, 1 << 6, m[0], m[1], m[2], m[3]]
+}
+
+/// The upper half of the RTL8814A's rate mask, right after [`ra_info`]:
+/// rates of three and four streams, none here.
+pub fn ra_info_hi(p: &Peer) -> [u8; 8] {
+    let c = ra_info(p);
+    [0x46, c[1], c[2], c[3], 0, 0, 0, 0]
 }
 
 /// The access point's signal, by which the firmware chooses.
@@ -3383,6 +3562,60 @@ mod tests {
     }
 
     #[test]
+    fn rtl8814a_dongle() {
+        let c = Chip::Rtl8814a;
+        assert_eq!((Chip::from_usb(0x0bda, 0x8813), Chip::from_usb(0x2357, 0x0106)), (Some(c), Some(c)));
+        assert_eq!((c.tx_desc_size(), c.checksum_words(), c.usb_agg_desc(), c.wcpu_11n()), (40, 16, 3, false));
+        assert_eq!((c.rf_regs(0), c.rf_regs(3)), ((0x0C90, 0x2800), (0x1A90, 0x3C00)));
+        assert_eq!((rqpn(c, 2), rqpn(c, 3), rqpn(c, 4)), ([3, 3, 2, 2, 3, 3], [3, 2, 1, 1, 3, 3], [3, 2, 1, 1, 3, 3]));
+        let f = c.fifo_usb(3);
+        assert_eq!(f.queues.iter().sum::<u32>() + f.pub_pages + 1, f.boundary);
+        assert_eq!((f.txff_pages, f.boundary), (2038, 2038 - 52));
+        // All four radios get their table, whatever the front end.
+        for rfe in 0..3 {
+            let k = Cond::new(1, 0, rfe).bus(true);
+            let ops = tables(c, k);
+            for p in 0..4 {
+                assert!(ops.iter().filter(|o| matches!(o, Op::Rf(q, _, _) if *q == p)).count() > 100);
+            }
+            assert!(!mac_ops_8814a(k).is_empty());
+        }
+    }
+
+    #[test]
+    fn rtl8814a_firmware() {
+        let fw = include_bytes!("../../../../rootfs/system/firmware/rtw88/rtw8814a_fw.bin");
+        assert_eq!(fw_parse(fw).unwrap().version, 33);
+    }
+
+    #[test]
+    fn rtl8814a_efuse() {
+        let mut log = [0xffu8; 512];
+        log[0xd8..0xde].copy_from_slice(&[0, 1, 2, 3, 4, 5]);
+        log[0x10 + 3 * 42] = 0x2a;
+        log[0xc6] = 0b11_10_01_00;
+        let e = efuse_parse(&log, Chip::Rtl8814a).unwrap();
+        assert_eq!((e.mac, e.rfe, e.xtal, e.swing_5g), ([0, 1, 2, 3, 4, 5], 1, 0x20, 0));
+        assert_eq!(e.power_cd[1].cck[0], 0x2a);
+        assert_eq!([0, 1, 2, 3].map(|p| swing_88xxa(e.swing_2g, p)), [0x200, 0x16a, 0x101, 0x0b6]);
+        log[0xca] = 2;
+        assert_eq!(efuse_parse(&log, Chip::Rtl8814a).unwrap().rfe, 2);
+        assert!(efuse_parse(&log[..0xdd], Chip::Rtl8814a).is_none());
+    }
+
+    #[test]
+    fn rtl8814a_signal() {
+        let mut phy = [0u8; 32];
+        // Paths A to D: 40, 60, 70, 50 (bytes 0, 1, 23, 24).
+        (phy[0], phy[1], phy[23], phy[24]) = (40, 60, 70 | 0x80, 50);
+        assert_eq!(rx_rssi_8814a(&phy, 12), 60 - 110);
+        // CCK: LNA 7, VGA 10.
+        phy[4..8].copy_from_slice(&(7u32 << 13 | 10 << 8).to_le_bytes());
+        assert_eq!(rx_rssi_8814a(&phy, 3), -58);
+        assert_eq!(rx_rssi_8814a(&phy[..20], 3), -100);
+    }
+
+    #[test]
     fn rtl8812a_efuse() {
         let mut log = [0xffu8; 512];
         log[0xd7..0xdd].copy_from_slice(&[0, 1, 2, 3, 4, 5]);
@@ -3459,6 +3692,7 @@ mod tests {
             Chip::Rtl8723d,
             Chip::Rtl8821a,
             Chip::Rtl8812a,
+            Chip::Rtl8814a,
             Chip::Rtl8821c,
             Chip::Rtl8822b,
             Chip::Rtl8822c,
@@ -3608,5 +3842,13 @@ mod tests {
         assert_eq!(usb_rx_next(Chip::Rtl8821c, &rx), 120);
         assert_eq!(Chip::Rtl8822c.usb_mac_offset(), 0x157);
         assert_eq!((Chip::Rtl8822c.checksum_words(), Chip::Rtl8723d.checksum_words()), (24, 16));
+    }
+
+    /// The leakage's sign bit stays first, the four size bits turn round.
+    #[test]
+    fn lok_8814a_bits() {
+        assert_eq!(lok_8814a(0x10 << 1 | 0x10 << 17), (0, 0));
+        assert_eq!(lok_8814a(0x00 << 1 | 0x18 << 17), (0b00001, 0b00010));
+        assert_eq!(lok_8814a(0x11 << 1 | 0x1F << 17), (0b10000, 0b11110));
     }
 }

@@ -1,4 +1,4 @@
-# rtw88: Realtek Wi-Fi 5 e Wi-Fi 4 (RTL8821C, RTL8822B, RTL8822C, RTL8723D; PCIe e USB; RTL8821A, RTL8812A, RTL8188E, RTL8192C USB)
+# rtw88: Realtek Wi-Fi 5 e Wi-Fi 4 (RTL8821C, RTL8822B, RTL8822C, RTL8723D; PCIe e USB; RTL8821A, RTL8812A, RTL8814A, RTL8188E, RTL8192C USB)
 
 Il driver delle schede Wi-Fi Realtek RTL8821CE (802.11ac, una antenna),
 RTL8822BE e RTL8822CE (802.11ac, due antenne, 2T2R) e RTL8723DE (802.11n,
@@ -25,6 +25,7 @@ lo stesso del driver di Linux):
 | RTL8723DU | `0bda:d723`, `7392:d611` | `rtw88/rtw8723d_fw.bin` |
 | RTL8821AU / RTL8811AU | `0bda:0811`, `0bda:a811`, `2357:011e`, `2357:0120`, `7392:a811`, … | `rtw88/rtw8821a_fw.bin` |
 | RTL8812AU | `0bda:8812`, `0bda:881a`, `0846:9051`, `2357:0101`, `2357:010d`, … | `rtw88/rtw8812a_fw.bin` |
+| RTL8814AU | `0bda:8813`, `2357:0106`, `0846:9054`, `0b05:1817`, `7392:a833`, … | `rtw88/rtw8814a_fw.bin` |
 | RTL8188EU (anche RTL8188EUS, RTL8188ETV) | `0bda:8179`, `0bda:0179`, `2357:010c`, `2001:3310`, `7392:b811`, … | `rtw88/rtl8188eufw.bin` |
 | RTL8192CU, RTL8188CUS, RTL8188RU | `0bda:8176`, `0bda:8178`, `0bda:817f`, `7392:7811`, `2357:0100`, `0846:9041`, … | `rtw88/rtl8192cufw_TMSC.bin`, `_A`, `_B` |
 
@@ -58,6 +59,16 @@ spegne. Riceve su entrambe le antenne e trasmette un solo flusso. Mancano
 le stesse cose dell'RTL8821AU, e in più la correzione della potenza
 ricevuta in CCK sulle schede senza alto guadagno. Mai provato su una
 chiavetta vera.
+
+**RTL8814AU** (802.11ac, quattro antenne, solo USB) sta nel mezzo: MAC,
+code e caricamento del firmware sono quelli degli 802.11ac più nuovi, il
+baseband è della famiglia dell'RTL8812AU. In `r8814a.rs` ci sono la
+messa a punto del MAC, le quattro radio, il cambio di banda e di canale,
+l'orologio dell'ADC del taglio A, i filtri per i disturbi della scheda
+stessa, la potenza e la calibrazione I/Q dei quattro percorsi, che fa il
+driver. Le radio sono tutte accese ma si usano solo due flussi a 20 MHz;
+mancano il terzo flusso, i canali larghi e la correzione della potenza
+con la temperatura. Mai provato su una chiavetta vera.
 
 **RTL8821AU e RTL8811AU** (802.11ac, una antenna, solo USB) sono di una
 generazione prima: radio a 2,4 e 5 GHz sul MAC e sulla CPU degli 802.11n.
@@ -167,9 +178,9 @@ Il codice è diviso così: `lib.rs`, `table8821c.rs`, `table8822b.rs` e `table88
 loro condizioni, eFuse, potenza, file del firmware, descrittori, pacchetti
 H2C) sono una libreria provata con `make check`, anche sul file del
 firmware vero; `hw.rs` (registri, accensione, anelli DMA, firmware, MAC,
-canali), `r8822b.rs`, `r8822c.rs`, `r8723d.rs`, `r88xxa.rs`, `r8812a.rs`, `r8188e.rs` e `r8192c.rs` (le parti
-proprie di RTL8822BE, RTL8822CE, RTL8723DE, RTL8821AU, RTL8812AU, RTL8188EU e RTL8192CU), `radio.rs` (passi 7-9) e `main.rs` sono
-il driver. Anche `table8723d.rs`, `table8821a.rs`, `table8812a.rs`, `table8188e.rs` e `table8192c.rs` fanno parte della libreria.
+canali), `r8822b.rs`, `r8822c.rs`, `r8723d.rs`, `r88xxa.rs`, `r8812a.rs`, `r8814a.rs`, `r8188e.rs` e `r8192c.rs` (le parti
+proprie di RTL8822BE, RTL8822CE, RTL8723DE, RTL8821AU, RTL8812AU, RTL8814AU, RTL8188EU e RTL8192CU), `radio.rs` (passi 7-9) e `main.rs` sono
+il driver. Anche `table8723d.rs`, `table8821a.rs`, `table8812a.rs`, `table8814a.rs`, `table8188e.rs` e `table8192c.rs` fanno parte della libreria.
 
 Ogni passo scrive una riga `rtw88: stage N: ...` nel registro (`log` nel
 terminale, o la seriale): sono le righe da mandare dopo un avvio sulla
@@ -184,12 +195,12 @@ aspettava e il valore del registro. Ogni attesa ha un limite di tempo.
   `rtw8821c_table.c`, `rtw8822b.c`, `rtw8822b_table.c`, `rtw8822c.c`, `rtw8822c_table.c`,
   `rtw8723d.c`, `rtw8723d_table.c`, `rtw8723x.c`, `coex.c`,
   `rtw88xxa.c`, `rtw8821a.c`, `rtw8821a_table.c`,
-  `rtw8812a.c`, `rtw8812a_table.c`),
-  Copyright(c) 2018-2019 (2024 per RTL8821A e RTL8812A) Realtek Corporation, doppia licenza
+  `rtw8812a.c`, `rtw8812a_table.c`, `rtw8814a.c`, `rtw8814a_table.c`),
+  Copyright(c) 2018-2019 (2024 per RTL8821A e RTL8812A, 2025 per RTL8814A) Realtek Corporation, doppia licenza
   GPL-2.0/BSD-3-Clause, usata qui come BSD-3-Clause. Le tabelle
   sono generate dal file di Linux; il resto è riscritto in Rust.
 - **Firmware.** `rtw8821c_fw.bin`, `rtw8822b_fw.bin`, `rtw8822c_fw.bin`,
-  `rtw8723d_fw.bin`, `rtw8821a_fw.bin` e `rtw8812a_fw.bin` in
+  `rtw8723d_fw.bin`, `rtw8821a_fw.bin`, `rtw8812a_fw.bin` e `rtw8814a_fw.bin` in
   `rootfs/system/firmware/rtw88/` vengono da
   linux-firmware (`rtw88/`, sha256 in `WHENCE`), non modificati. Licenza:
   `LICENCE.rtlwifi-firmware.txt` (ridistribuibile in forma binaria, senza

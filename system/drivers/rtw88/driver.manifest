@@ -1,12 +1,12 @@
 # Realtek Wi-Fi: the PCIe cards RTL8821CE, RTL8822BE, RTL8822CE (802.11ac)
 # and RTL8723DE (802.11n), and the USB dongles with the same chips
 # (RTL8821CU/RTL8811CU, RTL8822BU, RTL8822CU, RTL8723DU) or an older one
-# (RTL8821AU/RTL8811AU, RTL8812AU, RTL8188EU, RTL8188CUS, RTL8192CU). Firmware
+# (RTL8821AU/RTL8811AU, RTL8812AU, RTL8814AU, RTL8188EU, RTL8188CUS, RTL8192CU). Firmware
 # from system/firmware/rtw88. Not yet tried on hardware. See README.md.
 name        = rtw88
-version     = 0.6.0
+version     = 0.7.0
 class       = network
-description = Realtek Wi-Fi 5 and Wi-Fi 4 card or USB dongle (RTL8821C, RTL8822B, RTL8822C, RTL8723D, RTL8821A, RTL8812A, RTL8188E, RTL8192C)
+description = Realtek Wi-Fi 5 and Wi-Fi 4 card or USB dongle (RTL8821C, RTL8822B, RTL8822C, RTL8723D, RTL8821A, RTL8812A, RTL8814A, RTL8188E, RTL8192C)
 author      = justOS
 match       = pci 10ec:b821
 match       = pci 10ec:c821
@@ -95,6 +95,21 @@ match       = usb 7392:a811
 match       = usb 7392:a812
 match       = usb 7392:a813
 match       = usb 7392:b611
+# RTL8814AU USB dongles
+match       = usb 0bda:8813
+match       = usb 056e:400b
+match       = usb 056e:400d
+match       = usb 0846:9054
+match       = usb 0b05:1817
+match       = usb 0b05:1852
+match       = usb 0b05:1853
+match       = usb 0e66:0026
+match       = usb 2001:331a
+match       = usb 20f4:809a
+match       = usb 20f4:809b
+match       = usb 2357:0106
+match       = usb 7392:a833
+match       = usb 7392:a834
 # RTL8812AU USB dongles
 match       = usb 0bda:8812
 match       = usb 0bda:881a

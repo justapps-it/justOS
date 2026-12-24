@@ -242,6 +242,9 @@ pub struct Dev {
     ch_param: [u32; 3],
     /// RTL8822C: the CCK gain range (low, high) for the signal strength.
     pub(crate) cck_bnd: (u8, u8),
+    /// RTL8814A: 0x82C and 0x830 as they were before channel 140's spur
+    /// settings.
+    pub(crate) spur_save: Option<(u32, u32)>,
     /// The physical eFuse, for the RTL8822C trim values.
     pub(crate) efuse_phys: Vec<u8>,
     /// RTL8192C only.
@@ -483,7 +486,8 @@ impl Dev {
             self.w8(a, rpwm);
         }
         // A USB dongle also says off in SYS_STATUS1 bit 8.
-        let is_on = self.r8(reg::CR) != 0xEA && !(usb && self.r8(SYS_STATUS1 + 1) & 1 != 0);
+        let off_bit = usb && self.chip != Chip::Rtl8814a;
+        let is_on = self.r8(reg::CR) != 0xEA && !(off_bit && self.r8(SYS_STATUS1 + 1) & 1 != 0);
         if is_on == on {
             return Ok(false);
         }
@@ -559,12 +563,17 @@ impl Dev {
             self.w16(reg::SYS_FUNC_EN, self.r16(reg::SYS_FUNC_EN) | (1 << 12));
             self.w16(0x0008, self.r16(0x0008) | (1 << 5) | (1 << 1));
         }
+        if self.chip == Chip::Rtl8814a {
+            // The loader and its clocks on, without a key.
+            self.w16(reg::SYS_FUNC_EN, self.r16(reg::SYS_FUNC_EN) | (1 << 12));
+            self.w16(0x0008, self.r16(0x0008) | (1 << 5) | (1 << 1));
+        }
         self.mask32(reg::LDO_EFUSE_CTRL, (1 << 8) | (1 << 9), 0);
         // The 2.5 V LDO off.
         match self.chip {
             Chip::Rtl8723d | Chip::Rtl8821c | Chip::Rtl8822b => self.clr8(reg::LDO_EFUSE_CTRL + 3, 0x80),
             Chip::Rtl8822c => self.clr8(0x0029, 1),
-            Chip::Rtl8188e | Chip::Rtl8192c | Chip::Rtl8821a | Chip::Rtl8812a => {}
+            Chip::Rtl8188e | Chip::Rtl8192c | Chip::Rtl8821a | Chip::Rtl8812a | Chip::Rtl8814a => {}
         }
         let r = self.read_efuse_bytes();
         if self.chip == Chip::Rtl8812a && r.is_ok() {
@@ -650,6 +659,7 @@ impl Dev {
             last_rssi: -100,
             ch_param: [0; 3],
             cck_bnd: (0, 0),
+            spur_save: None,
             efuse_phys: Vec::new(),
             board: hw::Board92c::default(),
             channel: 0,
@@ -667,6 +677,10 @@ impl Dev {
         }
         // RTL8822B/C: bit 27 says two transmit and receive paths.
         if matches!(chip, Chip::Rtl8822b | Chip::Rtl8822c) && id & (1 << 27) != 0 {
+            d.paths = 2;
+        }
+        if chip == Chip::Rtl8814a {
+            // The streams used; the registers are set on its four paths.
             d.paths = 2;
         }
         d.power_on()?;
@@ -746,7 +760,7 @@ impl Dev {
             // A transfer of a multiple of 512 bytes gets one byte more
             // (send_firmware_pkt).
             let mut padded = data.to_vec();
-            if (padded.len() + hw::TX_DESC).is_multiple_of(512) {
+            if (padded.len() + self.chip.tx_desc_size()).is_multiple_of(512) {
                 padded.push(0);
             }
             t.size = padded.len() as u16;
@@ -858,6 +872,9 @@ impl Dev {
         let had = self.peer.take().is_some();
         if let Some(p) = peer.as_ref().filter(|_| !self.chip.own_rate()) {
             self.mail(hw::ra_info(p))?;
+            if self.chip == Chip::Rtl8814a {
+                self.mail(hw::ra_info_hi(p))?;
+            }
         }
         if had || peer.is_some() {
             let mut c = hw::media_status(peer.is_some());
@@ -939,7 +956,7 @@ impl Dev {
         while off < data.len() {
             let n = (data.len() - off).min(0x1000);
             self.write_rsvd_page(0, &data[off..off + n], 0)?;
-            self.ddma(0x1878_0000 + hw::TX_DESC as u32, dst + off as u32, n as u32, off == 0)?;
+            self.ddma(0x1878_0000 + self.chip.tx_desc_size() as u32, dst + off as u32, n as u32, off == 0)?;
             off += n;
         }
         if self.r32(reg::DDMA_CH0CTRL) & (1 << 27) != 0 {
@@ -1221,6 +1238,7 @@ impl Dev {
             Chip::Rtl8821c => self.chip_mac_init(),
             Chip::Rtl8822b => self.mac_init_8822b(),
             Chip::Rtl8822c => self.mac_init_8822c(),
+            Chip::Rtl8814a => self.mac_init_8814a(),
             Chip::Rtl8188e | Chip::Rtl8192c | Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8812a => {}
         }
         // Driver info (the PHY status) in front of each received frame.
@@ -1350,6 +1368,7 @@ impl Dev {
             Chip::Rtl8188e => return self.phy_set_param_8188e(),
             Chip::Rtl8192c => return self.phy_set_param_8192c(),
             Chip::Rtl8821a | Chip::Rtl8812a => return self.phy_set_param_88xxa(),
+            Chip::Rtl8814a => return self.phy_set_param_8814a(),
             Chip::Rtl8821c => {}
         }
         self.set8(reg::SYS_FUNC_EN, 1 << 6);
@@ -1428,6 +1447,10 @@ impl Dev {
             Chip::Rtl8821a | Chip::Rtl8812a => {
                 self.set_channel_88xxa(ch);
                 self.channel = ch;
+                return;
+            }
+            Chip::Rtl8814a => {
+                self.set_channel_8814a(ch);
                 return;
             }
             Chip::Rtl8821c => {}
@@ -1554,6 +1577,9 @@ impl Dev {
         if self.chip == Chip::Rtl8812a {
             return self.iqk_8812a();
         }
+        if self.chip == Chip::Rtl8814a {
+            return self.iqk_8814a();
+        }
         if self.chip == Chip::Rtl8822c {
             // rtw8822c_do_iqk: payload 1 clears the old results.
             if self.h2c_packet(hw::H2C_IQK, &[1]).is_err() {
@@ -1640,6 +1666,7 @@ impl Dev {
             Chip::Rtl8192c => hw::rx_rssi_8192c(ps, rate, self.cck_bnd.0 != 0),
             Chip::Rtl8821a => hw::rx_rssi_8821a(ps, rate),
             Chip::Rtl8812a => hw::rx_rssi_8812a(ps, rate, self.paths),
+            Chip::Rtl8814a => hw::rx_rssi_8814a(ps, rate),
         }
     }
 

@@ -1,7 +1,7 @@
 //! Realtek 802.11ac/n Wi-Fi driver, PCIe cards (RTL8821CE, RTL8822BE,
 //! RTL8822CE, RTL8723DE) and USB dongles (RTL8821CU/RTL8811CU,
-//! RTL8822BU, RTL8822CU, RTL8723DU, RTL8821AU/RTL8811AU, RTL8812AU), not
-//! yet tried on hardware.
+//! RTL8822BU, RTL8822CU, RTL8723DU, RTL8821AU/RTL8811AU, RTL8812AU,
+//! RTL8814AU, RTL8188EU, RTL8192CU), not yet tried on hardware.
 //!
 //! What it does, each stage logged so that a run on the real card tells
 //! how far it got:
@@ -57,6 +57,7 @@ mod r8723d;
 mod r8822b;
 mod r8822c;
 mod r8812a;
+mod r8814a;
 mod r88xxa;
 mod radio;
 
