@@ -1,7 +1,8 @@
-//! The RTL8821A parts of the bring-up (USB dongles RTL8811AU and
-//! RTL8821AU): an 802.11ac radio on the older MAC, so power on, buffer
-//! pages, MAC settings, bands and channels, radio reads and transmit power
-//! are its own, and so is the I/Q calibration, which the driver does.
+//! The parts of the bring-up the RTL8821A (USB dongles RTL8811AU and
+//! RTL8821AU) and the RTL8812A share: an 802.11ac radio on the older MAC,
+//! so power on, buffer pages, MAC settings, bands and channels, radio reads
+//! and transmit power are their own, and so is the I/Q calibration, which
+//! the driver does (the RTL8821A's here, the RTL8812A's in r8812a.rs).
 //!
 //! The sequences follow the Linux rtw88 driver (rtw88xxa.c, rtw8821a.c),
 //! Copyright(c) 2024 Realtek Corporation, dual GPL-2.0/BSD-3-Clause
@@ -9,7 +10,7 @@
 
 use crate::hw::{Dev, Fail, Res, RCR_APP_PHYSTS, RCR_INIT_11N};
 use alloc::vec::Vec;
-use rtw88_hw::{self as hw, reg};
+use rtw88_hw::{self as hw, reg, Chip};
 
 const APS_FSMCO: u16 = 0x0004;
 const LDO_SWR_CTRL: u16 = 0x007C;
@@ -21,10 +22,10 @@ const DWBCN0_CTRL: u16 = 0x0208;
 const TXDMA_OFFSET_CHK: u16 = 0x020C;
 const RQPN_NPQ: u16 = 0x0214;
 const RXDMA_STATUS: u16 = 0x0288;
-const TXPKT_EMPTY: u16 = 0x041A;
-const RRSR: u16 = 0x0440;
-const BCN_CTRL: u16 = 0x0550;
-const RXPSEL: u16 = 0x0808;
+pub(crate) const TXPKT_EMPTY: u16 = 0x041A;
+pub(crate) const RRSR: u16 = 0x0440;
+pub(crate) const BCN_CTRL: u16 = 0x0550;
+pub(crate) const RXPSEL: u16 = 0x0808;
 const CCASEL: u16 = 0x082C;
 const HSSI_READ: u16 = 0x08B0;
 const TXSCALE_A: u16 = 0x0C1C;
@@ -33,6 +34,9 @@ const RFE_INV_A: u16 = 0x0CB4;
 const USB_MOD: u16 = 0xF008;
 const USB3_RXITV: u16 = 0xF050;
 const USB_HRPWM: u16 = 0xFE58;
+
+/// The third cut of the chip.
+pub(crate) const CUT_C: u8 = 2;
 
 /// MAC and baseband, AFE and radio registers the calibration restores.
 const IQK_MACBB: [u16; 8] = [0x520, 0x550, 0x808, 0xa04, 0x90c, 0xc00, 0x838, 0x82c];
@@ -43,22 +47,36 @@ impl Dev {
     // -- Radio ----------------------------------------------------------------
 
     /// A radio register: the address into HSSI_READ, then the serial or
-    /// parallel read-back (rtw88xxa_phy_read_rf). The RTL8821A has path A.
-    pub(crate) fn rf_read_88xxa(&self, _path: u8, addr: u8) -> u32 {
-        let pi = self.r32(0x0C00) & (1 << 2) != 0;
+    /// parallel read-back (rtw88xxa_phy_read_rf). The RTL8821A has path A;
+    /// the RTL8812A but its third cut reads with the CCA held.
+    pub(crate) fn rf_read_88xxa(&self, path: u8, addr: u8) -> u32 {
+        let two = self.chip == Chip::Rtl8812a;
+        let hold = two && addr != 0 && self.cut != CUT_C;
+        let b = (path & 1) as u16;
+        let pi = self.r32(0x0C00 + 0x200 * b) & (1 << 2) != 0;
+        if hold {
+            self.set32(0x0838, 1 << 3);
+        }
         self.mask32(HSSI_READ, 0xff, addr as u32);
-        self.udelay(20);
-        self.r32(if pi { 0x0D04 } else { 0x0D08 }) & 0xfffff
+        if !two || self.cut == CUT_C {
+            self.udelay(20);
+        }
+        let v = self.r32(if pi { 0x0D04 } else { 0x0D08 } + 0x40 * b) & 0xfffff;
+        if hold {
+            self.clr32(0x0838, 1 << 3);
+        }
+        v
     }
 
     // -- Power ----------------------------------------------------------------
 
     fn reset_8051(&self) {
+        let io = if self.chip == Chip::Rtl8812a { 1 << 3 } else { 1 << 0 };
         self.clr8(reg::RSV_CTRL, 1 << 1);
-        self.clr8(reg::RSV_CTRL + 1, 1 << 0);
+        self.clr8(reg::RSV_CTRL + 1, io);
         self.clr8(reg::SYS_FUNC_EN + 1, 1 << 2);
         self.clr8(reg::RSV_CTRL, 1 << 1);
-        self.set8(reg::RSV_CTRL + 1, 1 << 0);
+        self.set8(reg::RSV_CTRL + 1, io);
         self.set8(reg::SYS_FUNC_EN + 1, 1 << 2);
     }
 
@@ -85,6 +103,12 @@ impl Dev {
     /// The card powered and its buffer pages linked: what Linux does up to
     /// the firmware download (rtw88xxa_power_on).
     pub(crate) fn power_on_88xxa(&self) -> Res<()> {
+        if self.chip == Chip::Rtl8812a {
+            for v in [5, 7] {
+                self.w8(reg::RF_CTRL, v);
+                self.w8(RF_B_CTRL, v);
+            }
+        }
         self.hw_reset_88xxa();
         self.run_power(self.chip.power_usb(true))?;
         self.w16(reg::CR, 0);
@@ -122,15 +146,23 @@ impl Dev {
 
     // -- MAC ------------------------------------------------------------------
 
-    fn cond_88xxa(&self) -> hw::Cond {
-        hw::Cond::new(self.cut, self.efuse.pkg, self.efuse.rfe).bus(self.usb())
+    pub(crate) fn cond_88xxa(&self) -> hw::Cond {
+        let e = &self.efuse;
+        if self.chip == Chip::Rtl8812a {
+            // Here the tables ask for the amplifiers and Bluetooth.
+            let board = e.ext | (e.rfe_btg as u8) << 4;
+            return hw::Cond { amp: e.amp, ..hw::Cond::new(self.cut, e.pkg, board).bus(self.usb()) };
+        }
+        hw::Cond::new(self.cut, e.pkg, e.rfe).bus(self.usb())
     }
 
     /// The MAC after the firmware download (the middle of
     /// rtw88xxa_power_on, up to the transmitter and receiver on).
     pub(crate) fn mac_init_88xxa(&mut self) -> Res<()> {
         self.w8(HMETFR, 0xf);
-        self.run_ops(&hw::mac_ops_8821a(self.cond_88xxa()));
+        let two = self.chip == Chip::Rtl8812a;
+        let c = self.cond_88xxa();
+        self.run_ops(&if two { hw::mac_ops_8812a(c) } else { hw::mac_ops_8821a(c) });
         // Queue pages and boundaries.
         let f = self.fifo;
         let q = f.queues;
@@ -142,11 +174,14 @@ impl Dev {
         }
         let v = self.r16(reg::TXDMA_PQ_MAP);
         self.w16(reg::TXDMA_PQ_MAP, (v & 7) | self.pq_map);
-        if f.queues[3] != 0 {
+        if self.pq_map == hw::PQ_MAP {
             // Four endpoints: the high queue without a limit.
             self.w8(0x05A7, 0xff);
         }
         self.w16(0x0116, (f.rxff_size - hw::REPORT_BUF - 1) as u16);
+        if two {
+            self.w8(0x0104, 0x30);
+        }
         // Driver info in front of received frames, no interrupts, the
         // network type.
         self.w8(0x060F, 4);
@@ -177,7 +212,9 @@ impl Dev {
         // Descriptors per USB transfer.
         let n = self.chip.usb_agg_desc();
         self.mask32(DWBCN0_CTRL, 0xf0, n as u32);
-        self.w8(0x0228, n << 1);
+        if !two {
+            self.w8(0x0228, n << 1);
+        }
         // Beacons.
         let bcn: u16 = (1 << 4) | if self.efuse.rfe_btg { 1 << 3 } else { 0 };
         self.w16(BCN_CTRL, bcn | (bcn << 8));
@@ -191,7 +228,7 @@ impl Dev {
         self.w8(USB3_RXITV, 1);
         self.w16(RXDMA_STATUS, 0x7400);
         self.w8(RXDMA_STATUS + 1, 0xf5);
-        self.w8(0x0456, 0x5e);
+        self.w8(0x0456, if two { 0x70 } else { 0x5e });
         self.w32(0x0458, 0xffff_ffff);
         self.w8(0x055C, 0x50);
         self.w8(0x0638, 0x50);
@@ -202,8 +239,12 @@ impl Dev {
         self.w8(0x060C, 0x18);
         self.w8(0x0512, 0);
         self.w16(0x04CA, 0x1f1f);
-        self.w8(reg::FWHW_TXQ_CTRL, 0x80);
-        self.w32(0x0460, 0x0308_7777);
+        if two {
+            self.clr8(reg::FWHW_TXQ_CTRL, 1 << 7);
+        } else {
+            self.w8(reg::FWHW_TXQ_CTRL, 0x80);
+            self.w32(0x0460, 0x0308_7777);
+        }
         self.set8(reg::RSV_CTRL, (1 << 5) | (1 << 6));
         // The rate fallback tables.
         for (a, v) in [
@@ -232,13 +273,20 @@ impl Dev {
         self.set8(reg::SYS_FUNC_EN, 0x03);
         self.w8(reg::RF_CTRL, 7);
         self.w8(RF_B_CTRL, 7);
-        let ops = hw::tables(self.chip, self.cond_88xxa());
+        let mut ops = hw::tables(self.chip, self.cond_88xxa());
+        if self.paths == 1 {
+            ops.retain(|o| !matches!(o, hw::Op::Rf(1, ..)));
+        }
         // The crystal trim between the baseband tables and the radio's.
         let radio = ops.iter().position(|o| matches!(o, hw::Op::Rf(..))).unwrap_or(ops.len());
         self.run_ops(&ops[..radio]);
         let cap = (self.efuse.xtal & 0x3f) as u32;
-        self.mask32(0x002C, 0x00FF_F000, cap | (cap << 6));
+        let trim = if self.chip == Chip::Rtl8812a { 0x7FF8_0000 } else { 0x00FF_F000 };
+        self.mask32(0x002C, trim, cap | (cap << 6));
         self.run_ops(&ops[radio..]);
+        if self.chip == Chip::Rtl8812a && self.paths == 1 {
+            self.config_1t_8812a();
+        }
         self.switch_band_88xxa(false);
         self.w32(0x0670, 3 << 30);
         self.w8(0x0423, 0xff);
@@ -259,6 +307,17 @@ impl Dev {
     /// The antenna switch, the front end, the AGC and the basic rates of a
     /// band (rtw88xxa_switch_band, rtw8821a_phy_set_ext_band_switch).
     fn switch_band_88xxa(&self, five: bool) {
+        if self.chip == Chip::Rtl8812a {
+            self.switch_band_8812a(five);
+        } else {
+            self.switch_band_8821a(five);
+        }
+        let s = if five { self.efuse.swing_5g } else { self.efuse.swing_2g };
+        self.mask32(TXSCALE_A, 0xffe0_0000, hw::swing_88xxa(s, 0));
+        self.mask32(0x0E1C, 0xffe0_0000, hw::swing_88xxa(s, 1));
+    }
+
+    fn switch_band_8821a(&self, five: bool) {
         // The antenna to Wi-Fi: with Bluetooth on the board, as the
         // coexistence code does for Wi-Fi alone (COEX_SET_ANT_WONLY).
         self.clr32(reg::LED_CFG, 1 << 23);
@@ -272,12 +331,7 @@ impl Dev {
             self.front_end_88xxa(5, 4);
             self.set8(reg::CCK_CHECK, 1 << 7);
             // The queues drained before the CCK receiver goes away.
-            for _ in 0..50 {
-                if self.r16(TXPKT_EMPTY) & 0x30 == 0x30 {
-                    break;
-                }
-                self.udelay(50);
-            }
+            self.drain_88xxa();
             self.set32(RXPSEL, (1 << 28) | (1 << 29));
             self.mask32(TXSCALE_A, 0xf00, 1);
             self.mask32(0x080C, 0xf0, 0);
@@ -292,9 +346,16 @@ impl Dev {
             self.mask32(RRSR, 0xfffff, 0x15f);
             self.clr8(reg::CCK_CHECK, 1 << 7);
         }
-        let s = if five { self.efuse.swing_5g } else { self.efuse.swing_2g };
-        self.mask32(TXSCALE_A, 0xffe0_0000, hw::swing_88xxa(s, 0));
-        self.mask32(0x0E1C, 0xffe0_0000, hw::swing_88xxa(s, 1));
+    }
+
+    /// Waits, for a while, until the transmit queues are empty.
+    pub(crate) fn drain_88xxa(&self) {
+        for _ in 0..50 {
+            if self.r16(TXPKT_EMPTY) & 0x30 == 0x30 {
+                break;
+            }
+            self.udelay(50);
+        }
     }
 
     /// The front-end control pins, no external amplifiers.
@@ -326,27 +387,42 @@ impl Dev {
             141.. => 0x501,
             _ => 0,
         };
-        self.rf_mask(0, 0x18, (3 << 17) | (1 << 16) | (3 << 8), band);
-        self.rf_mask(0, 0x18, 0xff, ch as u32);
+        let two = self.chip == Chip::Rtl8812a;
+        for p in 0..self.paths {
+            self.rf_mask(p, 0x18, (3 << 17) | (1 << 16) | (3 << 8), band);
+            if two {
+                self.fix_spur_8812a(ch);
+            }
+            self.rf_mask(p, 0x18, 0xff, ch as u32);
+        }
         // 20 MHz.
         self.clr32(0x0668, (1 << 7) | (1 << 8));
         self.w8(reg::DATA_SC, 0);
         self.mask32(0x08AC, 0x0030_03C3, 0x0030_0200);
         self.clr32(0x08C4, 1 << 30);
-        self.mask32(0x0848, 0x03C0_0000, 8);
-        self.rf_mask(0, 0x18, 3 << 10, 3);
-        // Transmit power: CCK (2.4 GHz only), OFDM, MCS0-7.
-        let idx = hw::power_indexes(&self.efuse.power, ch, self.chip);
-        for (i, w) in idx.chunks(4).enumerate().skip(five as usize) {
-            self.w32(0x0C20 + (i as u16) * 4, u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+        self.mask32(0x0848, 0x03C0_0000, if self.paths > 1 { 7 } else { 8 });
+        if two {
+            self.fix_spur_8812a(ch);
         }
-        self.mask32(0x0C54, 0xff_ffff, hw::power_training_88xxa(idx[19]));
+        for p in 0..self.paths {
+            self.rf_mask(p, 0x18, 3 << 10, 3);
+        }
+        // Transmit power: CCK (2.4 GHz only), OFDM, MCS0-7.
+        for p in 0..self.paths {
+            let o = p as u16 * 0x200;
+            let e = if p == 0 { &self.efuse.power } else { &self.efuse.power_b };
+            let idx = hw::power_indexes(e, ch, self.chip);
+            for (i, w) in idx.chunks(4).enumerate().skip(five as usize) {
+                self.w32(0x0C20 + o + (i as u16) * 4, u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+            }
+            self.mask32(0x0C54 + o, 0xff_ffff, hw::power_training_88xxa(idx[19]));
+        }
     }
 
     // -- I/Q calibration (rtw8821a_iqk) ---------------------------------------
 
     /// Register page C (false) or C1, where the calibration block is.
-    fn page_c1(&self, on: bool) {
+    pub(crate) fn page_c1(&self, on: bool) {
         self.mask32(CCASEL, 1 << 31, on as u32);
     }
 

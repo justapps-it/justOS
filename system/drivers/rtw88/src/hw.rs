@@ -371,7 +371,7 @@ impl Dev {
 
     /// A radio register of `path` (0 A, 1 B), 20 bits.
     pub fn rf_read(&self, path: u8, addr: u8) -> u32 {
-        if self.chip == Chip::Rtl8821a {
+        if self.chip.is_88xxa() {
             return self.rf_read_88xxa(path, addr);
         }
         if self.chip.wcpu_11n() {
@@ -526,7 +526,7 @@ impl Dev {
     }
 
     fn power_on(&self) -> Res<()> {
-        if self.chip == Chip::Rtl8821a {
+        if self.chip.is_88xxa() {
             return self.power_on_88xxa();
         }
         self.pre_system_cfg();
@@ -543,7 +543,7 @@ impl Dev {
     // -- eFuse ----------------------------------------------------------------
 
     /// The physical eFuse bytes.
-    fn read_efuse(&self) -> Res<Vec<u8>> {
+    fn read_efuse(&mut self) -> Res<Vec<u8>> {
         if self.chip.wcpu_11n() {
             // The eFuse granted to the driver (rtw8723x_efuse_grant): the
             // access key, the loader and its clocks on.
@@ -556,9 +556,12 @@ impl Dev {
         match self.chip {
             Chip::Rtl8723d | Chip::Rtl8821c | Chip::Rtl8822b => self.clr8(reg::LDO_EFUSE_CTRL + 3, 0x80),
             Chip::Rtl8822c => self.clr8(0x0029, 1),
-            Chip::Rtl8821a => {}
+            Chip::Rtl8821a | Chip::Rtl8812a => {}
         }
         let r = self.read_efuse_bytes();
+        if self.chip == Chip::Rtl8812a && r.is_ok() {
+            self.paths = self.antennas_8812a();
+        }
         if self.chip.wcpu_11n() {
             self.w8(0x00CF, 0);
         }
@@ -567,27 +570,25 @@ impl Dev {
 
     fn read_efuse_bytes(&self) -> Res<Vec<u8>> {
         let size = self.chip.efuse_sizes().0;
-        let mut ctl = self.r32(reg::EFUSE_CTRL);
         let mut phy = Vec::with_capacity(size);
         for addr in 0..size as u32 {
-            ctl &= !(0xff | (0x3ff << 8));
-            ctl |= (addr & 0x3ff) << 8;
-            self.w32(reg::EFUSE_CTRL, ctl & !(1 << 31));
-            let mut n = 0;
-            loop {
-                self.udelay(1);
-                ctl = self.r32(reg::EFUSE_CTRL);
-                if ctl & (1 << 31) != 0 {
-                    break;
-                }
-                n += 1;
-                if n > 100_000 {
-                    return Err(Fail("eFuse read timed out", addr));
-                }
-            }
-            phy.push(ctl as u8);
+            phy.push(self.read_efuse_byte(addr)?);
         }
         Ok(phy)
+    }
+
+    /// One physical eFuse byte.
+    pub(crate) fn read_efuse_byte(&self, addr: u32) -> Res<u8> {
+        let ctl = self.r32(reg::EFUSE_CTRL) & !(0xff | (0x3ff << 8) | (1 << 31));
+        self.w32(reg::EFUSE_CTRL, ctl | (addr & 0x3ff) << 8);
+        for _ in 0..100_000 {
+            self.udelay(1);
+            let v = self.r32(reg::EFUSE_CTRL);
+            if v & (1 << 31) != 0 {
+                return Ok(v as u8);
+            }
+        }
+        Err(Fail("eFuse read timed out", addr))
     }
 
     // -- Bring-up -------------------------------------------------------------
@@ -651,6 +652,10 @@ impl Dev {
             return Err(Fail("the card does not answer", id));
         }
         d.cut = ((id >> 12) & 0xf) as u8;
+        if chip == Chip::Rtl8812a {
+            // Its cuts count from zero, the tables' from one.
+            d.cut += 1;
+        }
         // RTL8822B/C: bit 27 says two transmit and receive paths.
         if matches!(chip, Chip::Rtl8822b | Chip::Rtl8822c) && id & (1 << 27) != 0 {
             d.paths = 2;
@@ -1071,7 +1076,7 @@ impl Dev {
     /// Stage 5: queues, buffer pages, H2C queue, the chip's MAC settings, the
     /// receive driver info (Linux rtw_mac_init).
     pub fn mac_init(&mut self) -> Res<()> {
-        if self.chip == Chip::Rtl8821a {
+        if self.chip.is_88xxa() {
             return self.mac_init_88xxa();
         }
         // TX DMA queue mapping.
@@ -1113,7 +1118,7 @@ impl Dev {
         let v = self.r16(TXDMA_OFFSET_CHK);
         self.w16(TXDMA_OFFSET_CHK, v | (1 << 9));
         // The RTL8723D does not like aggregation and is left alone.
-        if self.chip == Chip::Rtl8821a {
+        if self.chip.is_88xxa() {
             self.w16(RXDMA_AGG_PG_TH, 1 << 8);
             self.set8(reg::TXDMA_PQ_MAP, 1 << 2);
         } else if !self.chip.wcpu_11n() {
@@ -1180,7 +1185,7 @@ impl Dev {
             Chip::Rtl8821c => self.chip_mac_init(),
             Chip::Rtl8822b => self.mac_init_8822b(),
             Chip::Rtl8822c => self.mac_init_8822c(),
-            Chip::Rtl8723d | Chip::Rtl8821a => {}
+            Chip::Rtl8723d | Chip::Rtl8821a | Chip::Rtl8812a => {}
         }
         // Driver info (the PHY status) in front of each received frame.
         self.w8(0x060F, 4);
@@ -1306,7 +1311,7 @@ impl Dev {
             Chip::Rtl8822c => return self.phy_set_param_8822c(),
             Chip::Rtl8822b => return self.phy_set_param_8822b(),
             Chip::Rtl8723d => return self.phy_set_param_8723d(),
-            Chip::Rtl8821a => return self.phy_set_param_88xxa(),
+            Chip::Rtl8821a | Chip::Rtl8812a => return self.phy_set_param_88xxa(),
             Chip::Rtl8821c => {}
         }
         self.set8(reg::SYS_FUNC_EN, 1 << 6);
@@ -1372,7 +1377,7 @@ impl Dev {
                 self.channel = ch;
                 return;
             }
-            Chip::Rtl8821a => {
+            Chip::Rtl8821a | Chip::Rtl8812a => {
                 self.set_channel_88xxa(ch);
                 self.channel = ch;
                 return;
@@ -1484,13 +1489,16 @@ impl Dev {
     }
 
     /// The I/Q calibration, by the firmware (by the driver on the
-    /// RTL8723D and RTL8821A); true when it reported done.
+    /// RTL8723D, RTL8812A and RTL8821A); true when it reported done.
     pub fn iqk(&mut self) -> bool {
         if self.chip == Chip::Rtl8723d {
             return self.iqk_8723d();
         }
         if self.chip == Chip::Rtl8821a {
             return self.iqk_8821a();
+        }
+        if self.chip == Chip::Rtl8812a {
+            return self.iqk_8812a();
         }
         if self.chip == Chip::Rtl8822c {
             // rtw8822c_do_iqk: payload 1 clears the old results.
@@ -1569,6 +1577,7 @@ impl Dev {
             Chip::Rtl8822c => hw::rx_rssi_8822c(ps, self.paths, self.cck_bnd),
             Chip::Rtl8723d => hw::rx_rssi_8723d(ps),
             Chip::Rtl8821a => hw::rx_rssi_8821a(ps, rate),
+            Chip::Rtl8812a => hw::rx_rssi_8812a(ps, rate, self.paths),
         }
     }
 
