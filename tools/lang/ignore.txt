@@ -226,3 +226,8 @@ volume down
 r\n{}r\n
 HFP: the SCO link did not come
 Bluetooth headset
+Microsoft
+macOS
+FreeBSD
+Linux ({})
+macOS ({})
