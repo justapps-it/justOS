@@ -194,6 +194,8 @@
 #    asks before it draws);
 #  - winui3-windows-zz-point-dpi.patch: a point of the screen in another DPI
 #    awareness (WinUI's title bar);
+#  - winui3-windows-zz-input-site.patch: the place a WinUI window's input arrives
+#    at (windows.ui);
 #  - winui3-windows-zz-ports.patch: the context sent with an ALPC request comes
 #    back with its reply; WINEDEBUG=+alpc shows the messages;
 #  - winui3-windows-waits.patch: a wait completion packet lets its object go

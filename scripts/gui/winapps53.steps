@@ -48,14 +48,16 @@ wait 10
 serial ./sh -c "echo modules; grep -a -E 'loaddll.*WinUI3Apps' /home/ptrun.log | sed 's/^.*Loaded L//' | cut -c1-150 | sort -u | grep -a -i -E 'manip|input|xaml|dcomp|dwmcore|messaging|windowing|udk' | head -n 60"
 wait 5
 # What Microsoft's libraries say of themselves: the kinds of events, then the errors.
-serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/ptrun.log | grep -a 'level' | sed 's/^.*:etw:[a-z_]* //; s/, level.*//' | sort | uniq -c | sort -rn | head -n 200 | cut -c1-160"
+serial ./sh -c "echo etwkinds; grep -a ':etw:' /home/ptrun.log | grep -a 'level' | grep -a -v 922cdcf3 | sed 's/^.*:etw:[a-z_]* //; s/, level.*//' | sort | uniq -c | sort -rn | head -n 200 | cut -c1-160"
 wait 6
 serial ./sh -c "echo etwerrors; grep -a -i -E ':etw:.*(error|fail)' /home/ptrun.log | cut -c1-600 | head -n 150"
 wait 15
+serial ./sh -c "echo sites; grep -a -E ':(ui|win32u):' /home/ptrun.log | sed 's/:fixme:/:fxm:/' | cut -c1-240 | head -n 100"
+wait 5
 # Everything the thread that fails did before.
 serial ./sh -c "grep -a -m1 'RaiseFailFastException code' /home/ptrun.log | cut -c1-5 | sed 's/^/^/' > /home/tid"
 wait 5
-serial ./sh -c "echo thread; grep -a -f /home/tid /home/ptrun.log | sed '/RaiseFailFastException code/q' | sed 's/:fixme:/:fxm:/' | grep -a -v -E 'Rgn|GetLastError|trace_argument|visual_more|DeleteObject' | cut -c1-190 | tail -n 420; echo thread-ended"
+serial ./sh -c "echo thread; grep -a -f /home/tid /home/ptrun.log | sed '/RaiseFailFastException code/q' | sed 's/:fixme:/:fxm:/' | grep -a -v -E '922cdcf3|trace_argument|visual_more|AddRef|Release|QueryInterface' | cut -c1-330 | tail -n 420; echo thread-ended"
 wait 15
 serial ./sh -c "echo rest; grep -a -v -E 'winediag|init_peb|warn:module|AlpcGetHeaderSize|AlpcGetMessageAttribute|AlpcInitializeMess|GetCurrentProcessorNumberEx|ThreadIsIoPending|PROCESSOR_PERFORMANCE|EtwEventSetInformation|Windows.Data.Json|trace:|CreateFile2 Ign|IsApiContract|ftmarshaler_inner|:(Call|Ret) ' /home/ptrun.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 420"
 wait 30
