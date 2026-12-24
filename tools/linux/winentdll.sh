@@ -110,6 +110,7 @@
 #  - kernelbase-process-group-affinity.patch: GetProcessGroupAffinity
 #    answers group 0, the only one; Java warned at start that the call is
 #    not implemented;
+#  - failfast-zz-where.patch: where the error of a program that ends itself was;
 #  - gdi32-zz-adapter-info.patch: the display driver's model, which WinUI's
 #    compositor asks for before it draws;
 #  - gdi32-d3dkmt-scheduling-priority.patch:
