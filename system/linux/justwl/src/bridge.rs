@@ -42,6 +42,8 @@ pub enum Input {
 /// pokes the client's thread awake.
 pub struct Inbox {
     queue: Mutex<VecDeque<(u32, Input)>>,
+    /// What others want of the client's selection: the type, and where to.
+    asks: Mutex<Vec<(String, OwnedFd)>>,
     wake: OwnedFd,
     pub woken: OwnedFd,
 }
@@ -49,7 +51,7 @@ pub struct Inbox {
 impl Inbox {
     pub fn new() -> std::io::Result<Arc<Inbox>> {
         let (r, w) = sys::pipe()?;
-        Ok(Arc::new(Inbox { queue: Mutex::new(VecDeque::new()), wake: w, woken: r }))
+        Ok(Arc::new(Inbox { queue: Mutex::new(VecDeque::new()), asks: Mutex::new(Vec::new()), wake: w, woken: r }))
     }
 
     fn push(&self, id: u32, ev: Input) {
@@ -72,6 +74,22 @@ impl Inbox {
     pub fn take(&self) -> VecDeque<(u32, Input)> {
         sys::drain(self.woken.as_raw_fd());
         core::mem::take(&mut *self.queue.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Asks the client for its selection as `mime`, written to `to`. One
+    /// that does not answer keeps a few asks; the others get nothing.
+    pub fn ask(&self, mime: String, to: OwnedFd) {
+        {
+            let mut a = self.asks.lock().unwrap_or_else(|e| e.into_inner());
+            if a.len() < 32 {
+                a.push((mime, to));
+            }
+        }
+        sys::poke(self.wake.as_raw_fd());
+    }
+
+    pub fn take_asks(&self) -> Vec<(String, OwnedFd)> {
+        core::mem::take(&mut *self.asks.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -132,6 +150,11 @@ fn call(req: u64, w: &mut [u64; 8]) -> i64 {
     let made = |new: fn(&&(u64, [u64; 8])) -> bool| calls.iter().filter(new).count() as i64;
     match req {
         wb::CREATE => made(|c| c.0 == wb::CREATE),
+        // Copies are numbered from 1; none has text here.
+        wb::CLIP_SET | wb::CLIP_GET => {
+            w[2] = made(|c| c.0 == wb::CLIP_SET) as u64;
+            0
+        }
         wb::SHEET | wb::TRAY if w[0] == 0 => 100 + made(|c| matches!(c.0, wb::SHEET | wb::TRAY) && c.1[0] == 0),
         wb::SHEET | wb::TRAY => w[0] as i64,
         wb::INFO => {

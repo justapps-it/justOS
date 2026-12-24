@@ -15,8 +15,9 @@
 //! keyboard, `xdg_wm_base` with toplevels and popups (placed with their
 //! positioner inside the window), `wp_viewporter` (surfaces cropped and
 //! scaled: Wine's windows), and the data device's selection: the
-//! clipboard, shared with justOS's own (copy and paste; no drag and drop
-//! yet), and pointer constraints with relative motion (a game locks the
+//! clipboard, its text shared with justOS's own, the rest (images,
+//! formatted text, files) between programs (copy and paste; no drag and
+//! drop yet), and pointer constraints with relative motion (a game locks the
 //! pointer, a CAD program confines it to its window). A
 //! toplevel's parent (`set_parent`: a dialog's window) goes to the
 //! desktop, which keeps the dialog above it; so do the owner of a Windows
@@ -655,6 +656,42 @@ struct Clip {
     next_id: u32,
 }
 
+/// The last copy a client made: what it can give besides the text, which is
+/// on justOS's clipboard. The others are offered that too (an image from
+/// Firefox in a Windows program, formatted text the other way), and what
+/// they take is asked of the client itself.
+struct Copied {
+    /// Its number on justOS's clipboard: over once that has another.
+    serial: u64,
+    types: Vec<String>,
+    from: std::sync::Weak<Inbox>,
+}
+
+static COPIED: std::sync::Mutex<Option<Copied>> = std::sync::Mutex::new(None);
+
+fn copied() -> std::sync::MutexGuard<'static, Option<Copied>> {
+    COPIED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Of a data source's types, those only its client can give. Not text, and
+/// not the marks by which programs know their own copies.
+fn rich_types(all: &[String]) -> Vec<String> {
+    let rich = |t: &&String| {
+        t.contains('/') && t.len() < 200 && !t.starts_with("text/plain") && !t.contains("winewayland.tag") && !t.starts_with("application/x-moz-")
+    };
+    all.iter().filter(rich).take(32).cloned().collect()
+}
+
+/// Puts `text` on justOS's clipboard with what else `from` can give: the
+/// copy's number (0: justOS did not take it).
+fn put(text: &str, types: Vec<String>, from: &Arc<Inbox>) -> u64 {
+    // Held meanwhile: whoever sees the new copy finds the rest there.
+    let mut c = copied();
+    let serial = bridge::clip_set(text);
+    *c = (serial != 0 && !types.is_empty()).then(|| Copied { serial, types, from: Arc::downgrade(from) });
+    serial
+}
+
 /// Text types a data source may offer, the best first; ours are all UTF-8.
 const TEXT_TYPES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
 /// How long after a window lost the focus its client is told, if no other
@@ -738,6 +775,7 @@ impl Client {
             for (id, ev) in self.inbox.take() {
                 self.input(id, ev);
             }
+            self.give_selection();
             self.sync_clip();
             self.fire_timers();
             self.sync_windows();
@@ -1071,8 +1109,19 @@ impl Client {
             }
             (Iface::DataDevice, 2) => self.destroyed(obj),
             (Iface::DataOffer, 1) => {
-                let _mime = a.text();
-                if let Some(fd) = a.fd() {
+                let mime = a.text();
+                let Some(fd) = a.fd() else {
+                    self.dead = true;
+                    return;
+                };
+                if !TEXT_TYPES.contains(&mime.as_str()) {
+                    // From who made the copy, if it is still the last one;
+                    // else the end of the descriptor says there is nothing.
+                    let from = copied().as_ref().filter(|c| c.serial == self.clip.told && c.types.contains(&mime)).and_then(|c| c.from.upgrade());
+                    if let Some(from) = from {
+                        from.ask(mime, fd);
+                    }
+                } else {
                     let text = self.clip.text.clone();
                     std::thread::spawn(move || {
                         sys::write_all(fd.as_raw_fd(), text.as_bytes(), CLIP_TIME);
@@ -2726,31 +2775,39 @@ impl Client {
     /// The client made `source` the selection: its text goes to justOS's
     /// clipboard, read by a thread of its own.
     fn set_selection(&mut self, source: u32) {
-        let mime = match self.objs.get(&source) {
+        let (mime, types) = match self.objs.get(&source) {
             Some(Obj { data: Data::Source(m), .. }) => {
-                TEXT_TYPES.iter().find(|t| m.iter().any(|x| x == *t)).map(|t| t.to_string())
+                (TEXT_TYPES.iter().find(|t| m.iter().any(|x| x == *t)).map(|t| t.to_string()), rich_types(m))
             }
-            _ => None,
+            _ => (None, Vec::new()),
         };
         if let Some(old) = self.clip.source.take() {
             if old != source && self.objs.contains_key(&old) {
                 self.out.event(old, 2);
             }
         }
-        let Some(mime) = mime else { return };
+        let Some(mime) = mime else {
+            // No text: an image, say.
+            if !types.is_empty() {
+                let n = put("", types, &self.inbox);
+                self.clip.source = Some(source);
+                self.clip.own.store(if n == 0 { u64::MAX } else { n }, Ordering::Relaxed);
+            }
+            return;
+        };
         let Ok((r, w)) = sys::transfer_pipe() else { return };
         self.clip.source = Some(source);
         self.clip.own.store(0, Ordering::Relaxed);
         self.out.event(source, 1).string(&mime).fd(w);
         let own = self.clip.own.clone();
-        let pid = self.pid;
+        let (pid, inbox) = (self.pid, self.inbox.clone());
         std::thread::spawn(move || {
             match sys::read_all(r.as_raw_fd(), wb::CLIP_MAX as usize, CLIP_TIME) {
                 Some(b) => {
                     let text = String::from_utf8_lossy(&b);
                     let text = text.trim_end_matches('\0');
                     // 0: justOS did not take it (u64::MAX: no copy of its).
-                    let n = bridge::clip_set(text);
+                    let n = put(text, types, &inbox);
                     own.store(if n == 0 { u64::MAX } else { n }, Ordering::Relaxed);
                 }
                 None => {
@@ -2759,6 +2816,18 @@ impl Client {
                 }
             }
         });
+    }
+
+    /// Others want the client's selection: it writes it to them itself.
+    fn give_selection(&mut self) {
+        for (mime, to) in self.inbox.take_asks() {
+            match self.clip.source {
+                Some(src) if self.objs.contains_key(&src) => {
+                    self.out.event(src, 1).string(&mime).fd(to);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Follows justOS's clipboard: a new copy cancels the client's source,
@@ -2790,8 +2859,12 @@ impl Client {
         let (text, serial) = bridge::clip_get();
         self.clip.told = serial;
         self.clip.text = Arc::new(text);
+        let mut types = copied().as_ref().filter(|c| c.serial == serial).map_or(Vec::new(), |c| c.types.clone());
+        if !self.clip.text.is_empty() {
+            types.extend(TEXT_TYPES.iter().map(|t| t.to_string()));
+        }
         for (dev, ver) in self.objects_of(Iface::DataDevice) {
-            if self.clip.text.is_empty() {
+            if types.is_empty() {
                 self.out.event(dev, 5).object(0);
                 continue;
             }
@@ -2799,7 +2872,7 @@ impl Client {
             self.clip.next_id = if id == u32::MAX { 0xff00_0000 } else { id + 1 };
             self.objs.insert(id, Obj { iface: Iface::DataOffer, version: ver, data: Data::None });
             self.out.event(dev, 0).uint(id);
-            for t in TEXT_TYPES {
+            for t in &types {
                 self.out.event(id, 0).string(t);
             }
             self.out.event(dev, 5).object(id);
@@ -3593,6 +3666,38 @@ mod tests {
         assert_eq!(s.pixel_scale(), 2);
         s.view_dst = Some((40, 4));
         assert_eq!(s.pixel_scale(), 1);
+    }
+
+    /// An image copied in one program and pasted in another: offered with
+    /// its types (not the marks), asked of who made it; the next copy ends it.
+    #[test]
+    fn an_image_between_two_programs() {
+        let (mut from, mut to) = (wine(), wine());
+        for c in [&mut from, &mut to] {
+            c.add(20, Iface::DataDevice, 3, Data::None);
+            c.add(21, Iface::DataSource, 3, Data::Source(vec!["image/png".into(), "application/x.winewayland.tag".into()]));
+            events(c);
+        }
+        from.set_selection(21);
+        from.sync_clip();
+        assert!(events(&mut from).is_empty(), "its own copy is not offered to it");
+        to.sync_clip();
+        let id = 0xff00_0000u32;
+        let told = events(&mut to);
+        assert_eq!(told.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>(), [(20, 0), (id, 0), (20, 5)], "one type");
+        let (r, w) = sys::transfer_pipe().unwrap();
+        let mut body = 10u32.to_le_bytes().to_vec();
+        body.extend(b"image/png\0\0\0");
+        to.request(id, 1, &mut Args::new(&body, &mut VecDeque::from([w])));
+        from.give_selection();
+        assert_eq!((from.out.fds.len(), events(&mut from)[0].0), (1, 21), "the source writes it");
+        // A copy of the other's: the first source is over, and gives nothing.
+        to.set_selection(21);
+        from.sync_clip();
+        assert_eq!(events(&mut from)[0], (21, 2, vec![]));
+        from.give_selection();
+        assert!(events(&mut from).is_empty());
+        drop(r);
     }
 
     /// A Wine client with the globals the tests use: 3 the compositor, 4
