@@ -20,24 +20,37 @@ pub mod reg {
     /// Marks an address of the configuration space.
     pub const CFG: u32 = 1 << 30;
     pub const ASIC_VERSION: u32 = 0x0000;
+    pub const EFUSE_CTRL: u32 = 0x0024;
+    pub const EFUSE_DATA: u32 = 0x0028;
     pub const COEXCFG0: u32 = 0x0040;
     pub const WLAN_FUN_CTRL: u32 = 0x0080;
     pub const XO_CTRL5: u32 = 0x0114 | CFG;
     pub const XO_CTRL6: u32 = 0x0118 | CFG;
     pub const XO_CTRL7: u32 = 0x011c;
     pub const U3DMA_CFG: u32 = 0x9018 | CFG;
+    pub const INT_SOURCE: u32 = 0x0200;
+    pub const INT_MASK: u32 = 0x0204;
+    /// A frame was received.
+    pub const INT_RX: u32 = 1;
     pub const WPDMA_GLO_CFG: u32 = 0x0208;
+    pub const WPDMA_RST_IDX: u32 = 0x020c;
     pub const WMM_AIFSN: u32 = 0x0214;
     pub const WMM_CWMIN: u32 = 0x0218;
     pub const WMM_CWMAX: u32 = 0x021c;
     pub const FCE_DMA_ADDR: u32 = 0x0230;
     pub const FCE_DMA_LEN: u32 = 0x0234;
     pub const US_CYC_CFG: u32 = 0x02a4;
+    pub const TX_RING: u32 = 0x0300;
+    pub const RX_RING: u32 = 0x03c0;
+    pub const PBF_SYS_CTRL: u32 = 0x0400;
     pub const PBF_TX_MAX_PCNT: u32 = 0x0408;
     pub const PBF_RX_MAX_PCNT: u32 = 0x040c;
     pub const RXQ_STA: u32 = 0x0430;
     pub const MCU_CLOCK_CTL: u32 = 0x0708;
+    pub const INT_LEVEL: u32 = 0x0718;
     pub const COM_REG0: u32 = 0x0730;
+    /// What the window at 0x80000 shows.
+    pub const PCIE_REMAP: u32 = 0x074c;
     pub const SEMAPHORE_03: u32 = 0x07bc;
     pub const FCE_PSE_CTRL: u32 = 0x0800;
     pub const FCE_L2_STUFF: u32 = 0x080c;
@@ -59,6 +72,8 @@ pub mod reg {
     pub const XIFS_TIME_CFG: u32 = 0x1100;
     pub const BKOFF_SLOT_CFG: u32 = 0x1104;
     pub const BEACON_TIME_CFG: u32 = 0x1114;
+    pub const INT_TIMER_CFG: u32 = 0x1128;
+    pub const INT_TIMER_EN: u32 = 0x112c;
     pub const ED_CCA_TIMER: u32 = 0x1140;
     pub const MAC_STATUS: u32 = 0x1200;
     pub const BB_PA_MODE_CFG0: u32 = 0x1214;
@@ -72,6 +87,7 @@ pub mod reg {
     pub const TX_PWR_CFG_2: u32 = 0x131c;
     pub const TX_PWR_CFG_3: u32 = 0x1320;
     pub const TX_PWR_CFG_4: u32 = 0x1324;
+    pub const TX_PIN_CFG: u32 = 0x1328;
     pub const TX_BAND_CFG: u32 = 0x132c;
     pub const TX_SW_CFG0: u32 = 0x1330;
     pub const TX_SW_CFG1: u32 = 0x1334;
@@ -99,11 +115,13 @@ pub mod reg {
     pub const TX_AGG_CNT0: u32 = 0x1720;
     pub const TX_AGG_CNT1: u32 = 0x174c;
     pub const WCID_ADDR: u32 = 0x1800;
+    pub const WCID_RATE: u32 = 0x1c00;
     pub const WCID_ATTR: u32 = 0xa800;
     pub const SKEY_0: u32 = 0xac00;
     pub const SKEY_MODE_0: u32 = 0xb000;
     pub const SKEY_MODE_1: u32 = 0xb3f0;
     pub const SKEY_1: u32 = 0xb400;
+    pub const TEMP_SENSOR: u32 = 0x1_d000;
 
     pub const fn core(n: u32) -> u32 {
         0x2000 + n * 4
@@ -305,6 +323,24 @@ impl Eeprom {
     pub fn tssi(&self) -> bool {
         let temp = self.w(0x54) & 1 << 15 != 0 && self.w(0x36) & 1 << 1 != 0;
         !temp && self.w(0x36) & 1 << 13 != 0
+    }
+
+    /// For the PCI Express cards without their own measure of the power:
+    /// the correction for `temp`, in half dB, from the reference
+    /// temperature and the slopes of the board. `None`: not wanted.
+    pub fn temperature_correction(&self, five: bool, temp: u8) -> Option<i8> {
+        if self.w(0x54) & 1 << 15 == 0 || self.w(0x36) & 1 << 1 == 0 || !self.ext_pa(five) {
+            return None;
+        }
+        let reference = (self.w(0x54) >> 8 & 0x7f) as i32;
+        let (slope, bounds) = if five { (self.w(0xf2), self.b(0x54)) } else { (self.w(0xf4), self.b(0x53)) };
+        let (high, low) = ((slope & 0xff) as i32, (slope >> 8) as i32);
+        if high == 0 || low == 0 {
+            return None;
+        }
+        let t = (temp as i32 - reference) * 1789 / 1000 + 25;
+        let db = if t > 25 { (t - 25) / high } else { (25 - t) / low };
+        Some((db.clamp(-((bounds & 15) as i32), (bounds >> 4) as i32) * 2) as i8)
     }
 
     /// The board part of the "load the tables" message.
@@ -720,6 +756,70 @@ pub fn rx_packet(buf: &[u8], g: &RxGain) -> Result<Rx, &'static str> {
     Ok(Rx { data, rssi: rssi.clamp(-128, 0) as i8 })
 }
 
+// ---- PCI Express --------------------------------------------------------------
+
+/// Where the card shows a register: the configuration space of the dongles
+/// is the bus's own at 0x10000, except for the crystal's trims.
+pub fn mmio_addr(r: u32) -> u32 {
+    match r & !reg::CFG {
+        a if r & reg::CFG == 0 => a,
+        a @ 0x100..0x120 => a,
+        a => a | 0x1_0000,
+    }
+}
+
+/// The 20 bytes before a frame to send.
+pub const TXWI: usize = 20;
+
+/// The rings' descriptors: address, control, second address, info.
+pub mod desc {
+    use super::{header_len, up4, TXWI};
+    use alloc::vec::Vec;
+
+    /// In the control word: the chip has finished with it.
+    pub const DONE: u32 = 1 << 31;
+    const LAST_0: u32 = 1 << 30;
+    const LAST_1: u32 = 1 << 14;
+
+    /// The control word for one buffer.
+    pub fn first(len: usize, last: bool) -> u32 {
+        (len as u32 & 0x3fff) << 16 | if last { LAST_0 } else { 0 }
+    }
+
+    /// The control word for two buffers.
+    pub fn two(a: usize, b: usize) -> u32 {
+        first(a, false) | b as u32 & 0x3fff | LAST_1
+    }
+
+    /// Length, and whether the frame goes on in the next buffer.
+    pub fn received(ctrl: u32) -> (usize, bool) {
+        ((ctrl >> 16 & 0x3fff) as usize, ctrl & LAST_0 == 0)
+    }
+
+    /// A packet of [`super::tx_packet`] whose frame is `frame` bytes long:
+    /// the info word, which holds no length here, and TXWI and frame.
+    pub fn frame(packet: &[u8], frame: usize) -> (u32, &[u8]) {
+        let hdr = header_len(&packet[4 + TXWI..]).min(frame);
+        let info = u32::from_le_bytes([packet[0], packet[1], packet[2], packet[3]]);
+        (info & !0xffff, &packet[4..4 + TXWI + frame + up4(hdr) - hdr])
+    }
+
+    /// A message of [`super::command`]: the info word and the body.
+    pub fn message(m: &[u8]) -> (u32, &[u8]) {
+        (u32::from_le_bytes([m[0], m[1], m[2], m[3]]), &m[4..m.len() - 4])
+    }
+
+    /// Received bytes as a dongle sends them, for [`super::rx_packet`].
+    pub fn rx_frame(data: &[u8]) -> Vec<u8> {
+        let len = up4(data.len());
+        let mut v = Vec::with_capacity(len + 8);
+        v.extend_from_slice(&(len as u32).to_le_bytes());
+        v.extend_from_slice(data);
+        v.resize(len + 8, 0);
+        v
+    }
+}
+
 // ---- Choice of the rate -------------------------------------------------------
 
 /// The rate for an 802.11n access point. The chip lowers it by itself for
@@ -849,6 +949,61 @@ mod tests {
             e[o] = v;
         }
         Eeprom(e)
+    }
+
+    #[test]
+    fn card_addresses() {
+        assert_eq!(mmio_addr(reg::MAC_CSR0), 0x1000);
+        assert_eq!(mmio_addr(reg::CFG | 0x148), 0x1_0148);
+        assert_eq!(mmio_addr(reg::CFG | 0x1204), 0x1_1204);
+        assert_eq!(mmio_addr(reg::XO_CTRL5), 0x114);
+        assert_eq!(mmio_addr(reg::XO_CTRL6), 0x118);
+    }
+
+    #[test]
+    fn card_descriptors() {
+        // A QoS header of 26 bytes, padded to 28.
+        let mut f = [0x55u8; 40];
+        (f[0], f[1], f[4]) = (0x88, 1, 0);
+        let t = Tx { rate: rate::OFDM_24M, wcid: 1, agg: None, rev: REV_E3 };
+        let p = tx_packet(&f, &t);
+        let (info, body) = desc::frame(&p, f.len());
+        assert_eq!(info, 1 << 19 | 1 << 24 | 2 << 25);
+        assert_eq!(body.len(), TXWI + 42);
+        assert_eq!((&body[TXWI..TXWI + 26], &body[TXWI + 28..]), (&f[..26], &f[26..]));
+        assert_eq!(desc::two(TXWI, 42), 20 << 16 | 42 | 1 << 14);
+
+        let m = command(cmd::FUN_SET, 3, &two_words(1, 1));
+        let (info, body) = desc::message(&m);
+        assert_eq!((info & 0xffff, info >> 16 & 15), (8, 3));
+        assert_eq!(body, two_words(1, 1));
+
+        assert_eq!(desc::received(desc::DONE | desc::first(100, true)), (100, false));
+        assert_eq!(desc::received(desc::DONE | desc::first(4096, false)), (4096, true));
+    }
+
+    #[test]
+    fn card_frame_received() {
+        // RXWI of 32 bytes, then 14 bytes of an acknowledged frame.
+        let mut d = [0u8; 46];
+        d[4..8].copy_from_slice(&(14u32 << 16).to_le_bytes());
+        d[32..].copy_from_slice(&[7; 14]);
+        let r = rx_packet(&desc::rx_frame(&d), &RxGain::default()).unwrap();
+        assert_eq!(r.data, [7; 14]);
+        assert!(rx_packet(&desc::rx_frame(&[]), &RxGain::default()).is_err());
+    }
+
+    #[test]
+    fn card_temperature() {
+        // Reference 40, at most 3 dB up and 2 down, a dB each 10 and 5 degrees.
+        let set = [(0x55, 0x80 | 40), (0x54, 0x32), (0x36, 2), (0xf2, 10), (0xf3, 5)];
+        let e = eeprom(&set);
+        assert_eq!(e.temperature_correction(true, 40), Some(0));
+        assert_eq!(e.temperature_correction(true, 52), Some(4));
+        assert_eq!(e.temperature_correction(true, 90), Some(6));
+        assert_eq!(eeprom(&set[2..]).temperature_correction(true, 52), None);
+        // No slopes for 2.4 GHz.
+        assert_eq!(e.temperature_correction(false, 52), None);
     }
 
     #[test]

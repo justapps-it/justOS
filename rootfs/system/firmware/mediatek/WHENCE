@@ -36,7 +36,7 @@ File: mediatek/BT_RAM_CODE_MT7961_1a_2_hdr.bin
 File: mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin
   sha256 0216cdfa5661c35497b416e71cf308aadce42fedb66a2acc5a83ac103ec3b6f9
 
-Firmware for MediaTek MT7612U, MT7632U and MT7662U USB dongles, loaded by
+Firmware for MediaTek MT7612, MT7632 and MT7662 (USB, PCI Express), loaded by
 the mt76x2u driver (system/drivers/mt76x2u). Same source, entry "Driver:
 mt76x2e", fetched 2026-12-24, not modified.
 Licence: LICENCE.ralink-a-mediatek-company-firmware

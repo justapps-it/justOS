@@ -1,6 +1,6 @@
 [package]
 name = "mt76x2u"
-description = "justOS driver: MediaTek 802.11ac/n USB Wi-Fi dongles (MT7612U, MT7632U, MT7662U)"
+description = "justOS driver: MediaTek 802.11ac/n Wi-Fi, USB and PCI Express (MT7612, MT7632, MT7662)"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true

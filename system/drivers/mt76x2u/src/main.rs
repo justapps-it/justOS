@@ -1,17 +1,18 @@
-//! MediaTek 802.11ac/n USB dongles: MT7612U, MT7632U, MT7662U, two
-//! antennas, 2.4 and 5 GHz. Not yet tried on hardware.
+//! MediaTek 802.11ac/n chips with two antennas, 2.4 and 5 GHz: the USB
+//! dongles MT7612U, MT7632U, MT7662U and the PCI Express cards MT7612E,
+//! MT7662E, MT7602E. Not yet tried on hardware.
 //!
-//! Each stage is logged, so that a run on a real dongle tells how far it
-//! got:
+//! Each stage is logged, so that a run on a real one tells how far it got:
 //!
-//!   1. the vendor interface with two bulk IN and six bulk OUT endpoints;
+//!   1. the vendor interface with two bulk IN and six bulk OUT endpoints,
+//!      or the card's registers in memory and its four rings;
 //!   2. the chip's number, its EEPROM, the radio's power;
 //!   3. the two firmware files from `system/firmware/mediatek`;
 //!   4. the ROM patch and the firmware loaded and running;
 //!   5. the MAC, its tables and the radio's tables;
 //!   6. the first channel, with its first calibrations;
 //!   7. transmitter and receiver on;
-//!   8. the thread reading the packet endpoint;
+//!   8. the thread reading the packet endpoint, or the ring;
 //!   9. the radio registered with the kernel (`wifi_register`), whose
 //!      station does the rest.
 //!
@@ -30,10 +31,11 @@ extern crate alloc;
 use alloc::vec::Vec;
 use hw::{Dev, Endpoints, Fail};
 use justdrv::usb::{endpoints, speed_name, EndpointDescriptor, UsbInterface, EP_BULK};
-use justdrv::{DeviceInfo, Status, BUS_USB, E_IO, E_NODEV};
+use justdrv::{DeviceInfo, Mmio, Pci, Status, BUS_USB, E_IO, E_NODEV, E_NOMEM, RES_MEMORY};
 use mt76x2u_hw as lib;
 
 mod hw;
+mod pci;
 mod radio;
 
 justdrv::driver! {
@@ -56,7 +58,41 @@ fn failed(stage: u32, f: Fail) -> Status {
 }
 
 fn probe(dev: &DeviceInfo) -> Status {
-    if dev.bus != BUS_USB || dev.interface == 0 || dev.class != 0xff {
+    if dev.bus == BUS_USB {
+        probe_usb(dev)
+    } else if dev.vendor == 0x14c3 && matches!(dev.device, 0x7612 | 0x7662 | 0x7602) {
+        probe_pci(dev)
+    } else {
+        E_NODEV
+    }
+}
+
+fn probe_pci(dev: &DeviceInfo) -> Status {
+    let bar = &dev.resources[0];
+    if bar.kind != RES_MEMORY || (bar.size as usize) < pci::BAR_SIZE {
+        justdrv::warn!("stage 1 failed: BAR 0 is not 1 MiB of memory ({} KiB)", bar.size >> 10);
+        return E_NODEV;
+    }
+    let config = Pci(dev.id);
+    config.enable(false, true, true);
+    // No power saving of the link (ASPM): the chip loses it.
+    if let Some(cap) = config.find_capability(0x10, 0) {
+        config.write16(cap + 0x10, config.read16(cap + 0x10) & !3);
+    }
+    let Some(io) = Mmio::map(bar.base, pci::BAR_SIZE) else { return E_NOMEM };
+    let Some(rings) = pci::Rings::new(io) else {
+        justdrv::warn!("stage 1 failed: no DMA memory below 4 GiB");
+        return E_NOMEM;
+    };
+    justdrv::info!("stage 1: PCI {:04x}:{:04x}, registers at {:#x}", dev.vendor, dev.device, bar.base);
+    match Dev::new_pci(rings) {
+        Ok(d) => go(dev, d),
+        Err(f) => failed(2, f),
+    }
+}
+
+fn probe_usb(dev: &DeviceInfo) -> Status {
+    if dev.interface == 0 || dev.class != 0xff {
         return E_NODEV;
     }
     // SAFETY: the host controller driver keeps the interface alive while
@@ -81,10 +117,14 @@ fn probe(dev: &DeviceInfo) -> Status {
     }
     let ep = Endpoints { rx: ins[0], answers: ins[1], commands: outs[0], data: outs[1] };
 
-    let mut d = match Dev::new(iface, ep) {
-        Ok(d) => d,
-        Err(f) => return failed(2, f),
-    };
+    match Dev::new(iface, ep) {
+        Ok(d) => go(dev, d),
+        Err(f) => failed(2, f),
+    }
+}
+
+/// The stages after the second, the same on both buses.
+fn go(dev: &DeviceInfo, mut d: Dev) -> Status {
     let mac = d.eeprom.mac();
     let (two, five) = d.eeprom.bands();
     justdrv::info!("stage 2: MT{:04x} revision {:#x}, MAC {}, 2.4 GHz: {two}, 5 GHz: {five}", d.chip, d.rev, mac_text(&mac));
@@ -122,6 +162,9 @@ fn probe(dev: &DeviceInfo) -> Status {
     }
     justdrv::info!("stage 6: channel {}", channels[0]);
     d.start();
+    if d.rings().is_some() {
+        d.steady_link();
+    }
     justdrv::info!("stage 7: transmitter and receiver on");
     radio::start(dev, d, mac, channels)
 }

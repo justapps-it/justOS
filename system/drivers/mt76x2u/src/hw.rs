@@ -1,9 +1,11 @@
-//! The chip behind the USB bus: registers, power, firmware, MAC, channel.
+//! The chip behind either bus: registers, power, firmware, MAC, channel.
 //!
 //! The sequences are those of the Linux mt76 driver (mt76x2/usb*.c,
-//! mt76x02_usb*.c, mt76x2/phy.c), Copyright (C) 2016 Felix Fietkau,
+//! mt76x02_usb*.c, mt76x2/pci*.c, mt76x2/phy.c), Copyright (C) 2016 Felix Fietkau,
 //! Copyright (C) 2018 Lorenzo Bianconi, BSD-3-Clause-Clear.
 
+use crate::pci::Rings;
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use justdrv::usb::{Setup, UsbInterface, DIR_IN, TYPE_CLASS, TYPE_VENDOR};
@@ -57,9 +59,14 @@ fn transfer(iface: &'static UsbInterface, ep: u8, buf: &mut [u8], timeout_ms: u3
     unsafe { (iface.transfer)(iface.ctx, ep, buf.as_mut_ptr(), buf.len() as u32, timeout_ms) }
 }
 
+/// The way to the chip.
+enum Bus {
+    Usb(&'static UsbInterface, Endpoints),
+    Pci(Box<Rings>),
+}
+
 pub struct Dev {
-    iface: &'static UsbInterface,
-    ep: Endpoints,
+    bus: Bus,
     seq: u8,
     /// Chip number and revision (ASIC_VERSION).
     pub chip: u16,
@@ -86,12 +93,14 @@ pub struct Dev {
 impl Dev {
     // ---- Registers ----
 
+    /// A USB control transfer; `false` on the other bus.
     fn control(&self, rt: u8, req: u8, value: u16, index: u16, data: &mut [u8]) -> bool {
+        let Bus::Usb(iface, _) = self.bus else { return false };
         for _ in 0..10 {
             let s = Setup::new(rt, req, value, index, data.len() as u16);
             // SAFETY: the interface lives while the device does; `data`
             // holds as many bytes as the request says.
-            let r = unsafe { (self.iface.control)(self.iface.ctx, &s, data.as_mut_ptr(), 300) };
+            let r = unsafe { (iface.control)(iface.ctx, &s, data.as_mut_ptr(), 300) };
             if r >= 0 && r as usize == data.len() {
                 return true;
             }
@@ -110,11 +119,17 @@ impl Dev {
 
     /// A register; all ones when the bus fails, as from a missing card.
     pub fn rd(&self, r: u32) -> u32 {
+        if let Bus::Pci(p) = &self.bus {
+            return p.rd(r);
+        }
         let req = if r & reg::CFG != 0 { READ_CFG } else { MULTI_READ };
         self.read_with(req, r & !reg::CFG).unwrap_or(!0)
     }
 
     pub fn wr(&self, r: u32, v: u32) {
+        if let Bus::Pci(p) = &self.bus {
+            return p.wr(r, v);
+        }
         let req = if r & reg::CFG != 0 { WRITE_CFG } else { MULTI_WRITE };
         let a = r & !reg::CFG;
         self.control(TYPE_VENDOR, req, (a >> 16) as u16, a as u16, &mut v.to_le_bytes());
@@ -135,6 +150,14 @@ impl Dev {
 
     /// A table in the chip's memory, `data` in whole words.
     fn copy(&self, r: u32, data: &[u8]) {
+        if let Bus::Pci(p) = &self.bus {
+            for (i, part) in data.chunks(4).enumerate() {
+                let mut w = [0u8; 4];
+                w[..part.len()].copy_from_slice(part);
+                p.wr(r + i as u32 * 4, u32::from_le_bytes(w));
+            }
+            return;
+        }
         for (i, part) in data.chunks(64).enumerate() {
             let mut b = part.to_vec();
             self.control(TYPE_VENDOR, MULTI_WRITE, 0, r as u16 + (i * 64) as u16, &mut b);
@@ -154,11 +177,9 @@ impl Dev {
 
     // ---- Start ----
 
-    /// Stage 2: finds the chip, reads the EEPROM, powers the radio on.
-    pub fn new(iface: &'static UsbInterface, ep: Endpoints) -> Result<Dev, Fail> {
-        let mut d = Dev {
-            iface,
-            ep,
+    fn blank(bus: Bus) -> Dev {
+        Dev {
+            bus,
             seq: 0,
             chip: 0,
             rev: 0,
@@ -177,23 +198,86 @@ impl Dev {
             linked: false,
             signal: -75,
             rx_bad: 0,
-        };
-        let v = d.rd(reg::ASIC_VERSION);
-        (d.chip, d.rev) = ((v >> 16) as u16, v as u16);
-        if !matches!(d.chip, 0x7612 | 0x7632 | 0x7662 | 0x7602) {
+        }
+    }
+
+    fn identify(&mut self) -> Result<(), Fail> {
+        let v = self.rd(reg::ASIC_VERSION);
+        (self.chip, self.rev) = ((v >> 16) as u16, v as u16);
+        if !matches!(self.chip, 0x7612 | 0x7632 | 0x7662 | 0x7602) {
             return Err(Fail("not an MT7612, MT7632 or MT7662", v));
         }
+        Ok(())
+    }
+
+    /// Stage 2: finds the chip, reads the EEPROM, powers the radio on.
+    pub fn new(iface: &'static UsbInterface, ep: Endpoints) -> Result<Dev, Fail> {
+        let mut d = Dev::blank(Bus::Usb(iface, ep));
+        d.identify()?;
         for i in (0..EEPROM_SIZE).step_by(4) {
             let w = d.read_with(READ_EEPROM, i as u32).ok_or(Fail("the EEPROM does not answer", i as u32))?;
             d.eeprom.0[i..i + 4].copy_from_slice(&w.to_le_bytes());
         }
-        d.reset_wlan();
+        d.reset_wlan(true);
         d.power_on();
         d.wait_mac()?;
         Ok(d)
     }
 
-    fn reset_wlan(&self) {
+    /// Stage 2 on PCI Express: the same, then the MAC and the rings, that
+    /// the firmware's messages need.
+    pub fn new_pci(rings: Rings) -> Result<Dev, Fail> {
+        let mut d = Dev::blank(Bus::Pci(Box::new(rings)));
+        d.reset_wlan(false);
+        d.identify()?;
+        d.wr(reg::INT_MASK, 0);
+        let v = d.rd(reg::WPDMA_GLO_CFG);
+        d.wr(reg::WPDMA_GLO_CFG, v & (0x30 | 0x80 | 0xff00) | 0x40);
+        d.reset_wlan(true);
+        d.power_on();
+        d.wait_mac()?;
+        d.read_efuse()?;
+        if !matches!(d.eeprom.w(0), 0x7612 | 0x7662 | 0x7602) {
+            justdrv::warn!("the EEPROM is for chip {:#06x}", d.eeprom.w(0));
+        }
+        d.mac_reset();
+        d.set_address();
+        d.no_beacons();
+        d.clear_tables();
+        d.rx_filter = d.rd(reg::RX_FILTR_CFG);
+        let Bus::Pci(p) = &mut d.bus else { return Err(Fail("no rings", 0)) };
+        p.attach();
+        // The DMA on, then the MAC.
+        d.wr(reg::MAC_SYS_CTRL, 4);
+        if !d.wait(reg::WPDMA_GLO_CFG, 2 | 8, 0, 1000) {
+            return Err(Fail("the DMA stays busy", d.rd(reg::WPDMA_GLO_CFG)));
+        }
+        d.rmw(reg::WPDMA_GLO_CFG, 0x40, 0x30 | 1 | 4);
+        d.wr(reg::RX_FILTR_CFG, d.rx_filter);
+        d.wr(reg::MAC_SYS_CTRL, 4 | 8);
+        Ok(d)
+    }
+
+    /// The EEPROM's contents, burnt into the chip.
+    fn read_efuse(&mut self) -> Result<(), Fail> {
+        const KICK: u32 = 1 << 30;
+        for at in (0..EEPROM_SIZE).step_by(16) {
+            self.rmw(reg::EFUSE_CTRL, 0x3ff << 16 | 3 << 6, (at as u32) << 16 | KICK);
+            if !self.wait(reg::EFUSE_CTRL, KICK, 0, 1000) {
+                return Err(Fail("the EEPROM does not answer", at as u32));
+            }
+            let empty = self.rd(reg::EFUSE_CTRL) & 0x3f == 0x3f;
+            for i in 0..4 {
+                let w = if empty { !0 } else { self.rd(reg::EFUSE_DATA + i * 4) };
+                let o = at + i as usize * 4;
+                self.eeprom.0[o..o + 4].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    /// Resets the radio's part; leaves it on or off.
+    fn reset_wlan(&self, on: bool) {
         const EN: u32 = 1;
         const CLK: u32 = 2;
         const RESET_RF: u32 = 4;
@@ -206,7 +290,7 @@ impl Dev {
         }
         self.wr(reg::WLAN_FUN_CTRL, v);
         sleep_ms(1);
-        self.wr(reg::WLAN_FUN_CTRL, v | EN | CLK);
+        self.wr(reg::WLAN_FUN_CTRL, if on { v | EN | CLK } else { v & !(EN | CLK) });
         sleep_ms(1);
     }
 
@@ -282,12 +366,13 @@ impl Dev {
     }
 
     fn load(&self, data: &[u8], payload: usize, to: u32) -> Result<(), Fail> {
+        let Bus::Usb(iface, ep) = self.bus else { return Err(Fail("not a USB dongle", 0)) };
         for (i, part) in data.chunks(payload - 8).enumerate() {
             let at = to + (i * (payload - 8)) as u32;
             let mut b = lib::chunk(part);
             self.write_fce(reg::FCE_DMA_ADDR, at);
             self.write_fce(reg::FCE_DMA_LEN, ((part.len() as u32 + 3) & !3) << 16);
-            let r = transfer(self.iface, self.ep.commands, &mut b, 1000);
+            let r = transfer(iface, ep.commands, &mut b, 1000);
             if r < 0 {
                 return Err(Fail("a piece of firmware was not taken", at));
             }
@@ -315,7 +400,23 @@ impl Dev {
         done
     }
 
+    /// The window at 0x80000 on `page` of the chip's memory, and `data` at
+    /// `to` through it.
+    fn load_window(&self, page: u32, to: u32, data: &[u8]) {
+        self.wr(reg::PCIE_REMAP, page);
+        self.copy(to, data);
+        self.wr(reg::PCIE_REMAP, 0);
+    }
+
     fn put_patch(&self, body: &[u8], r: u32, bit: u32) -> Result<(), Fail> {
+        if let Bus::Pci(_) = self.bus {
+            self.load_window(0x80000, 0x90000, body);
+            self.wr(reg::INT_LEVEL, 4);
+            return match self.wait(r, bit, bit, 2000) {
+                true => Ok(()),
+                false => Err(Fail("the patch does not start", self.rd(r))),
+            };
+        }
         self.load_setup();
         self.load(body, 2048, 0x90000)?;
         for mut msg in [vec![0x6f, 0xfc, 0x08, 0x01, 0x20, 0x04, 0, 0, 0, 0x09, 0], vec![0x6f, 0xfc, 0x05, 0x01, 0x07, 0x01, 0, 0x04]] {
@@ -331,9 +432,22 @@ impl Dev {
 
     /// Stage 4, second half: the firmware.
     pub fn load_firmware(&self, f: &lib::Firmware<'_>) -> Result<(), Fail> {
+        let shift = if self.rev >= REV_E3 { 0x800 } else { 0 };
+        if let Bus::Pci(_) = self.bus {
+            self.load_window(0x80000, 0x80000, f.ilm);
+            self.load_window(0x100000, 0x90000 + shift, f.dlm);
+            if self.eeprom.w(0x42) >> 9 & 3 == 1 {
+                self.set(reg::COM_REG0, 1 << 30);
+            }
+            self.wr(reg::INT_LEVEL, 2);
+            return match self.wait(reg::COM_REG0, 1, 1, 200) {
+                true => Ok(()),
+                false => Err(Fail("the firmware does not start", self.rd(reg::COM_REG0))),
+            };
+        }
         self.load_setup();
         self.load(f.ilm, 0x3900, 0x80000)?;
-        self.load(f.dlm, 0x3900, 0x110000 + if self.rev >= REV_E3 { 0x800 } else { 0 })?;
+        self.load(f.dlm, 0x3900, 0x110000 + shift)?;
         // The interrupt vectors, then it runs.
         self.control(TYPE_VENDOR, DEV_MODE, 0x12, 0, &mut []);
         if !self.wait(reg::COM_REG0, 1, 1, 100) {
@@ -353,7 +467,17 @@ impl Dev {
             0
         };
         let mut b = lib::command(kind, seq, data);
-        if transfer(self.iface, self.ep.commands, &mut b, 500) < 0 {
+        let (iface, ep) = match &mut self.bus {
+            Bus::Usb(iface, ep) => (*iface, *ep),
+            Bus::Pci(p) => {
+                let ok = p.command(&b) && (!wait || p.answered(seq));
+                if !ok {
+                    justdrv::warn!("the firmware does not answer command {kind}");
+                }
+                return ok;
+            }
+        };
+        if transfer(iface, ep.commands, &mut b, 500) < 0 {
             return false;
         }
         if !wait {
@@ -361,7 +485,7 @@ impl Dev {
         }
         let mut b = [0u8; 1024];
         for _ in 0..5 {
-            let n = transfer(self.iface, self.ep.answers, &mut b, 300);
+            let n = transfer(iface, ep.answers, &mut b, 300);
             if n == E_GONE {
                 return false;
             }
@@ -374,13 +498,33 @@ impl Dev {
     }
 
     fn calibrate(&mut self, what: u32, value: u32) -> bool {
-        self.command(cmd::CALIBRATION, &lib::two_words(what, value), true)
+        // On PCI Express the firmware also raises a bit at the end.
+        let pci = self.is_pci();
+        if pci {
+            self.clear(reg::COM_REG0, 1 << 31);
+        }
+        self.command(cmd::CALIBRATION, &lib::two_words(what, value), true) && (!pci || self.wait(reg::COM_REG0, 1 << 31, 1 << 31, 100))
+    }
+
+    fn is_pci(&self) -> bool {
+        matches!(self.bus, Bus::Pci(_))
     }
 
     // ---- MAC ----
 
     /// Stage 5: the MAC with its tables empty and our address.
     pub fn mac_init(&mut self) -> Result<(), Fail> {
+        if self.is_pci() {
+            // The MAC is ready since stage 2.
+            if !self.command(cmd::FUN_SET, &lib::two_words(1, 1), false) {
+                return Err(Fail("the firmware takes no commands", 0));
+            }
+            self.stop();
+            if !self.command(cmd::POWER_SAVING, &lib::two_words(0x31, 0), false) {
+                return Err(Fail("the firmware takes no commands", 1));
+            }
+            return self.load_tables();
+        }
         if !self.wait(reg::WPDMA_GLO_CFG, 2 | 8, 0, 100) {
             return Err(Fail("the DMA stays busy", self.rd(reg::WPDMA_GLO_CFG)));
         }
@@ -397,29 +541,11 @@ impl Dev {
         if !self.wait(reg::MAC_STATUS, 3, 0, 100) {
             return Err(Fail("the MAC stays busy", self.rd(reg::MAC_STATUS)));
         }
-        // No stations, no keys.
-        self.copy(reg::WCID_ATTR, &[0; 1024]);
-        self.copy(reg::WCID_ADDR, &[0; 1024]);
-        for bss in 0..16 {
-            let mode = if bss & 8 != 0 { reg::SKEY_MODE_1 + (bss & 7) / 2 * 4 } else { reg::SKEY_MODE_0 + bss / 2 * 4 };
-            self.wr(mode, 0);
-            let key = if bss & 8 != 0 { reg::SKEY_1 + (bss & 7) * 128 } else { reg::SKEY_0 + bss * 128 };
-            self.copy(key, &[0; 128]);
-        }
-        // No beacons of ours.
-        self.rmw(reg::BEACON_TIME_CFG, 0x0001_0000 | 0x0008_0000 | 0x0010_0000, 0x0006_0000);
-        self.wr(reg::BCN_BYPASS_MASK, 0xffff);
-        for i in 0..8 {
-            self.wr(reg::WCID_DROP + i * 4, 0);
-        }
+        self.clear_tables();
+        self.no_beacons();
         self.rmw(reg::US_CYC_CFG, 0xff, 0x1e);
         self.wr(reg::TXOP_CTRL_CFG, 0x583f);
-        // The tables of radio and baseband, from the firmware.
-        let mut m = [2u8, 0, 0, 0, 0, 0, 0, 0];
-        m[4..].copy_from_slice(&self.eeprom.cr_config().to_le_bytes());
-        if !self.command(cmd::LOAD_CR, &m, true) {
-            return Err(Fail("the radio tables were not loaded", 0));
-        }
+        self.load_tables()?;
         // Two antennas each way.
         self.clear(reg::agc(0), 1 << 4);
         self.rmw(reg::agc(0), 1 << 3, 1 << 3);
@@ -428,8 +554,54 @@ impl Dev {
         Ok(())
     }
 
+    /// No stations, no keys.
+    fn clear_tables(&self) {
+        self.copy(reg::WCID_ATTR, &[0; 1024]);
+        self.copy(reg::WCID_ADDR, &[0; 1024]);
+        if self.is_pci() {
+            // Up to 0x2000, where the baseband's registers begin.
+            self.copy(reg::WCID_RATE, &[0; 1024]);
+        }
+        for bss in 0..16 {
+            let mode = if bss & 8 != 0 { reg::SKEY_MODE_1 + (bss & 7) / 2 * 4 } else { reg::SKEY_MODE_0 + bss / 2 * 4 };
+            self.wr(mode, 0);
+            let key = if bss & 8 != 0 { reg::SKEY_1 + (bss & 7) * 128 } else { reg::SKEY_0 + bss * 128 };
+            self.copy(key, &[0; 128]);
+        }
+        for i in 0..8 {
+            self.wr(reg::WCID_DROP + i * 4, 0);
+        }
+    }
+
+    /// No beacons of ours.
+    fn no_beacons(&self) {
+        if self.is_pci() {
+            self.rmw(reg::INT_TIMER_CFG, 0xffff, 8 << 4);
+            self.wr(reg::INT_TIMER_EN, 0);
+        }
+        self.rmw(reg::BEACON_TIME_CFG, 0x0001_0000 | 0x0008_0000 | 0x0010_0000, 0x0006_0000);
+        self.wr(reg::BCN_BYPASS_MASK, 0xffff);
+    }
+
+    /// The tables of radio and baseband, from the firmware.
+    fn load_tables(&mut self) -> Result<(), Fail> {
+        let mut m = [2u8, 0, 0, 0, 0, 0, 0, 0];
+        m[4..].copy_from_slice(&self.eeprom.cr_config().to_le_bytes());
+        if !self.command(cmd::LOAD_CR, &m, true) {
+            return Err(Fail("the radio tables were not loaded", 0));
+        }
+        Ok(())
+    }
+
     fn mac_reset(&self) {
-        self.wr(reg::WPDMA_GLO_CFG, 0x30);
+        let pci = self.is_pci();
+        if pci {
+            self.rmw(reg::WPDMA_GLO_CFG, 0xf | 0x30, 0x30);
+            self.set(reg::PBF_SYS_CTRL, 0x1f);
+            self.clear(reg::PBF_SYS_CTRL, 0x1f);
+        } else {
+            self.wr(reg::WPDMA_GLO_CFG, 0x30);
+        }
         self.wr(reg::PBF_TX_MAX_PCNT, 0xefef_3f1f);
         self.wr(reg::PBF_RX_MAX_PCNT, 0xfebf);
         for &(r, v) in lib::MAC_INIT {
@@ -455,8 +627,12 @@ impl Dev {
         self.wr(0x50c, 0x0880_0000);
         sleep_ms(5);
         self.wr(0x504, 0);
-        self.rmw(reg::XIFS_TIME_CFG, 0xff00, 0xd << 8);
-        self.rmw(reg::BKOFF_SLOT_CFG, 0xf00, 1 << 8);
+        if pci {
+            self.wr(reg::MCU_CLOCK_CTL, 0x1401);
+        } else {
+            self.rmw(reg::XIFS_TIME_CFG, 0xff00, 0xd << 8);
+            self.rmw(reg::BKOFF_SLOT_CFG, 0xf00, 1 << 8);
+        }
         self.clear(reg::FCE_L2_STUFF, 0x10);
         if let Some(v) = xo7 {
             self.wr(reg::XO_CTRL7, v);
@@ -482,6 +658,16 @@ impl Dev {
         self.wr(reg::TX_RTS_CFG, rts & !0xff);
         self.clear(reg::TXOP_CTRL_CFG, 1 << 20);
         self.clear(reg::TXOP_HLDR_ET, 2);
+        if self.is_pci() {
+            self.wr(reg::MAC_SYS_CTRL, 0);
+            for _ in 0..300 {
+                if self.rd(reg::MAC_STATUS) & 3 == 0 && self.rd(reg::ibi(12)) == 0 {
+                    break;
+                }
+            }
+            self.wr(reg::TX_RTS_CFG, rts);
+            return;
+        }
         // The frames on their way first.
         self.wait(reg::U3DMA_CFG, 1 << 31, 0, 100);
         for _ in 0..100 {
@@ -561,7 +747,9 @@ impl Dev {
         }
         self.wr(reg::TX_SW_CFG0, if ext_pa { 0x0010_1101 } else { 0x0010_1001 });
         self.wr(reg::TX_SW_CFG1, if ext_pa { 0x0001_1414 } else { 0x0002_1414 });
-        self.rmw(reg::XIFS_TIME_CFG, 0xff00, 15 << 8);
+        if !self.is_pci() {
+            self.rmw(reg::XIFS_TIME_CFG, 0xff00, 15 << 8);
+        }
         let p = lib::tx_power(&self.eeprom, ch, lib::POWER_LIMIT);
         self.rmw(p[0].0, 0x3f3f, p[0].1);
         for &(r, v) in &p[1..] {
@@ -577,6 +765,9 @@ impl Dev {
         sleep_ms(5);
         ok &= self.command(cmd::SWITCH_CHANNEL, &lib::switch_channel(ch, 0xe0), true);
         ok &= self.command(cmd::INIT_GAIN, &lib::two_words(ch as u32 | 1 << 31, self.rx_gain.mcu_gain), true);
+        if self.is_pci() {
+            self.antennas();
+        }
         if self.rev >= REV_E3 {
             self.set(reg::rxo(13), 1 << 10);
         }
@@ -593,9 +784,21 @@ impl Dev {
         self.wr(reg::agc(11), 0x0404);
         self.wr(reg::agc(2), 0x7070);
         self.wr(reg::TXOP_CTRL_CFG, 0x0410_1b3f);
-        self.set(reg::txo(4), 1 << 25);
-        self.set(reg::rxo(13), 1 << 8);
+        if !self.is_pci() {
+            self.set(reg::txo(4), 1 << 25);
+            self.set(reg::rxo(13), 1 << 8);
+        }
         ok
+    }
+
+    /// Two antennas each way, on PCI Express.
+    fn antennas(&self) {
+        self.set(reg::ibi(9), 1 << 11);
+        self.set(reg::txbe(5), 3);
+        self.rmw(reg::TX_PIN_CFG, 0xf, 0xf);
+        self.clear(reg::core(32), 3 << 20);
+        self.clear(reg::core(33), 0xf << 9);
+        self.rmw(reg::agc(0), 1 << 4 | 3, 1 << 3);
     }
 
     /// The rest of the calibration, on a channel we stay on.
@@ -605,6 +808,10 @@ impl Dev {
         }
         let five = lib::is_5g(self.channel);
         let f = five as u32;
+        // The card measures its power before the rest, the dongle after.
+        if self.is_pci() {
+            self.start_tssi(five);
+        }
         self.stop();
         let mut done = !five || self.calibrate(cal::LC, 0);
         for (what, v) in [(cal::TX_LOFT, f), (cal::TXIQ, f), (cal::RXIQC_FI, f), (cal::TEMP_SENSOR, 0), (cal::TX_SHAPING, 0)] {
@@ -632,10 +839,16 @@ impl Dev {
         self.rd(reg::ED_CCA_TIMER);
         self.channel_cal = true;
         self.agc = Agc::new([0, 1].map(|i| (self.rd(reg::agc(8 + i)) >> 8) as u8 & 0x7f));
+        if !self.is_pci() {
+            self.start_tssi(five);
+        }
+    }
+
+    fn start_tssi(&mut self, five: bool) {
         if self.eeprom.tssi() {
             self.rmw(reg::TX_ALC_CFG_1, 0x3f, 0x38);
             self.rmw(reg::TX_ALC_CFG_2, 0x3f, 0x38);
-            let flag = f | (self.eeprom.ext_pa(five) as u32) << 8;
+            let flag = five as u32 | (self.eeprom.ext_pa(five) as u32) << 8;
             self.tssi = self.calibrate(cal::TSSI, flag);
             self.tssi_pending = false;
             self.dpd = false;
@@ -646,6 +859,7 @@ impl Dev {
     /// measure, then correct.
     fn compensate(&mut self) {
         if !self.tssi {
+            self.temperature();
             return;
         }
         let mut m = [0u8; 12];
@@ -668,6 +882,19 @@ impl Dev {
         }
         sleep_ms(10);
         self.dpd = self.calibrate(cal::DPD, self.channel as u32);
+    }
+
+    /// The transmit power corrected by the temperature, on cards that do
+    /// not measure it.
+    fn temperature(&self) {
+        if !self.is_pci() {
+            return;
+        }
+        let temp = self.rd(reg::TEMP_SENSOR) as u8 & 0x7f;
+        if let Some(v) = self.eeprom.temperature_correction(lib::is_5g(self.channel), temp) {
+            self.rmw(reg::TX_ALC_CFG_1, 0x3f, v as u32 & 0x3f);
+            self.rmw(reg::TX_ALC_CFG_2, 0x3f, v as u32 & 0x3f);
+        }
     }
 
     /// Once a second while linked: power, receive gain, rate.
@@ -740,9 +967,12 @@ impl Dev {
             rev: self.rev,
         };
         let mut b = lib::tx_packet(frame, &t);
-        match transfer(self.iface, self.ep.data, &mut b, 500) {
-            r if r < 0 => Err(r),
-            _ => Ok(()),
+        match &mut self.bus {
+            Bus::Pci(p) => p.send(&b, frame.len()),
+            Bus::Usb(iface, ep) => match transfer(iface, ep.data, &mut b, 500) {
+                r if r < 0 => Err(r),
+                _ => Ok(()),
+            },
         }
     }
 
@@ -752,8 +982,27 @@ impl Dev {
         r
     }
 
-    pub fn receiver(&self) -> Receiver {
-        Receiver { iface: self.iface, ep: self.ep.rx }
+    /// The dongle's packet endpoint; `None`: a card, with rings.
+    pub fn receiver(&self) -> Option<Receiver> {
+        match &self.bus {
+            Bus::Usb(iface, ep) => Some(Receiver { iface, ep: ep.rx }),
+            Bus::Pci(_) => None,
+        }
+    }
+
+    pub fn rings(&mut self) -> Option<&mut Rings> {
+        match &mut self.bus {
+            Bus::Pci(p) => Some(p),
+            Bus::Usb(..) => None,
+        }
+    }
+
+    /// After the start of a card: its link without power saving, that the
+    /// chip does not stand (`mt76x2e_probe`).
+    pub fn steady_link(&self) {
+        self.rmw(0x15a10, 0x1f << 16, 9 << 16);
+        self.rmw(0x15a0c, 0xf << 28, 0xf << 28);
+        self.rmw(0x15c58, 3 << 6, 3 << 6);
     }
 
     /// The channels of this board.
