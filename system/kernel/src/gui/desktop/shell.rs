@@ -1707,8 +1707,9 @@ impl Desktop {
                 return;
             }
             self.open_unlock(l);
-            // The key that woke it is the first of the PIN or the password.
-            if self.sh.bar.state != BarState::Unlock || !matches!(k.key, Key::Char(_)) {
+            // The key that woke it is the first of the PIN or the password;
+            // but the space bar, which many press only to wake it.
+            if self.sh.bar.state != BarState::Unlock || !matches!(k.key, Key::Char(c) if c != ' ') {
                 return;
             }
         }
