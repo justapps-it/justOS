@@ -975,6 +975,22 @@ metafile e la stampa. `scripts/gui/src/d2deffects.cpp` li prova uno per uno,
 guardando i pixel. Con questo DirectWrite i programmi con Qt 6.11 (KeePassXC
 2.8) mostrano il testo.
 
+**Film e musica.** I programmi Windows leggono e suonano i file con le parti
+di Windows che lo fanno (Media Foundation, DirectShow, Windows Media): in Wine
+passano a GStreamer e FFmpeg, che justOS costruisce piccoli
+(`tools/linux/winemedia.sh`: circa 30 MB, contro i 220 dei pacchetti di
+Debian) e tiene accanto a Wine, separati da quelli dei programmi Linux. Leggono
+MP4, MKV, WebM, AVI, WMV/WMA, MP3, FLAC, Ogg e simili, con H.264, HEVC, VP8,
+VP9, AV1, AAC, Opus e gli altri. `scripts/gui/films.steps` legge un film e una
+canzone fotogramma per fotogramma e li riproduce in una finestra. Scrivere
+video H.264 non c'è: solo audio AAC.
+
+**WinUI 3.** Le finestre delle app Windows moderne le disegna un motore che
+portano con sé (Windows App SDK): chiede a Direct2D e DirectComposition
+interfacce che non sono descritte da nessuna parte, e ora trova quelle che usa
+per mostrare una scena (`d2d1-zz*.patch`, `winui3-*.patch`,
+`scripts/gui/winuicomp.steps`).
+
 **Finestre minimizzate.** Il driver Wayland di Wine non chiede mai di
 minimizzare una finestra: una finestra minimizzata dal suo programma (il
 suo pulsante, `ShowWindow(SW_MINIMIZE)`, o `start /min`) restava sullo

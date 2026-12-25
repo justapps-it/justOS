@@ -16,10 +16,16 @@ serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,fixme+all,+dcomp,+dxgi,+d3
 until 100 wc: commit
 wait 3
 shot winuicomp
+# Its visual, of this colour: all of the engine works.
+find 20a040
+# Then a surface drawn with Direct3D, half and half.
+until 60 surface shown
+wait 3
+shot surface
 # What was refused, each kind once.
 serial ./sh -c "echo refused; grep -a -E ':(warn|err|fixme):(d3d11|dxgi|d3d|d2d|dcomp|d3dcompiler|combase):' /home/wc.log | sed 's/:fixme:/:fxm:/; s/^[0-9a-f]*://; s/0000[0-9A-Fa-f]\{8,12\}/P/g; s/0x[0-9a-f]\{8,16\}/P/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 80"
 wait 8
-# Its visual, of this colour: all of the engine works.
-find 20a040
+find 2040a0
+find e0c020
 serial shutdown
 wait 30

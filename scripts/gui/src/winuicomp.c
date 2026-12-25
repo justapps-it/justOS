@@ -1,13 +1,17 @@
 /* A window drawn by the Windows App SDK's own compositor (WinUI 3 without
  * XAML): its message queue, a visual of one colour, the island that holds it
- * and the bridge that puts the island in a window. Each step says how it went.
+ * and the bridge that puts the island in a window; then the visual shows a
+ * surface drawn with Direct3D, of two colours, as XAML's texts and pictures
+ * are. Each step says how it went.
  * winuicomp.exe <folder of the SDK's libraries>
  * It runs from a copy in that folder, with a manifest that names the SDK's
  * classes, as a program that brings the SDK with it has.
  * The interfaces are called by their place, as MinGW has no declarations of
  * them: the numbers are those of Microsoft.UI.winmd. */
 #define COBJMACROS
+#define INITGUID
 #include <windows.h>
+#include <d3d11.h>
 #include <psapi.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
@@ -241,10 +245,60 @@ static int run_copy( const WCHAR *dir )
     if (!write_manifest( dir, manifest ) || !CopyFileW( self, copy, FALSE )) return 3;
     swprintf( cmdline, 2 * MAX_PATH, L"\"%ls\" \"%ls\" run", copy, dir );
     if (!CreateProcessW( copy, cmdline, NULL, NULL, TRUE, 0, NULL, dir, &si, &pi )) return 4;
-    if (WaitForSingleObject( pi.hProcess, 75000 )) TerminateProcess( pi.hProcess, 98 );
+    if (WaitForSingleObject( pi.hProcess, 90000 )) TerminateProcess( pi.hProcess, 98 );
     GetExitCodeProcess( pi.hProcess, &code );
-    printf( "wc: ended with %lx\n", code );
+    /* The words the steps wait for, so that they do not wait for one that fell. */
+    printf( "wc: ended with %lx%s\n", code, code > 1 ? ", no surface shown" : "" );
     return code;
+}
+
+/* A brush of a surface drawn here: the left half blue, the right one yellow. */
+static void *surface_brush( void *compositor, vec2 size )
+{
+    static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    void *interop, *graphics = NULL, *surface = NULL, *drawing, *any, *brush = NULL;
+    UINT32 *pixels, x, y, width = size.x, height = size.y;
+    ID3D11DeviceContext *context;
+    ID3D11Resource *texture;
+    ID3D11Device *device;
+    IDXGISurface *target;
+    POINT at = { 0, 0 };
+    D3D11_BOX box;
+    HRESULT hr;
+
+    hr = D3D11CreateDevice( NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &level, 1,
+                            D3D11_SDK_VERSION, &device, NULL, &context );
+    said( "D3D11CreateDevice", hr );
+    if (FAILED(hr) || !(interop = query( compositor, L"{fab19398-6d19-4d8a-b752-8f096c396069}", "ICompositorInterop" ))) return NULL;
+    said( "CreateGraphicsDevice", hr = CALL( interop, 3, device, &graphics ) );
+    if (FAILED(hr)) return NULL;
+    /* BGRA, premultiplied */
+    said( "CreateDrawingSurface", hr = ((HRESULT (WINAPI *)( void *, vec2, INT32, INT32, void ** ))(*(void ***)graphics)[6])(
+            graphics, size, 87, 1, &surface ) );
+    if (FAILED(hr) || !(drawing = query( surface, L"{2d6355c2-ad57-4eae-92e4-4c3eff65d578}", "drawing interop" ))) return NULL;
+    said( "BeginDraw", hr = CALL( drawing, 3, NULL, &IID_IDXGISurface, &target, &at ) );
+    if (FAILED(hr)) return NULL;
+    printf( "wc: to draw at %ld,%ld\n", at.x, at.y );
+    pixels = malloc( width * height * 4 );
+    for (y = 0; y < height; y++)
+        for (x = 0; x < width; x++) pixels[y * width + x] = x < width / 2 ? 0xff2040a0 : 0xffe0c020;
+    said( "its texture", hr = IDXGISurface_QueryInterface( target, &IID_ID3D11Resource, (void **)&texture ) );
+    if (SUCCEEDED(hr))
+    {
+        box.left = at.x;
+        box.top = at.y;
+        box.front = 0;
+        box.right = at.x + width;
+        box.bottom = at.y + height;
+        box.back = 1;
+        ID3D11DeviceContext_UpdateSubresource( context, texture, 0, &box, pixels, width * 4, 0 );
+        ID3D11Resource_Release( texture );
+    }
+    IDXGISurface_Release( target );
+    said( "EndDraw", CALL( drawing, 4 ) );
+    if ((any = query( surface, L"{9ec612c3-a5d2-4f97-9df3-6b49ce736215}", "ICompositionSurface" )))
+        said( "CreateSurfaceBrush", CALL( compositor, 24, any, &brush ) );
+    return brush ? query( brush, L"{483924e7-99a5-5377-968b-dec6d40bbccd}", "its ICompositionBrush" ) : NULL;
 }
 
 int main(void)
@@ -336,6 +390,14 @@ done:
         printf( "wc: commit %s\n", status == 1 ? "drawn" : status == 0 ? "still waiting" : "failed" );
         fflush( stdout );
     }
-    pump( 14000 );
+    pump( 10000 );
+    if (sprite && (brush = surface_brush( compositor, size )))
+    {
+        statics = query( sprite, L"{7e964632-45e4-5761-806d-5b4022c14f26}", "ISpriteVisual" );
+        said( "put_Brush of the surface", CALL( statics, 7, brush ) );
+    }
+    printf( "wc: surface shown, %d bad\n", bad );
+    fflush( stdout );
+    pump( 12000 );
     return bad != 0;
 }

@@ -1,0 +1,30 @@
+winegstreamer-own-registry
+
+justOS's Wine has a GStreamer of its own (tools/linux/winemedia.sh), with few
+plugins. The list it keeps of them goes in the prefix: in the usual place a
+Linux program's GStreamer, that has others, would make it again each time,
+and so would Wine's after it.
+
+diff --git a/dlls/winegstreamer/unixlib.c b/dlls/winegstreamer/unixlib.c
+index ac671bb..9034c39 100644
+--- a/dlls/winegstreamer/unixlib.c
++++ b/dlls/winegstreamer/unixlib.c
+@@ -274,6 +274,18 @@ NTSTATUS wg_init_gstreamer(void *arg)
+     if (params->err_on)
+         setenv("GST_DEBUG", "1", FALSE);
+     setenv("GST_DEBUG_NO_COLOR", "1", FALSE);
++    /* This GStreamer is Wine's own: what it found of its plugins is not
++     * kept where a Linux program's looks. */
++    {
++        const char *home = getenv("HOME"), *prefix = getenv("WINEPREFIX");
++        char registry[4096];
++
++        if (prefix && *prefix)
++            snprintf(registry, sizeof(registry), "%s/gstreamer.bin", prefix);
++        else
++            snprintf(registry, sizeof(registry), "%s/.wine/gstreamer.bin", home ? home : "");
++        setenv("GST_REGISTRY_1_0", registry, FALSE);
++    }
+ 
+     /* GStreamer installs a temporary SEGV handler when it loads plugins
+      * to initialize its registry calling exit(-1) when any fault is caught.

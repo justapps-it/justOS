@@ -1,0 +1,24 @@
+# Films and music in Windows programs (tools/linux/winemedia.sh): a film in
+# MP4 (H.264 and AAC), music in MP3, and a film in WebM, read and played by
+# scripts/gui/src/films.c.
+# download films.exe cc:scripts/gui/src/films.c
+# download film.mp4 https://raw.githubusercontent.com/web-platform-tests/wpt/master/media/movie_5.mp4
+# download music.mp3 https://raw.githubusercontent.com/web-platform-tests/wpt/master/media/sound_5.mp3
+# download film.webm https://raw.githubusercontent.com/web-platform-tests/wpt/master/media/test-av-384k-44100Hz-1ch-320x240-30fps-10kfr.webm
+serial cd sys:/usr/bin
+serial export M=ready
+serial export WINEDEBUG=-all
+serial ./sh -c "cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wineserver -w; echo prefix-$M"
+until 300 prefix-ready
+serial ./sh -c "cd /usr/lib/wine; WINEDEBUG=err+all,fixme+quartz,fixme+mfplat,fixme+winegstreamer GST_DEBUG=2 ./wine64 'Z:\home\films.exe' 'Z:\home\film.mp4' 'Z:\home\music.mp3'" &
+until 200 shown:film.mp4
+shot film
+# Its pictures are of one colour, red at this time.
+find ff0000
+until 60 done:film.mp4
+serial ./sh -c "cd /usr/lib/wine; WINEDEBUG=err+all GST_DEBUG=2 ./wine64 'Z:\home\films.exe' 'Z:\home\film.webm' 'Z:\home\music.mp3'" &
+until 200 shown:film.webm
+shot webm
+until 60 done:film.webm
+serial shutdown
+wait 20

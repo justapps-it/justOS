@@ -5,7 +5,7 @@
 serial export WINEDEBUG=-all
 serial cd sys:/usr/bin
 serial export M=ready
-serial ./sh -c "cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; echo prefix-$M"
+serial ./sh -c "cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wineserver -w; echo prefix-$M"
 until 300 prefix-ready
 serial ./sh -c "cd /usr/lib/wine; ./wine64 'Z:\home\dropfiles.exe'" &
 until 100 drop:open

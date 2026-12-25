@@ -5,7 +5,7 @@
 serial export WINEDEBUG=-all
 serial cd sys:/usr/bin
 serial export M=ready
-serial ./sh -c "cd /usr/lib/x86_64-linux-gnu/wine/x86_64-windows; cp winemine.exe /home/mine.exe; cp notepad.exe /home/note.exe; cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; echo prefix-$M"
+serial ./sh -c "cd /usr/lib/x86_64-linux-gnu/wine/x86_64-windows; cp winemine.exe /home/mine.exe; cp notepad.exe /home/note.exe; cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wineserver -w; echo prefix-$M"
 until 300 prefix-ready
 serial ./sh -c "echo open /home/mine.exe > /dev/justos/open"
 wait 25

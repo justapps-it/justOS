@@ -22,11 +22,12 @@
 # system starts them, are links to the loader and to the server.
 #
 # Without: X11 (justOS has Wayland only), ALSA and OSS (sound goes through
-# PulseAudio, which the kernel answers), GStreamer and FFmpeg, cameras and
-# scanners by Linux's libraries, packet capture, CAPI, OpenCL, smart cards,
+# PulseAudio, which the kernel answers), cameras and scanners by Linux's
+# libraries, packet capture, CAPI, OpenCL, smart cards,
 # USB devices by libusb: the image has none of those libraries. winscard.dll
 # is there all the same (programs that can use a smart card do not start
-# without it) and says that no reader is connected.
+# without it) and says that no reader is connected. GStreamer and FFmpeg,
+# for films and music, are small ones of Wine's own (winemedia.sh).
 #
 # It needs some packages of Debian or Ubuntu (winebuild.sh --packages
 # prints them all) and stops saying which are missing; make WINE=0 builds
@@ -50,7 +51,7 @@ OPTIONS="--enable-win64 --enable-archs=i386,x86_64 --disable-tests
     --prefix=/usr --bindir=/usr/lib/wine --libdir=/usr/lib/x86_64-linux-gnu --datadir=/usr/share
     --with-freetype --with-fontconfig --with-gnutls --with-pulse --with-dbus --with-udev --with-cups --with-krb5
     --with-gssapi --with-wayland --with-vulkan --with-opengl --with-gettext
-    --without-x --without-alsa --without-oss --without-gstreamer --without-ffmpeg --without-va --without-sdl
+    --without-x --without-alsa --without-oss --with-gstreamer --with-ffmpeg --without-va --without-sdl
     --without-sane --without-gphoto --without-v4l2 --without-pcap --without-capi --without-opencl
     --without-pcsclite --enable-winscard --without-usb --without-netapi --without-hwloc"
 
@@ -58,11 +59,11 @@ OPTIONS="--enable-win64 --enable-archs=i386,x86_64 --disable-tests
 # The C++ compilers are for ICU (icu.dll) and DirectMusic's synthesizer,
 # msgfmt for Wine's own windows in the languages other than English.
 NEEDS="gcc:gcc x86_64-w64-mingw32-g++:g++-mingw-w64-x86-64 i686-w64-mingw32-g++:g++-mingw-w64-i686
-    nasm:nasm flex:flex bison:bison msgfmt:gettext pkg-config:pkg-config wayland-scanner:libwayland-bin
+    nasm:nasm ninja:ninja-build glib-mkenums:libglib2.0-dev-bin flex:flex bison:bison msgfmt:gettext pkg-config:pkg-config wayland-scanner:libwayland-bin
     cups-config:libcups2-dev krb5-config:libkrb5-dev"
 MODULES="freetype2:libfreetype-dev fontconfig:libfontconfig-dev gnutls:libgnutls28-dev libpulse:libpulse-dev
     dbus-1:libdbus-1-dev libudev:libudev-dev wayland-client:libwayland-dev wayland-egl:libwayland-dev
-    xkbcommon:libxkbcommon-dev xkbregistry:libxkbregistry-dev vulkan:libvulkan-dev egl:libegl-dev"
+    xkbcommon:libxkbcommon-dev xkbregistry:libxkbregistry-dev glib-2.0:libglib2.0-dev zlib:zlib1g-dev dav1d:libdav1d-dev ogg:libogg-dev vorbis:libvorbis-dev vulkan:libvulkan-dev egl:libegl-dev"
 if [ "$OUT" = --packages ]; then
     for n in $NEEDS $MODULES ccache:ccache; do echo "${n#*:}"; done | sort -u | tr '\n' ' '
     exit 0
@@ -81,7 +82,7 @@ fi
 
 mkdir -p "$CACHE"
 CACHE=$(cd "$CACHE" && pwd)
-STAMP=$( (LC_ALL=C; cat "$HERE"/wine/*.patch; echo "$VERSION $OPTIONS"; sed -n '/^# What is kept/,$p' "$0") | sha256sum | cut -c1-16)
+STAMP=$( (LC_ALL=C; cat "$HERE"/wine/*.patch "$HERE"/winemedia.sh; echo "$VERSION $OPTIONS"; sed -n '/^# What is kept/,$p' "$0") | sha256sum | cut -c1-16)
 BUILT=$CACHE/wine-$VERSION-$STAMP
 if [ ! -d "$BUILT" ]; then
     TAR=$CACHE/wine-$VERSION.tar.xz
@@ -111,6 +112,13 @@ if [ ! -d "$BUILT" ]; then
         export CCACHE_DIR="$CACHE/ccache" CCACHE_BASEDIR="$CACHE" CCACHE_NOHASHDIR=1 CCACHE_MAXSIZE=1500M
         ccache -z > /dev/null
     fi
+    echo "winebuild: building what plays films and music (log: $LOG)"
+    "$HERE"/winemedia.sh "$BUILT.part" "$CACHE" > "$LOG.media" 2>&1 ||
+        { echo "winebuild: winemedia.sh failed, see $LOG.media:" >&2
+          grep -a -B2 -A4 "rror:\|undefined reference" "$LOG.media" | head -60 >&2; tail -15 "$LOG.media" >&2; exit 1; }
+    MEDIA=$BUILT.part/$LIB/media
+    PKG_CONFIG_PATH=$MEDIA/lib/pkgconfig
+    export PKG_CONFIG_PATH
     echo "winebuild: building Wine $VERSION with $n patches (log: $LOG)"
     # No debugging information: it would go from the image anyway
     # (pestrip.py), and takes four times the room and more time.
@@ -126,8 +134,9 @@ if [ ! -d "$BUILT" ]; then
           tail -15 "$LOG" >&2; exit 1; }
     ! command -v ccache > /dev/null || ccache -s | sed 's/^/winebuild: ccache: /' | head -6
     # What is kept: Wine's own files, the Unix ones without their symbols.
-    rm -rf "$BUILT.part/usr/share/man" "$BUILT.part/usr/share/applications" "$BUILT.part/usr/include"
-    find "$BUILT.part/$LIB/x86_64-unix" "$BUILT.part/usr/lib/wine" -type f | while read -r f; do
+    rm -rf "$BUILT.part/usr/share/man" "$BUILT.part/usr/share/applications" "$BUILT.part/usr/include" \
+        "${MEDIA:?}/bin" "${MEDIA:?}/include" "${MEDIA:?}/share" "${MEDIA:?}/libexec" "${MEDIA:?}/lib/pkgconfig"
+    find "$BUILT.part/$LIB/x86_64-unix" "$MEDIA" "$BUILT.part/usr/lib/wine" -type f | while read -r f; do
         strip --strip-unneeded "$f" 2> /dev/null || true # the commands are scripts
     done
     mv "$BUILT.part" "$BUILT"

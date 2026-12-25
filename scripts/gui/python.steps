@@ -5,8 +5,11 @@
 serial export WINEDEBUG=-all
 serial cd sys:/usr/bin
 serial export M=ready
-serial ./sh -c "cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wine64 'Z:\home\python.exe' /quiet InstallAllUsers=1 PrependPath=1 Include_test=0; echo python-$M=$?"
-until 600 python-ready
+serial ./sh -c "cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wineserver -w; echo prefix-$M"
+until 300 prefix-ready
+serial cd sys:/usr/lib/wine
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\python.exe /quiet InstallAllUsers=1 PrependPath=1 Include_test=0 & echo python-!M!=!errorlevel!"
+until 600 python-ready=
 serial cd sys:/usr/lib/wine
 serial ./wine64 "C:\Program Files\Python313\python.exe" "Z:\home\speed.py"
 until 300 speed: done

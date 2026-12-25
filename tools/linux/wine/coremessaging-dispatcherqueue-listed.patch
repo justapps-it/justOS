@@ -1,0 +1,17 @@
+coremessaging-dispatcherqueue-listed
+
+Windows.System.DispatcherQueue was made and not in the list of classes that
+goes in the registry: a program that asked for this thread's queue without
+making a controller first got "class not registered" (Paint.NET 5.2).
+
+diff --git a/dlls/coremessaging/classes.idl b/dlls/coremessaging/classes.idl
+index af84f0a..5491a6c 100644
+--- a/dlls/coremessaging/classes.idl
++++ b/dlls/coremessaging/classes.idl
+@@ -24,5 +24,6 @@
+ import "windows.system.idl";
+ 
+ namespace Windows.System {
++    runtimeclass DispatcherQueue;
+     runtimeclass DispatcherQueueController;
+ }
