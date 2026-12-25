@@ -1,0 +1,95 @@
+user32-set-window-text-result
+
+SetWindowText() succeeds when the window procedure answers 0, as Wine's own
+tests say of Windows. WinUI 3 programs take a failure as an exception.
+
+diff --git a/dlls/user32/tests/dialog.c b/dlls/user32/tests/dialog.c
+index 99709cd..f54770c 100644
+--- a/dlls/user32/tests/dialog.c
++++ b/dlls/user32/tests/dialog.c
+@@ -1643,12 +1643,10 @@ static INT_PTR CALLBACK test_aw_conversion_dlgproc(HWND hdlg, UINT msg, WPARAM w
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTA));
+         ret = SetWindowTextA(hdlg, testtext);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTW));
+         ret = SetWindowTextW(hdlg, testtextW);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         memset(buff, 'A', sizeof(buff));
+@@ -1679,12 +1677,10 @@ static INT_PTR CALLBACK test_aw_conversion_dlgproc(HWND hdlg, UINT msg, WPARAM w
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTA));
+         ret = SetWindowTextA(hdlg, testtext);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTW));
+         ret = SetWindowTextW(hdlg, testtextW);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         memset(buff, 'A', sizeof(buff));
+@@ -1750,12 +1746,10 @@ static INT_PTR CALLBACK test_aw_conversion_dlgproc2(HWND hdlg, UINT msg, WPARAM
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTA));
+         ret = SetWindowTextA(hdlg, testtext);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTW));
+         ret = SetWindowTextW(hdlg, testtextW);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         memset(buff, 'A', sizeof(buff));
+@@ -1786,12 +1780,10 @@ static INT_PTR CALLBACK test_aw_conversion_dlgproc2(HWND hdlg, UINT msg, WPARAM
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTA));
+         ret = SetWindowTextA(hdlg, testtext);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         SetPropA(hdlg, "test_mode", ULongToHandle(DLGPROCTEXT_SETTEXTW));
+         ret = SetWindowTextW(hdlg, testtextW);
+-        todo_wine
+         ok(ret, "Failed to set window text.\n");
+ 
+         memset(buff, 'A', sizeof(buff));
+diff --git a/dlls/user32/win.c b/dlls/user32/win.c
+index 19349e6..a04914b 100644
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1129,7 +1129,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetWindowTextA( HWND hwnd, LPCSTR lpString )
+     if (!WIN_IsCurrentProcess( hwnd ))
+         WARN( "setting text %s of other process window %p should not use SendMessage\n",
+                debugstr_a(lpString), hwnd );
+-    return (BOOL)SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
++    if (!IsWindow( hwnd ))
++    {
++        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    /* only a negative result (CB_ERR) is a failure: many window procedures return 0 */
++    return SendMessageA( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
+ }
+ 
+ 
+@@ -1146,7 +1152,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetWindowTextW( HWND hwnd, LPCWSTR lpString )
+     if (!WIN_IsCurrentProcess( hwnd ))
+         WARN( "setting text %s of other process window %p should not use SendMessage\n",
+                debugstr_w(lpString), hwnd );
+-    return (BOOL)SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString );
++    if (!IsWindow( hwnd ))
++    {
++        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    /* only a negative result (CB_ERR) is a failure: many window procedures return 0 */
++    return SendMessageW( hwnd, WM_SETTEXT, 0, (LPARAM)lpString ) >= 0;
+ }
+ 
+ 
