@@ -1,0 +1,237 @@
+winui3-windows-zz-y-see-through
+
+The menus and lists of WinUI 3 are windows without a picture of their own
+(WS_EX_NOREDIRECTIONBITMAP): what dcomp composes is their picture, with its
+transparency, instead of a black rectangle. And effects like acrylic are
+said to be off, so that programs use their plain colour: nothing here blurs
+what is behind a window, and the menus had no background at all.
+
+diff --git a/dlls/dcomp/Makefile.in b/dlls/dcomp/Makefile.in
+index a7257f4..5fabb63 100644
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dcomp.dll
+-IMPORTS   = d2d1 d3d11 combase dxguid uuid user32 win32u
++IMPORTS   = d2d1 d3d11 combase dxguid gdi32 uuid user32 win32u
+ 
+ VER_PRODUCTVERSION = 10,0,14393,0
+ 
+diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
+index 4899db0..7ff5be9 100644
+--- a/dlls/dcomp/dcomp_private.h
++++ b/dlls/dcomp/dcomp_private.h
+@@ -19,6 +19,7 @@
+ 
+ #include "windef.h"
+ #include "winbase.h"
++#include "wingdi.h"
+ #include "winuser.h"
+ #include "objbase.h"
+ #include "d3d11_4.h"
+diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
+index 51e196f..a2ef9f3 100644
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -64,6 +64,7 @@ struct window
+     struct target *targets[2];
+     ID3D11Device *device;
+     IDXGISwapChain1 *swapchain;
++    ID3D11Texture2D *texture, *staging;  /* instead, if one sees through it */
+     ID2D1DeviceContext *context;
+     ID2D1Bitmap1 *back_buffer;
+     UINT width, height;
+@@ -196,14 +197,90 @@ static void window_release_output(struct window *window)
+     if (window->back_buffer) ID2D1Bitmap1_Release(window->back_buffer);
+     if (window->context) ID2D1DeviceContext_Release(window->context);
+     if (window->swapchain) IDXGISwapChain1_Release(window->swapchain);
++    if (window->texture) ID3D11Texture2D_Release(window->texture);
++    if (window->staging) ID3D11Texture2D_Release(window->staging);
+     if (window->device) ID3D11Device_Release(window->device);
+     window->back_buffer = NULL;
+     window->context = NULL;
+     window->swapchain = NULL;
++    window->texture = NULL;
++    window->staging = NULL;
+     window->device = NULL;
+     window->width = window->height = 0;
+ }
+ 
++/* The menus and lists of WinUI 3 are windows of their own, with nothing but
++ * what is composed: what is behind them is seen where they are empty. */
++static BOOL sees_through(HWND hwnd)
++{
++    DWORD style = GetWindowLongW(hwnd, GWL_STYLE), ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
++
++    return (style & (WS_POPUP | WS_CHILD | WS_CAPTION)) == WS_POPUP && (ex_style & WS_EX_NOREDIRECTIONBITMAP);
++}
++
++static HRESULT window_create_textures(struct window *window, ID3D11Device *device, UINT width, UINT height)
++{
++    D3D11_TEXTURE2D_DESC desc = {0};
++    HRESULT hr;
++
++    desc.Width = width;
++    desc.Height = height;
++    desc.MipLevels = desc.ArraySize = 1;
++    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    desc.SampleDesc.Count = 1;
++    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
++    if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &window->texture))) return hr;
++    desc.Usage = D3D11_USAGE_STAGING;
++    desc.BindFlags = 0;
++    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++    return ID3D11Device_CreateTexture2D(device, &desc, NULL, &window->staging);
++}
++
++/* what was drawn becomes the picture of the window, with its transparency */
++static HRESULT window_present_textures(struct window *window)
++{
++    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
++    SIZE size = {window->width, window->height};
++    D3D11_MAPPED_SUBRESOURCE map;
++    ID3D11DeviceContext *context;
++    BITMAPINFO info = {{0}};
++    POINT origin = {0};
++    HBITMAP bitmap;
++    unsigned int y;
++    void *bits;
++    HRESULT hr;
++    HDC hdc;
++
++    info.bmiHeader.biSize = sizeof(info.bmiHeader);
++    info.bmiHeader.biWidth = size.cx;
++    info.bmiHeader.biHeight = -size.cy;
++    info.bmiHeader.biPlanes = 1;
++    info.bmiHeader.biBitCount = 32;
++    info.bmiHeader.biCompression = BI_RGB;
++    if (!(hdc = CreateCompatibleDC(NULL))) return E_OUTOFMEMORY;
++    if (!(bitmap = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, &bits, NULL, 0)))
++    {
++        DeleteDC(hdc);
++        return E_OUTOFMEMORY;
++    }
++    ID3D11Device_GetImmediateContext(window->device, &context);
++    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)window->staging, (ID3D11Resource *)window->texture);
++    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)window->staging, 0, D3D11_MAP_READ, 0, &map)))
++    {
++        for (y = 0; y < window->height; ++y)
++            memcpy((BYTE *)bits + y * window->width * 4, (const BYTE *)map.pData + y * map.RowPitch, window->width * 4);
++        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)window->staging, 0);
++        bitmap = SelectObject(hdc, bitmap);
++        if (!UpdateLayeredWindow(window->hwnd, NULL, NULL, &size, hdc, &origin, 0, &blend, ULW_ALPHA))
++            hr = HRESULT_FROM_WIN32(GetLastError());
++        bitmap = SelectObject(hdc, bitmap);
++    }
++    ID3D11DeviceContext_Release(context);
++    DeleteObject(bitmap);
++    DeleteDC(hdc);
++    return hr;
++}
++
+ static HRESULT window_create_output(struct window *window, ID3D11Device *device, UINT width, UINT height)
+ {
+     D2D1_CREATION_PROPERTIES properties = {D2D1_THREADING_MODE_MULTI_THREADED};
+@@ -229,11 +306,12 @@ static HRESULT window_create_output(struct window *window, ID3D11Device *device,
+     desc.BufferCount = 1;
+     desc.Scaling = DXGI_SCALING_STRETCH;
+     desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+-    if (SUCCEEDED(hr)) hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, window->hwnd, &desc,
++    if (SUCCEEDED(hr) && sees_through(window->hwnd)) hr = window_create_textures(window, device, width, height);
++    else if (SUCCEEDED(hr)) hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, window->hwnd, &desc,
+             NULL, NULL, &window->swapchain);
+     if (SUCCEEDED(hr))
+     {
+-        IDXGIFactory2_MakeWindowAssociation(factory, window->hwnd, DXGI_MWA_NO_WINDOW_CHANGES);
++        if (window->swapchain) IDXGIFactory2_MakeWindowAssociation(factory, window->hwnd, DXGI_MWA_NO_WINDOW_CHANGES);
+         hr = D2D1CreateDevice(dxgi_device, &properties, &d2d_device);
+     }
+     if (SUCCEEDED(hr)) hr = ID2D1Device_CreateDeviceContext(d2d_device, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &window->context);
+@@ -260,7 +338,7 @@ static HRESULT window_prepare(struct window *window, ID3D11Device *device, UINT
+     IDXGISurface *surface;
+     HRESULT hr;
+ 
+-    if (window->device != device)
++    if (window->device != device || (window->texture && (window->width != width || window->height != height)))
+     {
+         if (FAILED(hr = window_create_output(window, device, width, height))) return hr;
+     }
+@@ -280,9 +358,11 @@ static HRESULT window_prepare(struct window *window, ID3D11Device *device, UINT
+     }
+     if (window->back_buffer) return S_OK;
+ 
+-    if (FAILED(hr = IDXGISwapChain1_GetBuffer(window->swapchain, 0, &IID_IDXGISurface, (void **)&surface))) return hr;
++    if (window->texture) hr = ID3D11Texture2D_QueryInterface(window->texture, &IID_IDXGISurface, (void **)&surface);
++    else hr = IDXGISwapChain1_GetBuffer(window->swapchain, 0, &IID_IDXGISurface, (void **)&surface);
++    if (FAILED(hr)) return hr;
+     desc.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+-    desc.pixelFormat.alphaMode = D2D1_ALPHA_MODE_IGNORE;
++    desc.pixelFormat.alphaMode = window->texture ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE;
+     desc.dpiX = desc.dpiY = 96.0f;
+     desc.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+     hr = ID2D1DeviceContext_CreateBitmapFromDxgiSurface(window->context, surface, &desc, &window->back_buffer);
+@@ -517,7 +597,7 @@ static void trace_visual(const struct visual *visual, unsigned int depth)
+ static void compose_window(struct window *window)
+ {
+     static const D2D_MATRIX_3X2_F identity = {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}}};
+-    static const D2D1_COLOR_F black = {0.0f, 0.0f, 0.0f, 1.0f};
++    static const D2D1_COLOR_F black = {0.0f, 0.0f, 0.0f, 1.0f}, nothing = {0.0f, 0.0f, 0.0f, 0.0f};
+     ID3D11Device *found = NULL, *device;
+     ID3D11Multithread *multithread;
+     ID3D11DeviceContext *context;
+@@ -557,14 +637,14 @@ static void compose_window(struct window *window)
+     {
+         ID2D1DeviceContext_BeginDraw(window->context);
+         ID2D1DeviceContext_SetTransform(window->context, &identity);
+-        ID2D1DeviceContext_Clear(window->context, &black);
++        ID2D1DeviceContext_Clear(window->context, window->texture ? &nothing : &black);
+         window->input_sink = NULL;
+         for (i = 0; i < ARRAY_SIZE(window->targets); ++i)
+             if (window->targets[i] && window->targets[i]->root)
+                 draw_visual(window->targets[i]->root, window, &identity);
+         if (FAILED(hr = ID2D1DeviceContext_EndDraw(window->context, NULL, NULL)))
+             WARN("Failed to draw window %p, hr %#lx.\n", window->hwnd, hr);
+-        if (FAILED(hr = IDXGISwapChain1_Present(window->swapchain, 0, 0)))
++        if (FAILED(hr = window->texture ? window_present_textures(window) : IDXGISwapChain1_Present(window->swapchain, 0, 0)))
+             WARN("Failed to present window %p, hr %#lx.\n", window->hwnd, hr);
+         /* win32u looks there */
+         if (window->input_sink && window->input_sink != input_sink)
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index be13414..46127be 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2272,7 +2272,8 @@ static struct window_surface *get_window_surface( HWND hwnd, UINT swp_flags, BOO
+     if (!get_default_window_surface( hwnd, surface_rect, &new_surface )) return NULL;
+ 
+     is_layered = new_surface && new_surface->alpha_mask;
+-    create_opaque = !(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYERED);
++    /* a window without a picture of its own gets one from dcomp, as a layered one */
++    create_opaque = !(get_window_long( hwnd, GWL_EXSTYLE ) & (WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP));
+ 
+     if ((create_opaque && is_layered) || (create_layered && !is_layered))
+     {
+@@ -2743,7 +2744,7 @@ BOOL WINAPI NtUserUpdateLayeredWindow( HWND hwnd, HDC hdc_dst, const POINT *pts_
+     BOOL ret = FALSE;
+ 
+     if (flags & ~(ULW_COLORKEY | ULW_ALPHA | ULW_OPAQUE | ULW_EX_NORESIZE) ||
+-        !(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYERED) ||
++        !(get_window_long( hwnd, GWL_EXSTYLE ) & (WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP)) ||
+         NtUserGetLayeredWindowAttributes( hwnd, NULL, NULL, NULL ))
+     {
+         RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+diff --git a/dlls/windows.ui/uisettings.c b/dlls/windows.ui/uisettings.c
+index ce96767..c6f9e3b 100644
+--- a/dlls/windows.ui/uisettings.c
++++ b/dlls/windows.ui/uisettings.c
+@@ -449,8 +449,9 @@ DEFINE_IINSPECTABLE( uisettings4, IUISettings4, struct uisettings, IUISettings_i
+ 
+ static HRESULT WINAPI uisettings4_get_AdvancedEffectsEnabled( IUISettings4 *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!.\n", iface, value );
+-    *value = TRUE;
++    /* nothing blurs what is behind a window: programs have a plain colour for this */
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = FALSE;
+     return S_OK;
+ }
+ 
