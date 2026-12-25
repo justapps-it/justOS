@@ -1,0 +1,310 @@
+zz-msxml-schemas-together
+
+msxml: The schemas of a collection that need one another.
+
+Office's Click-to-Run checks the manifests of its packages against a set of
+schemas put one by one into an XMLSchemaCache60. Three things kept them out:
+
+- a schema given as a document whose first line says encoding="utf-16" was
+  read as UTF-16 from a text already made UTF-8, and add() gave E_INVALIDARG;
+- a schema with an <import> and no schemaLocation needs another schema of the
+  collection, which may come later or need this one in turn. Such schemas now
+  wait and are compiled together, at validate() or at the first use;
+- \uFFFF in a pattern became a character XML has not.
+
+validate() is there, and validateOnLoad can be set.
+
+diff --git a/dlls/msxml3/schema.c b/dlls/msxml3/schema.c
+index cbe9cf1..0153c57 100644
+--- a/dlls/msxml3/schema.c
++++ b/dlls/msxml3/schema.c
+@@ -106,12 +106,16 @@ typedef struct
+     int read_only;
+ } schema_cache;
+ 
+-typedef struct
++typedef struct cache_entry
+ {
+     CacheEntryType type;
+     xmlSchemaPtr schema;
+     xmlDocPtr doc;
+     LONG ref;
++    /* Set if the schema is one made of the whole collection. */
++    struct cache_entry *whole;
++    /* The schema needs others of the collection, and is not compiled yet. */
++    BOOL pending;
+ } cache_entry;
+ 
+ static const tid_t schema_cache_se_tids[] = {
+@@ -590,6 +594,19 @@ static inline xmlSchemaPtr get_node_schema(schema_cache* This, xmlNodePtr node)
+ 
+ static xmlExternalEntityLoader _external_entity_loader;
+ 
++/* The schemas of a collection, for the time it is compiled as one. */
++#define WHOLE_URL "urn:wine-msxml:schema:"
++static xmlChar **whole_texts;
++static unsigned int whole_count;
++static CRITICAL_SECTION whole_cs;
++static CRITICAL_SECTION_DEBUG whole_cs_debug =
++{
++    0, 0, &whole_cs,
++    { &whole_cs_debug.ProcessLocksList, &whole_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": whole_cs") }
++};
++static CRITICAL_SECTION whole_cs = { &whole_cs_debug, -1, 0, 0, 0, 0 };
++
+ static xmlParserInputPtr external_entity_loader(const char *URL, const char *ID,
+                                                 xmlParserCtxtPtr ctxt)
+ {
+@@ -602,8 +619,12 @@ static xmlParserInputPtr external_entity_loader(const char *URL, const char *ID,
+     assert(datatypes_handle != NULL);
+     assert(datatypes_src != NULL);
+ 
+-    /* TODO: if the desired schema is in the cache, load it from there */
+-    if (lstrcmpA(URL, "urn:schemas-microsoft-com:datatypes") == 0)
++    if (URL && !strncmp(URL, WHOLE_URL, strlen(WHOLE_URL)))
++    {
++        unsigned int i = atoi(URL + strlen(WHOLE_URL));
++        input = i < whole_count ? xmlNewStringInputStream(ctxt, whole_texts[i]) : NULL;
++    }
++    else if (lstrcmpA(URL, "urn:schemas-microsoft-com:datatypes") == 0)
+     {
+         TRACE("loading built-in schema for %s\n", URL);
+         input = xmlNewStringInputStream(ctxt, datatypes_src);
+@@ -668,7 +689,12 @@ static LONG cache_entry_release(cache_entry* entry)
+ 
+     if (ref == 0)
+     {
+-        if (entry->type == CacheEntryType_XSD)
++        if (entry->whole || entry->pending)
++        {
++            if (entry->whole) cache_entry_release(entry->whole);
++            xmlFreeDoc(entry->doc);
++        }
++        else if (entry->type == CacheEntryType_XSD)
+         {
+             entry->schema->doc = NULL;
+             xmlSchemaFree(entry->schema);
+@@ -768,7 +794,8 @@ static int put_pattern_char(xmlChar *out, unsigned int c)
+  * which Office's Click-to-Run loads, has [^\u0000-\u0020...]+). The escapes
+  * become the characters. A character below U+0009 (none of them can stand in
+  * XML) becomes U+0009, so a range starting at \u0000 still leaves out the
+- * same characters of a document. */
++ * same characters of a document; likewise U+000D for the rest of those below the
++ * space, and U+FFFD for the two above it. */
+ static void unescape_pattern(xmlNodePtr node)
+ {
+     xmlChar *value = xmlGetProp(node, BAD_CAST "value"), *out, *dst;
+@@ -791,6 +818,8 @@ static void unescape_pattern(xmlNodePtr node)
+             unsigned int c = strtoul(hex, NULL, 16);
+ 
+             if (c < 0x9) c = 0x9;
++            else if (c > 0xd && c < 0x20) c = 0xd;
++            else if (c > 0xfffd) c = 0xfffd;
+             dst += put_pattern_char(dst, c);
+             src += 6;
+             changed = TRUE;
+@@ -826,9 +855,24 @@ static void unescape_patterns(xmlNodePtr node)
+     }
+ }
+ 
++/* Whether a schema names another one without saying where that is: it can only
++ * be in the same collection, now or later. */
++static BOOL has_import_from_collection(xmlDocPtr doc)
++{
++    xmlNodePtr root = xmlDocGetRootElement(doc), node;
++
++    for (node = root ? root->children : NULL; node; node = node->next)
++    {
++        if (node->type == XML_ELEMENT_NODE && xmlStrEqual(node->name, BAD_CAST "import") && node->ns &&
++            xmlStrEqual(node->ns->href, XSD_nsURI) && !xmlHasProp(node, BAD_CAST "schemaLocation"))
++            return TRUE;
++    }
++    return FALSE;
++}
++
+ static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI, MSXML_VERSION v)
+ {
+-    cache_entry* entry = malloc(sizeof(cache_entry));
++    cache_entry* entry = calloc(1, sizeof(cache_entry));
+     xmlSchemaParserCtxtPtr spctx;
+     xmlDocPtr new_doc = xmlCopyDoc(doc, 1);
+ 
+@@ -839,6 +883,14 @@ static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI
+      *       do we need to do something special here? */
+     entry->type = CacheEntryType_XSD;
+     entry->ref = 0;
++
++    if (has_import_from_collection(new_doc))
++    {
++        entry->doc = new_doc;
++        entry->pending = TRUE;
++        return entry;
++    }
++
+     spctx = xmlSchemaNewDocParserCtxt(new_doc);
+ 
+     if ((entry->schema = Schema_parse(spctx)))
+@@ -858,7 +910,7 @@ static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI
+ 
+ static cache_entry* cache_entry_from_xdr_doc(xmlDocPtr doc, xmlChar const* nsURI, MSXML_VERSION version)
+ {
+-    cache_entry* entry = malloc(sizeof(cache_entry));
++    cache_entry* entry = calloc(1, sizeof(cache_entry));
+     xmlSchemaParserCtxtPtr spctx;
+     xmlDocPtr new_doc = xmlCopyDoc(doc, 1), xsd_doc = XDR_to_XSD_doc(doc, nsURI);
+ 
+@@ -1000,11 +1052,98 @@ static xmlDocPtr create_xmldoc_for_text(BSTR xml)
+     xmlChar *str = xmlchar_from_wchar(xml);
+     xmlDocPtr doc;
+ 
+-    doc = xmlParseMemory((const char *)str, xmlStrlen(str));
++    /* It is UTF-8 now, whatever it still says of itself in the first line. */
++    doc = xmlReadMemory((const char *)str, xmlStrlen(str), NULL, "UTF-8", 0);
+     free(str);
+     return doc;
+ }
+ 
++/* Compiles the schemas that need one another, all those of the collection
++ * together. */
++static HRESULT cache_compile(schema_cache *cache)
++{
++    static const char head[] = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"/>";
++    xmlSchemaParserCtxtPtr spctx;
++    BOOL pending = FALSE;
++    cache_entry *whole;
++    xmlNodePtr root;
++    xmlDocPtr doc;
++    int i;
++
++    for (i = 0; i < cache->count; i++)
++    {
++        cache_entry *entry = get_entry(cache, cache->uris[i]);
++        if (entry && entry->pending) pending = TRUE;
++    }
++    if (!pending) return S_OK;
++
++    TRACE("%p, %d schemas.\n", cache, cache->count);
++
++    if (!(whole = calloc(1, sizeof(*whole)))) return E_OUTOFMEMORY;
++    doc = xmlParseMemory(head, sizeof(head) - 1);
++    root = xmlDocGetRootElement(doc);
++
++    EnterCriticalSection(&whole_cs);
++    whole_count = 0;
++    whole_texts = calloc(cache->count, sizeof(*whole_texts));
++    for (i = 0; whole_texts && i < cache->count; i++)
++    {
++        cache_entry *entry = get_entry(cache, cache->uris[i]);
++        xmlChar *ns, *text = NULL;
++        xmlNodePtr import;
++        char url[64];
++        int len;
++
++        if (!entry || entry->type != CacheEntryType_XSD || !entry->doc) continue;
++        xmlDocDumpMemoryEnc(entry->doc, &text, &len, "UTF-8");
++        if (!text) continue;
++        sprintf(url, WHOLE_URL "%u", whole_count);
++        whole_texts[whole_count++] = text;
++
++        import = xmlNewChild(root, root->ns, BAD_CAST "import", NULL);
++        if ((ns = xmlGetProp(xmlDocGetRootElement(entry->doc), BAD_CAST "targetNamespace")))
++        {
++            xmlSetProp(import, BAD_CAST "namespace", ns);
++            xmlFree(ns);
++        }
++        xmlSetProp(import, BAD_CAST "schemaLocation", BAD_CAST url);
++    }
++
++    whole->type = CacheEntryType_XSD;
++    spctx = xmlSchemaNewDocParserCtxt(doc);
++    whole->schema = Schema_parse(spctx);
++    xmlSchemaFreeParserCtxt(spctx);
++
++    for (i = 0; i < whole_count; i++) xmlFree(whole_texts[i]);
++    free(whole_texts);
++    whole_texts = NULL;
++    whole_count = 0;
++    LeaveCriticalSection(&whole_cs);
++
++    if (!whole->schema)
++    {
++        WARN("the schemas do not fit together.\n");
++        xmlFreeDoc(doc);
++        free(whole);
++        return E_FAIL;
++    }
++    whole->doc = doc;
++
++    cache_entry_add_ref(whole);
++    for (i = 0; i < cache->count; i++)
++    {
++        cache_entry *entry = get_entry(cache, cache->uris[i]);
++
++        if (!entry || !entry->pending) continue;
++        cache_entry_add_ref(whole);
++        entry->whole = whole;
++        entry->schema = whole->schema;
++        entry->pending = FALSE;
++    }
++    cache_entry_release(whole);
++    return S_OK;
++}
++
+ /* This one adds all namespaces defined in document to a cache, without anything
+    associated with uri obviously.
+    Unfortunately namespace:: axis implementation in libxml2 differs from what we need,
+@@ -1048,7 +1187,7 @@ HRESULT cache_from_doc_ns(IXMLDOMSchemaCollection2 *iface, struct domnode *node)
+                     continue;
+                 }
+ 
+-                entry = malloc(sizeof(cache_entry));
++                entry = calloc(1, sizeof(cache_entry));
+                 entry->type = CacheEntryType_NS;
+                 entry->ref = 1;
+                 entry->schema = NULL;
+@@ -1448,22 +1587,21 @@ static HRESULT WINAPI schema_cache_get__newEnum(IXMLDOMSchemaCollection2 *iface,
+ 
+ static HRESULT WINAPI schema_cache_validate(IXMLDOMSchemaCollection2* iface)
+ {
+-    FIXME("%p: stub\n", iface);
++    TRACE("%p.\n", iface);
+ 
+-    return E_NOTIMPL;
++    /* the others were compiled when they were added */
++    return cache_compile(impl_from_IXMLDOMSchemaCollection2(iface));
+ }
+ 
+ static HRESULT WINAPI schema_cache_put_validateOnLoad(IXMLDOMSchemaCollection2* iface,
+                                                       VARIANT_BOOL value)
+ {
+     schema_cache* This = impl_from_IXMLDOMSchemaCollection2(iface);
+-    FIXME("(%p)->(%d): stub\n", This, value);
++    TRACE("(%p)->(%d)\n", This, value);
+ 
++    /* a schema is compiled when it is added, unless it needs another one */
+     This->validateOnLoad = value;
+-    /* it's ok to disable it, cause we don't validate on load anyway */
+-    if (value == VARIANT_FALSE) return S_OK;
+-
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI schema_cache_get_validateOnLoad(IXMLDOMSchemaCollection2 *iface, VARIANT_BOOL *value)
+@@ -1566,6 +1704,7 @@ HRESULT SchemaCache_validate_tree(IXMLDOMSchemaCollection2* iface, xmlNodePtr tr
+     if (tree->type == XML_DOCUMENT_NODE)
+         tree = xmlDocGetRootElement(tree->doc);
+ 
++    cache_compile(This);
+     schema = get_node_schema(This, tree);
+     /* TODO: if the ns is not in the cache, and it's a URL,
+      *       do we try to load from that? */
+@@ -1590,6 +1729,7 @@ XDR_DT SchemaCache_get_node_dt(IXMLDOMSchemaCollection2* iface, const WCHAR *nam
+     uri = uriW ? xmlchar_from_wchar(uriW) : NULL;
+     name = xmlchar_from_wchar(nameW);
+ 
++    cache_compile(cache);
+     if ((entry = get_entry(cache, uri)))
+         schema = entry->schema;
+ 
