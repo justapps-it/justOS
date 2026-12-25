@@ -220,15 +220,26 @@ index dbe42b3..0cef9d3 100644
  
      *value = &impl->IApplicationData_iface;
 diff --git a/dlls/windows.storage.applicationdata/classes.idl b/dlls/windows.storage.applicationdata/classes.idl
-index 6029ac1..958b08b 100644
+index 6029ac1..8b27641 100644
 --- a/dlls/windows.storage.applicationdata/classes.idl
 +++ b/dlls/windows.storage.applicationdata/classes.idl
-@@ -25,4 +25,5 @@ import "windows.storage.idl";
- 
+@@ -26,3 +26,16 @@ import "windows.storage.idl";
  namespace Windows.Storage {
      runtimeclass ApplicationData;
-+    runtimeclass ApplicationDataCompositeValue;
  }
++
++/* Not in windows.storage.idl, whose metadata cannot say what a property set is. */
++namespace Windows.Storage {
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass ApplicationDataCompositeValue
++    {
++        [default] interface Windows.Foundation.IStringable;
++    }
++}
 diff --git a/dlls/windows.storage.applicationdata/folder.c b/dlls/windows.storage.applicationdata/folder.c
 new file mode 100644
 index 0000000..af16798
@@ -1587,46 +1598,3 @@ index 0000000..1a43b54
 +static IActivationFactory composite_statics = {&composite_vtbl};
 +
 +IActivationFactory *composite_value_factory = &composite_statics;
-diff --git a/include/windows.storage.idl b/include/windows.storage.idl
-index 6f4aa6d..7e9030c 100644
---- a/include/windows.storage.idl
-+++ b/include/windows.storage.idl
-@@ -73,6 +73,7 @@ namespace Windows.Storage {
-     interface IStorageItem;
- 
-     runtimeclass ApplicationData;
-+    runtimeclass ApplicationDataCompositeValue;
-     runtimeclass ApplicationDataContainer;
-     runtimeclass KnownFolders;
-     runtimeclass SetVersionDeferral;
-@@ -82,6 +83,10 @@ namespace Windows.Storage {
-     runtimeclass StorageStreamTransaction;
- 
-     declare {
-+        interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *>;
-+        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *> *>;
-+        interface Windows.Foundation.Collections.IMap<HSTRING, IInspectable *>;
-+        interface Windows.Foundation.Collections.IObservableMap<HSTRING, IInspectable *>;
-         interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Storage.ApplicationDataContainer *>;
-         interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Storage.ApplicationDataContainer *> *>;
-         interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Storage.ApplicationDataContainer *> *>;
-@@ -622,6 +627,19 @@ namespace Windows.Storage {
-         [contract(Windows.Foundation.UniversalApiContract, 12.0)] interface Windows.Foundation.IClosable;
-     }
- 
-+    [
-+        activatable(Windows.Foundation.UniversalApiContract, 1.0),
-+        contract(Windows.Foundation.UniversalApiContract, 1.0),
-+        marshaling_behavior(agile)
-+    ]
-+    runtimeclass ApplicationDataCompositeValue
-+    {
-+        [default] interface Windows.Foundation.Collections.IPropertySet;
-+        interface Windows.Foundation.Collections.IObservableMap<HSTRING, IInspectable *>;
-+        interface Windows.Foundation.Collections.IMap<HSTRING, IInspectable *>;
-+        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *> *>;
-+    }
-+
-     [
-         contract(Windows.Foundation.UniversalApiContract, 1.0),
-         marshaling_behavior(agile)
