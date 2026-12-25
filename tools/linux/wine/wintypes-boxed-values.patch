@@ -1,0 +1,132 @@
+wintypes-boxed-values
+
+Boxed values say their class (Windows.Foundation.IReference`1<Double>), as
+.NET programs make the value from it: each XAML property of a C# class was
+refused. They are agile, and the arrays that they give are the caller's.
+
+diff --git a/dlls/wintypes/main.c b/dlls/wintypes/main.c
+index 1022575..515ac2c 100644
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -451,7 +451,29 @@ static HRESULT _property_value_get_primitive(IPropertyValue *iface, PropertyType
+ #define property_value_get_primitive_array(type) _property_value_get_primitive_array(iface, type, value_size, (void **)value)
+ static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, PropertyType type, unsigned int *value_size, void **value)
+ {
++    static const unsigned char sizes[] =
++    {
++        [PropertyType_UInt8]    = sizeof(BYTE),
++        [PropertyType_Int16]    = sizeof(INT16),
++        [PropertyType_UInt16]   = sizeof(UINT16),
++        [PropertyType_Int32]    = sizeof(INT32),
++        [PropertyType_UInt32]   = sizeof(UINT32),
++        [PropertyType_Int64]    = sizeof(INT64),
++        [PropertyType_UInt64]   = sizeof(UINT64),
++        [PropertyType_Single]   = sizeof(FLOAT),
++        [PropertyType_Double]   = sizeof(DOUBLE),
++        [PropertyType_Char16]   = sizeof(WCHAR),
++        [PropertyType_Boolean]  = sizeof(boolean),
++        [PropertyType_String]   = sizeof(HSTRING),
++        [PropertyType_DateTime] = sizeof(struct DateTime),
++        [PropertyType_TimeSpan] = sizeof(struct TimeSpan),
++        [PropertyType_Guid]     = sizeof(GUID),
++        [PropertyType_Point]    = sizeof(struct Point),
++        [PropertyType_Size]     = sizeof(struct Size),
++        [PropertyType_Rect]     = sizeof(struct Rect),
++    };
+     struct property_value *impl = impl_from_IPropertyValue(iface);
++    size_t size;
+ 
+     if (!value_size || !value)
+         return E_POINTER;
+@@ -459,8 +481,11 @@ static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, Proper
+     if (impl->type != type)
+         return TYPE_E_TYPEMISMATCH;
+ 
++    /* the array is the caller's, who frees it */
++    size = (size_t)impl->value_size * sizes[type - (PropertyType_UInt8Array - PropertyType_UInt8)];
++    if (!(*value = CoTaskMemAlloc(max(size, 1)))) return E_OUTOFMEMORY;
++    memcpy(*value, impl->value, size);
+     *value_size = impl->value_size;
+-    *value = impl->value;
+     return S_OK;
+ }
+ 
+@@ -472,6 +497,7 @@ static HRESULT STDMETHODCALLTYPE property_value_QueryInterface(IPropertyValue *i
+ 
+     if (IsEqualIID(riid, &IID_IUnknown)
+         || IsEqualIID(riid, &IID_IInspectable)
++        || IsEqualIID(riid, &IID_IAgileObject)
+         || IsEqualIID(riid, &IID_IPropertyValue))
+     {
+         IPropertyValue_AddRef(iface);
+@@ -623,20 +649,64 @@ static ULONG STDMETHODCALLTYPE property_value_Release(IPropertyValue *iface)
+ 
+ static HRESULT STDMETHODCALLTYPE property_value_GetIids(IPropertyValue *iface, ULONG *iid_count, IID **iids)
+ {
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
++    TRACE("iface %p, iid_count %p, iids %p.\n", iface, iid_count, iids);
++
++    if (!iid_count || !iids) return E_POINTER;
++    *iid_count = 0;
++    if (!(*iids = CoTaskMemAlloc(sizeof(**iids)))) return E_OUTOFMEMORY;
++    **iids = IID_IPropertyValue;
++    *iid_count = 1;
++    return S_OK;
+ }
+ 
++/* The name says what is in the box: C# programs make the value from it. */
+ static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyValue *iface, HSTRING *class_name)
+ {
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
++    static const WCHAR *names[] =
++    {
++        [PropertyType_UInt8]       = L"UInt8",
++        [PropertyType_Int16]       = L"Int16",
++        [PropertyType_UInt16]      = L"UInt16",
++        [PropertyType_Int32]       = L"Int32",
++        [PropertyType_UInt32]      = L"UInt32",
++        [PropertyType_Int64]       = L"Int64",
++        [PropertyType_UInt64]      = L"UInt64",
++        [PropertyType_Single]      = L"Single",
++        [PropertyType_Double]      = L"Double",
++        [PropertyType_Char16]      = L"Char16",
++        [PropertyType_Boolean]     = L"Boolean",
++        [PropertyType_String]      = L"String",
++        [PropertyType_Inspectable] = L"Object",
++        [PropertyType_DateTime]    = L"Windows.Foundation.DateTime",
++        [PropertyType_TimeSpan]    = L"Windows.Foundation.TimeSpan",
++        [PropertyType_Guid]        = L"Guid",
++        [PropertyType_Point]       = L"Windows.Foundation.Point",
++        [PropertyType_Size]        = L"Windows.Foundation.Size",
++        [PropertyType_Rect]        = L"Windows.Foundation.Rect",
++    };
++    struct property_value *impl = impl_from_IPropertyValue(iface);
++    unsigned int type = impl->type;
++    BOOL array = type > PropertyType_OtherType;
++    WCHAR name[96];
++
++    TRACE("iface %p, class_name %p.\n", iface, class_name);
++
++    if (!class_name) return E_POINTER;
++    *class_name = NULL;
++    /* the types of arrays are those of one value and 1024 */
++    if (array) type -= PropertyType_UInt8Array - PropertyType_UInt8;
++    if (type >= ARRAY_SIZE(names) || !names[type]) return E_NOTIMPL;
++    swprintf(name, ARRAY_SIZE(name), L"Windows.Foundation.%s`1<%s>", array ? L"IReferenceArray" : L"IReference", names[type]);
++    return WindowsCreateString(name, wcslen(name), class_name);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE property_value_GetTrustLevel(IPropertyValue *iface, TrustLevel *trust_level)
+ {
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
++    TRACE("iface %p, trust_level %p.\n", iface, trust_level);
++
++    if (!trust_level) return E_POINTER;
++    *trust_level = BaseTrust;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE property_value_get_Type(IPropertyValue *iface, enum PropertyType *type)
