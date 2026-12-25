@@ -10,6 +10,15 @@
 static const char file[] = "C:\\filespeed\\a.txt";
 static unsigned int bad;
 
+/* FILE_STAT_BASIC_INFORMATION, that older headers lack */
+struct stat_basic
+{
+    LARGE_INTEGER id, created, accessed, written, changed, allocated, size;
+    ULONG attributes, tag, links, device, characteristics, reserved;
+    LARGE_INTEGER volume;
+    BYTE id128[16];
+};
+
 static double now(void)
 {
     LARGE_INTEGER t, f;
@@ -45,6 +54,9 @@ int main(void)
     WIN32_FILE_ATTRIBUTE_DATA data;
     WIN32_FIND_DATAA found;
     char buffer[4096] = "x", path[MAX_PATH];
+    BOOL (WINAPI *by_name)( const WCHAR *, int, void *, ULONG );
+    struct stat_basic stat;
+    FILE_ID_INFO id;
     HANDLE h, event;
     DWORD n;
 
@@ -69,6 +81,31 @@ int main(void)
     CloseHandle( h );
     MEASURE( "list a folder", 200, h = FindFirstFileA( "C:\\filespeed\\*", &found );
              while (FindNextFileA( h, &found )) ; FindClose( h ) );
+
+    /* all of a file without opening it, as Python's os.stat() asks for it */
+    by_name = (void *)GetProcAddress( LoadLibraryW( L"api-ms-win-core-file-l2-1-4" ), "GetFileInformationByName" );
+    check( by_name != NULL, "GetFileInformationByName" );
+    if (by_name)
+    {
+        MEASURE( "information by name", 1000, by_name( L"C:\\filespeed\\a.txt", 3, &stat, sizeof(stat) ) );
+        memset( &stat, 0xcc, sizeof(stat) );
+        check( by_name( L"C:\\filespeed\\A.txt", 3, &stat, sizeof(stat) ), "information by name" );
+        h = open_file( file, GENERIC_READ, OPEN_EXISTING );
+        check( GetFileInformationByHandleEx( h, FileIdInfo, &id, sizeof(id) ), "FileIdInfo" );
+        CloseHandle( h );
+        check( stat.size.QuadPart == sizeof(buffer) && stat.links == 1 && stat.device == 7 && !stat.tag, "its size" );
+        check( stat.written.LowPart == info.ftLastWriteTime.dwLowDateTime &&
+               stat.written.HighPart == (LONG)info.ftLastWriteTime.dwHighDateTime &&
+               stat.attributes == info.dwFileAttributes, "its time and attributes" );
+        check( stat.volume.QuadPart == (LONGLONG)id.VolumeSerialNumber && !memcmp( stat.id128, &id.FileId, 16 ), "which file it is" );
+        check( by_name( L"C:\\windows", 3, &stat, sizeof(stat) ) && stat.attributes & FILE_ATTRIBUTE_DIRECTORY &&
+               !stat.size.QuadPart, "a folder by name" );
+        check( !by_name( L"C:\\filespeed\\none.txt", 3, &stat, sizeof(stat) ) && GetLastError() == ERROR_FILE_NOT_FOUND, "nothing by name" );
+        check( !by_name( L"C:\\none\\none.txt", 3, &stat, sizeof(stat) ) && GetLastError() == ERROR_PATH_NOT_FOUND, "no folder by name" );
+        check( !by_name( L"NUL", 3, &stat, sizeof(stat) ) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND,
+               "a device by name" ); /* the caller opens it then */
+        check( !by_name( L"C:\\windows", 3, &stat, 8 ) && GetLastError() == ERROR_BAD_LENGTH, "too little room" );
+    }
 
     /* a name in another case is the same file, one with an accent too */
     h = open_file( "C:\\FileSpeed\\A.Txt", GENERIC_READ, OPEN_EXISTING );

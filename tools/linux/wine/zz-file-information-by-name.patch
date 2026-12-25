@@ -1,0 +1,719 @@
+zz-file-information-by-name
+
+GetFileInformationByName() (NtQueryInformationByName()), of Windows 11 24H2:
+everything about a file without opening it. Python's os.stat() uses it.
+
+diff --git a/dlls/apisetschema/apisetschema.spec b/dlls/apisetschema/apisetschema.spec
+index d30e9c0..4513b33 100644
+--- a/dlls/apisetschema/apisetschema.spec
++++ b/dlls/apisetschema/apisetschema.spec
+@@ -45,7 +45,7 @@ apiset api-ms-win-core-file-ansi-l2-1-0 = kernel32.dll
+ apiset api-ms-win-core-file-fromapp-l1-1-0 = kernelbase.dll
+ apiset api-ms-win-core-file-l1-1-0 = kernelbase.dll
+ apiset api-ms-win-core-file-l1-2-2 = kernelbase.dll
+-apiset api-ms-win-core-file-l2-1-2 = kernelbase.dll
++apiset api-ms-win-core-file-l2-1-4 = kernelbase.dll
+ apiset api-ms-win-core-firmware-l1-1-0 = kernel32.dll
+ apiset api-ms-win-core-guard-l1-1-0 = kernelbase.dll
+ apiset api-ms-win-core-handle-l1-1-0 = kernelbase.dll
+diff --git a/dlls/kernelbase/file.c b/dlls/kernelbase/file.c
+index 7b0f0a6..725195f 100644
+--- a/dlls/kernelbase/file.c
++++ b/dlls/kernelbase/file.c
+@@ -3165,6 +3165,48 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByHandle( HANDLE file, BY_HANDLE
+ }
+ 
+ 
++/***********************************************************************
++ *	GetFileInformationByName   (kernelbase.@)
++ */
++BOOL WINAPI DECLSPEC_HOTPATCH GetFileInformationByName( const WCHAR *name, FILE_INFO_BY_NAME_CLASS class,
++                                                        void *info, ULONG size )
++{
++    FILE_INFORMATION_CLASS nt_class;
++    UNICODE_STRING nt_name;
++    OBJECT_ATTRIBUTES attr;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++
++    TRACE( "%s %d %p %lu\n", debugstr_w(name), class, info, size );
++
++    switch (class)
++    {
++    case FileStatByNameInfo:      nt_class = FileStatInformation; break;
++    case FileStatBasicByNameInfo: nt_class = FileStatBasicInformation; break;
++    case FileStatLxByNameInfo:
++    case FileCaseSensitiveByNameInfo:
++        FIXME( "class %d not supported\n", class );
++        SetLastError( ERROR_NOT_SUPPORTED );
++        return FALSE;
++    default:
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
++    if (!RtlDosPathNameToNtPathName_U( name, &nt_name, NULL, NULL ))
++    {
++        SetLastError( ERROR_PATH_NOT_FOUND );
++        return FALSE;
++    }
++    InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
++    status = NtQueryInformationByName( &attr, &io, info, size, nt_class );
++    RtlFreeUnicodeString( &nt_name );
++    /* a device: the caller opens it */
++    if (status == STATUS_INVALID_INFO_CLASS) status = STATUS_NOT_SUPPORTED;
++    return set_ntstatus( status );
++}
++
++
+ /***********************************************************************
+  *	GetFileInformationByHandleEx   (kernelbase.@)
+  */
+diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
+index 67d4e97..d66f731 100644
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -543,6 +543,7 @@
+ @ stdcall GetFileAttributesW(wstr)
+ @ stdcall GetFileInformationByHandle(long ptr)
+ @ stdcall GetFileInformationByHandleEx(long long ptr long)
++@ stdcall GetFileInformationByName(wstr long ptr long)
+ @ stdcall GetFileMUIInfo(long wstr ptr ptr)
+ @ stdcall GetFileMUIPath(long wstr wstr ptr ptr ptr ptr)
+ @ stdcall GetFileSecurityW(wstr long ptr long ptr)
+diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+index d0a6c1a..9eaf603 100644
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -327,6 +327,7 @@
+ @ stdcall -syscall=0x0056 NtQueryEvent(long long ptr long ptr)
+ @ stdcall -syscall NtQueryFullAttributesFile(ptr ptr)
+ @ stdcall -syscall NtQueryInformationAtom(long long ptr long ptr)
++@ stdcall -syscall NtQueryInformationByName(ptr ptr ptr long long)
+ @ stdcall -syscall=0x0011 NtQueryInformationFile(long ptr ptr long long)
+ @ stdcall -syscall NtQueryInformationJobObject(long long ptr long ptr)
+ # @ stub NtQueryInformationPort
+@@ -1412,6 +1413,7 @@
+ @ stdcall -private ZwQueryEvent(long long ptr long ptr) NtQueryEvent
+ @ stdcall -private ZwQueryFullAttributesFile(ptr ptr) NtQueryFullAttributesFile
+ @ stdcall -private ZwQueryInformationAtom(long long ptr long ptr) NtQueryInformationAtom
++@ stdcall -private ZwQueryInformationByName(ptr ptr ptr long long) NtQueryInformationByName
+ @ stdcall -private ZwQueryInformationFile(long ptr ptr long long) NtQueryInformationFile
+ @ stdcall -private ZwQueryInformationJobObject(long long ptr long ptr) NtQueryInformationJobObject
+ # @ stub ZwQueryInformationPort
+diff --git a/dlls/ntdll/ntsyscalls.h b/dlls/ntdll/ntsyscalls.h
+index f031013..1d44579 100644
+--- a/dlls/ntdll/ntsyscalls.h
++++ b/dlls/ntdll/ntsyscalls.h
+@@ -194,78 +194,79 @@
+     SYSCALL_ENTRY( 0x00be, NtQueryEaFile, 36 ) \
+     SYSCALL_ENTRY( 0x00bf, NtQueryFullAttributesFile, 8 ) \
+     SYSCALL_ENTRY( 0x00c0, NtQueryInformationAtom, 20 ) \
+-    SYSCALL_ENTRY( 0x00c1, NtQueryInformationJobObject, 20 ) \
+-    SYSCALL_ENTRY( 0x00c2, NtQueryInstallUILanguage, 4 ) \
+-    SYSCALL_ENTRY( 0x00c3, NtQueryIoCompletion, 20 ) \
+-    SYSCALL_ENTRY( 0x00c4, NtQueryLicenseValue, 20 ) \
+-    SYSCALL_ENTRY( 0x00c5, NtQueryMultipleValueKey, 24 ) \
+-    SYSCALL_ENTRY( 0x00c6, NtQueryMutant, 20 ) \
+-    SYSCALL_ENTRY( 0x00c7, NtQuerySecurityObject, 20 ) \
+-    SYSCALL_ENTRY( 0x00c8, NtQuerySemaphore, 20 ) \
+-    SYSCALL_ENTRY( 0x00c9, NtQuerySymbolicLinkObject, 12 ) \
+-    SYSCALL_ENTRY( 0x00ca, NtQuerySystemEnvironmentValue, 16 ) \
+-    SYSCALL_ENTRY( 0x00cb, NtQuerySystemEnvironmentValueEx, 20 ) \
+-    SYSCALL_ENTRY( 0x00cc, NtQuerySystemInformationEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00cd, NtQueryTimerResolution, 12 ) \
+-    SYSCALL_ENTRY( 0x00ce, NtQueueApcThreadEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00cf, NtQueueApcThreadEx2, 28 ) \
+-    SYSCALL_ENTRY( 0x00d0, NtRaiseException, 12 ) \
+-    SYSCALL_ENTRY( 0x00d1, NtRaiseHardError, 24 ) \
+-    SYSCALL_ENTRY( 0x00d2, NtRegisterThreadTerminatePort, 4 ) \
+-    SYSCALL_ENTRY( 0x00d3, NtReleaseKeyedEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x00d4, NtRemoveIoCompletionEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00d5, NtRemoveProcessDebug, 8 ) \
+-    SYSCALL_ENTRY( 0x00d6, NtRenameKey, 8 ) \
+-    SYSCALL_ENTRY( 0x00d7, NtReplaceKey, 12 ) \
+-    SYSCALL_ENTRY( 0x00d8, NtResetEvent, 8 ) \
+-    SYSCALL_ENTRY( 0x00d9, NtResetWriteWatch, 12 ) \
+-    SYSCALL_ENTRY( 0x00da, NtRestoreKey, 12 ) \
+-    SYSCALL_ENTRY( 0x00db, NtResumeProcess, 4 ) \
+-    SYSCALL_ENTRY( 0x00dc, NtRollbackTransaction, 8 ) \
+-    SYSCALL_ENTRY( 0x00dd, NtSaveKey, 8 ) \
+-    SYSCALL_ENTRY( 0x00de, NtSecureConnectPort, 36 ) \
+-    SYSCALL_ENTRY( 0x00df, NtSetContextThread, 8 ) \
+-    SYSCALL_ENTRY( 0x00e0, NtSetDebugFilterState, 12 ) \
+-    SYSCALL_ENTRY( 0x00e1, NtSetDefaultLocale, 8 ) \
+-    SYSCALL_ENTRY( 0x00e2, NtSetDefaultUILanguage, 4 ) \
+-    SYSCALL_ENTRY( 0x00e3, NtSetEaFile, 16 ) \
+-    SYSCALL_ENTRY( 0x00e4, NtSetInformationDebugObject, 20 ) \
+-    SYSCALL_ENTRY( 0x00e5, NtSetInformationJobObject, 16 ) \
+-    SYSCALL_ENTRY( 0x00e6, NtSetInformationKey, 16 ) \
+-    SYSCALL_ENTRY( 0x00e7, NtSetInformationToken, 16 ) \
+-    SYSCALL_ENTRY( 0x00e8, NtSetInformationVirtualMemory, 24 ) \
+-    SYSCALL_ENTRY( 0x00e9, NtSetIntervalProfile, 8 ) \
+-    SYSCALL_ENTRY( 0x00ea, NtSetIoCompletion, 20 ) \
+-    SYSCALL_ENTRY( 0x00eb, NtSetIoCompletionEx, 24 ) \
+-    SYSCALL_ENTRY( 0x00ec, NtSetLdtEntries, 24 ) \
+-    SYSCALL_ENTRY( 0x00ed, NtSetSecurityObject, 12 ) \
+-    SYSCALL_ENTRY( 0x00ee, NtSetSystemInformation, 12 ) \
+-    SYSCALL_ENTRY( 0x00ef, NtSetSystemTime, 8 ) \
+-    SYSCALL_ENTRY( 0x00f0, NtSetThreadExecutionState, 8 ) \
+-    SYSCALL_ENTRY( 0x00f1, NtSetTimerResolution, 12 ) \
+-    SYSCALL_ENTRY( 0x00f2, NtSetVolumeInformationFile, 20 ) \
+-    SYSCALL_ENTRY( 0x00f3, NtShutdownSystem, 4 ) \
+-    SYSCALL_ENTRY( 0x00f4, NtSignalAndWaitForSingleObject, 16 ) \
+-    SYSCALL_ENTRY( 0x00f5, NtSuspendProcess, 4 ) \
+-    SYSCALL_ENTRY( 0x00f6, NtSuspendThread, 8 ) \
+-    SYSCALL_ENTRY( 0x00f7, NtSystemDebugControl, 24 ) \
+-    SYSCALL_ENTRY( 0x00f8, NtTerminateJobObject, 8 ) \
+-    SYSCALL_ENTRY( 0x00f9, NtTestAlert, 0 ) \
+-    SYSCALL_ENTRY( 0x00fa, NtTraceControl, 24 ) \
+-    SYSCALL_ENTRY( 0x00fb, NtUnloadDriver, 4 ) \
+-    SYSCALL_ENTRY( 0x00fc, NtUnloadKey, 4 ) \
+-    SYSCALL_ENTRY( 0x00fd, NtUnlockFile, 20 ) \
+-    SYSCALL_ENTRY( 0x00fe, NtUnlockVirtualMemory, 16 ) \
+-    SYSCALL_ENTRY( 0x00ff, NtUnmapViewOfSectionEx, 12 ) \
+-    SYSCALL_ENTRY( 0x0100, NtWaitForAlertByThreadId, 8 ) \
+-    SYSCALL_ENTRY( 0x0101, NtWaitForDebugEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x0102, NtWaitForKeyedEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x0103, NtWow64AllocateVirtualMemory64, 28 ) \
+-    SYSCALL_ENTRY( 0x0104, NtWow64GetNativeSystemInformation, 16 ) \
+-    SYSCALL_ENTRY( 0x0105, NtWow64IsProcessorFeaturePresent, 4 ) \
+-    SYSCALL_ENTRY( 0x0106, NtWow64QueryInformationProcess64, 20 ) \
+-    SYSCALL_ENTRY( 0x0107, NtWow64ReadVirtualMemory64, 28 ) \
+-    SYSCALL_ENTRY( 0x0108, NtWow64WriteVirtualMemory64, 28 )
++    SYSCALL_ENTRY( 0x00c1, NtQueryInformationByName, 20 ) \
++    SYSCALL_ENTRY( 0x00c2, NtQueryInformationJobObject, 20 ) \
++    SYSCALL_ENTRY( 0x00c3, NtQueryInstallUILanguage, 4 ) \
++    SYSCALL_ENTRY( 0x00c4, NtQueryIoCompletion, 20 ) \
++    SYSCALL_ENTRY( 0x00c5, NtQueryLicenseValue, 20 ) \
++    SYSCALL_ENTRY( 0x00c6, NtQueryMultipleValueKey, 24 ) \
++    SYSCALL_ENTRY( 0x00c7, NtQueryMutant, 20 ) \
++    SYSCALL_ENTRY( 0x00c8, NtQuerySecurityObject, 20 ) \
++    SYSCALL_ENTRY( 0x00c9, NtQuerySemaphore, 20 ) \
++    SYSCALL_ENTRY( 0x00ca, NtQuerySymbolicLinkObject, 12 ) \
++    SYSCALL_ENTRY( 0x00cb, NtQuerySystemEnvironmentValue, 16 ) \
++    SYSCALL_ENTRY( 0x00cc, NtQuerySystemEnvironmentValueEx, 20 ) \
++    SYSCALL_ENTRY( 0x00cd, NtQuerySystemInformationEx, 24 ) \
++    SYSCALL_ENTRY( 0x00ce, NtQueryTimerResolution, 12 ) \
++    SYSCALL_ENTRY( 0x00cf, NtQueueApcThreadEx, 24 ) \
++    SYSCALL_ENTRY( 0x00d0, NtQueueApcThreadEx2, 28 ) \
++    SYSCALL_ENTRY( 0x00d1, NtRaiseException, 12 ) \
++    SYSCALL_ENTRY( 0x00d2, NtRaiseHardError, 24 ) \
++    SYSCALL_ENTRY( 0x00d3, NtRegisterThreadTerminatePort, 4 ) \
++    SYSCALL_ENTRY( 0x00d4, NtReleaseKeyedEvent, 16 ) \
++    SYSCALL_ENTRY( 0x00d5, NtRemoveIoCompletionEx, 24 ) \
++    SYSCALL_ENTRY( 0x00d6, NtRemoveProcessDebug, 8 ) \
++    SYSCALL_ENTRY( 0x00d7, NtRenameKey, 8 ) \
++    SYSCALL_ENTRY( 0x00d8, NtReplaceKey, 12 ) \
++    SYSCALL_ENTRY( 0x00d9, NtResetEvent, 8 ) \
++    SYSCALL_ENTRY( 0x00da, NtResetWriteWatch, 12 ) \
++    SYSCALL_ENTRY( 0x00db, NtRestoreKey, 12 ) \
++    SYSCALL_ENTRY( 0x00dc, NtResumeProcess, 4 ) \
++    SYSCALL_ENTRY( 0x00dd, NtRollbackTransaction, 8 ) \
++    SYSCALL_ENTRY( 0x00de, NtSaveKey, 8 ) \
++    SYSCALL_ENTRY( 0x00df, NtSecureConnectPort, 36 ) \
++    SYSCALL_ENTRY( 0x00e0, NtSetContextThread, 8 ) \
++    SYSCALL_ENTRY( 0x00e1, NtSetDebugFilterState, 12 ) \
++    SYSCALL_ENTRY( 0x00e2, NtSetDefaultLocale, 8 ) \
++    SYSCALL_ENTRY( 0x00e3, NtSetDefaultUILanguage, 4 ) \
++    SYSCALL_ENTRY( 0x00e4, NtSetEaFile, 16 ) \
++    SYSCALL_ENTRY( 0x00e5, NtSetInformationDebugObject, 20 ) \
++    SYSCALL_ENTRY( 0x00e6, NtSetInformationJobObject, 16 ) \
++    SYSCALL_ENTRY( 0x00e7, NtSetInformationKey, 16 ) \
++    SYSCALL_ENTRY( 0x00e8, NtSetInformationToken, 16 ) \
++    SYSCALL_ENTRY( 0x00e9, NtSetInformationVirtualMemory, 24 ) \
++    SYSCALL_ENTRY( 0x00ea, NtSetIntervalProfile, 8 ) \
++    SYSCALL_ENTRY( 0x00eb, NtSetIoCompletion, 20 ) \
++    SYSCALL_ENTRY( 0x00ec, NtSetIoCompletionEx, 24 ) \
++    SYSCALL_ENTRY( 0x00ed, NtSetLdtEntries, 24 ) \
++    SYSCALL_ENTRY( 0x00ee, NtSetSecurityObject, 12 ) \
++    SYSCALL_ENTRY( 0x00ef, NtSetSystemInformation, 12 ) \
++    SYSCALL_ENTRY( 0x00f0, NtSetSystemTime, 8 ) \
++    SYSCALL_ENTRY( 0x00f1, NtSetThreadExecutionState, 8 ) \
++    SYSCALL_ENTRY( 0x00f2, NtSetTimerResolution, 12 ) \
++    SYSCALL_ENTRY( 0x00f3, NtSetVolumeInformationFile, 20 ) \
++    SYSCALL_ENTRY( 0x00f4, NtShutdownSystem, 4 ) \
++    SYSCALL_ENTRY( 0x00f5, NtSignalAndWaitForSingleObject, 16 ) \
++    SYSCALL_ENTRY( 0x00f6, NtSuspendProcess, 4 ) \
++    SYSCALL_ENTRY( 0x00f7, NtSuspendThread, 8 ) \
++    SYSCALL_ENTRY( 0x00f8, NtSystemDebugControl, 24 ) \
++    SYSCALL_ENTRY( 0x00f9, NtTerminateJobObject, 8 ) \
++    SYSCALL_ENTRY( 0x00fa, NtTestAlert, 0 ) \
++    SYSCALL_ENTRY( 0x00fb, NtTraceControl, 24 ) \
++    SYSCALL_ENTRY( 0x00fc, NtUnloadDriver, 4 ) \
++    SYSCALL_ENTRY( 0x00fd, NtUnloadKey, 4 ) \
++    SYSCALL_ENTRY( 0x00fe, NtUnlockFile, 20 ) \
++    SYSCALL_ENTRY( 0x00ff, NtUnlockVirtualMemory, 16 ) \
++    SYSCALL_ENTRY( 0x0100, NtUnmapViewOfSectionEx, 12 ) \
++    SYSCALL_ENTRY( 0x0101, NtWaitForAlertByThreadId, 8 ) \
++    SYSCALL_ENTRY( 0x0102, NtWaitForDebugEvent, 16 ) \
++    SYSCALL_ENTRY( 0x0103, NtWaitForKeyedEvent, 16 ) \
++    SYSCALL_ENTRY( 0x0104, NtWow64AllocateVirtualMemory64, 28 ) \
++    SYSCALL_ENTRY( 0x0105, NtWow64GetNativeSystemInformation, 16 ) \
++    SYSCALL_ENTRY( 0x0106, NtWow64IsProcessorFeaturePresent, 4 ) \
++    SYSCALL_ENTRY( 0x0107, NtWow64QueryInformationProcess64, 20 ) \
++    SYSCALL_ENTRY( 0x0108, NtWow64ReadVirtualMemory64, 28 ) \
++    SYSCALL_ENTRY( 0x0109, NtWow64WriteVirtualMemory64, 28 )
+ #ifdef _WIN64
+ #define ALL_SYSCALLS \
+     SYSCALL_ENTRY( 0x0000, NtAccessCheck, 64 ) \
+@@ -461,72 +462,73 @@
+     SYSCALL_ENTRY( 0x00be, NtQueryEaFile, 72 ) \
+     SYSCALL_ENTRY( 0x00bf, NtQueryFullAttributesFile, 16 ) \
+     SYSCALL_ENTRY( 0x00c0, NtQueryInformationAtom, 40 ) \
+-    SYSCALL_ENTRY( 0x00c1, NtQueryInformationJobObject, 40 ) \
+-    SYSCALL_ENTRY( 0x00c2, NtQueryInstallUILanguage, 8 ) \
+-    SYSCALL_ENTRY( 0x00c3, NtQueryIoCompletion, 40 ) \
+-    SYSCALL_ENTRY( 0x00c4, NtQueryLicenseValue, 40 ) \
+-    SYSCALL_ENTRY( 0x00c5, NtQueryMultipleValueKey, 48 ) \
+-    SYSCALL_ENTRY( 0x00c6, NtQueryMutant, 40 ) \
+-    SYSCALL_ENTRY( 0x00c7, NtQuerySecurityObject, 40 ) \
+-    SYSCALL_ENTRY( 0x00c8, NtQuerySemaphore, 40 ) \
+-    SYSCALL_ENTRY( 0x00c9, NtQuerySymbolicLinkObject, 24 ) \
+-    SYSCALL_ENTRY( 0x00ca, NtQuerySystemEnvironmentValue, 32 ) \
+-    SYSCALL_ENTRY( 0x00cb, NtQuerySystemEnvironmentValueEx, 40 ) \
+-    SYSCALL_ENTRY( 0x00cc, NtQuerySystemInformationEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00cd, NtQueryTimerResolution, 24 ) \
+-    SYSCALL_ENTRY( 0x00ce, NtQueueApcThreadEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00cf, NtQueueApcThreadEx2, 56 ) \
+-    SYSCALL_ENTRY( 0x00d0, NtRaiseException, 24 ) \
+-    SYSCALL_ENTRY( 0x00d1, NtRaiseHardError, 48 ) \
+-    SYSCALL_ENTRY( 0x00d2, NtRegisterThreadTerminatePort, 8 ) \
+-    SYSCALL_ENTRY( 0x00d3, NtReleaseKeyedEvent, 32 ) \
+-    SYSCALL_ENTRY( 0x00d4, NtRemoveIoCompletionEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00d5, NtRemoveProcessDebug, 16 ) \
+-    SYSCALL_ENTRY( 0x00d6, NtRenameKey, 16 ) \
+-    SYSCALL_ENTRY( 0x00d7, NtReplaceKey, 24 ) \
+-    SYSCALL_ENTRY( 0x00d8, NtResetEvent, 16 ) \
+-    SYSCALL_ENTRY( 0x00d9, NtResetWriteWatch, 24 ) \
+-    SYSCALL_ENTRY( 0x00da, NtRestoreKey, 24 ) \
+-    SYSCALL_ENTRY( 0x00db, NtResumeProcess, 8 ) \
+-    SYSCALL_ENTRY( 0x00dc, NtRollbackTransaction, 16 ) \
+-    SYSCALL_ENTRY( 0x00dd, NtSaveKey, 16 ) \
+-    SYSCALL_ENTRY( 0x00de, NtSecureConnectPort, 72 ) \
+-    SYSCALL_ENTRY( 0x00df, NtSetContextThread, 16 ) \
+-    SYSCALL_ENTRY( 0x00e0, NtSetDebugFilterState, 24 ) \
+-    SYSCALL_ENTRY( 0x00e1, NtSetDefaultLocale, 16 ) \
+-    SYSCALL_ENTRY( 0x00e2, NtSetDefaultUILanguage, 8 ) \
+-    SYSCALL_ENTRY( 0x00e3, NtSetEaFile, 32 ) \
+-    SYSCALL_ENTRY( 0x00e4, NtSetInformationDebugObject, 40 ) \
+-    SYSCALL_ENTRY( 0x00e5, NtSetInformationJobObject, 32 ) \
+-    SYSCALL_ENTRY( 0x00e6, NtSetInformationKey, 32 ) \
+-    SYSCALL_ENTRY( 0x00e7, NtSetInformationToken, 32 ) \
+-    SYSCALL_ENTRY( 0x00e8, NtSetInformationVirtualMemory, 48 ) \
+-    SYSCALL_ENTRY( 0x00e9, NtSetIntervalProfile, 16 ) \
+-    SYSCALL_ENTRY( 0x00ea, NtSetIoCompletion, 40 ) \
+-    SYSCALL_ENTRY( 0x00eb, NtSetIoCompletionEx, 48 ) \
+-    SYSCALL_ENTRY( 0x00ec, NtSetLdtEntries, 48 ) \
+-    SYSCALL_ENTRY( 0x00ed, NtSetSecurityObject, 24 ) \
+-    SYSCALL_ENTRY( 0x00ee, NtSetSystemInformation, 24 ) \
+-    SYSCALL_ENTRY( 0x00ef, NtSetSystemTime, 16 ) \
+-    SYSCALL_ENTRY( 0x00f0, NtSetThreadExecutionState, 16 ) \
+-    SYSCALL_ENTRY( 0x00f1, NtSetTimerResolution, 24 ) \
+-    SYSCALL_ENTRY( 0x00f2, NtSetVolumeInformationFile, 40 ) \
+-    SYSCALL_ENTRY( 0x00f3, NtShutdownSystem, 8 ) \
+-    SYSCALL_ENTRY( 0x00f4, NtSignalAndWaitForSingleObject, 32 ) \
+-    SYSCALL_ENTRY( 0x00f5, NtSuspendProcess, 8 ) \
+-    SYSCALL_ENTRY( 0x00f6, NtSuspendThread, 16 ) \
+-    SYSCALL_ENTRY( 0x00f7, NtSystemDebugControl, 48 ) \
+-    SYSCALL_ENTRY( 0x00f8, NtTerminateJobObject, 16 ) \
+-    SYSCALL_ENTRY( 0x00f9, NtTestAlert, 0 ) \
+-    SYSCALL_ENTRY( 0x00fa, NtTraceControl, 48 ) \
+-    SYSCALL_ENTRY( 0x00fb, NtUnloadDriver, 8 ) \
+-    SYSCALL_ENTRY( 0x00fc, NtUnloadKey, 8 ) \
+-    SYSCALL_ENTRY( 0x00fd, NtUnlockFile, 40 ) \
+-    SYSCALL_ENTRY( 0x00fe, NtUnlockVirtualMemory, 32 ) \
+-    SYSCALL_ENTRY( 0x00ff, NtUnmapViewOfSectionEx, 24 ) \
+-    SYSCALL_ENTRY( 0x0100, NtWaitForAlertByThreadId, 16 ) \
+-    SYSCALL_ENTRY( 0x0101, NtWaitForDebugEvent, 32 ) \
+-    SYSCALL_ENTRY( 0x0102, NtWaitForKeyedEvent, 32 )
++    SYSCALL_ENTRY( 0x00c1, NtQueryInformationByName, 40 ) \
++    SYSCALL_ENTRY( 0x00c2, NtQueryInformationJobObject, 40 ) \
++    SYSCALL_ENTRY( 0x00c3, NtQueryInstallUILanguage, 8 ) \
++    SYSCALL_ENTRY( 0x00c4, NtQueryIoCompletion, 40 ) \
++    SYSCALL_ENTRY( 0x00c5, NtQueryLicenseValue, 40 ) \
++    SYSCALL_ENTRY( 0x00c6, NtQueryMultipleValueKey, 48 ) \
++    SYSCALL_ENTRY( 0x00c7, NtQueryMutant, 40 ) \
++    SYSCALL_ENTRY( 0x00c8, NtQuerySecurityObject, 40 ) \
++    SYSCALL_ENTRY( 0x00c9, NtQuerySemaphore, 40 ) \
++    SYSCALL_ENTRY( 0x00ca, NtQuerySymbolicLinkObject, 24 ) \
++    SYSCALL_ENTRY( 0x00cb, NtQuerySystemEnvironmentValue, 32 ) \
++    SYSCALL_ENTRY( 0x00cc, NtQuerySystemEnvironmentValueEx, 40 ) \
++    SYSCALL_ENTRY( 0x00cd, NtQuerySystemInformationEx, 48 ) \
++    SYSCALL_ENTRY( 0x00ce, NtQueryTimerResolution, 24 ) \
++    SYSCALL_ENTRY( 0x00cf, NtQueueApcThreadEx, 48 ) \
++    SYSCALL_ENTRY( 0x00d0, NtQueueApcThreadEx2, 56 ) \
++    SYSCALL_ENTRY( 0x00d1, NtRaiseException, 24 ) \
++    SYSCALL_ENTRY( 0x00d2, NtRaiseHardError, 48 ) \
++    SYSCALL_ENTRY( 0x00d3, NtRegisterThreadTerminatePort, 8 ) \
++    SYSCALL_ENTRY( 0x00d4, NtReleaseKeyedEvent, 32 ) \
++    SYSCALL_ENTRY( 0x00d5, NtRemoveIoCompletionEx, 48 ) \
++    SYSCALL_ENTRY( 0x00d6, NtRemoveProcessDebug, 16 ) \
++    SYSCALL_ENTRY( 0x00d7, NtRenameKey, 16 ) \
++    SYSCALL_ENTRY( 0x00d8, NtReplaceKey, 24 ) \
++    SYSCALL_ENTRY( 0x00d9, NtResetEvent, 16 ) \
++    SYSCALL_ENTRY( 0x00da, NtResetWriteWatch, 24 ) \
++    SYSCALL_ENTRY( 0x00db, NtRestoreKey, 24 ) \
++    SYSCALL_ENTRY( 0x00dc, NtResumeProcess, 8 ) \
++    SYSCALL_ENTRY( 0x00dd, NtRollbackTransaction, 16 ) \
++    SYSCALL_ENTRY( 0x00de, NtSaveKey, 16 ) \
++    SYSCALL_ENTRY( 0x00df, NtSecureConnectPort, 72 ) \
++    SYSCALL_ENTRY( 0x00e0, NtSetContextThread, 16 ) \
++    SYSCALL_ENTRY( 0x00e1, NtSetDebugFilterState, 24 ) \
++    SYSCALL_ENTRY( 0x00e2, NtSetDefaultLocale, 16 ) \
++    SYSCALL_ENTRY( 0x00e3, NtSetDefaultUILanguage, 8 ) \
++    SYSCALL_ENTRY( 0x00e4, NtSetEaFile, 32 ) \
++    SYSCALL_ENTRY( 0x00e5, NtSetInformationDebugObject, 40 ) \
++    SYSCALL_ENTRY( 0x00e6, NtSetInformationJobObject, 32 ) \
++    SYSCALL_ENTRY( 0x00e7, NtSetInformationKey, 32 ) \
++    SYSCALL_ENTRY( 0x00e8, NtSetInformationToken, 32 ) \
++    SYSCALL_ENTRY( 0x00e9, NtSetInformationVirtualMemory, 48 ) \
++    SYSCALL_ENTRY( 0x00ea, NtSetIntervalProfile, 16 ) \
++    SYSCALL_ENTRY( 0x00eb, NtSetIoCompletion, 40 ) \
++    SYSCALL_ENTRY( 0x00ec, NtSetIoCompletionEx, 48 ) \
++    SYSCALL_ENTRY( 0x00ed, NtSetLdtEntries, 48 ) \
++    SYSCALL_ENTRY( 0x00ee, NtSetSecurityObject, 24 ) \
++    SYSCALL_ENTRY( 0x00ef, NtSetSystemInformation, 24 ) \
++    SYSCALL_ENTRY( 0x00f0, NtSetSystemTime, 16 ) \
++    SYSCALL_ENTRY( 0x00f1, NtSetThreadExecutionState, 16 ) \
++    SYSCALL_ENTRY( 0x00f2, NtSetTimerResolution, 24 ) \
++    SYSCALL_ENTRY( 0x00f3, NtSetVolumeInformationFile, 40 ) \
++    SYSCALL_ENTRY( 0x00f4, NtShutdownSystem, 8 ) \
++    SYSCALL_ENTRY( 0x00f5, NtSignalAndWaitForSingleObject, 32 ) \
++    SYSCALL_ENTRY( 0x00f6, NtSuspendProcess, 8 ) \
++    SYSCALL_ENTRY( 0x00f7, NtSuspendThread, 16 ) \
++    SYSCALL_ENTRY( 0x00f8, NtSystemDebugControl, 48 ) \
++    SYSCALL_ENTRY( 0x00f9, NtTerminateJobObject, 16 ) \
++    SYSCALL_ENTRY( 0x00fa, NtTestAlert, 0 ) \
++    SYSCALL_ENTRY( 0x00fb, NtTraceControl, 48 ) \
++    SYSCALL_ENTRY( 0x00fc, NtUnloadDriver, 8 ) \
++    SYSCALL_ENTRY( 0x00fd, NtUnloadKey, 8 ) \
++    SYSCALL_ENTRY( 0x00fe, NtUnlockFile, 40 ) \
++    SYSCALL_ENTRY( 0x00ff, NtUnlockVirtualMemory, 32 ) \
++    SYSCALL_ENTRY( 0x0100, NtUnmapViewOfSectionEx, 24 ) \
++    SYSCALL_ENTRY( 0x0101, NtWaitForAlertByThreadId, 16 ) \
++    SYSCALL_ENTRY( 0x0102, NtWaitForDebugEvent, 32 ) \
++    SYSCALL_ENTRY( 0x0103, NtWaitForKeyedEvent, 32 )
+ #else
+ #define ALL_SYSCALLS ALL_SYSCALLS32
+ #endif
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+index bde0a44..1dec416 100644
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -511,6 +511,7 @@ DEFINE_SYSCALL(NtQueryEaFile, (HANDLE handle, IO_STATUS_BLOCK *io, void *buffer,
+ DEFINE_SYSCALL(NtQueryEvent, (HANDLE handle, EVENT_INFORMATION_CLASS class, void *info, ULONG len, ULONG *ret_len))
+ DEFINE_SYSCALL(NtQueryFullAttributesFile, (const OBJECT_ATTRIBUTES *attr, FILE_NETWORK_OPEN_INFORMATION *info))
+ DEFINE_SYSCALL(NtQueryInformationAtom, (RTL_ATOM atom, ATOM_INFORMATION_CLASS class, void *ptr, ULONG size, ULONG *retsize))
++DEFINE_SYSCALL(NtQueryInformationByName, (const OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io, void *ptr, ULONG len, FILE_INFORMATION_CLASS class))
+ DEFINE_SYSCALL(NtQueryInformationFile, (HANDLE handle, IO_STATUS_BLOCK *io, void *ptr, ULONG len, FILE_INFORMATION_CLASS class))
+ DEFINE_SYSCALL(NtQueryInformationJobObject, (HANDLE handle, JOBOBJECTINFOCLASS class, void *info, ULONG len, ULONG *ret_len))
+ DEFINE_SYSCALL(NtQueryInformationProcess, (HANDLE handle, PROCESSINFOCLASS class, void *info, ULONG size, ULONG *ret_len))
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index 3e9a53b..315dfd9 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2107,7 +2107,8 @@ static NTSTATUS query_mountmgr_drive( struct mountmgr_unix_drive *drive, ULONG s
+     return status;
+ }
+ 
+-static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_unix_drive *drive, ULONG size )
++static NTSTATUS get_mountmgr_file_info( int letter, const struct stat *st,
++                                        struct mountmgr_unix_drive *drive, ULONG size )
+ {
+     /* The answers of the last second: programs ask for the volume of each file
+      * they look at (GetFileInformationByHandle), and the mount manager is another
+@@ -2122,28 +2123,19 @@ static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_uni
+ 
+     struct file_identity info[MAX_DOS_DRIVES];
+     ULONGLONG data[64];
+-    char *unix_name;
+     unsigned int status;
+-    int letter = -1;
+-    struct stat st;
+     BOOL hit = FALSE;
+ 
+-    if (!server_get_unix_name( handle, &unix_name ))
+-    {
+-        letter = find_dos_device( unix_name );
+-        free( unix_name );
+-    }
+     memset( drive, 0, sizeof(*drive) );
+     if (letter == -1)
+     {
+-        fstat( fd, &st );
+-        drive->unix_dev = st.st_rdev ? st.st_rdev : st.st_dev;
++        drive->unix_dev = st->st_rdev ? st->st_rdev : st->st_dev;
+         return query_mountmgr_drive( drive, size );
+     }
+ 
+     if (size > sizeof(data)) size = sizeof(data);
+-    if (get_drives_info( info ) && !fstat( fd, &st ) &&
+-        (st.st_dev != info[letter].dev || st.st_ino != info[letter].ino))
++    if (get_drives_info( info ) &&
++        (st->st_dev != info[letter].dev || st->st_ino != info[letter].ino))
+     {
+         mutex_lock( &cache_mutex );
+         if (cache[letter].valid && NtGetTickCount() - cache[letter].time < 1000)
+@@ -2169,6 +2161,21 @@ static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_uni
+     return status;
+ }
+ 
++static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_unix_drive *drive, ULONG size )
++{
++    char *unix_name;
++    int letter = -1;
++    struct stat st;
++
++    if (!server_get_unix_name( handle, &unix_name ))
++    {
++        letter = find_dos_device( unix_name );
++        free( unix_name );
++    }
++    if (fstat( fd, &st )) return errno_to_status( errno );
++    return get_mountmgr_file_info( letter, &st, drive, size );
++}
++
+ 
+ /***********************************************************************
+  *           get_dir_data_entry
+@@ -4676,6 +4683,107 @@ NTSTATUS WINAPI NtQueryAttributesFile( const OBJECT_ATTRIBUTES *attr, FILE_BASIC
+ }
+ 
+ 
++static void fill_stat_info( const struct stat *st, ULONG attr, ULONG reparse_tag, FILE_STAT_INFORMATION *info )
++{
++    FILE_BASIC_INFORMATION basic;
++    FILE_STANDARD_INFORMATION std;
++
++    fill_file_info( st, attr, &basic, FileBasicInformation );
++    fill_file_info( st, attr, &std, FileStandardInformation );
++
++    info->FileId.QuadPart = st->st_ino;
++    info->CreationTime   = basic.CreationTime;
++    info->LastAccessTime = basic.LastAccessTime;
++    info->LastWriteTime  = basic.LastWriteTime;
++    info->ChangeTime     = basic.ChangeTime;
++    info->AllocationSize = std.AllocationSize;
++    info->EndOfFile      = std.EndOfFile;
++    info->FileAttributes = attr;
++    info->ReparseTag     = reparse_tag;
++    info->NumberOfLinks  = std.NumberOfLinks;
++    info->EffectiveAccess = FILE_ALL_ACCESS; /* FIXME */
++}
++
++
++/******************************************************************************
++ *              NtQueryInformationByName   (NTDLL.@)
++ *
++ * Everything about a file without opening it.
++ */
++NTSTATUS WINAPI NtQueryInformationByName( const OBJECT_ATTRIBUTES *attr, IO_STATUS_BLOCK *io,
++                                          void *ptr, ULONG len, FILE_INFORMATION_CLASS class )
++{
++    OBJECT_ATTRIBUTES new_attr = *attr;
++    ULONG attributes, reparse_tag = 0, size;
++    UNICODE_STRING nt_name;
++    unsigned int status;
++    char *unix_name;
++    struct stat st;
++    HANDLE file;
++
++    TRACE( "(%s,%p,%p,0x%08x,0x%08x)\n", debugstr_us(attr->ObjectName), io, ptr, len, class );
++
++    switch (class)
++    {
++    case FileStatInformation:      size = sizeof(FILE_STAT_INFORMATION); break;
++    case FileStatBasicInformation: size = sizeof(FILE_STAT_BASIC_INFORMATION); break;
++    default:
++        FIXME( "Unsupported class (%d)\n", class );
++        return io->Status = STATUS_INVALID_INFO_CLASS;
++    }
++    if (len < size) return io->Status = STATUS_INFO_LENGTH_MISMATCH;
++
++    status = get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, FILE_OPEN, TRUE );
++    if (status == STATUS_BAD_DEVICE_TYPE &&
++        !(status = server_open_file_object( &file, 0, &new_attr, 0, 0 )))
++    {
++        NtClose( file );
++        status = STATUS_INVALID_INFO_CLASS;
++    }
++
++    if (!status)
++    {
++        FILE_STAT_INFORMATION stat_info;
++
++        if (get_file_info( unix_name, &st, &attributes, &reparse_tag ) == -1)
++            status = errno_to_status( errno );
++        else if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))
++            status = STATUS_INVALID_INFO_CLASS;
++        else
++        {
++            fill_stat_info( &st, attributes, reparse_tag, &stat_info );
++            if (class == FileStatBasicInformation)
++            {
++                FILE_STAT_BASIC_INFORMATION *info = ptr;
++                struct mountmgr_unix_drive drive;
++
++                memset( info, 0, sizeof(*info) );
++                info->FileId         = stat_info.FileId;
++                info->CreationTime   = stat_info.CreationTime;
++                info->LastAccessTime = stat_info.LastAccessTime;
++                info->LastWriteTime  = stat_info.LastWriteTime;
++                info->ChangeTime     = stat_info.ChangeTime;
++                info->AllocationSize = stat_info.AllocationSize;
++                info->EndOfFile      = stat_info.EndOfFile;
++                info->FileAttributes = stat_info.FileAttributes;
++                info->ReparseTag     = stat_info.ReparseTag;
++                info->NumberOfLinks  = stat_info.NumberOfLinks;
++                info->DeviceType     = FILE_DEVICE_DISK;
++                if (!get_mountmgr_file_info( find_dos_device( unix_name ), &st, &drive, sizeof(drive) ))
++                    info->VolumeSerialNumber.QuadPart = drive.serial;
++                *(ULONGLONG *)&info->FileId128 = st.st_ino;
++            }
++            else *(FILE_STAT_INFORMATION *)ptr = stat_info;
++            io->Information = size;
++        }
++    }
++    else WARN( "%s not found (%x)\n", debugstr_us(attr->ObjectName), status );
++    free( unix_name );
++    free( nt_name.Buffer );
++    return io->Status = status;
++}
++
++
+ /******************************************************************************
+  *              NtQueryInformationFile   (NTDLL.@)
+  */
+@@ -4904,26 +5012,7 @@ NTSTATUS WINAPI NtQueryInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
+         else if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))
+             status = STATUS_INVALID_INFO_CLASS;
+         else
+-        {
+-            FILE_STAT_INFORMATION *info = ptr;
+-            FILE_BASIC_INFORMATION basic;
+-            FILE_STANDARD_INFORMATION std;
+-
+-            fill_file_info( &st, attr, &basic, FileBasicInformation );
+-            fill_file_info( &st, attr, &std, FileStandardInformation );
+-
+-            info->FileId.QuadPart = st.st_ino;
+-            info->CreationTime   = basic.CreationTime;
+-            info->LastAccessTime = basic.LastAccessTime;
+-            info->LastWriteTime  = basic.LastWriteTime;
+-            info->ChangeTime     = basic.ChangeTime;
+-            info->AllocationSize = std.AllocationSize;
+-            info->EndOfFile      = std.EndOfFile;
+-            info->FileAttributes = attr;
+-            info->ReparseTag     = reparse_tag;
+-            info->NumberOfLinks  = std.NumberOfLinks;
+-            info->EffectiveAccess = FILE_ALL_ACCESS; /* FIXME */
+-        }
++            fill_stat_info( &st, attr, reparse_tag, ptr );
+         break;
+     default:
+         FIXME("Unsupported class (%d)\n", class);
+diff --git a/dlls/wow64/file.c b/dlls/wow64/file.c
+index b7e5758..cfda970 100644
+--- a/dlls/wow64/file.c
++++ b/dlls/wow64/file.c
+@@ -619,6 +619,28 @@ NTSTATUS WINAPI wow64_NtQueryFullAttributesFile( UINT *args )
+ }
+ 
+ 
++/**********************************************************************
++ *           wow64_NtQueryInformationByName
++ */
++NTSTATUS WINAPI wow64_NtQueryInformationByName( UINT *args )
++{
++    OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
++    IO_STATUS_BLOCK32 *io32 = get_ptr( &args );
++    void *info = get_ptr( &args );
++    ULONG len = get_ulong( &args );
++    FILE_INFORMATION_CLASS class = get_ulong( &args );
++
++    struct object_attr64 attr;
++    IO_STATUS_BLOCK io;
++    NTSTATUS status;
++
++    status = NtQueryInformationByName( objattr_32to64_redirect( &attr, attr32 ),
++                                       iosb_32to64( &io, io32 ), info, len, class );
++    put_iosb( io32, &io );
++    return status;
++}
++
++
+ /**********************************************************************
+  *           wow64_NtQueryInformationFile
+  */
+diff --git a/include/minwinbase.h b/include/minwinbase.h
+index bc2fc12..544324a 100644
+--- a/include/minwinbase.h
++++ b/include/minwinbase.h
+@@ -187,6 +187,14 @@ typedef enum _FILE_INFO_BY_HANDLE_CLASS {
+     MaximumFileInfoByHandlesClass
+ } FILE_INFO_BY_HANDLE_CLASS, *PFILE_INFO_BY_HANDLE_CLASS;
+ 
++typedef enum _FILE_INFO_BY_NAME_CLASS {
++    FileStatByNameInfo,
++    FileStatLxByNameInfo,
++    FileCaseSensitiveByNameInfo,
++    FileStatBasicByNameInfo,
++    MaximumFileInfoByNameClass
++} FILE_INFO_BY_NAME_CLASS;
++
+ #define LOCKFILE_FAIL_IMMEDIATELY   1
+ #define LOCKFILE_EXCLUSIVE_LOCK     2
+ 
+diff --git a/include/winbase.h b/include/winbase.h
+index 749e5aa..5f88c57 100644
+--- a/include/winbase.h
++++ b/include/winbase.h
+@@ -1973,6 +1973,7 @@ WINBASEAPI BOOL        WINAPI GetFileAttributesExW(LPCWSTR,GET_FILEEX_INFO_LEVEL
+ #define                       GetFileAttributesEx WINELIB_NAME_AW(GetFileAttributesEx)
+ WINBASEAPI BOOL        WINAPI GetFileInformationByHandle(HANDLE,BY_HANDLE_FILE_INFORMATION*);
+ WINBASEAPI BOOL        WINAPI GetFileInformationByHandleEx(HANDLE,FILE_INFO_BY_HANDLE_CLASS,LPVOID,DWORD);
++WINBASEAPI BOOL        WINAPI GetFileInformationByName(PCWSTR,FILE_INFO_BY_NAME_CLASS,void*,ULONG);
+ WINBASEAPI DWORD       WINAPI GetFinalPathNameByHandleA(HANDLE,LPSTR,DWORD,DWORD);
+ WINBASEAPI DWORD       WINAPI GetFinalPathNameByHandleW(HANDLE,LPWSTR,DWORD,DWORD);
+ #define                       GetFinalPathNameByHandle WINELIB_NAME_AW(GetFinalPathNameByHandle)
+diff --git a/include/winternl.h b/include/winternl.h
+index 94d044d..1ba0a8d 100644
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -1777,6 +1777,27 @@ typedef struct _FILE_STAT_INFORMATION {
+     ULONG EffectiveAccess;
+ } FILE_STAT_INFORMATION, *PFILE_STAT_INFORMATION;
+ 
++#ifndef _FILE_STAT_BASIC_INFORMATION_DEFINED
++#define _FILE_STAT_BASIC_INFORMATION_DEFINED
++typedef struct _FILE_STAT_BASIC_INFORMATION {
++    LARGE_INTEGER FileId;
++    LARGE_INTEGER CreationTime;
++    LARGE_INTEGER LastAccessTime;
++    LARGE_INTEGER LastWriteTime;
++    LARGE_INTEGER ChangeTime;
++    LARGE_INTEGER AllocationSize;
++    LARGE_INTEGER EndOfFile;
++    ULONG FileAttributes;
++    ULONG ReparseTag;
++    ULONG NumberOfLinks;
++    ULONG DeviceType;
++    ULONG DeviceCharacteristics;
++    ULONG Reserved;
++    LARGE_INTEGER VolumeSerialNumber;
++    FILE_ID_128 FileId128;
++} FILE_STAT_BASIC_INFORMATION, *PFILE_STAT_BASIC_INFORMATION;
++#endif
++
+ typedef struct _FILE_IO_COMPLETION_NOTIFICATION_INFORMATION {
+     ULONG Flags;
+ } FILE_IO_COMPLETION_NOTIFICATION_INFORMATION, *PFILE_IO_COMPLETION_NOTIFICATION_INFORMATION;
+@@ -4944,6 +4965,7 @@ NTSYSAPI NTSTATUS  WINAPI NtQueryDirectoryObject(HANDLE,PDIRECTORY_BASIC_INFORMA
+ NTSYSAPI NTSTATUS  WINAPI NtQueryEaFile(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,BOOLEAN,PVOID,ULONG,PULONG,BOOLEAN);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryEvent(HANDLE,EVENT_INFORMATION_CLASS,PVOID,ULONG,PULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryFullAttributesFile(const OBJECT_ATTRIBUTES*,FILE_NETWORK_OPEN_INFORMATION*);
++NTSYSAPI NTSTATUS  WINAPI NtQueryInformationByName(const OBJECT_ATTRIBUTES*,IO_STATUS_BLOCK*,void*,ULONG,FILE_INFORMATION_CLASS);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryInformationAtom(RTL_ATOM,ATOM_INFORMATION_CLASS,PVOID,ULONG,ULONG*);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryInformationFile(HANDLE,PIO_STATUS_BLOCK,PVOID,ULONG,FILE_INFORMATION_CLASS);
+ NTSYSAPI NTSTATUS  WINAPI NtQueryInformationJobObject(HANDLE,JOBOBJECTINFOCLASS,PVOID,ULONG,PULONG);
