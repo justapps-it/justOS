@@ -1,0 +1,362 @@
+zz-numerals
+
+Windows.Globalization.NumberFormatting.NumeralSystemTranslator, which writes
+a text's digits in another script. Apple Music asks for it as it starts.
+
+diff --git a/dlls/windows.globalization/Makefile.in b/dlls/windows.globalization/Makefile.in
+index 940e349..eac0fb3 100644
+--- a/dlls/windows.globalization/Makefile.in
++++ b/dlls/windows.globalization/Makefile.in
+@@ -7,4 +7,5 @@ SOURCES = \
+ 	datetime.c \
+ 	geographic_region.c \
+ 	main.c \
+-	numbers.c
++	numbers.c \
++	numerals.c
+diff --git a/dlls/windows.globalization/classes.idl b/dlls/windows.globalization/classes.idl
+index d10859d..64da5de 100644
+--- a/dlls/windows.globalization/classes.idl
++++ b/dlls/windows.globalization/classes.idl
+@@ -47,6 +47,7 @@ namespace Windows.Globalization.DateTimeFormatting {
+ namespace Windows.Globalization.NumberFormatting {
+     runtimeclass DecimalFormatter;
+     runtimeclass IncrementNumberRounder;
++    runtimeclass NumeralSystemTranslator;
+     runtimeclass PercentFormatter;
+     runtimeclass PermilleFormatter;
+     runtimeclass SignificantDigitsNumberRounder;
+diff --git a/dlls/windows.globalization/main.c b/dlls/windows.globalization/main.c
+index a3841f7..093e815 100644
+--- a/dlls/windows.globalization/main.c
++++ b/dlls/windows.globalization/main.c
+@@ -1337,6 +1337,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+         *factory = significant_digits_rounder_factory;
+     else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_IncrementNumberRounder))
+         *factory = increment_rounder_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_NumeralSystemTranslator))
++        *factory = numeral_translator_factory;
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/windows.globalization/numerals.c b/dlls/windows.globalization/numerals.c
+new file mode 100644
+index 0000000..63f54f6
+--- /dev/null
++++ b/dlls/windows.globalization/numerals.c
+@@ -0,0 +1,235 @@
++/* WinRT Windows.Globalization.NumberFormatting.NumeralSystemTranslator
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdlib.h>
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(locale);
++
++/* The numeral systems Windows names, each by its zero; the others follow it. */
++static const struct { const WCHAR *name; WCHAR zero; } systems[] =
++{
++    { L"Latn", '0' },         { L"Arab", 0x0660 },      { L"ArabExt", 0x06f0 },   { L"Bali", 0x1b50 },
++    { L"Beng", 0x09e6 },      { L"Cham", 0xaa50 },      { L"Deva", 0x0966 },      { L"FullWide", 0xff10 },
++    { L"Gujr", 0x0ae6 },      { L"Guru", 0x0a66 },      { L"HaniDec", 0x3007 },   { L"Java", 0xa9d0 },
++    { L"Kali", 0xa900 },      { L"Khmr", 0x17e0 },      { L"Knda", 0x0ce6 },      { L"Lana", 0x1a80 },
++    { L"LanaTham", 0x1a90 },  { L"Laoo", 0x0ed0 },      { L"Lepc", 0x1c40 },      { L"Limb", 0x1946 },
++    { L"Mlym", 0x0d66 },      { L"Mong", 0x1810 },      { L"Mtei", 0xabf0 },      { L"Mymr", 0x1040 },
++    { L"MymrShan", 0x1090 },  { L"Nkoo", 0x07c0 },      { L"Olck", 0x1c50 },      { L"Orya", 0x0b66 },
++    { L"Saur", 0xa8d0 },      { L"Sund", 0x1bb0 },      { L"Talu", 0x19d0 },      { L"TamlDec", 0x0be6 },
++    { L"Telu", 0x0c66 },      { L"Thai", 0x0e50 },      { L"Tibt", 0x0f20 },      { L"Vaii", 0xa620 },
++};
++
++/* the Chinese digits are not next to each other */
++static const WCHAR han_digits[] = {0x3007,0x4e00,0x4e8c,0x4e09,0x56db,0x4e94,0x516d,0x4e03,0x516b,0x4e5d};
++
++struct translator
++{
++    INumeralSystemTranslator INumeralSystemTranslator_iface;
++    IVectorView_HSTRING *languages;
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    LONG system;
++    LONG ref;
++};
++
++static void translator_destroy( struct translator *impl )
++{
++    if (impl->languages) IVectorView_HSTRING_Release( impl->languages );
++    free( impl );
++}
++
++DEFINE_OUTER( translator, INumeralSystemTranslator, struct translator,
++              RuntimeClass_Windows_Globalization_NumberFormatting_NumeralSystemTranslator )
++
++static HRESULT WINAPI translator_QueryInterface( INumeralSystemTranslator *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_INumeralSystemTranslator ))
++    {
++        INumeralSystemTranslator_AddRef( iface );
++        *out = iface;
++        return S_OK;
++    }
++    WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static HRESULT WINAPI translator_get_Languages( INumeralSystemTranslator *iface, IVectorView_HSTRING **value )
++{
++    struct translator *impl = impl_from_INumeralSystemTranslator( iface );
++
++    IVectorView_HSTRING_AddRef( (*value = impl->languages) );
++    return S_OK;
++}
++
++static HRESULT WINAPI translator_get_ResolvedLanguage( INumeralSystemTranslator *iface, HSTRING *value )
++{
++    return string_result( impl_from_INumeralSystemTranslator( iface )->locale, value );
++}
++
++static HRESULT WINAPI translator_get_NumeralSystem( INumeralSystemTranslator *iface, HSTRING *value )
++{
++    return string_result( systems[impl_from_INumeralSystemTranslator( iface )->system].name, value );
++}
++
++static HRESULT WINAPI translator_put_NumeralSystem( INumeralSystemTranslator *iface, HSTRING value )
++{
++    struct translator *impl = impl_from_INumeralSystemTranslator( iface );
++    const WCHAR *name = WindowsGetStringRawBuffer( value, NULL );
++    UINT i;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    for (i = 0; i < ARRAY_SIZE(systems); i++)
++    {
++        if (wcsicmp( systems[i].name, name )) continue;
++        InterlockedExchange( &impl->system, i );
++        return S_OK;
++    }
++    return E_INVALIDARG;
++}
++
++static HRESULT WINAPI translator_TranslateNumerals( INumeralSystemTranslator *iface, HSTRING value, HSTRING *result )
++{
++    WCHAR zero = systems[impl_from_INumeralSystemTranslator( iface )->system].zero, *buffer;
++    const WCHAR *text;
++    HSTRING_BUFFER handle;
++    UINT32 len, i;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s, result %p.\n", iface, debugstr_hstring( value ), result );
++
++    if (!result) return E_POINTER;
++    *result = NULL;
++    text = WindowsGetStringRawBuffer( value, &len );
++    if (!len) return S_OK;
++    if (FAILED(hr = WindowsPreallocateStringBuffer( len, &buffer, &handle ))) return hr;
++    for (i = 0; i < len; i++)
++    {
++        if (text[i] < '0' || text[i] > '9') buffer[i] = text[i];
++        else if (zero == han_digits[0]) buffer[i] = han_digits[text[i] - '0'];
++        else buffer[i] = zero + text[i] - '0';
++    }
++    if (FAILED(hr = WindowsPromoteStringBuffer( handle, result ))) WindowsDeleteStringBuffer( handle );
++    return hr;
++}
++
++static const struct INumeralSystemTranslatorVtbl translator_vtbl =
++{
++    INSPECTABLE_METHODS( translator ),
++    translator_get_Languages,
++    translator_get_ResolvedLanguage,
++    translator_get_NumeralSystem,
++    translator_put_NumeralSystem,
++    translator_TranslateNumerals,
++};
++
++static HRESULT translator_create( IIterable_HSTRING *languages, INumeralSystemTranslator **out )
++{
++    struct translator *impl;
++    WCHAR digits[16];
++    DWORD use = 1;
++    HRESULT hr;
++    UINT i;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->INumeralSystemTranslator_iface.lpVtbl = &translator_vtbl;
++    impl->ref = 1;
++    if (FAILED(hr = resolve_languages( languages, &impl->languages, impl->locale )))
++    {
++        translator_destroy( impl );
++        return hr;
++    }
++    /* the language's own digits, where it writes numbers with them */
++    if (GetLocaleInfoEx( impl->locale, LOCALE_IDIGITSUBSTITUTION | LOCALE_RETURN_NUMBER, (WCHAR *)&use, sizeof(use) / sizeof(WCHAR) )
++            && use == 2 && GetLocaleInfoEx( impl->locale, LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(digits) ))
++    {
++        for (i = 0; i < ARRAY_SIZE(systems); i++) if (systems[i].zero == digits[0]) impl->system = i;
++    }
++    *out = &impl->INumeralSystemTranslator_iface;
++    return S_OK;
++}
++
++struct translator_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    INumeralSystemTranslatorFactory INumeralSystemTranslatorFactory_iface;
++};
++
++DEFINE_FACTORY( translator_factory, struct translator_factory )
++
++static HRESULT WINAPI translator_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct translator_factory *impl = impl_from_IActivationFactory_translator_factory( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_INumeralSystemTranslatorFactory ))
++        *out = &impl->INumeralSystemTranslatorFactory_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static HRESULT WINAPI translator_factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    if (!instance) return E_POINTER;
++    return translator_create( NULL, (INumeralSystemTranslator **)instance );
++}
++
++static const struct IActivationFactoryVtbl translator_factory_vtbl =
++{
++    INSPECTABLE_METHODS( translator_factory ),
++    translator_factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( translator_languages, INumeralSystemTranslatorFactory, struct translator_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI translator_languages_Create( INumeralSystemTranslatorFactory *iface, IIterable_HSTRING *languages,
++                                                   INumeralSystemTranslator **result )
++{
++    TRACE( "iface %p, languages %p, result %p.\n", iface, languages, result );
++
++    if (!result) return E_POINTER;
++    if (!languages) return E_INVALIDARG;
++    return translator_create( languages, result );
++}
++
++static const struct INumeralSystemTranslatorFactoryVtbl translator_languages_vtbl =
++{
++    INSPECTABLE_METHODS( translator_languages ),
++    translator_languages_Create,
++};
++
++static struct translator_factory translator_factory =
++{
++    {&translator_factory_vtbl},
++    {&translator_languages_vtbl},
++};
++
++IActivationFactory *numeral_translator_factory = &translator_factory.IActivationFactory_iface;
+diff --git a/dlls/windows.globalization/private.h b/dlls/windows.globalization/private.h
+index 186e1cc..9291aa1 100644
+--- a/dlls/windows.globalization/private.h
++++ b/dlls/windows.globalization/private.h
+@@ -49,6 +49,7 @@ extern IActivationFactory *percent_formatter_factory;
+ extern IActivationFactory *permille_formatter_factory;
+ extern IActivationFactory *significant_digits_rounder_factory;
+ extern IActivationFactory *increment_rounder_factory;
++extern IActivationFactory *numeral_translator_factory;
+ 
+ extern HRESULT hstring_vector_create( HSTRING *values, SIZE_T count, IVectorView_HSTRING **out );
+ /* The languages a program gave, or the user's, and the first of them that Wine knows. */
+diff --git a/include/windows.globalization.numberformatting.idl b/include/windows.globalization.numberformatting.idl
+index c8c4799..b18c653 100644
+--- a/include/windows.globalization.numberformatting.idl
++++ b/include/windows.globalization.numberformatting.idl
+@@ -43,11 +43,14 @@ namespace Windows {
+             interface IDecimalFormatterFactory;
+             interface IPercentFormatterFactory;
+             interface IPermilleFormatterFactory;
++            interface INumeralSystemTranslator;
++            interface INumeralSystemTranslatorFactory;
+             runtimeclass DecimalFormatter;
+             runtimeclass PercentFormatter;
+             runtimeclass PermilleFormatter;
+             runtimeclass SignificantDigitsNumberRounder;
+             runtimeclass IncrementNumberRounder;
++            runtimeclass NumeralSystemTranslator;
+         }
+     }
+ }
+@@ -226,6 +229,30 @@ namespace Windows {
+                 HRESULT CreatePermilleFormatter([in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING geographic_region, [out, retval] Windows.Globalization.NumberFormatting.PermilleFormatter **result);
+             }
+ 
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.NumberFormatting.NumeralSystemTranslator),
++                uuid(28f5bc2c-8c23-4234-ad2e-fa5a3a426e9b)
++            ]
++            interface INumeralSystemTranslator : IInspectable
++            {
++                [propget] HRESULT Languages([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> **value);
++                [propget] HRESULT ResolvedLanguage([out, retval] HSTRING *value);
++                [propget] HRESULT NumeralSystem([out, retval] HSTRING *value);
++                [propput] HRESULT NumeralSystem([in] HSTRING value);
++                HRESULT TranslateNumerals([in] HSTRING value, [out, retval] HSTRING *result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.NumberFormatting.NumeralSystemTranslator),
++                uuid(9630c8da-36ef-4d88-a85c-6f0d98d620a6)
++            ]
++            interface INumeralSystemTranslatorFactory : IInspectable
++            {
++                HRESULT Create([in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [out, retval] Windows.Globalization.NumberFormatting.NumeralSystemTranslator **result);
++            }
++
+             [
+                 activatable(Windows.Foundation.UniversalApiContract, 1.0),
+                 activatable(Windows.Globalization.NumberFormatting.IDecimalFormatterFactory, Windows.Foundation.UniversalApiContract, 1.0),
+@@ -298,6 +325,17 @@ namespace Windows {
+                 [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.NumberFormatting.INumberRounder;
+                 [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.IIncrementNumberRounder;
+             }
++
++            [
++                activatable(Windows.Foundation.UniversalApiContract, 1.0),
++                activatable(Windows.Globalization.NumberFormatting.INumeralSystemTranslatorFactory, Windows.Foundation.UniversalApiContract, 1.0),
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                marshaling_behavior(agile)
++            ]
++            runtimeclass NumeralSystemTranslator
++            {
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.NumberFormatting.INumeralSystemTranslator;
++            }
+         }
+     }
+ }
