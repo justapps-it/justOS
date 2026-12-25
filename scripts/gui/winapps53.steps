@@ -32,7 +32,7 @@ serial ./sh -c "cd /usr/lib/wine && ./wineserver -k; echo stopped-$M"
 until 60 stopped-done
 wait 5
 serial cd sys:/usr/bin
-serial export WINEDEBUG=err+all,fixme+all,warn+module,warn+combase
+serial export WINEDEBUG=err+all,fixme+all,warn+module,warn+combase,trace+process
 serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>&1 | cat >> /home/ptrun.log; echo ptrun-ended" &
 wait 90
 shot powertoys-early
@@ -57,8 +57,12 @@ serial ./sh -c "echo fails; grep -a -v -E 'trace_argument|method 46|AdaptersChan
 wait 10
 serial ./sh -c "echo errors; grep -a 'RaiseFailFastException' /home/ptrun.log | sed 's/:fixme:/:fxm:/' | cut -c1-200 | head -n 60"
 wait 8
+serial ./sh -c "echo started; grep -a -E 'trace:process:(CreateProcessInternalW|NtTerminateProcess)' /home/ptrun.log | cut -c1-260 | tail -n 70"
+wait 8
 serial ./sh -c "echo rest; grep -a -v -E 'winediag|init_peb|warn:module|AlpcGetHeaderSize|AlpcGetMessageAttribute|AlpcInitializeMess|GetCurrentProcessorNumberEx|ThreadIsIoPending|PROCESSOR_PERFORMANCE|EtwEventSetInformation|Windows.Data.Json|trace:|warn:combase|CreateFile2 Ign|IsApiContract|ftmarshaler_inner|:(Call|Ret) ' /home/ptrun.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 420"
 wait 30
+serial ./sh -c "echo runner; find /home /root -path '*PowerToys*' -name 'runner-log*' -exec cat {} + 2>/dev/null | grep -v -e UnRegister -e explorer -e space-mode | cut -c1-260 | tail -n 160"
+wait 8
 serial ./sh -c "echo logs; find /usr/lib/wine /home /root -path '*PowerToys*' -name 'runner-log*' -exec tail -n 12 {} \; 2>/dev/null | cut -c1-240"
 wait 5
 # What each tool says of itself.
