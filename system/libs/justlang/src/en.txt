@@ -6334,3 +6334,6 @@ Linux (encrypted with LUKS)
 
 FreeBSD o Linux (ZFS)
 FreeBSD or Linux (ZFS)
+
+Nuovo file
+New file

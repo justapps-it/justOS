@@ -3798,3 +3798,6 @@ Immagine GIF
 Imagem GIF
 Immagine QOI
 Imagem QOI
+
+Nuovo file
+Novo arquivo
