@@ -102,10 +102,10 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == WM_TIMER)
     {
-        /* Beside the window of the Files app, that opens in the middle. */
+        /* Away from the window of the Files app, that opens in the middle. */
         KillTimer(hwnd, 1);
         SetWindowPos(windows[0], 0, 20, 560, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        SetWindowPos(windows[1], 0, 350, 560, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        SetWindowPos(windows[1], 0, 1250, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         say("open");
         return 0;
     }
