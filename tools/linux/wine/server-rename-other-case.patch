@@ -1,0 +1,40 @@
+server-rename-other-case
+
+Renaming readme to README did nothing where the file system ignores the case of
+names: the file with the new name was there, itself.
+
+diff --git a/server/fd.c b/server/fd.c
+index 891f8ff..e1f9e35 100644
+--- a/server/fd.c
++++ b/server/fd.c
+@@ -2861,6 +2861,14 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
+         ((fd->options & FILE_DELETE_ON_CLOSE) ? FILE_DISPOSITION_DELETE : 0);
+ }
+ 
++/* whether two paths end with the same name but for the case of its letters */
++static int is_other_case( const char *path1, const char *path2 )
++{
++    const char *name1 = strrchr( path1, '/' ), *name2 = strrchr( path2, '/' );
++
++    return name1 && name2 && strcmp( name1, name2 ) && !strcasecmp( name1, name2 );
++}
++
+ /* set new name for the fd */
+ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, data_size_t len,
+                          struct unicode_str nt_name, int create_link, unsigned int flags )
+@@ -2915,6 +2923,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+     {
+         if (!fstat( fd->unix_fd, &st2 ) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev)
+         {
++            if (!create_link && is_other_case( fd->unix_name, name )) goto do_rename;
+             if (create_link && !replace) set_error( STATUS_OBJECT_NAME_COLLISION );
+             free( name );
+             return;
+@@ -2973,6 +2982,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
+         return;
+     }
+ 
++do_rename:
+     if (rename( fd->unix_name, name ))
+     {
+         file_set_error();

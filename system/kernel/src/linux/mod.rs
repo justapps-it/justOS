@@ -2274,8 +2274,16 @@ fn sys_sysinfo(ptr: u64) -> i64 {
 /// `statfs` and `fstatfs`: the size and free space of `volume` (the one
 /// the path or the file is on; the system volume if it is none, as for
 /// /proc). Installers (Wine's GetDiskFreeSpaceEx) read the free space here.
+///
+/// `f_flags` has a bit of justOS's own for a volume, all of which take
+/// `Readme` and `README` for the same name: Wine then knows that a file it
+/// does not find is not there, and does not read the folder for one whose
+/// name is in another case. (Not `ST_VALID`: a C library goes on looking
+/// for the flags it knows in /proc/mounts.)
 fn sys_statfs(volume: Option<String>, ptr: u64) -> i64 {
     const BLOCK: u64 = 4096;
+    const IGNORES_CASE: u64 = 0x4000_0000;
+    let flags = if volume.is_some() { IGNORES_CASE } else { 0 };
     let (total, free) = volume
         .and_then(|v| crate::fs::volume(&v))
         .or_else(|| crate::fs::volume("sys"))
@@ -2293,6 +2301,7 @@ fn sys_statfs(volume: Option<String>, ptr: u64) -> i64 {
     }
     out[72..80].copy_from_slice(&BLOCK.to_le_bytes()); // f_frsize
     out[64..72].copy_from_slice(&255u64.to_le_bytes()); // f_namelen
+    out[80..88].copy_from_slice(&flags.to_le_bytes()); // f_flags
     0
 }
 

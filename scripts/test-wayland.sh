@@ -123,6 +123,7 @@ OUT=${SHOTS:-$WORK/shots}
 "$HERE/gui-shots.py" justos.img steps.txt "$OUT" > shots.txt 2>&1
 LOG=$OUT/serial.log
 
+# The popup goes past the window's lower edge, as the screen has room for it.
 cat > expect.txt <<'EOF'
 wl: connected
 wl: globals compositor=1 sub=1 shm=1 seat=1 output=1 wm=1 deco=1 kde=1 data=1
@@ -140,7 +141,7 @@ wl: scroll 10
 wl: hscroll 10
 wl: hscroll -10
 wl: button 0x111
-wl: popup at 201,100 80x50
+wl: popup at 201,151 80x50
 wl: popup done
 wl: typed Ciaoè
 wl: ctrl+c

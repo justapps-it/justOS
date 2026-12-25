@@ -1,0 +1,11 @@
+# Files for Windows programs: how fast each question about them is, and names
+# in another case.
+# download filespeed.exe cc:scripts/gui/src/filespeed.c
+serial export WINEDEBUG=-all
+serial cd sys:/usr/bin
+serial export M=ready
+serial ./sh -c "cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wineserver -w; echo prefix-$M"
+until 300 prefix-ready
+serial cd sys:/usr/lib/wine
+serial ./wine64 "Z:\home\filespeed.exe"
+until 200 files-done

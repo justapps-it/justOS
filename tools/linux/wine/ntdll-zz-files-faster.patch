@@ -1,0 +1,150 @@
+ntdll-zz-files-faster
+
+Windows ignores the case of names, so Wine reads the whole folder for a file
+that it does not find, twice, and a program looks for hundreds of them when it
+starts (its libraries in each folder of the path). justOS's file systems ignore
+the case of ASCII letters too, and say so in statfs(): then a file that is not
+found is not there. Looking for a file that is not in system32 took 33 ms in
+an emulated computer and takes 0.2.
+
+The serial number of the volume, which GetFileInformationByHandle() gives with
+each file, came from another process every time: it is kept for a second, but
+for the volume itself. 6 ms became 1.
+
+diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
+index e07336f..3e9a53b 100644
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2087,14 +2087,46 @@ static int find_dos_device( const char *path )
+     return -1;
+ }
+ 
+-static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_unix_drive *drive, ULONG size )
++static NTSTATUS query_mountmgr_drive( struct mountmgr_unix_drive *drive, ULONG size )
+ {
+     OBJECT_ATTRIBUTES attr;
+     UNICODE_STRING string;
+-    char *unix_name;
+     HANDLE mountmgr;
+     unsigned int status;
++
++    init_unicode_string( &string, MOUNTMGR_DEVICE_NAME );
++    InitializeObjectAttributes( &attr, &string, 0, NULL, NULL );
++    status = server_open_file_object( &mountmgr, GENERIC_READ | SYNCHRONIZE, &attr,
++                                      FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT );
++    if (status) return status;
++
++    status = sync_ioctl( mountmgr, IOCTL_MOUNTMGR_QUERY_UNIX_DRIVE, drive, sizeof(*drive), drive, size );
++    NtClose( mountmgr );
++    if (status == STATUS_BUFFER_OVERFLOW) status = STATUS_SUCCESS;
++    else if (status) WARN("failed to retrieve filesystem type from mountmgr, status %#x\n", status);
++    return status;
++}
++
++static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_unix_drive *drive, ULONG size )
++{
++    /* The answers of the last second: programs ask for the volume of each file
++     * they look at (GetFileInformationByHandle), and the mount manager is another
++     * process. The volume itself, a drive's root, is always asked for. */
++    static pthread_mutex_t cache_mutex = PTHREAD_MUTEX_INITIALIZER;
++    static struct
++    {
++        BOOL      valid;
++        ULONG     time;
++        ULONGLONG data[64];
++    } cache[MAX_DOS_DRIVES];
++
++    struct file_identity info[MAX_DOS_DRIVES];
++    ULONGLONG data[64];
++    char *unix_name;
++    unsigned int status;
+     int letter = -1;
++    struct stat st;
++    BOOL hit = FALSE;
+ 
+     if (!server_get_unix_name( handle, &unix_name ))
+     {
+@@ -2104,24 +2136,36 @@ static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_uni
+     memset( drive, 0, sizeof(*drive) );
+     if (letter == -1)
+     {
+-        struct stat st;
+-
+         fstat( fd, &st );
+         drive->unix_dev = st.st_rdev ? st.st_rdev : st.st_dev;
++        return query_mountmgr_drive( drive, size );
+     }
+-    else
+-        drive->letter = 'a' + letter;
+ 
+-    init_unicode_string( &string, MOUNTMGR_DEVICE_NAME );
+-    InitializeObjectAttributes( &attr, &string, 0, NULL, NULL );
+-    status = server_open_file_object( &mountmgr, GENERIC_READ | SYNCHRONIZE, &attr,
+-                                      FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT );
+-    if (status) return status;
++    if (size > sizeof(data)) size = sizeof(data);
++    if (get_drives_info( info ) && !fstat( fd, &st ) &&
++        (st.st_dev != info[letter].dev || st.st_ino != info[letter].ino))
++    {
++        mutex_lock( &cache_mutex );
++        if (cache[letter].valid && NtGetTickCount() - cache[letter].time < 1000)
++        {
++            memcpy( drive, cache[letter].data, size );
++            hit = TRUE;
++        }
++        mutex_unlock( &cache_mutex );
++        if (hit) return STATUS_SUCCESS;
++    }
+ 
+-    status = sync_ioctl( mountmgr, IOCTL_MOUNTMGR_QUERY_UNIX_DRIVE, drive, sizeof(*drive), drive, size );
+-    NtClose( mountmgr );
+-    if (status == STATUS_BUFFER_OVERFLOW) status = STATUS_SUCCESS;
+-    else if (status) WARN("failed to retrieve filesystem type from mountmgr, status %#x\n", status);
++    memset( data, 0, sizeof(data) );
++    ((struct mountmgr_unix_drive *)data)->letter = 'a' + letter;
++    status = query_mountmgr_drive( (struct mountmgr_unix_drive *)data, sizeof(data) );
++
++    mutex_lock( &cache_mutex );
++    cache[letter].valid = !status;
++    cache[letter].time = NtGetTickCount();
++    memcpy( cache[letter].data, data, sizeof(data) );
++    mutex_unlock( &cache_mutex );
++
++    memcpy( drive, data, size );
+     return status;
+ }
+ 
+@@ -2667,6 +2711,24 @@ NTSTATUS WINAPI NtQueryDirectoryFile( HANDLE handle, HANDLE event, PIO_APC_ROUTI
+  * The file found is appended to unix_name at pos.
+  * There must be at least MAX_DIR_ENTRY_LEN+2 chars available at pos.
+  */
++/* Whether the folder has no file of that name in another case: justOS's file
++ * systems ignore the case of ASCII letters, and say so in f_flags. A name with
++ * other letters, or one that may be the short name of a file, is not covered. */
++static BOOLEAN is_name_absent( int root_fd, const char *dir, const WCHAR *name, int length )
++{
++#ifdef __linux__
++    struct statfs stfs;
++    int i;
++
++    if (root_fd != AT_FDCWD && dir[0] != '/') return FALSE;
++    if (length >= 8 && name[4] == '~') return FALSE;
++    for (i = 0; i < length; i++) if (name[i] >= 0x80) return FALSE;
++    return !statfs( dir, &stfs ) && stfs.f_type == 0xa2c0 && (stfs.f_flags & 0x40000000);
++#else
++    return FALSE;
++#endif
++}
++
+ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const WCHAR *name, int length,
+                                   BOOLEAN check_case )
+ {
+@@ -2691,6 +2753,8 @@ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const W
+     if (pos > 1) unix_name[pos - 1] = 0;
+     else unix_name[1] = 0;  /* keep the initial slash */
+ 
++    if (is_name_absent( root_fd, unix_name, name, length )) goto not_found;
++
+     /* check if it fits in 8.3 so that we don't look for short names if we won't need them */
+ 
+     is_name_8_dot_3 = is_legal_8dot3_name( name, length );
