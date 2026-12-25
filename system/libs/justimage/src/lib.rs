@@ -15,8 +15,11 @@ mod png;
 pub mod yuv;
 
 pub use jpeg_enc::encode as encode_jpeg;
+pub use png::encode as encode_png;
 
 use justgfx::Canvas;
+
+pub mod edit;
 
 /// The largest picture we decode, in pixels (larger ones would take too
 /// much memory for what a window shows).

@@ -3359,6 +3359,57 @@ Sound card
 Volume e suoni compaiono quando ce n'è una.
 Volume and sounds appear when there is one.
 
+Questa foto non si può modificare
+This photo cannot be edited
+
+Gli sfondi di sistema non si eliminano
+The system wallpapers cannot be deleted
+
+Nel Cestino
+Moved to Trash
+
+Copia salvata
+Copy saved
+
+Libero
+Free
+
+Luce
+Light
+
+Contrasto
+Contrast
+
+Calore
+Warmth
+
+Salva una copia
+Save a copy
+
+manca la memoria
+not enough memory
+
+Manca la memoria
+Not enough memory
+
+Ruota e specchia
+Rotate and flip
+
+Ritaglia
+Crop
+
+Ripristina
+Reset
+
+la foto non si legge
+the photo cannot be read
+
+la foto è cambiata nel frattempo
+the photo has changed in the meantime
+
+modificata
+edited
+
 Riduci movimento
 Reduce motion
 
