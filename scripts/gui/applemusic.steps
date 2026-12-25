@@ -1,0 +1,36 @@
+# Apple Music, which only the Microsoft Store has: a package (.msixbundle) of
+# an ordinary program. It is installed as with a double click, then opened.
+# download applemusic.msixbundle store:9PFHDD62MXS1
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export M=exit
+serial export WINEDEBUG=-all,err+all,+appinstaller
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\applemusic.msixbundle'; echo msix-$M=$?"
+until 400 msix-exit=
+wait 5
+serial ./sh -c "cd '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*; echo files; ls -l | cut -c1-150 | head -n 150; echo manifest; tr -d '\r' < AppxManifest.xml | grep -v -i -E 'FileType|Protocol' | cut -c1-240 | head -n 260"
+wait 15
+serial export WINEDEBUG=err+all,fixme+all,warn+module,warn+combase,trace+process
+serial ./sh -c "p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am.log 2>&1; echo am-$M=$?" &
+wait 90
+shot music-early
+wait 90
+shot music
+serial ./sh -c "echo missing; grep -a -E 'import_dll|not found|Failed to find library|unimplemented|could not load|entry point|err:' /home/am.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-260 | sort | uniq -c | sort -rn | head -n 120"
+wait 10
+serial ./sh -c "echo started; grep -a 'trace:process:CreateProcessInternalW' /home/am.log | cut -c1-260 | tail -n 30"
+wait 5
+serial ./sh -c "echo rest; grep -a -v -E 'winediag|init_peb|warn:module|trace:|compositor_log|Etw' /home/am.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 300"
+wait 20
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial shutdown
+wait 30
