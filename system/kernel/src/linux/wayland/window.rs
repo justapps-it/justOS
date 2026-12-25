@@ -42,6 +42,12 @@ pub struct Win {
     pub move_serial: u64,
     /// The program brought it to the front ([`App::take_raise`]).
     pub raise_asked: bool,
+    /// The program's file name, as its windows are called.
+    pub app_id: String,
+    /// It has no icon of its own yet, and the one the program gave it
+    /// since ([`wb::ICON`]).
+    pub plain: bool,
+    pub icon: Option<String>,
     /// The process that made it (0: not known).
     pub pid: u32,
     /// It draws a title row of its own ([`App::own_title`]).
@@ -145,8 +151,9 @@ pub fn take_new() -> Vec<Box<dyn App>> {
     let list = core::mem::take(&mut *NEW.lock());
     list.into_iter()
         .map(|o| {
-            let kind = crate::gui::window::intern(&o.icon);
-            Box::new(WlWindow { kind, icon: o.icon, win: o.win, bridge: o.bridge, seen: u64::MAX, inside: false, button: 0, at: None })
+            let icon = o.win.lock().icon.take().unwrap_or(o.icon);
+            let kind = crate::gui::window::intern(&icon);
+            Box::new(WlWindow { kind, icon, win: o.win, bridge: o.bridge, seen: u64::MAX, inside: false, button: 0, at: None })
                 as Box<dyn App>
         })
         .collect()
@@ -200,6 +207,13 @@ impl App for WlWindow {
 
     fn kind(&self) -> &'static str {
         self.kind
+    }
+
+    fn take_icon(&mut self) -> bool {
+        let Some(icon) = self.win.lock().icon.take() else { return false };
+        self.kind = crate::gui::window::intern(&icon);
+        self.icon = icon;
+        true
     }
 
     fn size(&self) -> (i32, i32) {

@@ -230,6 +230,21 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
             }
             None => -err::ENOENT,
         },
+        wb::ICON => match (b.win(w[0]), tray::picture(&w[1..4])) {
+            (Some(win), Ok(Some(picture))) => {
+                let mut win = win.lock();
+                if win.plain && !win.app_id.is_empty() {
+                    let name = alloc::format!("={}", win.app_id.to_ascii_lowercase());
+                    crate::gui::res::give(&name, picture);
+                    win.icon = Some(name);
+                    crate::dev::input::wake_gui_soon();
+                }
+                0
+            }
+            (None, _) => -err::ENOENT,
+            (_, Err(e)) => e,
+            _ => -err::EINVAL,
+        },
         wb::MOVE_TO => match b.win(w[0]) {
             Some(win) => {
                 let mut win = win.lock();
@@ -414,7 +429,11 @@ fn create(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
     let windows = name.starts_with("wine") || [&name, &app_id].iter().any(|s| s.to_ascii_lowercase().ends_with(".exe"));
     let icon = if windows { crate::gui::window::icon_for_class(&app_id).unwrap_or(program) } else { program };
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+    let plain = icon == "window";
     let win = Arc::new(Mutex::new(Win {
+        app_id,
+        plain,
+        icon: None,
         title,
         size: (cw, ch),
         resizable: true,

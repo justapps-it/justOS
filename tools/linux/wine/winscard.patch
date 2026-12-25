@@ -1,0 +1,49 @@
+winscard
+
+winscard.dll without the library Linux talks to smart card readers with
+(justOS has none): programs that can use a card, as KeePassXC, need it to
+start. They are told that the service for the readers does not run, as on a
+Windows where none was ever connected.
+
+diff --git a/dlls/winscard/Makefile.in b/dlls/winscard/Makefile.in
+index c49b526..14f6644 100644
+--- a/dlls/winscard/Makefile.in
++++ b/dlls/winscard/Makefile.in
+@@ -1,11 +1,8 @@
+ MODULE    = winscard.dll
+ IMPORTLIB = winscard
+-UNIXLIB   = winscard.so
+-UNIX_LIBS = $(PCSCLITE_LIBS)
+ 
+ VER_FILEDESCRIPTION_STR = "Wine Smart Card API"
+ VER_PRODUCTVERSION      = 5,1,2600,2180
+ 
+ SOURCES = \
+-	unixlib.c \
+ 	winscard.c
+diff --git a/dlls/winscard/winscard.c b/dlls/winscard/winscard.c
+index 0491053..1dd0d29 100644
+--- a/dlls/winscard/winscard.c
++++ b/dlls/winscard/winscard.c
+@@ -158,6 +158,8 @@ LONG WINAPI SCardEstablishContext( DWORD scope, const void *reserved1, const voi
+     TRACE( "%#lx, %p, %p, %p\n", scope, reserved1, reserved2, context );
+ 
+     if (!context) return SCARD_E_INVALID_PARAMETER;
++    /* no library to talk to readers with: as Windows says when none was ever connected */
++    if (!__wine_unixlib_handle) return SCARD_E_NO_SERVICE;
+     if (!(handle = malloc( sizeof(*handle) ))) return SCARD_E_NO_MEMORY;
+     handle->magic = CONTEXT_MAGIC;
+ 
+@@ -972,10 +974,8 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, void *reserved )
+     {
+     case DLL_PROCESS_ATTACH:
+         DisableThreadLibraryCalls( hinst );
+-        if (__wine_init_unix_call()) ERR( "no pcsclite support, expect problems\n" );
+-
+-        /* FIXME: for now, we act as if the pcsc daemon is always started */
+-        g_startedEvent = CreateEventW( NULL, TRUE, TRUE, NULL );
++        /* without readers their service does not run */
++        g_startedEvent = CreateEventW( NULL, TRUE, !__wine_init_unix_call(), NULL );
+         break;
+ 
+     case DLL_PROCESS_DETACH:

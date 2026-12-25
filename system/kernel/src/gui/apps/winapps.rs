@@ -187,9 +187,31 @@ pub fn find(lnk: &str) -> Option<Program> {
     programs().into_iter().find(|p| p.lnk == lnk)
 }
 
+/// Windows programs opened from their file (an installer, one with no
+/// shortcut) that have an icon: their name, in lower case, and it.
+static OPENED: crate::sync::IrqLock<Vec<(String, String)>> = crate::sync::IrqLock::new(Vec::new());
+
+/// The user opened the program at `path`: its icon, for its windows too.
+pub fn opened(path: &str) -> Option<String> {
+    let p = fs::abs(path).ok()?;
+    crate::gui::res::exe_icon(&p)?;
+    let (name, icon) = (p.name().to_ascii_lowercase(), format!("@{p}"));
+    let mut o = OPENED.lock();
+    o.retain(|(n, _)| *n != name);
+    if o.len() >= 64 {
+        o.remove(0);
+    }
+    o.push((name, icon.clone()));
+    Some(icon)
+}
+
 /// The icon for the window of a Windows program by the name its window
 /// class has (its file name, "steam.exe").
 pub fn icon_for_class(class: &str) -> Option<String> {
+    installed_icon(class).or_else(|| OPENED.lock().iter().find(|(n, _)| n.eq_ignore_ascii_case(class)).map(|(_, i)| i.clone()))
+}
+
+fn installed_icon(class: &str) -> Option<String> {
     programs().into_iter().find(|p| !p.class.is_empty() && p.class.eq_ignore_ascii_case(class) && p.icon != "window").map(|p| p.icon)
 }
 

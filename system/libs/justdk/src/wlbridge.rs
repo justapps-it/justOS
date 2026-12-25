@@ -117,6 +117,9 @@ pub const SHEET_KEYS: u64 = 2;
 pub const MOVE_TO: u64 = 0x4a57_0016;
 /// `[handle]`: the program brought its window to the front by itself.
 pub const RAISE: u64 = 0x4a57_0017;
+/// `[handle, pixels ptr, width, height]`: the icon a program gave its
+/// window (0xAARRGGBB), for one the desktop knows no better icon of.
+pub const ICON: u64 = 0x4a57_0018;
 pub const POINTER_FREE: u64 = 0;
 pub const POINTER_LOCKED: u64 = 1;
 pub const POINTER_CONFINED: u64 = 2;

@@ -23,8 +23,9 @@ struct Icons {
     names: Vec<String>,
     /// By icon, size and scale.
     cache: BTreeMap<(usize, i32, i32), Canvas>,
-    /// Icons of installed programs ("@sys:/apps/x.qoi"), by name, size and
-    /// scale.
+    /// Icons of installed programs ("@sys:/apps/x.qoi", or a Windows
+    /// program with its own inside) and those of windows ([`give`]), by
+    /// name, size and scale.
     files: BTreeMap<(String, i32, i32), Option<Canvas>>,
 }
 
@@ -39,6 +40,44 @@ pub fn symbols() -> Option<&'static justkit::Symbols> {
     let p = SYMBOLS.load(core::sync::atomic::Ordering::Acquire);
     // SAFETY: set only from a leaked box.
     (!p.is_null()).then(|| unsafe { &*p })
+}
+
+/// The icon of the Windows program at `path`, out of its file.
+pub fn exe_icon(path: &fs::Path) -> Option<Canvas> {
+    justimage::exe_icon(&|at, len| {
+        let mut b = alloc::vec![0u8; len];
+        let n = fs::read_at(path, at, &mut b).unwrap_or(0);
+        b.truncate(n);
+        b
+    })
+}
+
+/// Is it a Windows program, by its name?
+pub fn is_exe(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// The pictures programs gave their windows, by the name they are drawn
+/// with ("=setup.exe"), and which of them is the oldest.
+static GIVEN: IrqLock<Vec<(String, Canvas)>> = IrqLock::new(Vec::new());
+const MAX_GIVEN: usize = 64;
+
+/// Icon `name` ("=...") is `picture` from now on.
+pub fn give(name: &str, picture: Canvas) {
+    {
+        let mut g = GIVEN.lock();
+        if g.iter().any(|(n, p)| n == name && p.px == picture.px) {
+            return;
+        }
+        g.retain(|(n, _)| n != name);
+        if g.len() >= MAX_GIVEN {
+            g.remove(0);
+        }
+        g.push((String::from(name), picture));
+    }
+    if let Some(i) = ICONS.lock().as_mut() {
+        i.files.retain(|k, _| k.0 != name);
+    }
 }
 
 fn read(path: &str) -> Option<Vec<u8>> {
@@ -100,12 +139,18 @@ pub fn with_icon<T>(name: &str, size: i32, f: impl FnOnce(&Canvas) -> T) -> Opti
 
 /// [`with_icon`] at `k` pixels per unit (for the canvas it is drawn on).
 pub fn with_icon_at<T>(name: &str, size: i32, k: i32, f: impl FnOnce(&Canvas) -> T) -> Option<T> {
-    if let Some(path) = name.strip_prefix('@') {
-        let key = (String::from(path), size, k);
+    if name.starts_with(['@', '=']) {
+        let path = name.strip_prefix('@');
+        let key = (String::from(path.unwrap_or(name)), size, k);
         let known = ICONS.lock().as_ref()?.files.contains_key(&key);
         if !known {
             // Read outside the lock: the file system may sleep.
-            let img = read(path).and_then(|d| qoi::decode(&d).or_else(|| justimage::decode(&d))).map(|img| {
+            let img = match path {
+                Some(p) if is_exe(p) => fs::abs(p).ok().and_then(|p| exe_icon(&p)),
+                Some(p) => read(p).and_then(|d| qoi::decode(&d).or_else(|| justimage::decode(&d))),
+                None => GIVEN.lock().iter().find(|g| g.0 == name).map(|g| g.1.scaled_at(g.1.w, g.1.h, 1)),
+            };
+            let img = img.map(|img| {
                 if img.w == size && k == 1 {
                     img
                 } else {

@@ -24,7 +24,9 @@
 # Without: X11 (justOS has Wayland only), ALSA and OSS (sound goes through
 # PulseAudio, which the kernel answers), GStreamer and FFmpeg, cameras and
 # scanners by Linux's libraries, packet capture, CAPI, OpenCL, smart cards,
-# USB devices by libusb: the image has none of those libraries.
+# USB devices by libusb: the image has none of those libraries. winscard.dll
+# is there all the same (programs that can use a smart card do not start
+# without it) and says that no reader is connected.
 #
 # It needs some packages of Debian or Ubuntu (winebuild.sh --packages
 # prints them all) and stops saying which are missing; make WINE=0 builds
@@ -50,7 +52,7 @@ OPTIONS="--enable-win64 --enable-archs=i386,x86_64 --disable-tests
     --with-gssapi --with-wayland --with-vulkan --with-opengl --with-gettext
     --without-x --without-alsa --without-oss --without-gstreamer --without-ffmpeg --without-va --without-sdl
     --without-sane --without-gphoto --without-v4l2 --without-pcap --without-capi --without-opencl
-    --without-pcsclite --without-usb --without-netapi --without-hwloc"
+    --without-pcsclite --enable-winscard --without-usb --without-netapi --without-hwloc"
 
 # What it needs: a command or a pkg-config module, and the package with it.
 # The C++ compilers are for ICU (icu.dll) and DirectMusic's synthesizer,

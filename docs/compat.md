@@ -598,6 +598,12 @@ Le icone dell'area di notifica stanno accanto allo stato del dock
 (`justos_tray_v1`), con i loro menu e avvisi; i menu escono dalla finestra e
 i programmi possono mettere e spostare le loro finestre (`justos_placement_v1`).
 
+**Icone.** Un programma Windows ha nel dock la sua icona, non una generica: quella del suo
+collegamento se è installato, altrimenti la più grande che c'è nel suo `.exe` (la legge
+`justimage::exe_icon`, a pezzi, senza Wine; l'app File la mostra al posto
+del simbolo dei programmi), altrimenti quella che dà alla finestra
+(`xdg_toplevel_icon_manager_v1`), anche quando la cambia. Le prova `scripts/gui/winicons.steps`.
+
 **Attese.** Semafori, mutex ed eventi di Windows sono nel kernel
 (`/dev/ntsync`, `linux/ntsync.rs`, le stesse chiamate di Linux 6.14): un
 programma ne aspetta uno, uno qualsiasi o tutti con una chiamata sola, senza

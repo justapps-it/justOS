@@ -354,6 +354,11 @@ pub trait App {
     fn key(&mut self, _ev: KeyEvent) -> Action {
         Action::None
     }
+    /// The program gave the window another icon since the last time:
+    /// [`icon`](Self::icon) and [`kind`](Self::kind) say it from now on.
+    fn take_icon(&mut self) -> bool {
+        false
+    }
     /// Called ten times a second; true if the content changed.
     fn tick(&mut self) -> bool {
         false

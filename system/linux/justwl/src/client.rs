@@ -186,6 +186,8 @@ enum Iface {
     Placement,
     Tray,
     TrayIcon,
+    IconManager,
+    WindowIcon,
     XdgOutputs,
     XdgOutput,
 }
@@ -210,6 +212,8 @@ const GLOBALS: &[(&str, u32, Iface)] = &[
     // Ours too: the icons of Windows's notification area, next to the dock's
     // status (tools/linux/wine/winewayland-tray.patch).
     ("justos_tray_v1", 1, Iface::Tray),
+    // The icon of a window (Wine gives the one Windows would show).
+    ("xdg_toplevel_icon_manager_v1", 1, Iface::IconManager),
     // Where each monitor is in units (Wine goes by this, not by wl_output).
     ("zxdg_output_manager_v1", 3, Iface::XdgOutputs),
     // Only offered with a GPU's render node (render_node()).
@@ -272,6 +276,9 @@ struct Buf {
     format: u32,
 }
 
+/// The largest picture taken for a window's icon, in pixels a side.
+const MAX_ICON: i32 = 256;
+
 const FORMAT_ARGB: u32 = 0;
 const FORMAT_XRGB: u32 = 1;
 
@@ -292,6 +299,8 @@ enum Data {
     Pool(Option<Arc<Shm>>),
     Buffer(Buf),
     Positioner(Positioner),
+    /// The largest picture of a window's icon: pixels, how many in a row.
+    Icon(Vec<u32>, i32),
     /// The wl_surface an xdg_surface, toplevel, popup, subsurface or
     /// decoration belongs to.
     Surface(u32),
@@ -379,6 +388,8 @@ struct Top {
     spot: Option<((i32, i32), bool)>,
     /// Where the window's content is on the screen, once the desktop said.
     screen: Option<(i32, i32)>,
+    /// The icon its program gave it: pixels, and how many in a row.
+    icon: Option<Box<(Vec<u32>, i32)>>,
 }
 
 /// A sheet of the desktop's ([`wb::SHEET`]): a popup, or a floating
@@ -1247,6 +1258,41 @@ impl Client {
             }
             (Iface::Tray, _) => {}
             (Iface::TrayIcon, _) => self.tray_icon_request(obj, op, a),
+            // xdg_toplevel_icon_manager_v1: destroy, create_icon, set_icon.
+            (Iface::IconManager, 0) | (Iface::WindowIcon, 0) => self.destroyed(obj),
+            (Iface::IconManager, 1) => {
+                let id = a.uint();
+                self.add(id, Iface::WindowIcon, 1, Data::Icon(Vec::new(), 0));
+            }
+            (Iface::IconManager, 2) => {
+                let (top, icon) = (a.uint(), a.uint());
+                let icon = match self.objs.get(&icon).map(|o| &o.data) {
+                    Some(Data::Icon(px, w)) if *w > 0 => Some(Box::new((px.clone(), *w))),
+                    _ => None,
+                };
+                let Some(Surface { role: Role::Top(t), .. }) = self.surface_of(top).and_then(|s| self.surfs.get_mut(&s)) else { return };
+                if let (Some(i), Some(win)) = (&icon, &t.win) {
+                    bridge::icon(win.lock().handle, &i.0, i.1);
+                }
+                t.icon = icon;
+            }
+            // xdg_toplevel_icon_v1.add_buffer: a copy, the buffer stays the
+            // client's (it is not told of a release).
+            (Iface::WindowIcon, 2) => {
+                let b = a.uint();
+                let Some(Data::Buffer(buf)) = self.objs.get(&b).map(|o| &o.data) else { return };
+                if buf.w != buf.h || buf.w > MAX_ICON {
+                    return;
+                }
+                let mut s = Surface::new(0);
+                import(&mut s, buf, Rect::EMPTY);
+                if let Some(Obj { data: Data::Icon(px, w), .. }) = self.objs.get_mut(&obj) {
+                    if s.pw > *w {
+                        (*px, *w) = (s.px, s.pw);
+                    }
+                }
+            }
+            (Iface::IconManager | Iface::WindowIcon, _) => {}
             (Iface::DecoManager, 0) => self.destroyed(obj),
             (Iface::DecoManager, 1) => {
                 let (id, top) = (a.uint(), a.uint());
@@ -1300,6 +1346,10 @@ impl Client {
             }
             Iface::KdeManager => {
                 self.out.event(id, 0).uint(2); // default mode: the server's
+            }
+            Iface::IconManager => {
+                self.out.event(id, 0).int(MAX_ICON); // the size it likes best
+                self.out.event(id, 1);
             }
             _ => {}
         }
@@ -1531,6 +1581,7 @@ impl Client {
                     at: None,
                     spot: None,
                     screen: None,
+                    icon: None,
                 });
             }
             2 => {
@@ -2140,6 +2191,9 @@ impl Client {
         win.lock().sheet = spot.is_some();
         if let Some(Surface { role: Role::Top(t), .. }) = self.surfs.get_mut(&id) {
             t.win = Some(win.clone());
+            if let Some(i) = t.icon.as_ref().filter(|_| spot.is_none()) {
+                bridge::icon(handle, &i.0, i.1);
+            }
             // It started minimised.
             if t.iconic != Iconic::No {
                 bridge::request_minimize(handle, true);
@@ -3584,6 +3638,7 @@ mod tests {
             at: None,
             spot: None,
             screen: None,
+                    icon: None,
         });
         assert_eq!(windows_frame(&s), None);
     }
@@ -3860,6 +3915,35 @@ mod tests {
             assert_eq!(keys(&mut c), if gone { vec![] } else { vec![(2, id)] });
             assert_eq!(c.keyboard, None);
         }
+    }
+
+    #[test]
+    fn icons_of_windows() {
+        use justdk::wlbridge as wb;
+        let mut c = wine();
+        c.bind(9, Iface::IconManager, 1);
+        let told = || bridge::calls().iter().filter(|c| c.0 == wb::ICON).map(|c| (c.1[0], c.1[2], c.1[3])).collect::<Vec<_>>();
+        // The largest of its pictures; before the window is there and after.
+        for (icon, n) in [(40, 48), (41, 32)] {
+            send(&mut c, 9, 1, &[icon]);
+            for (i, side) in [16, n, 24].into_iter().enumerate() {
+                let b = icon * 10 + i as u32;
+                let shm = Some(Arc::new(Shm::new(std::fs::File::open("/dev/zero").unwrap().into())));
+                let buf = Buf { shm, off: 0, w: side, h: side, stride: side * 4, format: FORMAT_ARGB };
+                c.add(b, Iface::Buffer, 1, Data::Buffer(buf));
+                send(&mut c, icon, 2, &[b, 1]);
+            }
+        }
+        toplevel(&mut c, 10);
+        send(&mut c, 9, 2, &[12, 40]);
+        send(&mut c, 40, 0, &[]);
+        assert_eq!(told(), []);
+        show(&mut c, 10);
+        assert_eq!(told(), [(1, 48, 48)]);
+        send(&mut c, 9, 2, &[12, 41]);
+        assert_eq!(told(), [(1, 48, 48), (1, 32, 32)]);
+        send(&mut c, 9, 2, &[12, 0]);
+        assert_eq!(told().len(), 2);
     }
 
     #[test]

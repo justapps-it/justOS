@@ -75,26 +75,32 @@ pub(super) fn ioctl(b: &Arc<Bridge>, req: u64, w: &[u64; 8]) -> i64 {
     }
 }
 
+/// The picture of an icon: `[pixels ptr, width, height]`, none without
+/// pixels.
+pub(super) fn picture(w: &[u64]) -> Result<Option<Canvas>, i64> {
+    let &[at, pw, ph] = w else { return Err(-err::EINVAL) };
+    if at == 0 {
+        return Ok(None);
+    }
+    if pw == 0 || ph == 0 || pw > MAX_SIDE || ph > MAX_SIDE {
+        return Err(-err::EINVAL);
+    }
+    let px = user_bytes(at, pw * ph * 4)?;
+    let mut c = Canvas::new_layer(pw as i32, ph as i32);
+    for (to, from) in c.px.iter_mut().zip(px.as_chunks::<4>().0) {
+        *to = u32::from_le_bytes(*from);
+    }
+    Ok(Some(c))
+}
+
 fn set(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
     let (tip, program) = match (user_text(w[4], w[5] & 0xffff_ffff), user_text(w[6], w[5] >> 32)) {
         (Ok(t), Ok(p)) => (t, p.to_ascii_lowercase()),
         (Err(e), _) | (_, Err(e)) => return e,
     };
-    let (pw, ph) = (w[2], w[3]);
-    let picture = if w[1] == 0 {
-        None
-    } else if pw == 0 || ph == 0 || pw > MAX_SIDE || ph > MAX_SIDE {
-        return -err::EINVAL;
-    } else {
-        let px = match user_bytes(w[1], pw * ph * 4) {
-            Ok(b) => b,
-            Err(e) => return e,
-        };
-        let mut c = Canvas::new_layer(pw as i32, ph as i32);
-        for (to, from) in c.px.iter_mut().zip(px.as_chunks::<4>().0) {
-            *to = u32::from_le_bytes(*from);
-        }
-        Some(Arc::new(c))
+    let picture = match picture(&w[1..4]) {
+        Ok(p) => p.map(Arc::new),
+        Err(e) => return e,
     };
     let mut icons = ICONS.lock();
     if w[0] != 0 {

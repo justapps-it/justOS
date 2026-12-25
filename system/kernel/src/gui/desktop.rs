@@ -3670,7 +3670,9 @@ impl Desktop {
                         })
                         .collect(),
                 );
+                let mut icons = false;
                 for w in self.windows.iter_mut() {
+                    icons |= w.app.take_icon();
                     // The clock ticks also minimised: its alarms and timer ring.
                     let ticked = (!w.minimized || w.app.kind() == "clock") && w.app.tick();
                     if ticked && !w.minimized {
@@ -3692,6 +3694,10 @@ impl Desktop {
                     if !w.minimized && w.shown(self.space) && w.app.title() != w.drawn_title {
                         l.damage(w.title_rect());
                     }
+                }
+                if icons {
+                    self.sync_idle(l);
+                    self.damage_bar(l);
                 }
                 // Programs that minimise their windows (a Windows program's
                 // own button, or one that starts minimised), or that bring

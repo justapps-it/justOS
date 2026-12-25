@@ -376,7 +376,7 @@ impl Files {
 
     /// A picture's thumbnail, at once if it was made before.
     fn with_preview(&self, mut it: Item) -> Item {
-        if !it.dir && it.size <= thumbs::MAX_FILE && thumbs::is_picture(&it.name) {
+        if !it.dir && thumbs::shows(&it.name, it.size) {
             it.preview = match thumbs::cached(&self.thumb_key(&it, crate::gui::scale())) {
                 Some(t) => Preview::Ready(t),
                 None => Preview::Wanted,
@@ -1293,7 +1293,7 @@ impl Files {
             }
             let (ix, mid) = (r.x + 12 + ROW_THUMB_W / 2, r.y + r.h / 2);
             match &it.preview {
-                Preview::Ready(th) if th.scale() == c.scale() => draw_thumb(c, th, ix, mid),
+                Preview::Ready(th) if th.scale() == c.scale() => draw_preview(c, th, &it.name, ix, mid),
                 _ => res::draw_icon(c, icon_for(&it.name, it.dir), ROW_ICON, ix - ROW_ICON / 2, mid - ROW_ICON / 2),
             }
             // When and how big, on the right.
@@ -1437,6 +1437,16 @@ fn draw_marked(c: &mut Canvas, font: Font, x: i32, mid: i32, max: i32, s: &str, 
     pen += k.text_mid(c, font, pen, mid, &s[at..end], ink);
     if end < s.len() {
         k.text_mid(c, font, pen, mid, "…", ink);
+    }
+}
+
+/// What file `name` is shown with, centred on (`cx`, `cy`): a Windows
+/// program's icon as it is, a picture's thumbnail.
+fn draw_preview(c: &mut Canvas, th: &Canvas, name: &str, cx: i32, cy: i32) {
+    if res::is_exe(name) {
+        c.draw_image(th, cx - th.w / 2, cy - th.h / 2, 255);
+    } else {
+        draw_thumb(c, th, cx, cy);
     }
 }
 
@@ -1634,7 +1644,7 @@ impl App for Files {
             match &item.preview {
                 // A thumbnail made for another scale waits for the next tick
                 // to be made again; the symbol meanwhile.
-                Preview::Ready(th) if th.scale() == c.scale() => draw_thumb(c, th, t.x + TILE_W / 2, t.y + ICON_MID),
+                Preview::Ready(th) if th.scale() == c.scale() => draw_preview(c, th, &item.name, t.x + TILE_W / 2, t.y + ICON_MID),
                 // The icon theme's picture of the folder or the file.
                 _ => res::draw_icon(c, icon_for(&item.name, item.dir), ICON, t.x + (TILE_W - ICON) / 2, t.y + ICON_MID - ICON / 2),
             }

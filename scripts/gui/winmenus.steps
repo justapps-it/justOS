@@ -51,14 +51,14 @@ key ret
 wait 3
 shot hidden
 find 00fe01
-right @6 @6
+right @14 @10
 wait 3
 shot tray
 click 1400 600
 wait 2
 shot untray
 # Its fourth line, by keyboard: a notice in the corner, that opens the window.
-right @6 @6
+right @14 @10
 wait 2
 key down
 key down

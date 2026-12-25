@@ -347,6 +347,13 @@ pub fn sheet(h: u64, inbox: &Arc<Inbox>, surface: u32, parent: u64, at: (i32, i3
     r as u64
 }
 
+/// Window `h` has the icon `px`, `w` pixels wide, from its program.
+pub fn icon(h: u64, px: &[u32], w: i32) {
+    if h != 0 && w > 0 {
+        call(wb::ICON, &mut [h, px.as_ptr() as u64, w as u64, px.len() as u64 / w as u64, 0, 0, 0, 0]);
+    }
+}
+
 /// Tray icon `h` (0: a new one, for object `icon` of the client with
 /// `inbox`) of `program`, with its tip and its picture `w` pixels wide.
 /// Its handle (0 if the desktop said no).

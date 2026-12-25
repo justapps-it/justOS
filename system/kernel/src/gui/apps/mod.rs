@@ -798,6 +798,8 @@ fn wine(path: &str, ext: &str) -> Option<Opener> {
     if let Some(prog) = winapps::find(path) {
         start.name = prog.name;
         start.icon = Some(prog.icon);
+    } else if let Some(icon) = (ext == "exe").then(|| winapps::opened(path)).flatten() {
+        start.icon = Some(icon);
     }
     Some(Opener::Start(start))
 }

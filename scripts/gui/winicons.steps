@@ -1,0 +1,23 @@
+# The icons of Windows programs: a program of Wine opened from its file (the
+# icon in the file, in the dock and in the Files app), and one whose file has
+# none, that gives an icon to its window and then another.
+# download winicon.exe cc:scripts/gui/src/winicon.c
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial export M=ready
+serial ./sh -c "cp /usr/lib/x86_64-linux-gnu/wine/x86_64-windows/winemine.exe /home/mine.exe; cp /usr/lib/x86_64-linux-gnu/wine/x86_64-windows/notepad.exe /home/note.exe"
+serial ./sh -c "WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wineserver -w; echo prefix-$M"
+until 300 prefix-ready
+serial cd sys:/usr/bin
+serial ./sh -c "echo open /home/mine.exe > /dev/justos/open"
+wait 25
+shot file-icon
+serial ./sh -c "echo open /home/winicon.exe > /dev/justos/open"
+wait 25
+shot window-icon
+key spc
+wait 5
+shot changed
+serial ./sh -c "echo open /home > /dev/justos/open"
+wait 8
+shot files

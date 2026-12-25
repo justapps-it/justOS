@@ -2,18 +2,20 @@
 //! The desktop draws the icons of Linux programs (PNG files named by their
 //! .desktop files) with them. Cameras send YUV pictures ([`yuv`]) and
 //! Motion JPEG (JPEG frames without Huffman tables, which [`decode`] fills
-//! in).
+//! in). A Windows program's icon comes out of its file ([`exe_icon`]).
 
 #![no_std]
 
 extern crate alloc;
 
+mod exe;
 mod gif;
 mod jpeg;
 mod jpeg_enc;
 mod png;
 pub mod yuv;
 
+pub use exe::exe_icon;
 pub use jpeg_enc::encode as encode_jpeg;
 
 use justgfx::Canvas;

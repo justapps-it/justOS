@@ -1,4 +1,5 @@
-//! Thumbnails of pictures, for the grid of the Files app.
+//! Thumbnails of pictures, and the icons of Windows programs, for the grid
+//! of the Files app.
 //!
 //! They are made by a thread of their own, so that a large photo never holds
 //! up the interface: the first time a thumbnail is asked for ([`get`]) it is
@@ -14,7 +15,7 @@
 //! bounded in bytes and in entries; the least recently asked for go first.
 
 use super::gfx::Canvas;
-use super::qoi;
+use super::{qoi, res};
 use crate::fs;
 use crate::sync::IrqLock;
 use alloc::collections::{BTreeMap, VecDeque};
@@ -92,6 +93,12 @@ pub fn is_picture(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, ext)| PICTURES.iter().any(|p| ext.eq_ignore_ascii_case(p)))
 }
 
+/// Does the Files app show this file with a picture of its own: a thumbnail,
+/// or the icon a Windows program has?
+pub fn shows(name: &str, size: u64) -> bool {
+    res::is_exe(name) || (is_picture(name) && size <= MAX_FILE)
+}
+
 /// The thumbnail if it is made already; nothing is queued.
 pub fn cached(key: &Key) -> Option<Arc<Canvas>> {
     let mut c = CACHE.lock();
@@ -106,7 +113,7 @@ pub fn cached(key: &Key) -> Option<Arc<Canvas>> {
 /// waiting moves it to the front of the queue: what is asked for last is
 /// made first.
 pub fn get(key: &Key) -> Thumb {
-    if key.size > MAX_FILE {
+    if !shows(&key.path, key.size) {
         return Thumb::Never;
     }
     let mut c = CACHE.lock();
@@ -185,6 +192,9 @@ fn bytes(t: &Canvas) -> usize {
 /// Reads, decodes and scales one picture.
 fn make(key: &Key) -> Option<Canvas> {
     let path = fs::abs(&key.path).ok()?;
+    if res::is_exe(&key.path) {
+        return res::exe_icon(&path).map(|img| fit(&img, key.w, key.h, key.scale));
+    }
     let data = read(&path, key.size)?;
     let img = decode(&data)?;
     drop(data);
