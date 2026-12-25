@@ -1308,6 +1308,10 @@ impl Desktop {
 
     /// Over the dock: what the tray's icon under the pointer is.
     fn draw_tray_tip(&self, c: &mut Canvas) -> Rect {
+        // Not over the menu it opened.
+        if self.sheets.has_keys() {
+            return Rect::EMPTY;
+        }
         let Some(Part::Tray(i)) = self.sh.hover.filter(|_| self.sh.bar.state == BarState::Idle) else { return Rect::EMPTY };
         let (Some(t), Some(r)) = (self.sh.tray.get(i), self.part_rect(Part::Tray(i))) else { return Rect::EMPTY };
         let tip = t.icon.tip.split(['\r', '\n']).filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · ");

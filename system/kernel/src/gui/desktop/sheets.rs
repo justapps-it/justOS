@@ -135,6 +135,8 @@ impl Desktop {
         if let Some(h) = to {
             self.sheets.push(h, wb::EV_FOCUS, 1, 0);
         }
+        // The name over the tray icon goes, or comes back.
+        self.damage_bar(l);
         // The window in front looks it, or does not any more.
         for id in [front, self.focused()].into_iter().flatten() {
             if let Some(w) = self.window(id) {

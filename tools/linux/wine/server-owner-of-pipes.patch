@@ -1,0 +1,55 @@
+server-owner-of-pipes
+
+Files, pipes and objects with a name that were made with no security have an
+owner when asked, as on Windows, where they always do. Cygwin asks who owns
+the pipe of a terminal: with no answer ttyname() failed, and bash had no TERM
+and ended at once in Git Bash's window.
+
+diff --git a/server/handle.c b/server/handle.c
+index 1933b2f..b0b601b 100644
+--- a/server/handle.c
++++ b/server/handle.c
+@@ -742,6 +742,27 @@ DECL_HANDLER(set_security_object)
+     release_object( obj );
+ }
+ 
++/* What a file, a pipe or an object with a name that was given no security says of
++ * it, as Windows never leaves one without: who made it owns it, and anyone may use
++ * it, which is how it is treated. */
++static const struct security_descriptor *get_missing_sd( struct object *obj, struct security_descriptor *sd,
++                                                         size_t size )
++{
++    const struct sid *owner = token_get_owner( current->process->token );
++    const struct sid *group = token_get_primary_group( current->process->token );
++    char *ptr = (char *)(sd + 1);
++
++    if (!obj->name && obj->ops->type != &file_type) return NULL;
++    if (sizeof(*sd) + sid_len( owner ) + sid_len( group ) > size) return NULL;
++    memset( sd, 0, sizeof(*sd) );
++    sd->control = SE_DACL_PRESENT;
++    sd->owner_len = sid_len( owner );
++    sd->group_len = sid_len( group );
++    ptr = mem_append( ptr, owner, sd->owner_len );
++    mem_append( ptr, group, sd->group_len );
++    return sd;
++}
++
+ DECL_HANDLER(get_security_object)
+ {
+     const struct security_descriptor *sd;
+@@ -752,6 +773,7 @@ DECL_HANDLER(get_security_object)
+     const struct sid *owner, *group;
+     const struct acl *sacl, *dacl;
+     struct acl *label_acl = NULL;
++    union { struct security_descriptor sd; char data[256]; } missing;
+ 
+     if (req->security_info & SACL_SECURITY_INFORMATION)
+         access |= ACCESS_SYSTEM_SECURITY;
+@@ -759,6 +781,7 @@ DECL_HANDLER(get_security_object)
+     if (!(obj = get_handle_obj( current->process, req->handle, access, NULL ))) return;
+ 
+     sd = obj->ops->get_sd ? obj->ops->get_sd( obj ) : obj->sd;
++    if (!sd && !get_error()) sd = get_missing_sd( obj, &missing.sd, sizeof(missing) );
+     if (sd)
+     {
+         req_sd.control = sd->control & ~SE_SELF_RELATIVE;

@@ -4,7 +4,7 @@
  * picture in the test's screenshots:
  *
  *   above:  red square | half-size green square | left half of a blue square |
- *           the red square at half opacity | magenta circle
+ *           the red square at half opacity
  *   below:  yellow square (stretched) | cyan square | white bar (uniform) |
  *           a tilted cyan square with a red one in it
  *   right:  a violet strip as high as the window, on its edge

@@ -913,6 +913,10 @@ GIMP"; Audacity apre il progetto vuoto con la domanda sugli aggiornamenti,
 KeePassXC la pagina per creare o aprire un database, ShareX il suo
 benvenuto. `python.exe` (3.13) importa `ssl` e `sqlite3`, `git.exe` dice
 la sua versione (`scripts/gui/winapps39.steps`, `scripts/gui/winapps40.steps`).
+Git Bash apre il suo terminale: Cygwin chiede a chi appartengono le pipe del
+terminale, e ora il server di Wine risponde (`server-owner-of-pipes.patch`).
+KeePassXC con Wine 11 vuole `winscard.dll`, che c'è anche senza lettori di
+smart card (`winscard.patch`).
 
 **LibreOffice, VLC.** L'MSI di LibreOffice 25.2 si installa con `/qn`; al
 primo avvio LibreOffice si riavvia da solo alcune volte ("LibreOffice
