@@ -44,8 +44,8 @@ use alloc::vec::Vec;
 
 pub use files::{icon_for, Files};
 pub use prefs::{
-    request_bluetooth as settings_at_bluetooth, request_look as settings_at_look, request_screen as settings_at_screen,
-    request_wifi as settings_at_wifi,
+    request_bluetooth as settings_at_bluetooth, request_look as settings_at_look, request_page as settings_at,
+    request_screen as settings_at_screen, request_wifi as settings_at_wifi,
 };
 pub use viewer::Viewer;
 
@@ -221,6 +221,8 @@ pub fn program_name(file: &str) -> String {
 #[derive(Clone)]
 pub enum Launch {
     App(&'static str),
+    /// Impostazioni, at the page with this name.
+    Settings(&'static str),
     /// An installed program with a window of its own.
     Spawn(String),
     /// A text program, typed into the terminal.

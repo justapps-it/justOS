@@ -4,7 +4,7 @@
 //! is seen in, from left to right.
 //!
 //! [`line`] does both. The shapes are Unicode's presentation forms, from
-//! an atlas of their own ([`install`]) with the faces of the system's: it
+//! an atlas of their own ([`LETTERS`]) with the faces of the system's: it
 //! is read only by who meets such a text. The order is the Unicode Bidirectional Algorithm
 //! (UAX #9) without explicit embeddings nor paired brackets: a line has
 //! the direction of its first letter; numbers and Latin words inside
@@ -13,60 +13,11 @@
 //! Text with no Arabic letter, almost all there is, is told apart by its
 //! bytes ([`has`]) and never gets here.
 
-use crate::font::Fonts;
-use alloc::boxed::Box;
+use crate::extra::Extra;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
 
-/// The letters' atlas, once installed.
-static LETTERS: AtomicPtr<Fonts> = AtomicPtr::new(core::ptr::null_mut());
-/// Whether a text needed the letters before they were there: [`NOT_YET`],
-/// [`WANTED`], [`TAKEN`].
-static STATE: AtomicU8 = AtomicU8::new(NOT_YET);
-const NOT_YET: u8 = 0;
-const WANTED: u8 = 1;
-const TAKEN: u8 = 2;
-/// See [`on_need`].
-static LOADER: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
-
-/// `load` reads the atlas and installs it, the first time a text needs it:
-/// for programs, which can read files while they draw. (The kernel asks
-/// [`wanted`] after a frame instead.)
-pub fn on_need(load: fn()) {
-    LOADER.store(load as *mut (), Ordering::Release);
-}
-
-/// Makes `f` the atlas of these letters: the faces of the system's atlas,
-/// in the same order.
-pub fn install(f: Fonts) {
-    // Never freed: text may be drawing with it.
-    LETTERS.store(Box::into_raw(Box::new(f)), Ordering::Release);
-}
-
-/// The atlas, if it is there; else it is [`wanted`].
-pub(crate) fn letters() -> Option<&'static Fonts> {
-    let p = LETTERS.load(Ordering::Acquire);
-    if !p.is_null() {
-        // SAFETY: set only from a leaked box, never freed.
-        return Some(unsafe { &*p });
-    }
-    if STATE.compare_exchange(NOT_YET, WANTED, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
-        let f = LOADER.load(Ordering::Acquire);
-        if !f.is_null() {
-            // SAFETY: only `on_need` stores here, a `fn()`.
-            unsafe { core::mem::transmute::<*mut (), fn()>(f)() };
-            // SAFETY: as above.
-            return unsafe { LETTERS.load(Ordering::Acquire).as_ref() };
-        }
-    }
-    None
-}
-
-/// Did a text need the letters while they were not there? True once: who
-/// asks reads the atlas, installs it and draws again.
-pub fn wanted() -> bool {
-    STATE.compare_exchange(WANTED, TAKEN, Ordering::AcqRel, Ordering::Relaxed).is_ok()
-}
+/// The letters' atlas.
+pub static LETTERS: Extra = Extra::new();
 
 /// Is `c` drawn from the letters' atlas?
 #[inline]

@@ -1089,6 +1089,12 @@ impl Anim {
         Anim { start: crate::time::uptime_ms(), ms: ms.max(1) }
     }
 
+    /// One of something that moves: over at once when less motion is
+    /// chosen.
+    pub fn motion(ms: u64) -> Anim {
+        Anim::new(if justshell::anim::reduced() { 1 } else { ms })
+    }
+
     /// Progress, 0..=1000.
     pub fn t(&self) -> u32 {
         let el = crate::time::uptime_ms().saturating_sub(self.start);
@@ -1107,7 +1113,7 @@ impl Anim {
     /// One of `ms` already at eased progress `out` (0..=1000): it goes on
     /// from where a finger left it.
     pub fn from_out(ms: u64, out: u32) -> Anim {
-        let ms = ms.max(1);
+        let ms = if justshell::anim::reduced() { 1 } else { ms.max(1) };
         // The inverse of the ease, by halves.
         let (mut lo, mut hi) = (0u32, 1000u32);
         while lo < hi {
@@ -1284,7 +1290,7 @@ impl Looper {
             pace::sleep_until(due);
             pace::woke();
             let start = crate::time::uptime_ns();
-            if super::res::load_persian() || super::take_redraw() {
+            if super::res::load_letters() || super::take_redraw() {
                 d.follow_framebuffer();
                 self.damage_all(d);
             }

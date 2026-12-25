@@ -52,7 +52,6 @@ Magic server to client signing constant
 Pad to make it do more than one iteration
 aggiornamenti update windows versione nuova
 app predefinite apri con default programmi
-accessibilità contrasto elevato lente ingrandimento tastiera schermo interfaccia grande
 monitor attività gestione task manager processi cpu prestazioni
 €£$§©®™°·•…–—«»‘’“”×÷±−²³½→←↑↓★✓✗♥♪àèéìòùÀÈÉÌÒÙçÇñÑäöüßøåæœ¿¡@#%&*~^|\{}[]<>
 {}: {}
@@ -231,3 +230,13 @@ macOS
 FreeBSD
 Linux ({})
 macOS ({})
+lingua language sprache italiano inglese tedesco
+wifi wi-fi rete network internet dns ip
+tema theme chiaro scuro dark light colore
+bluetooth cuffie mouse senza filo
+tastiera keyboard layout
+data ora fuso orario time clock
+password pin sicurezza account
+privacy permessi permissions
+contrasto elevato lente ingrandimento interfaccia grande accessibility
+movimento animazioni reduce motion

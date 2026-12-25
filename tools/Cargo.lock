@@ -26,4 +26,9 @@ dependencies = [
  "justfs",
  "justjson",
  "justtls",
+ "justzip",
 ]
+
+[[package]]
+name = "justzip"
+version = "0.19.0"

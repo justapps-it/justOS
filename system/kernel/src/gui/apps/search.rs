@@ -53,20 +53,32 @@ pub struct Found {
     pub copy: Option<String>,
 }
 
-/// Settings by the words people look for them with: words, name, where,
-/// app.
-const SETTINGS: &[(&str, &str, &str, &str)] = &[
-    ("sfondo wallpaper immagine desktop", "Sfondo", "Impostazioni", "settings"),
-    ("risoluzione schermo display monitor", "Risoluzione dello schermo", "Impostazioni", "settings"),
-    ("volume audio suono", "Volume", "Impostazioni", "settings"),
-    ("suono avvio chime", "Suono all'avvio", "Impostazioni", "settings"),
-    ("tastiera keyboard layout lingua", "Tastiera", "Impostazioni", "settings"),
-    ("password sicurezza account", "Password", "Impostazioni", "settings"),
-    ("blocco schermo lock automatico", "Blocco automatico", "Impostazioni", "settings"),
-    ("nome utente account", "Nome", "Impostazioni", "settings"),
-    ("aggiornamenti update windows versione nuova", "Aggiornamenti", "Impostazioni", "settings"),
-    ("app predefinite apri con default programmi", "App predefinite", "Impostazioni", "settings"),
-    ("accessibilità contrasto elevato lente ingrandimento tastiera schermo interfaccia grande", "Accessibilità", "Impostazioni", "settings"),
+/// Settings by the words people look for them with: words, name, the page
+/// of Impostazioni they are on (as it is called there).
+const SETTINGS: &[(&str, &str, &str)] = &[
+    ("lingua language sprache italiano inglese tedesco", "Lingua", "Generale"),
+    ("wifi wi-fi rete network internet dns ip", "Rete e Wi-Fi", "Rete e Wi-Fi"),
+    ("sfondo wallpaper immagine desktop", "Sfondo", "Aspetto"),
+    ("tema theme chiaro scuro dark light colore", "Tema", "Aspetto"),
+    ("risoluzione schermo display monitor", "Risoluzione dello schermo", "Schermo"),
+    ("volume audio suono", "Volume", "Suono"),
+    ("suono avvio chime", "Suono all'avvio", "Suono"),
+    ("bluetooth cuffie mouse senza filo", "Bluetooth", "Bluetooth"),
+    ("tastiera keyboard layout", "Tastiera", "Tastiera"),
+    ("data ora fuso orario time clock", "Data e ora", "Data e ora"),
+    ("password pin sicurezza account", "Password", "Blocco e password"),
+    ("blocco schermo lock automatico", "Blocco automatico", "Blocco e password"),
+    ("privacy permessi permissions", "Privacy", "Privacy"),
+    ("nome utente account", "Nome", "Generale"),
+    ("aggiornamenti update windows versione nuova", "Aggiornamenti", "Aggiornamenti"),
+    ("app predefinite apri con default programmi", "App predefinite", "App predefinite"),
+    ("contrasto elevato lente ingrandimento interfaccia grande accessibility", "Accessibilità", "Accessibilità"),
+    ("movimento animazioni reduce motion", "Riduci movimento", "Accessibilità"),
+];
+
+/// Apps by the words people look for them with: words, name, what they
+/// are, app.
+const ABOUT: &[(&str, &str, &str, &str)] = &[
     ("info sistema processore memoria versione cpu ram", "Info sistema", "Processore, memoria, versione", "about"),
     ("monitor attività gestione task manager processi cpu prestazioni", "Gestione attività", "Processi e uso del processore", "monitor"),
     ("aggiornamenti update app negozio store", "Negozio", "App e aggiornamenti", "store"),
@@ -166,7 +178,9 @@ pub fn find(query: &str, index: &mut Index) -> Vec<Found> {
         });
         return out;
     }
-    for &(words, name, detail, app) in SETTINGS {
+    let pages = SETTINGS.iter().map(|&(words, name, page)| (words, name, page, "settings", Launch::Settings(page)));
+    let apps = ABOUT.iter().map(|&(words, name, detail, app)| (words, name, detail, app, Launch::App(app)));
+    for (words, name, detail, app, launch) in pages.chain(apps) {
         if words.split(' ').any(|w| w.starts_with(&q)) || name.to_lowercase().contains(&q) || justlang::tr(name).to_lowercase().contains(&q) {
             let icon = super::BUILT_IN.iter().find(|(id, _, _)| *id == app).map_or("settings", |(_, _, i)| i);
             out.push(Found {
@@ -175,7 +189,7 @@ pub fn find(query: &str, index: &mut Index) -> Vec<Found> {
                 detail: String::from(detail),
                 mark: None,
                 icon,
-                launch: Some(Launch::App(app)),
+                launch: Some(launch),
                 copy: None,
             });
         }

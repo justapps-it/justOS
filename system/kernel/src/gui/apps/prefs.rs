@@ -117,6 +117,13 @@ fn request(s: Section) {
     crate::dev::input::wake_gui_soon();
 }
 
+/// The settings open at the page called `name` (what the search found).
+pub fn request_page(name: &str) {
+    if let Some(s) = SECTIONS.into_iter().find(|s| s.name() == name) {
+        request(s);
+    }
+}
+
 /// The settings open at Aspetto (the dock's menu).
 pub fn request_look() {
     request(Section::Look);
@@ -420,6 +427,8 @@ enum Ctl {
     WifiState,
     /// High contrast, on or off.
     Contrast,
+    /// Less motion, on or off.
+    LessMotion,
     /// The magnifier: off, 2×, 3×, 4×.
     Lens,
     /// Open the on-screen keyboard.
@@ -1059,6 +1068,7 @@ impl Prefs {
                 vec![
                     card(vec![
                         row("Contrasto elevato", "Finestre opache, testo e bordi più netti", Ctl::Contrast),
+                        row("Riduci movimento", "Finestre e barra cambiano subito, senza animazioni", Ctl::LessMotion),
                         scale,
                     ]),
                     card(vec![row("Lente d'ingrandimento", "Segue il puntatore. Anche con Just + e Just -", Ctl::Lens)]),
@@ -1345,7 +1355,9 @@ impl Prefs {
             Ctl::Forget(_) => (button_w("Chiedi di nuovo"), BUTTON_H),
             Ctl::Back => (button_w("Indietro"), BUTTON_H),
             Ctl::PermView(_) => (CHEVRON, CHEVRON),
-            Ctl::Chime | Ctl::Contrast | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => (tw, th),
+            Ctl::Chime | Ctl::Contrast | Ctl::LessMotion | Ctl::Perm(..) | Ctl::Mirror | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => {
+                (tw, th)
+            }
             Ctl::Osk => (button_w("Apri"), BUTTON_H),
             Ctl::SysUpdate => (button_w(&update_label()), BUTTON_H),
             Ctl::AppUpdates => (button_w("Apri il Negozio"), BUTTON_H),
@@ -1487,7 +1499,7 @@ impl Prefs {
                 vec![f, b]
             }
             Ctl::Setup | Ctl::Test | Ctl::Output(..) | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
-            Ctl::Contrast | Ctl::Osk | Ctl::SysUpdate | Ctl::AppUpdates => vec![r],
+            Ctl::Contrast | Ctl::LessMotion | Ctl::Osk | Ctl::SysUpdate | Ctl::AppUpdates => vec![r],
             // The whole row opens the permission's page.
             Ctl::PermView(_) => vec![p.r],
             Ctl::Swap | Ctl::Mirror | Ctl::BtPower | Ctl::BtScan | Ctl::AutoTime | Ctl::RtcUtc | Ctl::IpAuto => vec![r],
@@ -1765,6 +1777,7 @@ impl Prefs {
             }
             Ctl::Chime => ui::toggle(c, r, settings::get().startup_sound),
             Ctl::Contrast => ui::toggle(c, r, settings::get().contrast),
+            Ctl::LessMotion => ui::toggle(c, r, settings::get().less_motion),
             Ctl::Osk => ui::button(c, r, "Apri", false, hot(0)),
             Ctl::SysUpdate => {
                 use crate::update::State;
@@ -2071,6 +2084,9 @@ impl Prefs {
             }
             Ctl::Chime => settings::update(|s| s.startup_sound = !s.startup_sound),
             // Every window is drawn again in the new colours.
+            Ctl::LessMotion => {
+                settings::update(|s| s.less_motion = !s.less_motion);
+            }
             Ctl::Contrast => {
                 settings::update(|s| s.contrast = !s.contrast);
                 return Action::Wallpaper;

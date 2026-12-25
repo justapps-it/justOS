@@ -81,6 +81,9 @@ Presa a modello da macOS:
   il suo menu (*Apri* o *Mostra*, *Nuova finestra*, le sue finestre,
   *Rimuovi dal dock* / *Mantieni nel dock*, *Chiudi*; per il Cestino *Apri*
   e *Svuota cestino*). Le app tenute stanno nelle impostazioni (`dock`).
+  **Trascinando un'icona** la si sposta: le altre le fanno posto, si rilascia
+  dove deve stare (Esc la rimette dov'era) e l'ordine resta. Un'app aperta ma
+  non tenuta, spostata, resta nel dock; il Cestino sta sempre in fondo.
 - **Centro di controllo** (clic sullo stato): sopra la barra una pillola con
   il nome dell'account, un gruppo di due pulsanti, *Controlli* e
   *Notifiche* (con il numero delle notifiche non ancora viste), e un
@@ -379,6 +382,15 @@ barra dice «Tastiera persiana» o «Tastiera inglese», e il campo della passwo
 sulla schermata di blocco ha accanto فا o EN. Le cifre persiane valgono come le
 altre in un PIN. Con le altre tastiere Alt+Maiusc non fa niente.
 
+### Le lettere delle altre lingue
+
+`fonts.bin` ha le lettere che servono all'interfaccia. Le altre lettere
+latine con i loro segni (polacco, ceco, turco, vietnamita…), il greco, il
+cirillico e i simboli più comuni stanno in `sys:/system/gui/world.bin`, letto
+come `persian.bin` solo quando un testo ne ha bisogno (`justgfx::extra`). Un
+accento scritto dopo la sua lettera, come nei nomi dei file fatti su un Mac,
+si disegna sopra quella lettera.
+
 ### Le funzioni dei colori
 
 I colori si leggono con le funzioni di `ui`: `ui::text()`, `text_dim()`,
@@ -498,7 +510,12 @@ averli chiesti. La finestra della domanda è in `gui/apps/prompt.rs`.
 La sezione *Accessibilità* ha il **contrasto elevato** (finestre opache,
 testo bianco o nero pieno, bordi più netti, nel tema chiaro e in quello
 scuro), la dimensione dell'interfaccia, la lente d'ingrandimento (spenta,
-2×, 3×, 4×) e «Apri» per la tastiera su schermo.
+2×, 3×, 4×) e «Apri» per la tastiera su schermo. **Riduci movimento**
+(`less-motion=on` nelle impostazioni) toglie le animazioni: finestre, barra,
+launchpad e panoramica cambiano subito e le icone del dock non si ingrandiscono
+né rimbalzano; restano le dissolvenze e ciò che dura per farsi leggere, come
+le notifiche. Lo decidono `justshell::anim::reduced` per le curve e
+`Anim::motion` per il resto.
 
 La sezione *Bluetooth* ha l'adattatore con il suo interruttore, «Cerca»
 (otto secondi, BR/EDR e LE insieme) e i dispositivi: quelli associati
@@ -960,7 +977,8 @@ servono.
   Con `--persian` le lettere persiane e arabe che vanno con quei caratteri
   (`rootfs/system/gui/persian.bin` e `persian@2x.bin`): da Noto Sans Arabic
   (il pacchetto `fonts-noto-core` di Debian), quelle del Terminale da DejaVu
-  Sans Mono.
+  Sans Mono. Con `--world` le lettere delle altre lingue (`world.bin` e
+  `world@2x.bin`): da Allo dove ci sono, poi da Noto Sans e DejaVu Sans Mono.
   Allo va anche in `/usr/share/fonts/truetype/justos` per i programmi Linux
   (il tema GTK e Wine lo usano).
 - `gen_pixicons.py` → `rootfs/system/gui/icons.qoi`: le icone di app,

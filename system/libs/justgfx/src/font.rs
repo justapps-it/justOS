@@ -12,8 +12,10 @@
 //! so text measures the same at any scale.
 //!
 //! Persian and Arabic are put in the order and the shapes they are seen in
-//! by [`crate::rtl`], from an atlas of their own.
+//! by [`crate::rtl`], from an atlas of their own; the letters of other
+//! languages come from [`crate::extra`].
 
+use crate::extra;
 use crate::gfx::Canvas;
 use crate::rtl;
 use alloc::boxed::Box;
@@ -77,6 +79,9 @@ struct Face {
     ascent: i16,
     glyphs: Vec<Glyph>,
 }
+
+/// A face of another atlas.
+type Place = (&'static Fonts, usize);
 
 /// A parsed atlas.
 pub struct Fonts {
@@ -214,18 +219,22 @@ impl Fonts {
             let letters = self.letters(face, true);
             rtl::line(s).iter().map(|x| self.glyph_width(face, letters, x.ch)).sum()
         } else {
-            s.chars().map(|c| Self::find(&self.faces[face], c).map_or(0, |g| g.advance as i32)).sum()
+            s.chars().map(|c| self.glyph_width(face, None, c)).sum()
         }
     }
 
     /// Where the Persian and Arabic letters that go with face `index` are
-    /// (if `needed`): another atlas and its face, the same or the nearest
-    /// in size.
-    fn letters(&self, index: usize, needed: bool) -> Option<(&'static Fonts, usize)> {
+    /// (if `needed`).
+    fn letters(&self, index: usize, needed: bool) -> Option<Place> {
         if !needed {
             return None;
         }
-        let f = rtl::letters()?;
+        self.beside(rtl::LETTERS.get()?, index)
+    }
+
+    /// The face of `f` that goes with face `index`: the same or the nearest
+    /// in size.
+    fn beside(&self, f: &'static Fonts, index: usize) -> Option<Place> {
         if f.faces.len() == self.faces.len() && !f.faces[index].glyphs.is_empty() {
             return Some((f, index));
         }
@@ -234,16 +243,25 @@ impl Fonts {
         filled.min_by_key(|(_, x)| (x.size as i32 - size).abs()).map(|(i, _)| (f, i))
     }
 
-    /// The glyph of `ch` in face `index`, or in the one of the `letters`.
-    fn glyph_in(&self, index: usize, letters: Option<(&'static Fonts, usize)>, ch: char) -> Option<Glyph> {
-        match letters {
-            Some((f, i)) if rtl::ours(ch) => Self::find(&f.faces[i], ch),
-            _ => Self::find(&self.faces[index], ch),
+    /// The glyph of `ch` in face `index`, or in another atlas and where:
+    /// that of the `letters`, or [`extra::WORLD`] for what neither the face
+    /// nor the emoji have.
+    fn glyph_in(&self, index: usize, letters: Option<Place>, ch: char) -> Option<(Glyph, Option<Place>)> {
+        if let Some((f, i)) = letters.filter(|_| rtl::ours(ch)) {
+            return Self::find(&f.faces[i], ch).map(|g| (g, letters));
         }
+        let face = &self.faces[index];
+        if extra::world(ch) && Self::exact(face, ch).is_none() && !crate::emoji::invisible(ch) && !crate::emoji::has(ch) {
+            let place = extra::WORLD.get().and_then(|f| self.beside(f, index));
+            if let Some(g) = place.and_then(|(f, i)| Self::exact(&f.faces[i], ch)) {
+                return Some((g, place));
+            }
+        }
+        Self::find(face, ch).map(|g| (g, None))
     }
 
-    fn glyph_width(&self, index: usize, letters: Option<(&'static Fonts, usize)>, ch: char) -> i32 {
-        self.glyph_in(index, letters, ch).map_or(0, |g| g.advance as i32)
+    fn glyph_width(&self, index: usize, letters: Option<Place>, ch: char) -> i32 {
+        self.glyph_in(index, letters, ch).map_or(0, |(g, _)| g.advance as i32)
     }
 
     /// Draws `s` in a face by number, its top-left corner at (`x`, `y`).
@@ -259,15 +277,16 @@ impl Fonts {
         let base = y + face.ascent as i32;
         let sharp = self.sharp_face(index, c.scale());
         let mut pen = x;
-        // How wide the last letter was: a vowel goes over its middle.
+        // How wide the last letter was: a vowel or an accent goes over its
+        // middle.
         let mut last = 0;
         let rtl_text = rtl::has(s);
         let letters = self.letters(index, rtl_text);
         let mut letter = |ch: char| {
-            let Some(g) = self.glyph_in(index, letters, ch) else { return };
-            if let Some((f, i)) = letters.filter(|_| rtl::ours(ch)) {
+            let Some((g, place)) = self.glyph_in(index, letters, ch) else { return };
+            if let Some((f, i)) = place {
                 let sharp = f.sharp_face(i, c.scale());
-                if rtl::mark(ch) {
+                if rtl::mark(ch) || extra::accent(ch) {
                     f.glyph(c, sharp, ch, &g, (pen - last / 2 - g.x as i32 - g.w as i32 / 2, base), color);
                     return;
                 }
@@ -284,7 +303,8 @@ impl Fonts {
             } else {
                 self.glyph(c, sharp, ch, &g, (pen, base), color);
             }
-            pen += g.advance as i32;
+            last = g.advance as i32;
+            pen += last;
         };
         if rtl_text {
             rtl::line(s).iter().for_each(|x| letter(x.ch));
@@ -322,26 +342,31 @@ impl Fonts {
         (face.size & 0x0FFF) as i32
     }
 
+    /// The glyph the face itself has for `c`.
+    fn exact(face: &Face, c: char) -> Option<Glyph> {
+        face.glyphs.binary_search_by_key(&(c as u32), |g| g.code).ok().map(|i| face.glyphs[i])
+    }
+
     fn find(face: &Face, c: char) -> Option<Glyph> {
         let c = match c {
             '\u{a0}' => ' ',
             c => c,
         };
-        let get = |c: char| face.glyphs.binary_search_by_key(&(c as u32), |g| g.code).ok().map(|i| face.glyphs[i]);
         let pic = |advance: i32, emoji: bool| Glyph { code: c as u32, w: 0, h: 0, x: 0, y: 0, advance: advance.clamp(0, 255) as u8, data: 0, emoji };
         if crate::emoji::invisible(c) {
             return Some(pic(0, false));
         }
-        get(c).or_else(|| crate::emoji::has(c).then(|| pic(Self::emoji_size(face) + 2, true))).or_else(|| {
+        Self::exact(face, c).or_else(|| crate::emoji::has(c).then(|| pic(Self::emoji_size(face) + 2, true))).or_else(|| {
             // A missing letter: try without its accent, else a question mark.
-            get(match c {
+            let plain = match c {
                 'á' | 'â' | 'ä' => 'a',
                 'ê' | 'ë' => 'e',
                 'í' | 'î' | 'ï' => 'i',
                 'ó' | 'ô' | 'ö' => 'o',
                 'ú' | 'û' | 'ü' => 'u',
                 _ => '?',
-            })
+            };
+            Self::exact(face, plain)
         })
     }
 
@@ -485,13 +510,16 @@ impl Fonts {
         let index = self.index(Font::Mono);
         let base = y + self.faces[index].ascent as i32;
         // A Persian letter by itself: a cell knows nothing of its neighbours.
-        let (from, index, ch) = match self.letters(index, rtl::ours(ch)) {
-            Some((f, i)) => (f, i, rtl::alone(ch)),
-            None => (self, index, ch),
+        let place = if rtl::ours(ch) {
+            self.letters(index, true)
+        } else if extra::world(ch) && Self::exact(&self.faces[index], ch).is_none() {
+            extra::WORLD.get().and_then(|f| self.beside(f, index))
+        } else {
+            None
         };
-        let face = &from.faces[index];
-        let Ok(i) = face.glyphs.binary_search_by_key(&(ch as u32), |g| g.code) else { return false };
-        let g = face.glyphs[i];
+        let (from, index): (&Fonts, usize) = place.unwrap_or((self, index));
+        let ch = if rtl::ours(ch) { rtl::alone(ch) } else { ch };
+        let Some(g) = Self::exact(&from.faces[index], ch) else { return false };
         from.glyph(c, from.sharp_face(index, c.scale()), ch, &g, (x, base), color);
         true
     }

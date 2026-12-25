@@ -258,7 +258,7 @@ impl Popup {
             .clamp(230, 420);
         let h = items.iter().map(|(_, a)| if a.is_some() { 34 } else { 11 }).sum::<i32>() + 12;
         let rect = Rect::new(x.min(area.right() - w - 10).max(area.x + 10), y, w, h);
-        Popup { kind: PopupKind::Menu, rect, items, anim: Anim::new(140), up: false, settled: false, sel: None, of: None }
+        Popup { kind: PopupKind::Menu, rect, items, anim: Anim::motion(140), up: false, settled: false, sel: None, of: None }
     }
 
     /// The same popup, moved to end `gap` above `top` and unfolding upwards.
@@ -422,6 +422,8 @@ enum Drag {
     Seek,
     /// The player's volume.
     MVol,
+    /// An icon of the dock (`Shell::dock_held`).
+    Dock,
 }
 
 /// Files carried with the pointer out of a window, until the button goes up.
@@ -689,6 +691,12 @@ impl Desktop {
 
     fn dock_items(&self) -> Vec<DockItem> {
         let mut v: Vec<DockItem> = self.pinned.clone();
+        // One being moved is where it would go.
+        if let Some((item, before)) = self.dock_moving() {
+            v.retain(|d| d.pin != item.pin);
+            let at = before.and_then(|b| v.iter().position(|d| d.pin == b)).unwrap_or(v.len());
+            v.insert(at, item.clone());
+        }
         // Running apps that are not pinned (a built-in one can be kept in
         // the dock from its menu).
         for w in &self.windows {
@@ -992,7 +1000,7 @@ impl Desktop {
             self.backdrop.give(kept);
         }
         l.damage_over(at);
-        self.fx.push(Fx { id, kind, anim: Anim::new(Fx::ms(kind)), snap, at, dock, last: at });
+        self.fx.push(Fx { id, kind, anim: Anim::motion(Fx::ms(kind)), snap, at, dock, last: at });
     }
 
     fn open(&mut self, l: &mut Looper, mut app: Box<dyn App>, single: bool) -> u32 {
@@ -1067,7 +1075,7 @@ impl Desktop {
     }
 
     fn bounce_icon(&mut self, kind: &str) {
-        self.bounce = Some((String::from(kind), Anim::new(650)));
+        self.bounce = Some((String::from(kind), Anim::motion(650)));
     }
 
     /// Where a new window `w` x `h` goes in `area`: in the middle (a little
@@ -1402,7 +1410,7 @@ impl Desktop {
                 Some(n) if s.off.abs() > w / 5 => n,
                 _ => (0, space),
             };
-            s.settle = Some((Anim::new(SWIPE_SETTLE_MS), s.off, to, then));
+            s.settle = Some((Anim::motion(SWIPE_SETTLE_MS), s.off, to, then));
         } else {
             let open = if s.was_open { s.shown > 700 } else { s.shown > 300 };
             let shown = s.shown;
@@ -1475,7 +1483,7 @@ impl Desktop {
             let (pic, at) = w.snapshot(&self.blur, Some(w.id) == focused, None);
             snaps.push((w.id, shrink(pic, half), at, w.rect));
         }
-        self.overview = Some(Overview { anim: Anim::new(460), closing: false, settled: false, snaps, held: None, follow: None });
+        self.overview = Some(Overview { anim: Anim::motion(460), closing: false, settled: false, snaps, held: None, follow: None });
         l.damage(self.screen());
     }
 
@@ -1483,7 +1491,7 @@ impl Desktop {
         if let Some(o) = &mut self.overview {
             if !o.closing {
                 o.closing = true;
-                o.anim = Anim::new(300);
+                o.anim = Anim::motion(300);
                 o.held = None;
             }
         }
@@ -1817,7 +1825,7 @@ impl Desktop {
                         self.damage_bar(l);
                     }
                     Some(icon) => self.bounce_icon(&icon),
-                    None => self.bounce = Some((format!("@{}", s.key), Anim::new(900))),
+                    None => self.bounce = Some((format!("@{}", s.key), Anim::motion(900))),
                 }
             }
             Err(e) => self.notify(l, s.name, format!("Non si è potuto avviare: {}", e.as_str()), String::from("window")),
@@ -1891,6 +1899,10 @@ impl Desktop {
     fn launch(&mut self, l: &mut Looper, e: Launch) {
         match e {
             Launch::App(id) => self.open_id(l, id),
+            Launch::Settings(page) => {
+                apps::settings_at(page);
+                self.open_id(l, "settings");
+            }
             Launch::Spawn(path) => self.spawn(l, &path),
             Launch::Run(cmd) => self.run(l, &cmd),
             Launch::File(path) => {
@@ -2402,6 +2414,11 @@ impl Desktop {
             }
             return;
         }
+        if matches!(self.drag, Some(Drag::Dock)) && k.key == Key::Escape {
+            self.drag = None;
+            self.dock_drop(l, false);
+            return;
+        }
         if self.cheat.is_some() && !self.sh.locked {
             self.close_cheat(l);
             if matches!(k.key, Key::Escape | Key::Super) {
@@ -2666,7 +2683,7 @@ impl Desktop {
                     }
                     return;
                 }
-                Some(Drag::Volume | Drag::Brightness | Drag::Hud | Drag::Seek | Drag::MVol) => {
+                Some(Drag::Volume | Drag::Brightness | Drag::Hud | Drag::Seek | Drag::MVol | Drag::Dock) => {
                     self.slide(l, x, y);
                     return;
                 }
@@ -2860,6 +2877,11 @@ impl Desktop {
     fn released(&mut self, l: &mut Looper) {
         if self.snip.is_some() {
             return self.snip_release(l);
+        }
+        if matches!(self.drag, Some(Drag::Dock)) {
+            self.drag = None;
+            self.dock_drop(l, true);
+            return;
         }
         if self.overview.is_some() {
             self.overview_release(l);

@@ -77,19 +77,21 @@ pub fn load(progress: impl Fn(u32)) {
     progress(100);
 }
 
-/// Reads the letters of Persian and Arabic if a text has asked for them;
-/// true when they came, and what is on the screen must be drawn again.
-pub fn load_persian() -> bool {
-    if !justgfx::rtl::wanted() {
-        return false;
+/// Reads the letters of other languages that a text has asked for; true
+/// when some came, and what is on the screen must be drawn again.
+pub fn load_letters() -> bool {
+    let mut any = false;
+    for set in [&justkit::letters::PERSIAN, &justkit::letters::OTHERS] {
+        if !set.extra.wanted() {
+            continue;
+        }
+        if set.load(|path| read(&alloc::format!("sys:{path}"))) {
+            any = true;
+        } else {
+            crate::warn!("gui", "no letters in {}", set.path);
+        }
     }
-    let file = |path: &str| read(&alloc::format!("sys:{path}"));
-    let done =
-        file(justkit::persian::PATH).is_some_and(|plain| justkit::persian::install(&plain, file(justkit::persian::SHARP_PATH).as_deref()));
-    if !done {
-        crate::warn!("gui", "no Persian letters in {DIR}");
-    }
-    done
+    any
 }
 
 /// Runs `f` with icon `name` at `size` units (if there is such an icon), at

@@ -503,8 +503,30 @@ struct Swell {
     shift: f32,
 }
 
+/// An icon of the dock held with the pointer.
+struct DockHeld {
+    item: DockItem,
+    /// Where it was pressed, on the screen.
+    from: (i32, i32),
+    /// The pointer from the icon's middle then, and the pointer now, in the
+    /// dock's units.
+    grab: (f32, f32),
+    at: (f32, f32),
+    /// It is being moved (else it is only pressed: let go, it opens).
+    moving: bool,
+    /// The entry of the app it would go before (None: after all of them).
+    before: Option<String>,
+}
+
+/// The icons that make room for a moved one slide there in this long.
+const DOCK_SLIDE_MS: u64 = 170;
+
 pub(super) struct Shell {
     pub bar: Bar,
+    dock_held: Option<DockHeld>,
+    /// The icons sliding to their new place: their window kind, how far it
+    /// was and when they left.
+    dock_slides: Vec<(String, f32, u64)>,
     /// The dock's wave (moved on as it is drawn).
     wave: Cell<Wave>,
     /// The dim over the desktop, the launchpad's veil, the dark screen of
@@ -662,6 +684,8 @@ impl Shell {
             folder_from: Rect::EMPTY,
             folder_top: 0,
             card_press: None,
+            dock_held: None,
+            dock_slides: Vec::new(),
             menu_folder: None,
             black: Tween::at(0.0, 500, LINEAR),
             painted: Cell::new(Rect::EMPTY),
@@ -1683,8 +1707,9 @@ impl Desktop {
                 return;
             }
             self.open_unlock(l);
-            // The key that woke it is the first of the PIN or the password.
-            if self.sh.bar.state != BarState::Unlock || !matches!(k.key, Key::Char(_)) {
+            // The key that woke it is the first of the PIN or the password;
+            // but the space bar, which many press only to wake it.
+            if self.sh.bar.state != BarState::Unlock || !matches!(k.key, Key::Char(c) if c != ' ') {
                 return;
             }
         }
@@ -1975,6 +2000,7 @@ impl Desktop {
     /// The pointer at (`x`, `y`) while dragging a slider of the bar.
     pub(super) fn slide(&mut self, l: &mut Looper, x: i32, y: i32) {
         match self.drag {
+            Some(Drag::Dock) => self.dock_drag(l, x, y),
             Some(Drag::Volume) | Some(Drag::Brightness) => {
                 let (p, lv) = if matches!(self.drag, Some(Drag::Volume)) {
                     (Part::Volume, Level::Volume)
@@ -2228,8 +2254,8 @@ impl Desktop {
             Part::Logo => self.toggle_launcher(l),
             Part::App(i) => {
                 if let Some(item) = self.bar_items().get(i).cloned() {
-                    self.bounce_icon(&item.kind);
-                    self.dock_press(l, &item);
+                    // It opens when it is let go, if it was not moved.
+                    self.dock_hold(i, item, x, y);
                 }
             }
             Part::NowPlaying => self.go(l, BarState::Music),
@@ -3093,8 +3119,10 @@ impl Desktop {
         self.bell_step(l);
         self.download_step(l);
         self.transfer_step(l);
-        if self.wave_moving() {
+        if self.wave_moving() || !self.sh.dock_slides.is_empty() {
             self.damage_bar(l);
+            let now = ms();
+            self.sh.dock_slides.retain(|s| now < s.2 + DOCK_SLIDE_MS);
         }
         self.pin_timers(l);
         self.ending_step(l);
@@ -3949,8 +3977,13 @@ impl Desktop {
             c.fill(Rect::new(o.0 + x + round(s), o.1 + 16, 1, 36), th::sep());
         }
         let items = self.bar_items();
+        let held = self.dock_held();
         for (i, r) in lay.apps.iter().enumerate() {
             let Some(item) = items.get(i) else { break };
+            if held.is_some_and(|h| h.item.kind == item.kind) {
+                continue;
+            }
+            let r = &r.offset(self.dock_slide(&item.kind), 0);
             let mut dy = 0;
             if let Some((kind, a)) = &self.bounce {
                 if *kind == item.kind {
@@ -4000,6 +4033,15 @@ impl Desktop {
         for (name, size, col) in &lay.icons {
             icons::draw(c, name, *size, x, sr.y + (sr.h - size) / 2, *col);
             x += size + 12;
+        }
+        // The one held is over all the others, a little bigger, under the
+        // pointer (as far as the dock's drawing reaches).
+        if let Some(h) = held {
+            const SIZE: i32 = TILE + 8;
+            let half = SIZE as f32 / 2.0;
+            let x = (h.at.0 - h.grab.0).clamp(half, lay.status.right() as f32 - half) - half;
+            let y = (h.at.1 - h.grab.1 - half).clamp(-18.0, (DOCK_PAD + TILE - SIZE) as f32);
+            res::draw_icon_resampled(c, &h.item.icon, big, (x * 256.0) as i32 + o.0 * 256, (y * 256.0) as i32 + o.1 * 256, SIZE * 256);
         }
     }
 
@@ -5258,6 +5300,108 @@ impl Desktop {
         w
     }
 
+    /// Dock icon `i` pressed at (`x`, `y`).
+    fn dock_hold(&mut self, i: usize, item: DockItem, x: i32, y: i32) {
+        let at = self.dock_point(x, y);
+        let r = self.idle_layout().apps.get(i).copied().unwrap_or_default();
+        let grab = (at.0 - (r.x + r.w / 2) as f32, at.1 - (r.y + r.h / 2) as f32);
+        self.sh.dock_held = Some(DockHeld { item, from: (x, y), grab, at, moving: false, before: None });
+        self.sh.dock_slides.clear();
+        self.drag = Some(Drag::Dock);
+    }
+
+    /// A point of the screen in the dock's units.
+    fn dock_point(&self, x: i32, y: i32) -> (f32, f32) {
+        let (ox, oy, k) = self.view_place(BarState::Idle, self.sh.bar.final_geometry(), 1.0);
+        ((x as f32 - ox) / k, (y as f32 - oy) / k)
+    }
+
+    /// The icon being moved, if one is.
+    fn dock_held(&self) -> Option<&DockHeld> {
+        self.sh.dock_held.as_ref().filter(|h| h.moving && matches!(self.drag, Some(Drag::Dock)))
+    }
+
+    /// The app being moved in the dock and the entry it would go before.
+    pub(super) fn dock_moving(&self) -> Option<(&DockItem, Option<&str>)> {
+        self.dock_held().map(|h| (&h.item, h.before.as_deref()))
+    }
+
+    /// The pointer moved with an icon of the dock held.
+    fn dock_drag(&mut self, l: &mut Looper, x: i32, y: i32) {
+        let at = self.dock_point(x, y);
+        let Some(h) = &mut self.sh.dock_held else { return };
+        h.at = at;
+        if !h.moving {
+            if (x - h.from.0).abs() <= 6 && (y - h.from.1).abs() <= 6 {
+                return;
+            }
+            // What cannot be kept in the dock (the bin, a program without
+            // a file) has no other place: it stays pressed.
+            let item = h.item.clone();
+            let Some(pin) = self.pin_key(&item) else { return };
+            let old = self.pinned.iter().map(|d| d.pin.as_str()).skip_while(|p| *p != pin).nth(1).map(String::from);
+            if let Some(h) = &mut self.sh.dock_held {
+                h.item.pin = pin;
+                h.before = old;
+                h.moving = true;
+            }
+            self.wave_pointer(l, x, y);
+        }
+        // Its place among the others kept there.
+        let Some(h) = self.sh.dock_held.as_ref() else { return };
+        let others: Vec<String> = self.pinned.iter().filter(|d| d.id != "launcher" && d.pin != h.item.pin).map(|d| d.pin.clone()).collect();
+        let first = self.idle_layout().apps.first().map_or(0, |r| r.x + r.w / 2);
+        let to = justshell::dock::place(round(h.at.0 - h.grab.0), first, TILE + TILE_GAP, others.len());
+        let before = others.get(to).cloned();
+        if before != h.before {
+            let was = self.dock_places();
+            if let Some(h) = &mut self.sh.dock_held {
+                h.before = before;
+            }
+            let now = ms();
+            let slides = self.dock_places().into_iter().filter_map(|(kind, x)| {
+                let old = was.iter().find(|(k, _)| *k == kind)?.1;
+                (old != x).then_some((kind, (old - x) as f32, now))
+            });
+            self.sh.dock_slides = if justshell::anim::reduced() { Vec::new() } else { slides.collect() };
+        }
+        self.damage_bar(l);
+    }
+
+    /// Where each app's icon is seen now, by its window kind.
+    fn dock_places(&self) -> Vec<(String, i32)> {
+        let lay = self.idle_layout();
+        self.bar_items().into_iter().zip(&lay.apps).map(|(d, r)| (d.kind.clone(), r.x + self.dock_slide(&d.kind))).collect()
+    }
+
+    /// How far the icon of `kind` still is from its place.
+    fn dock_slide(&self, kind: &str) -> i32 {
+        let Some((_, from, at)) = self.sh.dock_slides.iter().find(|s| s.0 == kind) else { return 0 };
+        let left = 1.0 - (ms().saturating_sub(*at) as f32 / DOCK_SLIDE_MS as f32).min(1.0);
+        round(from * left * left)
+    }
+
+    /// The icon held was let go (`keep`), or Esc put it back: it opens if
+    /// it was only pressed, else it stays where it was brought.
+    pub(super) fn dock_drop(&mut self, l: &mut Looper, keep: bool) {
+        self.damage_bar(l);
+        self.sh.dock_slides.clear();
+        let Some(h) = self.sh.dock_held.take().filter(|_| keep && !self.sh.locked) else { return };
+        if !h.moving {
+            self.bounce_icon(&h.item.kind);
+            self.dock_press(l, &h.item);
+            return;
+        }
+        let list: Vec<String> = self.pinned.iter().map(|d| d.pin.clone()).collect();
+        let new = justshell::dock::reorder(&list, &h.item.pin, h.before.as_deref());
+        if new != list {
+            settings::update(|s| s.dock = Some(new));
+            self.reload_pinned(l);
+        }
+        let (x, y) = self.mouse;
+        self.wave_pointer(l, x, y);
+    }
+
     /// The wave still moving (to draw again).
     fn wave_moving(&self) -> bool {
         let w = self.sh.wave.get();
@@ -5269,7 +5413,12 @@ impl Desktop {
     /// the wave its place; elsewhere the wave sinks.
     fn wave_pointer(&mut self, l: &mut Looper, x: i32, y: i32) {
         let mut w = self.sh.wave.get();
-        let target = if self.sh.bar.state == BarState::Idle && !self.bar_hidden() && self.carry.is_none() {
+        let target = if self.sh.bar.state == BarState::Idle
+            && !self.bar_hidden()
+            && self.carry.is_none()
+            && self.dock_moving().is_none()
+            && !justshell::anim::reduced()
+        {
             let g = self.sh.bar.final_geometry();
             let bar = self.geom_rect(g);
             let grow = (TILE as f32 * (ZOOM - 1.0) * g.k) as i32;

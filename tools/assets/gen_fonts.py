@@ -7,7 +7,8 @@ here, once, with Pillow. Output: system/kernel/assets/fonts.bin, and with
 unit (system/kernel/assets/fonts@2x.bin.gz, gzipped). With --persian the
 Persian and Arabic letters that go with those faces, gzipped, which the
 system reads from its volume only when a text has them
-(rootfs/system/gui/persian.bin, and persian@2x.bin with --sharp).
+(rootfs/system/gui/persian.bin, and persian@2x.bin with --sharp); with
+--world the same for the letters of other languages (world.bin).
 
 Format (little-endian):
     "JFNT" u16 version=1, u16 font count
@@ -24,7 +25,7 @@ optical size each use asks for), DejaVu Sans Mono (Bitstream Vera licence)
 for the terminal, and Noto Sans Arabic (SIL Open Font License) for the
 Persian glyphs Allo does not have; see system/kernel/assets/LICENSES.md.
 
-Usage: tools/assets/gen_fonts.py [--sharp] [--persian] [output]
+Usage: tools/assets/gen_fonts.py [--sharp] [--persian | --world] [output]
 """
 import struct
 import sys
@@ -39,6 +40,9 @@ DEJAVU = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 # fonts-noto-core). The terminal's font has its own.
 NOTO_ARABIC = "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf"
 NOTO_ARABIC_BOLD = "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf"
+# Nor Greek: from Noto Sans, then the few signs from DejaVu Sans Mono.
+NOTO = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
+NOTO_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
 
 TEXT = [chr(c) for c in range(0x20, 0x7F)] + list("àèéìòùÀÈÉÌÒÙçÇ°·…–—€«»‘’“”×÷±²³•©−★→›£§äöüÄÖÜß„´µ")
 DIGITS = list(" 0123456789:.,-")
@@ -55,6 +59,24 @@ PERSIAN = [chr(c) for r in (
     (0xFD3E, 0xFD3F), (0xFDFC, 0xFDFC), (0xFE80, 0xFEFC),
 ) for c in range(r[0], r[1] + 1)]
 VOWELS = {chr(c) for c in range(0x064B, 0x0657)} | {"\u0670"}
+# The letters of other languages, those of them the fonts have: Latin with
+# any accent, accents by themselves, Greek, Cyrillic, Vietnamese, and common
+# signs. (`world` in system/libs/justgfx/src/extra.rs.)
+WORLD = [chr(c) for r in (
+    (0x00A1, 0x017F), (0x018F, 0x018F), (0x01A0, 0x01A1), (0x01AF, 0x01B0),
+    (0x01CD, 0x01DC), (0x01E6, 0x01E7), (0x01FC, 0x01FF), (0x0218, 0x021B), (0x0259, 0x0259),
+    (0x02BB, 0x02BC), (0x02C6, 0x02C7), (0x02D8, 0x02DD),
+    (0x0300, 0x0304), (0x0306, 0x030C), (0x031B, 0x031B), (0x0323, 0x0323), (0x0326, 0x0328),
+    (0x0370, 0x03FF), (0x0400, 0x045F), (0x0490, 0x052F), (0x1E02, 0x1E03), (0x1E9E, 0x1EF9),
+    (0x2010, 0x2015), (0x2018, 0x2022), (0x2026, 0x2026), (0x2030, 0x2033), (0x2039, 0x203A), (0x2044, 0x2044),
+    (0x2070, 0x208E), (0x20A0, 0x20BF), (0x2116, 0x2116), (0x2122, 0x2122), (0x2126, 0x2126), (0x215B, 0x215E),
+    (0x2190, 0x2195), (0x2202, 0x2202), (0x2205, 0x2206), (0x220F, 0x220F), (0x2211, 0x2212), (0x221A, 0x221A),
+    (0x221E, 0x221E), (0x222B, 0x222B), (0x2248, 0x2248), (0x2260, 0x2260), (0x2264, 0x2265),
+    (0x25A0, 0x25A1), (0x25AA, 0x25AB), (0x25B2, 0x25B2), (0x25B6, 0x25B6), (0x25BC, 0x25BC), (0x25C0, 0x25C0),
+    (0x25C6, 0x25C7), (0x25CB, 0x25CB), (0x25CF, 0x25CF), (0x2605, 0x2606), (0x2660, 0x2667), (0x266A, 0x266F),
+    (0x2713, 0x2717),
+) for c in range(r[0], r[1] + 1)]
+ACCENTS = {chr(c) for c in range(0x0300, 0x0370)}
 
 # (file, pixel size, characters, weight) — the order is the font id in the
 # kernel. The weight applies to the variable Allo only.
@@ -88,8 +110,8 @@ FONTS = [
 ]
 
 
-def load(path, size, weight, optical=None):
-    font = ImageFont.truetype(path, size)
+def load(path, size, weight, optical=None, layout=None):
+    font = ImageFont.truetype(path, size, layout_engine=layout)
     if weight is not None:
         axes = []
         for a in font.get_variation_axes():
@@ -107,8 +129,12 @@ def load(path, size, weight, optical=None):
 
 
 def render(path, size, chars, weight=None, optical=None):
-    font = load(path, size, weight, optical)
-    # One letter at a time: no shaping by Pillow.
+    # One letter at a time: no shaping by Pillow. (The system's own atlas
+    # keeps the default, as it was first made.)
+    own = chars is WORLD
+    font = load(path, size, weight, optical, ImageFont.Layout.BASIC if own else None)
+    others = [ImageFont.truetype(p, size, layout_engine=ImageFont.Layout.BASIC)
+              for p in (NOTO_BOLD if (weight or 400) >= 560 else NOTO, DEJAVU)]
     noto = ImageFont.truetype(NOTO_ARABIC_BOLD if (weight or 400) >= 560 else NOTO_ARABIC, size, layout_engine=ImageFont.Layout.BASIC)
     ascent, descent = font.getmetrics()
     glyphs = []
@@ -119,8 +145,12 @@ def render(path, size, chars, weight=None, optical=None):
                 face = noto
             elif not has(font, ch):
                 continue
+        elif own:
+            face = next((f for f in [font] + others if has(f, ch)), None)
+            if face is None:
+                continue
         left, top, right, bottom = face.getbbox(ch, anchor="ls")
-        advance = 0 if ch in VOWELS else round(face.getlength(ch))
+        advance = 0 if ch in VOWELS or ch in ACCENTS else round(face.getlength(ch))
         if ch == " ":
             # Spaces rounded down to whole pixels run words together at the
             # small sizes.
@@ -145,16 +175,18 @@ def has(font, ch):
 def main():
     options = [a for a in sys.argv[1:] if a.startswith("--")]
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    sharp, persian = "--sharp" in options, "--persian" in options
-    out = args[0] if args else {
-        (False, False): "system/kernel/assets/fonts.bin",
-        (True, False): "system/kernel/assets/fonts@2x.bin.gz",
-        (False, True): "rootfs/system/gui/persian.bin",
-        (True, True): "rootfs/system/gui/persian@2x.bin",
-    }[sharp, persian]
-    # The Persian letters for the same faces, in the same order: a face with
+    sharp = "--sharp" in options
+    extra = next((o[2:] for o in options if o in ("--persian", "--world")), None)
+    if args:
+        out = args[0]
+    elif extra:
+        out = f"rootfs/system/gui/{extra}{'@2x' if sharp else ''}.bin"
+    else:
+        out = "system/kernel/assets/fonts@2x.bin.gz" if sharp else "system/kernel/assets/fonts.bin"
+    # The other letters for the same faces, in the same order: a face with
     # digits only has none.
-    faces = [(p, s, (PERSIAN if c is TEXT or p == DEJAVU else []) if persian else c, wt) for p, s, c, wt in FONTS]
+    more = {"persian": PERSIAN, "world": WORLD}.get(extra)
+    faces = [(p, s, (more if c is TEXT else []) if extra else c, wt) for p, s, c, wt in FONTS]
     if sharp:
         fonts = [(p, s * 2, c, s * 2, wt, s) for p, s, c, wt in faces]
     else:
@@ -173,7 +205,7 @@ def main():
             tables += struct.pack("<IBBbbBBI", code, w, h, x, y + up, adv, up, len(data))
             data += mask
     blob = bytes(header + tables + data)
-    if sharp or persian:
+    if sharp or extra:
         import gzip
         blob = gzip.compress(blob, 9, mtime=0)
     with open(out, "wb") as f:

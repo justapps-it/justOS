@@ -25,7 +25,7 @@ extern crate alloc;
 
 pub mod color;
 pub mod kit;
-pub mod persian;
+pub mod letters;
 pub mod symbols;
 pub mod text;
 

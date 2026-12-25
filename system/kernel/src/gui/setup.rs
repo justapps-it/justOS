@@ -396,7 +396,7 @@ impl Setup {
         }
         self.step = to;
         self.enter(to);
-        self.trans = Some((Anim::new(SLIDE_MS), from, if to > from { 1 } else { -1 }));
+        self.trans = Some((Anim::motion(SLIDE_MS), from, if to > from { 1 } else { -1 }));
     }
 
     fn effect(&mut self, e: Effect) {
