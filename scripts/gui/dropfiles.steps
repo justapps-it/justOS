@@ -20,7 +20,7 @@ glide @40 @40
 wait 1
 shot over
 release @40 @40
-until 20 drop:old file
+until 20 drop:oldfile1
 wait 2
 shot old
 find ff00fe
@@ -29,7 +29,7 @@ find 0102ff
 glide @40 @40
 wait 1
 release @40 @40
-until 20 drop:ole file
+until 20 drop:olefile1
 wait 2
 shot ole
 serial shutdown

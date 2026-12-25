@@ -1,0 +1,456 @@
+winui3-windows-zz-surfaces
+
+WinUI 3 draws text and pictures on surfaces of its compositor: textures of the
+program's device, that the compositor's own device opens and puts in the
+window. For that:
+
+- IDXGIResource1::CreateSharedHandle() gives a handle, one of the system's (a
+  section with the place of the resource in it), and OpenSharedResource1() and
+  OpenSharedResourceByName() take it. As before, only in the process that has
+  the resource;
+- the interface of Microsoft's own that the compositor asks Direct3D 11's
+  device for, and that says when a shared texture has been drawn on;
+- IDXGIDevice2::EnqueueSetEvent() passes what was drawn to the other devices
+  that have the texture, and sets the event when the GPU is done;
+- a texture that is opened has what was drawn on it before.
+
+diff --git a/dlls/d3d11/d3d11_private.h b/dlls/d3d11/d3d11_private.h
+index 745965d..8e86fba 100644
+--- a/dlls/d3d11/d3d11_private.h
++++ b/dlls/d3d11/d3d11_private.h
+@@ -575,6 +575,7 @@ struct d3d_device
+     ID3D10Multithread ID3D10Multithread_iface;
+     IWineDXGIDeviceParent IWineDXGIDeviceParent_iface;
+     ID3D11VideoDevice1 ID3D11VideoDevice1_iface;
++    IUnknown compositor_iface;
+     IUnknown *outer_unk;
+     LONG refcount;
+ 
+diff --git a/dlls/d3d11/device.c b/dlls/d3d11/device.c
+index 67f0fd8..17d7eaf 100644
+--- a/dlls/d3d11/device.c
++++ b/dlls/d3d11/device.c
+@@ -5341,10 +5341,18 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResource1(ID3D11Device5
+ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResourceByName(ID3D11Device5 *iface, const WCHAR *name,
+         DWORD access, REFIID iid, void **resource)
+ {
+-    FIXME("iface %p, name %s, access %#lx, iid %s, resource %p stub!\n", iface, debugstr_w(name), access,
++    HANDLE handle;
++    HRESULT hr;
++
++    TRACE("iface %p, name %s, access %#lx, iid %s, resource %p.\n", iface, debugstr_w(name), access,
+             debugstr_guid(iid), resource);
+ 
+-    return E_NOTIMPL;
++    /* dxgi's handles are of sections. */
++    if (!(handle = OpenFileMappingW(FILE_MAP_READ, FALSE, name)))
++        return HRESULT_FROM_WIN32(GetLastError());
++    hr = d3d_device_open_shared_resource(impl_from_ID3D11Device5(iface), handle, iid, resource);
++    CloseHandle(handle);
++    return hr;
+ }
+ 
+ static void STDMETHODCALLTYPE d3d11_device_GetImmediateContext2(ID3D11Device5 *iface,
+@@ -5631,6 +5639,72 @@ static inline struct d3d_device *impl_from_IUnknown(IUnknown *iface)
+     return CONTAINING_RECORD(iface, struct d3d_device, IUnknown_inner);
+ }
+ 
++/* An interface of Microsoft's own, that no header has: WinUI 3's compositor
++ * asks for it when it is given a device to draw with, and falls without it. It
++ * calls method 3 with nothing in it at the start, 6 and 8 with a texture that
++ * it is going to draw on, and 7 when it has: the texture is shared with the
++ * compositor's own device, and has no keyed mutex. What is called is said,
++ * once each. */
++static const GUID IID_compositor_device =
++        {0x26c5dc23, 0xe49c, 0x4b0a, {0x8f, 0x79, 0xe7, 0xb1, 0xac, 0x80, 0x4d, 0x32}};
++
++static struct d3d_device *impl_from_compositor_iface(IUnknown *iface)
++{
++    return CONTAINING_RECORD(iface, struct d3d_device, compositor_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE compositor_device_QueryInterface(IUnknown *iface, REFIID iid, void **out)
++{
++    return IUnknown_QueryInterface(impl_from_compositor_iface(iface)->outer_unk, iid, out);
++}
++
++static ULONG STDMETHODCALLTYPE compositor_device_AddRef(IUnknown *iface)
++{
++    return IUnknown_AddRef(impl_from_compositor_iface(iface)->outer_unk);
++}
++
++static ULONG STDMETHODCALLTYPE compositor_device_Release(IUnknown *iface)
++{
++    return IUnknown_Release(impl_from_compositor_iface(iface)->outer_unk);
++}
++
++void CDECL wine_dxgi_shared_changed(IUnknown *member);
++
++static HRESULT compositor_device_call(unsigned int method, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
++{
++    static LONG said;
++
++    TRACE("method %u (%#Ix, %#Ix, %#Ix).\n", method, a, b, c);
++
++    if (!(InterlockedOr(&said, 1 << method) & (1 << method)))
++        FIXME("method %u (%#Ix, %#Ix, %#Ix).\n", method, a, b, c);
++    if (method == 7 && a)
++        wine_dxgi_shared_changed((IUnknown *)a);
++    return S_OK;
++}
++
++#define COMPOSITOR_DEVICE_METHODS \
++    METHOD(3) METHOD(4) METHOD(5) METHOD(6) METHOD(7) METHOD(8) METHOD(9) METHOD(10) \
++    METHOD(11) METHOD(12) METHOD(13) METHOD(14) METHOD(15) METHOD(16) METHOD(17) METHOD(18)
++
++#define METHOD(n) \
++static HRESULT STDMETHODCALLTYPE compositor_device_method_##n(IUnknown *iface, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c) \
++{ \
++    return compositor_device_call(n, a, b, c); \
++}
++COMPOSITOR_DEVICE_METHODS
++#undef METHOD
++
++static const void *compositor_device_vtbl[] =
++{
++    compositor_device_QueryInterface,
++    compositor_device_AddRef,
++    compositor_device_Release,
++#define METHOD(n) compositor_device_method_##n,
++    COMPOSITOR_DEVICE_METHODS
++#undef METHOD
++};
++
+ static HRESULT STDMETHODCALLTYPE d3d_device_inner_QueryInterface(IUnknown *iface, REFIID riid, void **out)
+ {
+     struct d3d_device *device = impl_from_IUnknown(iface);
+@@ -5665,6 +5739,10 @@ static HRESULT STDMETHODCALLTYPE d3d_device_inner_QueryInterface(IUnknown *iface
+     {
+         *out = &device->ID3D11VideoDevice1_iface;
+     }
++    else if (IsEqualGUID(riid, &IID_compositor_device))
++    {
++        *out = &device->compositor_iface;
++    }
+     else
+     {
+         WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
+@@ -8280,6 +8358,7 @@ void d3d_device_init(struct d3d_device *device, void *outer_unknown)
+     device->ID3D11Device5_iface.lpVtbl = &d3d11_device_vtbl;
+     device->ID3D10Device1_iface.lpVtbl = &d3d10_device1_vtbl;
+     device->ID3D10Multithread_iface.lpVtbl = &d3d10_multithread_vtbl;
++    device->compositor_iface.lpVtbl = (const IUnknownVtbl *)compositor_device_vtbl;
+     device->ID3D11VideoDevice1_iface.lpVtbl = &d3d11_video_device1_vtbl;
+     device->IWineDXGIDeviceParent_iface.lpVtbl = &d3d_dxgi_device_parent_vtbl;
+     device->device_parent.ops = &d3d_wined3d_device_parent_ops;
+diff --git a/dlls/dxgi/device.c b/dlls/dxgi/device.c
+index b04735b..ad26bdf 100644
+--- a/dlls/dxgi/device.c
++++ b/dlls/dxgi/device.c
+@@ -323,9 +323,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_device_ReclaimResources(IWineDXGIDevice *i
+ 
+ static HRESULT STDMETHODCALLTYPE dxgi_device_EnqueueSetEvent(IWineDXGIDevice *iface, HANDLE event)
+ {
+-    FIXME("iface %p, event %p stub!\n", iface, event);
++    struct dxgi_device *device = impl_from_IWineDXGIDevice(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, event %p.\n", iface, event);
++
++    /* All that was asked before is done when the event is set: waited for here. */
++    dxgi_device_pass_shared(device);
++    dxgi_device_wait_idle(device);
++    return SetEvent(event) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+ }
+ 
+ static void STDMETHODCALLTYPE dxgi_device_Trim(IWineDXGIDevice *iface)
+diff --git a/dlls/dxgi/dxgi.spec b/dlls/dxgi/dxgi.spec
+index 556e0e3..93920d6 100644
+--- a/dlls/dxgi/dxgi.spec
++++ b/dlls/dxgi/dxgi.spec
+@@ -7,3 +7,4 @@
+ @ stdcall DXGIGetDebugInterface1(long ptr ptr)
+ @ cdecl wine_dxgi_get_shared_resource(ptr ptr)
+ @ cdecl wine_dxgi_join_shared(ptr ptr)
++@ cdecl wine_dxgi_shared_changed(ptr)
+diff --git a/dlls/dxgi/dxgi_private.h b/dlls/dxgi/dxgi_private.h
+index 24e624d..4400fba 100644
+--- a/dlls/dxgi/dxgi_private.h
++++ b/dlls/dxgi/dxgi_private.h
+@@ -20,6 +20,7 @@
+ #define __WINE_DXGI_PRIVATE_H
+ 
+ #include "wine/debug.h"
++#include "wine/list.h"
+ 
+ #include <assert.h>
+ 
+@@ -138,6 +139,8 @@ struct dxgi_device
+     IWineDXGIAdapter *adapter;
+ };
+ 
++void dxgi_device_pass_shared(struct dxgi_device *device);
++void dxgi_device_wait_idle(struct dxgi_device *device);
+ HRESULT dxgi_device_init(struct dxgi_device *device, struct dxgi_device_layer *layer,
+         IDXGIFactory *factory, IDXGIAdapter *adapter, unsigned int flags,
+         const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count);
+@@ -212,6 +215,7 @@ struct dxgi_shared_group
+     struct dxgi_resource *last;
+     UINT64 version;
+     unsigned int member_count;
++    struct list members;
+ };
+ 
+ struct dxgi_resource
+@@ -234,6 +238,9 @@ struct dxgi_resource
+     struct dxgi_shared_group *group;
+     UINT64 seen_version;
+     struct wined3d_texture *staging;
++    struct list group_entry;
++    /* Drawn on without the key, and not passed to the other members yet. */
++    BOOL shared_changed;
+ };
+ 
+ HRESULT dxgi_resource_init(struct dxgi_resource *resource, IDXGIDevice *device,
+diff --git a/dlls/dxgi/resource.c b/dlls/dxgi/resource.c
+index 6d3f7ac..a8848b5 100644
+--- a/dlls/dxgi/resource.c
++++ b/dlls/dxgi/resource.c
+@@ -93,18 +93,80 @@ static void shared_handle_remove(struct dxgi_resource *resource)
+     LeaveCriticalSection(&shared_cs);
+ }
+ 
++/* A handle of CreateSharedHandle() is one of the system's, that is duplicated,
++ * inherited and closed as any other: a section, with the handle above in it.
++ * A resource is of its process, as wined3d's textures are; it lives as long as
++ * its own references and not as long as the handle. */
++struct shared_section
++{
++    DWORD magic;
++    DWORD process;
++    DWORD handle;
++};
++
++#define SHARED_SECTION_MAGIC 0x52485344 /* DSHR */
++
++static HRESULT shared_section_create(HANDLE shared, const SECURITY_ATTRIBUTES *attributes, const WCHAR *name,
++        HANDLE *section)
++{
++    struct shared_section *data;
++    HANDLE handle;
++
++    if (!(handle = CreateFileMappingW(INVALID_HANDLE_VALUE, (SECURITY_ATTRIBUTES *)attributes, PAGE_READWRITE,
++            0, sizeof(*data), name)))
++        return HRESULT_FROM_WIN32(GetLastError());
++    if (name && GetLastError() == ERROR_ALREADY_EXISTS)
++    {
++        CloseHandle(handle);
++        return DXGI_ERROR_NAME_ALREADY_EXISTS;
++    }
++    if (!(data = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, sizeof(*data))))
++    {
++        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
++
++        CloseHandle(handle);
++        return hr;
++    }
++    data->magic = SHARED_SECTION_MAGIC;
++    data->process = GetCurrentProcessId();
++    data->handle = HandleToULong(shared);
++    UnmapViewOfFile(data);
++    *section = handle;
++    return S_OK;
++}
++
++/* The handle's place in shared_resources, or ~0u. */
++static unsigned int shared_handle_index(HANDLE handle)
++{
++    ULONG_PTR value = HandleToULong(handle);
++
++    if (value <= SHARED_HANDLE_BASE)
++    {
++        struct shared_section *data;
++
++        if (!(data = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, sizeof(*data))))
++            return ~0u;
++        value = data->magic == SHARED_SECTION_MAGIC ? data->handle : 0;
++        if (value && data->process != GetCurrentProcessId())
++        {
++            FIXME("Handle %p is of a resource of process %04lx.\n", handle, data->process);
++            value = 0;
++        }
++        UnmapViewOfFile(data);
++    }
++    if (value <= SHARED_HANDLE_BASE || (value - SHARED_HANDLE_BASE) % 4)
++        return ~0u;
++    return (value - SHARED_HANDLE_BASE) / 4 - 1;
++}
++
+ /* Called by d3d11 for OpenSharedResource(). Returns the outer object of the
+  * resource the handle names, with a reference. */
+ HRESULT CDECL wine_dxgi_get_shared_resource(HANDLE handle, IUnknown **outer)
+ {
+-    ULONG_PTR value = HandleToULong(handle);
+-    unsigned int i;
++    unsigned int i = shared_handle_index(handle);
+     HRESULT hr = E_INVALIDARG;
+ 
+     *outer = NULL;
+-    if (value <= SHARED_HANDLE_BASE || (value - SHARED_HANDLE_BASE) % 4)
+-        return E_INVALIDARG;
+-    i = (value - SHARED_HANDLE_BASE) / 4 - 1;
+ 
+     EnterCriticalSection(&shared_cs);
+     if (i < shared_count && shared_resources[i])
+@@ -129,6 +191,8 @@ static struct dxgi_shared_group *dxgi_shared_group_create(struct dxgi_resource *
+     InitializeConditionVariable(&group->cv);
+     group->last = resource;
+     group->member_count = 1;
++    list_init(&group->members);
++    list_add_tail(&group->members, &resource->group_entry);
+     return group;
+ }
+ 
+@@ -142,25 +206,65 @@ static void dxgi_resource_leave_group(struct dxgi_resource *resource)
+     if (group->last == resource)
+         group->last = NULL;
+     --group->member_count;
++    list_remove(&resource->group_entry);
+     ReleaseSRWLockExclusive(&group->lock);
+     if (!InterlockedDecrement(&group->refcount))
+         free(group);
+     resource->group = NULL;
+ }
+ 
++static void dxgi_resource_transfer(struct dxgi_resource *dst, struct dxgi_resource *src);
++
++/* Called by d3d11 when a program says that it has drawn on a shared resource
++ * that it uses without the key. The other members get the contents with the
++ * next EnqueueSetEvent(), that is how they learn of them. */
++void CDECL wine_dxgi_shared_changed(IUnknown *member)
++{
++    IDXGIResource *dxgi;
++
++    if (FAILED(IUnknown_QueryInterface(member, &IID_IDXGIResource, (void **)&dxgi)))
++        return;
++    CONTAINING_RECORD(dxgi, struct dxgi_resource, IDXGIResource1_iface)->shared_changed = TRUE;
++    IDXGIResource_Release(dxgi);
++}
++
++void dxgi_device_pass_shared(struct dxgi_device *device)
++{
++    struct dxgi_resource *resource, *member;
++    unsigned int i;
++
++    /* wined3d's lock is the outermost: a resource can be destroyed with it
++     * held, and takes the others then. */
++    wined3d_mutex_lock();
++    EnterCriticalSection(&shared_cs);
++    for (i = 0; i < shared_count; ++i)
++    {
++        if (!(resource = shared_resources[i]) || !resource->shared_changed || !resource->group
++                || resource->device != (IDXGIDevice *)&device->IWineDXGIDevice_iface)
++            continue;
++        resource->shared_changed = FALSE;
++        AcquireSRWLockExclusive(&resource->group->lock);
++        LIST_FOR_EACH_ENTRY(member, &resource->group->members, struct dxgi_resource, group_entry)
++        {
++            if (member != resource)
++                dxgi_resource_transfer(member, resource);
++        }
++        ReleaseSRWLockExclusive(&resource->group->lock);
++    }
++    LeaveCriticalSection(&shared_cs);
++    wined3d_mutex_unlock();
++}
++
+ /* Called by d3d11 when a shared handle is opened on another device: the new
+  * texture there joins the group of the resource the handle names. */
+ HRESULT CDECL wine_dxgi_join_shared(HANDLE handle, IUnknown *member)
+ {
+     struct dxgi_resource *source = NULL, *resource;
+     struct dxgi_shared_group *group;
+-    ULONG_PTR value = HandleToULong(handle);
++    IUnknown *source_outer;
++    unsigned int i = shared_handle_index(handle);
+     IDXGIResource *dxgi;
+-    unsigned int i;
+ 
+-    if (value <= SHARED_HANDLE_BASE || (value - SHARED_HANDLE_BASE) % 4)
+-        return E_INVALIDARG;
+-    i = (value - SHARED_HANDLE_BASE) / 4 - 1;
+     if (FAILED(IUnknown_QueryInterface(member, &IID_IDXGIResource, (void **)&dxgi)))
+         return E_INVALIDARG;
+     resource = CONTAINING_RECORD(dxgi, struct dxgi_resource, IDXGIResource1_iface);
+@@ -175,15 +279,22 @@ HRESULT CDECL wine_dxgi_join_shared(HANDLE handle, IUnknown *member)
+         return E_INVALIDARG;
+     }
+     InterlockedIncrement(&group->refcount);
++    source_outer = source->outer_unknown;
++    IUnknown_AddRef(source_outer);
+     LeaveCriticalSection(&shared_cs);
+ 
+     dxgi_resource_leave_group(resource);
+     AcquireSRWLockExclusive(&group->lock);
+     ++group->member_count;
++    list_add_tail(&group->members, &resource->group_entry);
+     resource->seen_version = ~(UINT64)0;
+     resource->group = group;
+     ReleaseSRWLockExclusive(&group->lock);
+ 
++    /* Who uses no key sees what was drawn before. */
++    dxgi_resource_transfer(resource, source);
++    IUnknown_Release(source_outer);
++
+     TRACE("Resource %p joined the group of %p.\n", resource, source);
+     IDXGIResource_Release(dxgi);
+     return S_OK;
+@@ -667,10 +778,21 @@ static HRESULT STDMETHODCALLTYPE dxgi_resource_CreateSubresourceSurface(IDXGIRes
+ static HRESULT STDMETHODCALLTYPE dxgi_resource_CreateSharedHandle(IDXGIResource1 *iface,
+         const SECURITY_ATTRIBUTES *attributes, DWORD access, const WCHAR *name, HANDLE *handle)
+ {
+-    FIXME("iface %p, attributes %p, access %#lx, name %s, handle %p stub!\n", iface, attributes,
++    struct dxgi_resource *resource = impl_from_IDXGIResource1(iface);
++    HANDLE shared;
++    HRESULT hr;
++
++    TRACE("iface %p, attributes %p, access %#lx, name %s, handle %p.\n", iface, attributes,
+             access, wine_dbgstr_w(name), handle);
+ 
+-    return E_NOTIMPL;
++    if (!handle)
++        return E_INVALIDARG;
++    *handle = NULL;
++    if (!(shared = shared_handle_add(resource)))
++        return E_OUTOFMEMORY;
++    hr = shared_section_create(shared, attributes, name, handle);
++    TRACE("Returning handle %p, hr %#lx.\n", *handle, hr);
++    return hr;
+ }
+ 
+ static const struct IDXGIResource1Vtbl dxgi_resource_vtbl =
+@@ -773,10 +895,8 @@ static const struct wined3d_parent_ops dxgi_keyed_mutex_query_parent_ops =
+     dxgi_keyed_mutex_query_destroyed,
+ };
+ 
+-static void dxgi_resource_wait_idle(struct dxgi_resource *resource)
++void dxgi_device_wait_idle(struct dxgi_device *device)
+ {
+-    struct dxgi_device *device = CONTAINING_RECORD((IWineDXGIDevice *)resource->device,
+-            struct dxgi_device, IWineDXGIDevice_iface);
+     struct wined3d_device_context *context;
+     struct wined3d_query *query;
+     unsigned int tries;
+@@ -812,6 +932,12 @@ static void dxgi_resource_wait_idle(struct dxgi_resource *resource)
+     wined3d_mutex_unlock();
+ }
+ 
++static void dxgi_resource_wait_idle(struct dxgi_resource *resource)
++{
++    dxgi_device_wait_idle(CONTAINING_RECORD((IWineDXGIDevice *)resource->device,
++            struct dxgi_device, IWineDXGIDevice_iface));
++}
++
+ static struct wined3d_device *dxgi_resource_device(struct dxgi_resource *resource)
+ {
+     return CONTAINING_RECORD((IWineDXGIDevice *)resource->device,

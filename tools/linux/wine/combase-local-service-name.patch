@@ -1,0 +1,19 @@
+combase-local-service-name
+
+A COM server that is a service was not started when the service's name was
+longer than a GUID: there was no more room for it. Google's updater, that
+installs Chrome, has one of 40 characters.
+
+diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
+index dc33877..8a46b51 100644
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -424,7 +424,7 @@ static DWORD start_local_service(const WCHAR *name, DWORD num, LPCWSTR *params)
+ static HRESULT create_local_service(REFCLSID rclsid)
+ {
+     HRESULT hr;
+-    WCHAR buf[CHARS_IN_GUID];
++    WCHAR buf[257]; /* a service's name has up to 256 characters */
+     HKEY hkey;
+     LONG r;
+     DWORD type, sz;

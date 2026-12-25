@@ -989,7 +989,11 @@ video H.264 non c'è: solo audio AAC.
 portano con sé (Windows App SDK): chiede a Direct2D e DirectComposition
 interfacce che non sono descritte da nessuna parte, e ora trova quelle che usa
 per mostrare una scena (`d2d1-zz*.patch`, `winui3-*.patch`,
-`scripts/gui/winuicomp.steps`).
+`scripts/gui/winuicomp.steps`). Testo e immagini stanno su superfici: texture
+del dispositivo del programma che il motore apre con il suo. In Wine una
+texture è di un solo dispositivo, perciò il contenuto si copia dall'una
+all'altra ogni volta che il programma dice di avere finito di disegnare
+(`winui3-windows-zz-surfaces.patch`).
 
 **Finestre minimizzate.** Il driver Wayland di Wine non chiede mai di
 minimizzare una finestra: una finestra minimizzata dal suo programma (il
