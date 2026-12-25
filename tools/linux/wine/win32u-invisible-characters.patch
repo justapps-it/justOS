@@ -1,0 +1,41 @@
+win32u-invisible-characters
+
+Characters that only say how text is laid out (direction marks, joiners, the
+byte order mark) are not drawn, as on Windows: Office's setup and its windows
+put them round their words, and boxes were seen.
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index 61ce527..4e81f07 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -3755,6 +3755,15 @@ static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
+     return 0;
+ }
+ 
++/* Characters that only say how the text around them is laid out: Windows
++ * draws nothing for them, whether a typeface has a mark for them (Arial) or
++ * would show the box of a missing character. */
++static BOOL is_invisible_char( UINT ch )
++{
++    return (ch >= 0x200b && ch <= 0x200f) || (ch >= 0x202a && ch <= 0x202e) ||
++           (ch >= 0x2060 && ch <= 0x206f) || (ch >= 0xfe00 && ch <= 0xfe0f) || ch == 0xfeff;
++}
++
+ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
+                                 GLYPHMETRICS *gm_ret, ABC *abc_ret, DWORD buflen, void *buf,
+                                 const MAT2 *mat )
+@@ -3778,6 +3787,14 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
+     else
+     {
+         index = get_glyph_index_linked( &font, glyph );
++        if (is_invisible_char( glyph ))
++        {
++            memset( &gm, 0, sizeof(gm) );
++            memset( &abc, 0, sizeof(abc) );
++            gm.gmBlackBoxX = gm.gmBlackBoxY = 1;
++            ret = format == GGO_METRICS;
++            goto done;
++        }
+         if (tategaki)
+         {
+             UINT orig = index;
