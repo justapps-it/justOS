@@ -1,13 +1,35 @@
 services-desktop-display
 
-With a display, services run on the user's desktop with the variables of its
-driver, not in a window station of their own where Wine has only its null
-driver: the Epic Games Launcher's updater service (an Unreal program) got no
-OpenGL pixel format for Direct3D there, crashed, and the launcher downloaded
-its update again and again.
+With a display, services run on the user's desktop, not in a window station
+of their own where Wine has only its null driver: the Epic Games Launcher's
+updater service (an Unreal program) got no OpenGL pixel format for Direct3D
+there (with Wine 11: no output for its window), crashed, and the launcher
+downloaded its update again and again. Wine keeps WAYLAND_DISPLAY from
+Windows programs; they get it as WINE_HOST_WAYLAND_DISPLAY, like the XDG_
+variables, for services.exe to know there is a display.
 
+diff --git a/dlls/ntdll/unix/env.c b/dlls/ntdll/unix/env.c
+index 78de98f..006aaa8 100644
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -338,6 +338,7 @@ static BOOL is_special_env_var( const char *var )
+             STARTS_WITH( var, "TEMP=" ) ||
+             STARTS_WITH( var, "TMP=" ) ||
+             STARTS_WITH( var, "TMPDIR=" ) ||
++            STARTS_WITH( var, "WAYLAND_DISPLAY=" ) ||
+             STARTS_WITH( var, "XDG_" ));
+ }
+ 
+@@ -357,7 +358,6 @@ static BOOL is_ignored_env_var( const char *var )
+             STARTS_WITH( var, "SDL_AUDIO_DRIVER=" ) ||
+             STARTS_WITH( var, "SDL_VIDEODRIVER=" ) ||
+             STARTS_WITH( var, "SDL_VIDEO_DRIVER=" ) ||
+-            STARTS_WITH( var, "WAYLAND_DISPLAY=" ) ||
+             STARTS_WITH( var, "VK_" ));
+ }
+ 
 diff --git a/programs/services/services.c b/programs/services/services.c
-index 127332c..5f6d84d 100644
+index 127332c..1466814 100644
 --- a/programs/services/services.c
 +++ b/programs/services/services.c
 @@ -943,6 +943,15 @@ error:
@@ -19,7 +41,7 @@ index 127332c..5f6d84d 100644
 +{
 +    WCHAR val[MAX_PATH];
 +
-+    return GetEnvironmentVariableW( L"WAYLAND_DISPLAY", val, ARRAY_SIZE(val) ) ||
++    return GetEnvironmentVariableW( L"WINE_HOST_WAYLAND_DISPLAY", val, ARRAY_SIZE(val) ) ||
 +           GetEnvironmentVariableW( L"DISPLAY", val, ARRAY_SIZE(val) );
 +}
 +
@@ -33,36 +55,9 @@ index 127332c..5f6d84d 100644
 -    if (!(service_entry->config.dwServiceType & SERVICE_INTERACTIVE_PROCESS))
 +    /* With a display, services run on the user's desktop, where Direct3D
 +     * and OpenGL work (in the services' own window station Wine has only its
-+     * null driver, and wined3d gets no pixel format), and they get what the
-+     * display driver needs to reach it. */
++     * null driver, and wined3d gets no output). What the driver needs to reach
++     * the display is in the Unix environment every process inherits. */
 +    if (!(service_entry->config.dwServiceType & SERVICE_INTERACTIVE_PROCESS) && !have_display())
      {
          si.lpDesktop = (WCHAR *)L"__wineservice_winstation\\Default";
      }
-@@ -1076,6 +1089,26 @@ found:
-         }
-         CloseHandle(token);
-     }
-+    if (environment && have_display())
-+    {
-+        static const WCHAR *display_vars[] =
-+        {
-+            L"WAYLAND_DISPLAY", L"XDG_RUNTIME_DIR", L"DISPLAY", L"XAUTHORITY",
-+            L"GALLIUM_OVERRIDE_CPU_CAPS", L"PULSE_SERVER",
-+        };
-+        WCHAR val[MAX_PATH];
-+        unsigned int i;
-+
-+        for (i = 0; i < ARRAY_SIZE(display_vars); i++)
-+        {
-+            UNICODE_STRING name, value;
-+
-+            if (!GetEnvironmentVariableW( display_vars[i], val, ARRAY_SIZE(val) )) continue;
-+            RtlInitUnicodeString( &name, display_vars[i] );
-+            RtlInitUnicodeString( &value, val );
-+            RtlSetEnvironmentVariable( (WCHAR **)&environment, &name, &value );
-+        }
-+    }
- 
-     service_entry->status.dwCurrentState = SERVICE_START_PENDING;
-     service_entry->status.dwControlsAccepted = 0;
