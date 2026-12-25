@@ -1,0 +1,471 @@
+zz-media-controls2
+
+windows.media.mediacontrol: ISystemMediaTransportControls2 (repeat, shuffle,
+rate, where the song is) and the timeline class; the album's artist and the
+track's number are kept. Spotify asks for them and fell over the refusal.
+
+diff --git a/dlls/windows.media.mediacontrol/classes.idl b/dlls/windows.media.mediacontrol/classes.idl
+index c6d4ac4..6951fe9 100644
+--- a/dlls/windows.media.mediacontrol/classes.idl
++++ b/dlls/windows.media.mediacontrol/classes.idl
+@@ -26,4 +26,5 @@ import "windows.media.idl";
+ 
+ namespace Windows.Media {
+     runtimeclass SystemMediaTransportControls;
++    runtimeclass SystemMediaTransportControlsTimelineProperties;
+ }
+diff --git a/dlls/windows.media.mediacontrol/main.c b/dlls/windows.media.mediacontrol/main.c
+index 50b6a84..cdd1790 100644
+--- a/dlls/windows.media.mediacontrol/main.c
++++ b/dlls/windows.media.mediacontrol/main.c
+@@ -120,13 +120,210 @@ static const struct IActivationFactoryVtbl factory_vtbl =
+     factory_ActivateInstance,
+ };
+ 
++/* Where a song is and how far one may go in it */
++struct timeline
++{
++    ISystemMediaTransportControlsTimelineProperties ISystemMediaTransportControlsTimelineProperties_iface;
++    LONG ref;
++    TimeSpan start;
++    TimeSpan end;
++    TimeSpan min_seek;
++    TimeSpan max_seek;
++    TimeSpan position;
++};
++
++static inline struct timeline *impl_from_ISystemMediaTransportControlsTimelineProperties( ISystemMediaTransportControlsTimelineProperties *iface )
++{
++    return CONTAINING_RECORD( iface, struct timeline, ISystemMediaTransportControlsTimelineProperties_iface );
++}
++
++static HRESULT WINAPI timeline_QueryInterface( ISystemMediaTransportControlsTimelineProperties *iface, REFIID iid, void **out )
++{
++    struct timeline *impl = impl_from_ISystemMediaTransportControlsTimelineProperties( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ISystemMediaTransportControlsTimelineProperties ))
++        *out = &impl->ISystemMediaTransportControlsTimelineProperties_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    ISystemMediaTransportControlsTimelineProperties_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI timeline_AddRef( ISystemMediaTransportControlsTimelineProperties *iface )
++{
++    return InterlockedIncrement( &impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->ref );
++}
++
++static ULONG WINAPI timeline_Release( ISystemMediaTransportControlsTimelineProperties *iface )
++{
++    struct timeline *impl = impl_from_ISystemMediaTransportControlsTimelineProperties( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI timeline_GetIids( ISystemMediaTransportControlsTimelineProperties *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI timeline_GetRuntimeClassName( ISystemMediaTransportControlsTimelineProperties *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Media.SystemMediaTransportControlsTimelineProperties";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI timeline_GetTrustLevel( ISystemMediaTransportControlsTimelineProperties *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_get_StartTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan *value )
++{
++    *value = impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->start;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_put_StartTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan value )
++{
++    impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->start = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_get_EndTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan *value )
++{
++    *value = impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->end;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_put_EndTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan value )
++{
++    impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->end = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_get_MinSeekTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan *value )
++{
++    *value = impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->min_seek;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_put_MinSeekTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan value )
++{
++    impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->min_seek = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_get_MaxSeekTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan *value )
++{
++    *value = impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->max_seek;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_put_MaxSeekTime( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan value )
++{
++    impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->max_seek = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_get_Position( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan *value )
++{
++    *value = impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->position;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_put_Position( ISystemMediaTransportControlsTimelineProperties *iface, TimeSpan value )
++{
++    impl_from_ISystemMediaTransportControlsTimelineProperties( iface )->position = value;
++    return S_OK;
++}
++
++static const struct ISystemMediaTransportControlsTimelinePropertiesVtbl timeline_vtbl =
++{
++    timeline_QueryInterface,
++    timeline_AddRef,
++    timeline_Release,
++    timeline_GetIids,
++    timeline_GetRuntimeClassName,
++    timeline_GetTrustLevel,
++    timeline_get_StartTime,
++    timeline_put_StartTime,
++    timeline_get_EndTime,
++    timeline_put_EndTime,
++    timeline_get_MinSeekTime,
++    timeline_put_MinSeekTime,
++    timeline_get_MaxSeekTime,
++    timeline_put_MaxSeekTime,
++    timeline_get_Position,
++    timeline_put_Position,
++};
++
++static HRESULT WINAPI timeline_factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    struct timeline *impl;
++
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    *instance = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ISystemMediaTransportControlsTimelineProperties_iface.lpVtbl = &timeline_vtbl;
++    impl->ref = 1;
++    *instance = (IInspectable *)&impl->ISystemMediaTransportControlsTimelineProperties_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI timeline_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI timeline_factory_AddRef( IActivationFactory *iface ) { return 2; }
++static ULONG WINAPI timeline_factory_Release( IActivationFactory *iface ) { return 1; }
++
++static const struct IActivationFactoryVtbl timeline_factory_vtbl =
++{
++    timeline_factory_QueryInterface,
++    timeline_factory_AddRef,
++    timeline_factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    timeline_factory_ActivateInstance,
++};
++
++static IActivationFactory timeline_factory = {&timeline_factory_vtbl};
++
+ struct music_properties
+ {
+     IMusicDisplayProperties IMusicDisplayProperties_iface;
+     IMusicDisplayProperties2 IMusicDisplayProperties2_iface;
+     LONG ref;
+ 
++    HSTRING album_artist;
+     HSTRING album_title;
++    UINT32 track;
+     HSTRING artist;
+     HSTRING title;
+ };
+@@ -181,6 +378,7 @@ static ULONG WINAPI music_properties_Release( IMusicDisplayProperties *iface )
+ 
+     if (!ref)
+     {
++        WindowsDeleteString( impl->album_artist );
+         WindowsDeleteString( impl->album_title );
+         WindowsDeleteString( impl->artist );
+         WindowsDeleteString( impl->title );
+@@ -224,14 +422,17 @@ static HRESULT WINAPI music_properties_put_Title( IMusicDisplayProperties *iface
+ 
+ static HRESULT WINAPI music_properties_get_AlbumArtist( IMusicDisplayProperties *iface, HSTRING *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
++    TRACE( "iface %p, value %p\n", iface, value );
++    return WindowsDuplicateString( impl->album_artist, value );
+ }
+ 
+ static HRESULT WINAPI music_properties_put_AlbumArtist( IMusicDisplayProperties *iface, HSTRING value )
+ {
+-    FIXME( "iface %p, value %s stub!\n", iface, debugstr_hstring(value) );
+-    return E_NOTIMPL;
++    struct music_properties *impl = impl_from_IMusicDisplayProperties( iface );
++    TRACE( "iface %p, value %p\n", iface, value );
++    WindowsDeleteString( impl->album_artist );
++    return WindowsDuplicateString( value, &impl->album_artist );
+ }
+ 
+ static HRESULT WINAPI music_properties_get_Artist( IMusicDisplayProperties *iface, HSTRING *value )
+@@ -286,14 +487,16 @@ static HRESULT STDMETHODCALLTYPE music_properties2_put_AlbumTitle( IMusicDisplay
+ 
+ static HRESULT STDMETHODCALLTYPE music_properties2_get_TrackNumber( IMusicDisplayProperties2 *iface, UINT32 *value )
+ {
+-    FIXME( "iface %p, value %p stub\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p\n", iface, value );
++    *value = impl_from_IMusicDisplayProperties2( iface )->track;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE music_properties2_put_TrackNumber( IMusicDisplayProperties2 *iface, UINT32 value )
+ {
+-    FIXME( "iface %p, value %u stub\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %u\n", iface, value );
++    impl_from_IMusicDisplayProperties2( iface )->track = value;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE music_properties2_get_Genres( IMusicDisplayProperties2 *iface, IVector_HSTRING **value )
+@@ -414,13 +617,14 @@ static HRESULT WINAPI display_updater_put_Type( ISystemMediaTransportControlsDis
+ static HRESULT WINAPI display_updater_get_AppMediaId( ISystemMediaTransportControlsDisplayUpdater *iface, HSTRING *value )
+ {
+     FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    *value = NULL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI display_updater_put_AppMediaId( ISystemMediaTransportControlsDisplayUpdater *iface, HSTRING value )
+ {
+     FIXME( "iface %p, value %s stub!\n", iface, debugstr_hstring( value ) );
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI display_updater_get_Thumbnail( ISystemMediaTransportControlsDisplayUpdater *iface, IRandomAccessStreamReference **value )
+@@ -512,9 +716,13 @@ static const struct ISystemMediaTransportControlsDisplayUpdaterVtbl display_upda
+ struct media_control
+ {
+     ISystemMediaTransportControls ISystemMediaTransportControls_iface;
++    ISystemMediaTransportControls2 ISystemMediaTransportControls2_iface;
+     struct weak_reference_source weak_reference_source;
+ 
+     HWND window;
++    MediaPlaybackAutoRepeatMode repeat_mode;
++    DOUBLE playback_rate;
++    boolean shuffle;
+     MediaPlaybackStatus media_playback_status;
+     boolean is_play_enabled;
+     boolean is_stop_enabled;
+@@ -550,6 +758,13 @@ static HRESULT WINAPI media_control_QueryInterface( ISystemMediaTransportControl
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID( iid, &IID_ISystemMediaTransportControls2 ))
++    {
++        *out = &impl->ISystemMediaTransportControls2_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
+     if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
+     {
+         *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
+@@ -933,6 +1148,124 @@ static const struct ISystemMediaTransportControlsVtbl media_control_vtbl =
+     media_control_remove_PropertyChanged,
+ };
+ 
++DEFINE_IINSPECTABLE( media_control2, ISystemMediaTransportControls2, struct media_control, ISystemMediaTransportControls_iface )
++
++static HRESULT WINAPI media_control2_get_AutoRepeatMode( ISystemMediaTransportControls2 *iface, MediaPlaybackAutoRepeatMode *value )
++{
++    *value = impl_from_ISystemMediaTransportControls2( iface )->repeat_mode;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_put_AutoRepeatMode( ISystemMediaTransportControls2 *iface, MediaPlaybackAutoRepeatMode value )
++{
++    impl_from_ISystemMediaTransportControls2( iface )->repeat_mode = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_get_ShuffleEnabled( ISystemMediaTransportControls2 *iface, boolean *value )
++{
++    *value = impl_from_ISystemMediaTransportControls2( iface )->shuffle;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_put_ShuffleEnabled( ISystemMediaTransportControls2 *iface, boolean value )
++{
++    impl_from_ISystemMediaTransportControls2( iface )->shuffle = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_get_PlaybackRate( ISystemMediaTransportControls2 *iface, DOUBLE *value )
++{
++    *value = impl_from_ISystemMediaTransportControls2( iface )->playback_rate;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_put_PlaybackRate( ISystemMediaTransportControls2 *iface, DOUBLE value )
++{
++    impl_from_ISystemMediaTransportControls2( iface )->playback_rate = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_UpdateTimelineProperties( ISystemMediaTransportControls2 *iface, ISystemMediaTransportControlsTimelineProperties *properties )
++{
++    TRACE( "iface %p, properties %p.\n", iface, properties );
++    return S_OK;
++}
++
++/* Nobody asks for any of these from outside the program. */
++static HRESULT WINAPI media_control2_add_PlaybackPositionChangeRequested( ISystemMediaTransportControls2 *iface,
++        ITypedEventHandler_SystemMediaTransportControls_PlaybackPositionChangeRequestedEventArgs *handler, EventRegistrationToken *token )
++{
++    *token = dummy_token;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_remove_PlaybackPositionChangeRequested( ISystemMediaTransportControls2 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_add_PlaybackRateChangeRequested( ISystemMediaTransportControls2 *iface,
++        ITypedEventHandler_SystemMediaTransportControls_PlaybackRateChangeRequestedEventArgs *handler, EventRegistrationToken *token )
++{
++    *token = dummy_token;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_remove_PlaybackRateChangeRequested( ISystemMediaTransportControls2 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_add_ShuffleEnabledChangeRequested( ISystemMediaTransportControls2 *iface,
++        ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs *handler, EventRegistrationToken *token )
++{
++    *token = dummy_token;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_remove_ShuffleEnabledChangeRequested( ISystemMediaTransportControls2 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_add_AutoRepeatModeChangeRequested( ISystemMediaTransportControls2 *iface,
++        ITypedEventHandler_SystemMediaTransportControls_AutoRepeatModeChangeRequestedEventArgs *handler, EventRegistrationToken *token )
++{
++    *token = dummy_token;
++    return S_OK;
++}
++
++static HRESULT WINAPI media_control2_remove_AutoRepeatModeChangeRequested( ISystemMediaTransportControls2 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static const struct ISystemMediaTransportControls2Vtbl media_control2_vtbl =
++{
++    media_control2_QueryInterface,
++    media_control2_AddRef,
++    media_control2_Release,
++    media_control2_GetIids,
++    media_control2_GetRuntimeClassName,
++    media_control2_GetTrustLevel,
++    media_control2_get_AutoRepeatMode,
++    media_control2_put_AutoRepeatMode,
++    media_control2_get_ShuffleEnabled,
++    media_control2_put_ShuffleEnabled,
++    media_control2_get_PlaybackRate,
++    media_control2_put_PlaybackRate,
++    media_control2_UpdateTimelineProperties,
++    media_control2_add_PlaybackPositionChangeRequested,
++    media_control2_remove_PlaybackPositionChangeRequested,
++    media_control2_add_PlaybackRateChangeRequested,
++    media_control2_remove_PlaybackRateChangeRequested,
++    media_control2_add_ShuffleEnabledChangeRequested,
++    media_control2_remove_ShuffleEnabledChangeRequested,
++    media_control2_add_AutoRepeatModeChangeRequested,
++    media_control2_remove_AutoRepeatModeChangeRequested,
++};
++
+ DEFINE_IINSPECTABLE( media_control_statics, ISystemMediaTransportControlsInterop, struct media_control_statics, IActivationFactory_iface )
+ 
+ static HRESULT WINAPI media_control_statics_GetForWindow( ISystemMediaTransportControlsInterop *iface, HWND window, REFIID riid, void **control )
+@@ -946,7 +1279,9 @@ static HRESULT WINAPI media_control_statics_GetForWindow( ISystemMediaTransportC
+     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+ 
+     impl->ISystemMediaTransportControls_iface.lpVtbl = &media_control_vtbl;
++    impl->ISystemMediaTransportControls2_iface.lpVtbl = &media_control2_vtbl;
+     impl->window = window;
++    impl->playback_rate = 1.0;
+     if (FAILED(hr = weak_reference_source_init( &impl->weak_reference_source,
+                                                 (IUnknown *)&impl->ISystemMediaTransportControls_iface )))
+     {
+@@ -1001,6 +1336,8 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+ 
+     if (!wcscmp( buffer, RuntimeClass_Windows_Media_SystemMediaTransportControls ))
+         IActivationFactory_QueryInterface( media_control_factory, &IID_IActivationFactory, (void **)factory );
++    if (!wcscmp( buffer, L"Windows.Media.SystemMediaTransportControlsTimelineProperties" ))
++        IActivationFactory_QueryInterface( &timeline_factory, &IID_IActivationFactory, (void **)factory );
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
