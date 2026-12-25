@@ -1,0 +1,37 @@
+advapi32-setsecurityinfo-key
+
+SetSecurityInfo() on a registry key that was opened with KEY_WRITE changes its
+security in Windows, that opens the key again with the right it needs. Wine
+refused it. Google's updater does that before it registers itself, and stops
+if it cannot.
+
+diff --git a/dlls/advapi32/security.c b/dlls/advapi32/security.c
+index b6f91af..41fb6d8 100644
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -3094,6 +3094,25 @@ DWORD WINAPI SetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE ObjectType,
+     case SE_WMIGUID_OBJECT:
+     case SE_REGISTRY_KEY:
+         status = NtSetSecurityObject(handle, SecurityInfo, &sd);
++        if (ObjectType == SE_REGISTRY_KEY && (status == STATUS_ACCESS_DENIED || status == STATUS_INVALID_HANDLE))
++        {
++            /* A key opened without the right to change its security, or one of
++             * the roots: Windows opens it again. */
++            REGSAM access = 0;
++            HKEY key;
++
++            if (SecurityInfo & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION))
++                access |= WRITE_OWNER;
++            if (SecurityInfo & DACL_SECURITY_INFORMATION)
++                access |= WRITE_DAC;
++            if (SecurityInfo & SACL_SECURITY_INFORMATION)
++                access |= ACCESS_SYSTEM_SECURITY;
++            if (!RegCreateKeyExW(handle, NULL, 0, NULL, 0, access, NULL, &key, NULL))
++            {
++                status = NtSetSecurityObject(key, SecurityInfo, &sd);
++                RegCloseKey(key);
++            }
++        }
+         break;
+ 
+     default:

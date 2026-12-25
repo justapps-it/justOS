@@ -226,7 +226,7 @@ extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
             if pic::is_spurious(irq) {
                 return;
             }
-            crate::dev::irq::dispatch(irq);
+            crate::task::in_interrupt(|| crate::dev::irq::dispatch(irq));
             pic::eoi(irq);
             if irq == 0 {
                 crate::task::timer_tick(frame.is_user());
@@ -236,7 +236,7 @@ extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
         VEC_SYSCALL => crate::task::syscall(frame),
         v if v as u64 == super::syscall::VEC_LINUX => crate::linux::syscall(frame),
         crate::dev::irq::MSI_FIRST..=crate::dev::irq::MSI_LAST => {
-            crate::dev::irq::dispatch_msi(vector);
+            crate::task::in_interrupt(|| crate::dev::irq::dispatch_msi(vector));
             super::apic::eoi();
         }
         super::smp::VEC_TIMER => {
@@ -248,6 +248,7 @@ extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
             }
             crate::user::check_kill(frame);
         }
+        super::smp::VEC_CALL => super::apic::eoi(),
         super::smp::VEC_TLB => {
             super::smp::service();
             super::apic::eoi();

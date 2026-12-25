@@ -248,7 +248,7 @@ La metà bassa appartiene al programma in esecuzione.
 | Parte | File | Cosa fa |
 |---|---|---|
 | CPU | `arch/` | GDT con TSS per processore, IDT, PIC 8259 rimappato a 32–47, PIT a 1 kHz, avvio degli altri processori (`smp.rs`) |
-| scheduler | `task.rs` | thread del kernel su tutti i processori, round-robin preemptivo (10 ms), code di attesa, sleep |
+| scheduler | `task.rs` | thread del kernel su tutti i processori, round-robin preemptivo (10 ms), code di attesa, sleep; chi viene svegliato parte subito su un processore libero ([sotto](#il-risveglio-dei-thread)) |
 | sincronizzazione | `sync.rs` | `IrqLock` (spinlock con interruzioni spente), `Mutex` (cede il processore mentre aspetta) |
 | console | `console/` | terminale con sequenze ANSI su framebuffer, VGA testo e porta seriale; giornale di sistema; con la grafica attiva è una griglia mostrata dalla finestra Terminale |
 | giornale su disco | `syslog.rs` | copia il giornale in `sys:/system/log` e tiene quello dell'ultima sessione (vedi sotto) |
@@ -282,6 +282,22 @@ gestore di interruzione, con in mano lo scheduler) ci riescono solo gli altri
 processori, e non se si è fermato il primo, che tiene l'orologio e le
 interruzioni dei dischi: allora restano le righe fino a due secondi prima.
 Dal Terminale: `log previous` e `log crash`.
+
+### Il risveglio dei thread
+
+Un thread che diventa pronto è annunciato a un
+processore che non fa niente (`Sched::announce`): questo, se è un'interruzione
+a svegliarlo e il processore era fermo; altrimenti quello su cui il thread ha
+girato per ultimo, o uno qualsiasi, con un'interruzione (`VEC_CALL`) che lo
+toglie da `hlt`. Senza, il thread aspetterebbe il prossimo tick (fino a 1 ms).
+Chi sveglia un altro e subito si ferma ad aspettare la risposta (un programma
+Windows e il server di Wine) non chiama nessuno: l'altro gira sullo stesso
+processore appena si libera. Lo si aspetta da un thread che ha fatto così le
+ultime volte (`HAND_OVER`); se poi continua a lavorare, il tick rimedia. In una
+macchina virtuale, dove fermare un processore costa decine di microsecondi, chi
+ha avuto una pausa breve guarda ancora 100 µs prima di fermarsi (`Idle`). La
+misura è `scripts/linux/wake-test.c`: su QEMU senza KVM da 490 a 90 µs quando
+chi sveglia continua a lavorare, 27 µs andata e ritorno.
 
 ### ACPI e AML
 

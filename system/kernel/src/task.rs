@@ -3,7 +3,9 @@
 //! Preemptive round robin over every processor: one queue of ready threads
 //! that each processor takes from, and a 10 ms slice per thread. Threads
 //! sleep with [`sleep_ms`], wait for events with [`WaitQueue`], and end with
-//! [`exit`] (or by returning). Each processor has an idle thread of its own.
+//! [`exit`] (or by returning). Each processor has an idle thread of its own;
+//! a thread that becomes ready is announced to a processor in its idle thread
+//! ([`Sched::announce`]), so it does not wait for the next tick there.
 //!
 //! A thread switched away from is handed to the next thread on the same
 //! processor ([`after_switch`]): only once its registers are saved can it be
@@ -65,6 +67,12 @@ struct Thread {
     user_ticks: u64,
     /// Times a processor switched to it.
     runs: u64,
+    /// The processor it ran on last: its data may still be in the caches.
+    last_cpu: usize,
+    /// When it first woke another thread since it runs (ns; 0: it did not),
+    /// and how many times in a row it stopped soon after ([`HAND_OVER`]).
+    woke_at: u64,
+    hands_over: u32,
     /// Address space (0 = kernel only).
     cr3: u64,
     /// The process this thread belongs to (0 = kernel).
@@ -105,6 +113,9 @@ impl Thread {
             cpu_ticks: 0,
             user_ticks: 0,
             runs: 0,
+            last_cpu: 0,
+            woke_at: 0,
+            hands_over: 0,
             cr3: 0,
             pid: 0,
             fs_base: 0,
@@ -170,6 +181,56 @@ impl Sched {
         self.threads.get(&tid).is_some_and(|t| t.state == State::Ready && !t.on_cpu && allowed_on(t, cpu))
     }
 
+    /// The thread `tid` became ready: a processor with nothing to do is told
+    /// (this one if it is idle, as an interrupt on it found it; else the one
+    /// the thread ran on last; else any). With all of them busy the thread
+    /// waits for its turn.
+    fn announce(&self, tid: Tid) {
+        let me = smp::this_cpu();
+        let Some(t) = self.threads.get(&tid) else { return };
+        let free = |&c: &usize| {
+            let p = &self.cpus[c];
+            p.idle != 0 && p.current == p.idle && smp::is_online(c) && allowed_on(t, c) && !CALLED[c].load(Ordering::SeqCst)
+        };
+        let Some(cpu) = [me, t.last_cpu].into_iter().chain(0..smp::started()).find(free) else { return };
+        CALLED[cpu].store(true, Ordering::SeqCst);
+        if cpu != me && !WATCHING[cpu].load(Ordering::SeqCst) {
+            smp::call(cpu);
+        }
+    }
+
+    /// The running thread woke `tid`. One that asks and waits for the answer
+    /// stops right after: the other then runs here at once, with the data in
+    /// this processor's cache, sooner than another processor can start. That
+    /// is what is expected of a thread that did so the last times; any other
+    /// goes on working, so another processor is told.
+    fn announce_by_thread(&mut self, tid: Tid) {
+        let me = smp::this_cpu();
+        let (cur, idle) = (self.cpus[me].current, self.cpus[me].idle);
+        if cur != idle && !IN_IRQ[me].load(Ordering::Relaxed) {
+            if let Some(t) = self.threads.get_mut(&cur) {
+                if t.woke_at == 0 {
+                    t.woke_at = crate::time::uptime_ns();
+                }
+                if t.hands_over >= HAND_OVER {
+                    UNTOLD[me].store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+        self.announce(tid);
+    }
+
+    /// Tells the idle processors of the threads [`Self::announce_by_thread`]
+    /// kept for this one.
+    fn announce_untold(&self, me: usize) {
+        if UNTOLD[me].swap(false, Ordering::Relaxed) {
+            for &tid in &self.ready {
+                self.announce(tid);
+            }
+        }
+    }
+
     /// Takes the next thread `cpu` may run from the ready queue. Threads it
     /// may not run (yet) stay queued.
     fn pick(&mut self, cpu: usize) -> Option<Tid> {
@@ -185,6 +246,39 @@ impl Sched {
         None
     }
 }
+
+/// An idle processor has a thread to take from the ready queue.
+static CALLED: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+
+/// How many times in a row a thread has to stop soon after it woke another to
+/// be expected to again, and what soon is.
+const HAND_OVER: u32 = 2;
+const HAND_OVER_NS: u64 = 50_000;
+
+/// A processor has threads in the ready queue that no other was told of.
+static UNTOLD: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+
+/// A processor is in a device's interrupt: what is woken there is not the
+/// running thread's doing.
+static IN_IRQ: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+
+/// Runs a device's interrupt handler (interrupts are off).
+pub fn in_interrupt(handler: impl FnOnce()) {
+    let me = smp::this_cpu();
+    IN_IRQ[me].store(true, Ordering::Relaxed);
+    handler();
+    IN_IRQ[me].store(false, Ordering::Relaxed);
+}
+
+/// An idle processor looks at [`CALLED`] by itself for now: it needs no
+/// interrupt to see it.
+static WATCHING: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+
+/// In a virtual machine, stopping a processor and starting it again takes the
+/// hypervisor's work, tens of microseconds; two programs that answer each
+/// other would pay it at every turn. There a processor whose last pause was
+/// shorter than this watches for as long before it stops.
+const WATCH_NS: u64 = 100_000;
 
 static SCHED: IrqLock<Sched> = IrqLock::new(Sched {
     threads: BTreeMap::new(),
@@ -363,8 +457,59 @@ pub fn start_cpu(cpu: usize, stack: u64, pages: u64) {
 }
 
 unsafe extern "C" fn idle_main(_: *mut c_void) {
+    let mut idle = Idle::new();
     loop {
-        cpu::enable_and_halt();
+        idle.turn();
+    }
+}
+
+/// What a processor does in its idle thread.
+pub struct Idle {
+    /// When it ran out of threads (ns, [`crate::time::uptime_ns`]).
+    since: u64,
+    /// Whether stopping it is dear here, and its last pause was short.
+    virtual_cpu: bool,
+    short: bool,
+}
+
+impl Default for Idle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Idle {
+    pub fn new() -> Idle {
+        let virtual_cpu = cpu::hypervisor(&mut [0u8; 12]).is_some() && !cpu::emulated();
+        Idle { since: crate::time::uptime_ns(), virtual_cpu, short: false }
+    }
+
+    /// Stops the processor until something happens, and runs the thread it
+    /// was called for, if any. Interrupts are on when it returns.
+    pub fn turn(&mut self) {
+        cpu::disable_irq();
+        let me = smp::this_cpu();
+        let called = || CALLED[me].load(Ordering::SeqCst);
+        if !called() && self.virtual_cpu && core::mem::take(&mut self.short) {
+            WATCHING[me].store(true, Ordering::SeqCst);
+            cpu::enable_irq();
+            while !called() && crate::time::uptime_ns() - self.since < WATCH_NS {
+                for _ in 0..16 {
+                    cpu::relax();
+                }
+            }
+            cpu::disable_irq();
+            WATCHING[me].store(false, Ordering::SeqCst);
+        }
+        if !called() {
+            // An interrupt that calls from here on ends the halt.
+            cpu::enable_and_halt();
+            return;
+        }
+        self.short = crate::time::uptime_ns() - self.since < WATCH_NS;
+        schedule();
+        self.since = crate::time::uptime_ns();
+        cpu::enable_irq();
     }
 }
 
@@ -403,6 +548,7 @@ fn spawn_sized(name: &str, entry: Entry, arg: *mut c_void, cr3: u64, pid: u32, s
     s.threads.insert(tid, Box::new(t));
     if !suspended {
         s.ready.push_back(tid);
+        s.announce(tid);
     }
     Some(tid)
 }
@@ -442,8 +588,15 @@ fn after_switch() {
         t.on_cpu = false;
         match t.state {
             State::Dead => s.threads.remove(&prev),
-            State::Ready if requeue => {
-                s.ready.push_back(prev);
+            State::Ready => {
+                if requeue {
+                    s.ready.push_back(prev);
+                }
+                // (Not requeued: woken while its registers were being
+                // saved, so whoever was called then could not take it.)
+                if prev != s.cpus[me].idle {
+                    s.announce(prev);
+                }
                 None
             }
             _ => None,
@@ -476,17 +629,25 @@ fn schedule() {
                 s.threads.get_mut(&cur).unwrap().state = State::Ready;
             }
             let stay = requeue && s.threads.get(&cur).is_some_and(|t| allowed_on(t, me));
+            if let Some(t) = s.threads.get_mut(&cur).filter(|t| t.woke_at != 0) {
+                let soon = !requeue && crate::time::uptime_ns() - t.woke_at < HAND_OVER_NS;
+                t.hands_over = if soon { t.hands_over.saturating_add(1) } else { 0 };
+                t.woke_at = 0;
+            }
+            CALLED[me].store(false, Ordering::SeqCst);
             let next = match s.pick(me) {
                 Some(t) => t,
                 None if stay => cur,
                 None => idle,
             };
+            s.announce_untold(me);
             s.cpus[me].slice = SLICE_TICKS;
             s.cpus[me].overtime = 0;
             OVERDUE[me].store(false, Ordering::Relaxed);
             let n = s.threads.get_mut(&next).unwrap();
             n.state = State::Running;
             n.on_cpu = true;
+            n.last_cpu = me;
             if next == cur {
                 None
             } else {
@@ -589,8 +750,10 @@ pub fn sleep_ms(ms: u64) {
 /// Called by the system timer interrupt (on the first processor); `user`:
 /// it came while a program ran (not the kernel).
 pub fn timer_tick(user: bool) {
-    crate::time::tick();
-    crate::dev::input::tick();
+    in_interrupt(|| {
+        crate::time::tick();
+        crate::dev::input::tick();
+    });
     tick(true, user);
 }
 
@@ -635,9 +798,17 @@ fn tick(wake_sleepers: bool, user: bool) {
                 s.sleepers.swap_remove(i);
                 s.threads.get_mut(&tid).unwrap().state = State::Ready;
                 s.ready.push_back(tid);
+                s.announce(tid);
             } else {
                 i += 1;
             }
+        }
+        if UNTOLD[me].load(Ordering::Relaxed) {
+            // It went on working after all.
+            if let Some(t) = s.threads.get_mut(&cur) {
+                t.hands_over = 0;
+            }
+            s.announce_untold(me);
         }
         let c = &mut s.cpus[me];
         c.slice = c.slice.saturating_sub(1);
@@ -752,6 +923,7 @@ pub fn wake(tid: Tid) {
         if t.state == State::Blocked || t.state == State::Sleeping {
             t.state = State::Ready;
             s.ready.push_back(tid);
+            s.announce_by_thread(tid);
         } else {
             t.wake_pending = true;
         }
@@ -769,7 +941,10 @@ pub fn wake_process(pid: u32) {
             woken.push(t.tid);
         }
     }
-    s.ready.extend(woken);
+    for tid in woken {
+        s.ready.push_back(tid);
+        s.announce(tid);
+    }
 }
 
 /// Forgets wake-ups that came before: the start of a [`park`] wait.

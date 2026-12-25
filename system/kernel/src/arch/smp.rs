@@ -35,6 +35,9 @@ pub const MAX_CPUS: usize = 16;
 pub const VEC_TIMER: u8 = 0xF0;
 /// "Flush your TLB."
 pub const VEC_TLB: u8 = 0xF1;
+/// Calls a processor in its idle thread: a thread waits for it. The handler
+/// has nothing to do, the interrupt ends the halt ([`crate::task::Idle`]).
+pub const VEC_CALL: u8 = 0xF2;
 
 /// Where the start-up code runs (below 1 MiB, never handed out by the
 /// frame allocator), followed by its page tables.
@@ -220,6 +223,21 @@ pub fn service() {
         me.flush_done.store(asked, Ordering::Release);
     }
     cpu::irq_restore(irq);
+}
+
+/// Calls processor `index` out of its halt.
+pub fn call(index: usize) {
+    apic::send_to(CPUS[index].apic_id.load(Ordering::Relaxed), VEC_CALL);
+}
+
+/// Whether processor `index` runs threads.
+pub fn is_online(index: usize) -> bool {
+    CPUS[index].online.load(Ordering::Acquire)
+}
+
+/// How many processors were started (with the first).
+pub fn started() -> usize {
+    STARTED.load(Ordering::Acquire)
 }
 
 /// Makes every processor forget the kernel mappings it has cached (after
@@ -484,11 +502,12 @@ fn go_online(index: usize) -> ! {
     CPUS[index].online.store(true, Ordering::Release);
     ONLINE.fetch_add(1, Ordering::AcqRel);
     // This is now the processor's idle thread.
+    let mut idle = crate::task::Idle::new();
     loop {
         if PARK.load(Ordering::Acquire) {
             park_here(index);
         }
-        cpu::enable_and_halt();
+        idle.turn();
     }
 }
 

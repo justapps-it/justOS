@@ -1,0 +1,25 @@
+combase-local-service-params
+
+What a COM server that is a service is started with is in the AppID's
+ServiceParameters value; ServiceParams, that was read, is nothing's. Google's
+updater looks at it to know that it is started for COM, and ends without it.
+
+diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
+index 8a46b51..e6debbd 100644
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -451,12 +451,12 @@ static HRESULT create_local_service(REFCLSID rclsid)
+          *        REG_MULTI_SZ here, but it's a REG_SZ for the services
+          *        that I'm interested in for the moment.
+          */
+-        r = RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, NULL, &sz);
++        r = RegQueryValueExW(hkey, L"ServiceParameters", NULL, &type, NULL, &sz);
+         if (r == ERROR_SUCCESS && type == REG_SZ && sz)
+         {
+             args[0] = calloc(1, sz);
+             num_args++;
+-            RegQueryValueExW(hkey, L"ServiceParams", NULL, &type, (LPBYTE)args[0], &sz);
++            RegQueryValueExW(hkey, L"ServiceParameters", NULL, &type, (LPBYTE)args[0], &sz);
+         }
+         r = start_local_service(buf, num_args, (LPCWSTR *)args);
+         if (r != ERROR_SUCCESS)
