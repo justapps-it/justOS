@@ -29,6 +29,8 @@ serial ./sh -c "echo logs; find /home/.wine/drive_c/windows/temp /home/.wine/dri
 wait 10
 serial ./sh -c "echo bad; find /home/.wine/drive_c/windows/temp /home/.wine/drive_c/users -name '*.log' -size +0 | while read f; do echo file-$f; tr -d '\000' < $f | grep -a -i -E 'error|fail|unexpected|exception|0x8|hresult' | cut -c1-700 | tail -n 70; done"
 wait 30
+serial ./sh -c "echo whole; find /home/.wine/drive_c/users -name '*.log' -size +0 | while read f; do tr -d '\000' < $f | grep -a -E 'OfficeVirtRegistration|TaskExecutionThreadProc|DoHandleWorkerException|AppV|ISV|irtual' | grep -a -v AppXManifest | tail -n 60 | fold -w 280; done"
+wait 40
 serial ./sh -c "echo ends; find /home/.wine/drive_c/windows/temp /home/.wine/drive_c/users -name '*.log' -size +0 | while read f; do echo file-$f; tr -d '\000' < $f | cut -c1-500 | tail -n 25; done"
 wait 30
 serial ./sh -c "echo wine; ls -l /home/off.log; grep -a -E 'err:|fixme:' /home/off.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 260"

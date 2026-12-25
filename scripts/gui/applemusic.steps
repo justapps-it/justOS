@@ -15,6 +15,9 @@ serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\applemusic.msixbundle'; echo msix-$M=$?"
 until 400 msix-exit=
 wait 5
+# The classes of Windows its own files name, and that no library here has.
+serial ./sh -c "cd '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*; export LC_ALL=C; cat AppleMusic.exe AMPLibraryAgent.exe AMP*.dll AuthKitWin.dll CFNetwork.dll CoreFP.dll AppleMediaServicesKit.dll StoreKit*.dll 2>/dev/null | grep -a -o -P 'W\x00i\x00n\x00d\x00o\x00w\x00s\x00\.\x00([A-Za-z0-9.]\x00)+' | tr -d '\000' | sort -u > /home/named.txt; grep -a -o -i 'ActivatableClassId.*\]' /home/.wine/system.reg | tr -d ']' | sed 's/.*[\\]//' | sort -u > /home/known.txt; echo wanted $(wc -l < /home/named.txt) of $(wc -l < /home/known.txt); comm -23 /home/named.txt /home/known.txt; echo wanted-$M"
+until 120 wanted-exit
 serial export WINEDEBUG=err+all,fixme+all,trace+loaddll,warn+module,warn+combase,trace+process,trace+seh
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am.log 2>&1; echo am-$M=$?" &
 wait 90
