@@ -1,0 +1,119 @@
+winui3-windows-zz-t-single-glyph
+
+gdi32 and usp10: ScriptSubstituteSingleGlyph, one glyph for another by a
+feature of the font. WinUI 3's edit controls import it, and a program that
+called it ended.
+
+diff --git a/dlls/gdi32/gdi32.spec b/dlls/gdi32/gdi32.spec
+index a02b70d..f7649b6 100644
+--- a/dlls/gdi32/gdi32.spec
++++ b/dlls/gdi32/gdi32.spec
+@@ -572,7 +572,7 @@
+ @ stdcall ScriptString_pLogAttr(ptr)
+ @ stdcall ScriptString_pSize(ptr)
+ @ stdcall ScriptString_pcOutChars(ptr)
+-# @ stub ScriptSubstituteSingleGlyph
++@ stdcall ScriptSubstituteSingleGlyph(long ptr ptr long long long long long ptr)
+ @ stdcall ScriptTextOut(ptr ptr long long long ptr ptr ptr long ptr long ptr ptr ptr)
+ @ stdcall ScriptXtoCP(long long long ptr ptr ptr ptr ptr ptr)
+ @ stub SelectBrushLocal
+diff --git a/dlls/gdi32/uniscribe/shape.c b/dlls/gdi32/uniscribe/shape.c
+index baee7e3..afc29a1 100644
+--- a/dlls/gdi32/uniscribe/shape.c
++++ b/dlls/gdi32/uniscribe/shape.c
+@@ -3571,3 +3571,29 @@ HRESULT SHAPE_GetFontFeatureTags( HDC hdc, ScriptCache *psc,
+         *pcTags = 0;
+     return hr;
+ }
++
++/* One glyph for another, by a feature of the font: small capitals, old figures. */
++HRESULT SHAPE_SubstituteSingleGlyph( HDC hdc, ScriptCache *psc, OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys,
++                                     OPENTYPE_TAG tagFeature, WORD glyph, WORD *out )
++{
++    LoadedFeature *feature = NULL;
++    OPENTYPE_TAG tag;
++    int i, count;
++
++    *out = glyph;
++    load_ot_tables(hdc, psc);
++    if (!psc->GSUB_Table) return S_OK;
++
++    OpenType_GetFontFeatureTags(psc, tagScript, tagLangSys, FALSE, tagFeature, FEATURE_GSUB_TABLE, 1, &tag, &count, &feature);
++    if (!feature) return S_OK; /* the font does not have it: the glyph stays */
++    for (i = 0; i < feature->lookup_count; i++)
++    {
++        WORD glyphs[64] = { glyph };
++
++        count = 1;
++        if (OpenType_apply_GSUB_lookup(psc->GSUB_Table, feature->lookups[i], glyphs, 0, 1, &count) == GSUB_E_NOGLYPH) continue;
++        if (count == 1) *out = glyphs[0];
++        break;
++    }
++    return S_OK;
++}
+diff --git a/dlls/gdi32/uniscribe/usp10.c b/dlls/gdi32/uniscribe/usp10.c
+index 2880a5f..c9afa2b 100644
+--- a/dlls/gdi32/uniscribe/usp10.c
++++ b/dlls/gdi32/uniscribe/usp10.c
+@@ -4052,6 +4052,21 @@ HRESULT WINAPI ScriptGetFontFeatureTags( HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANAL
+     return SHAPE_GetFontFeatureTags(hdc, (ScriptCache *)*psc, psa, tagScript, tagLangSys, cMaxTags, pFeatureTags, pcTags);
+ }
+ 
++HRESULT WINAPI ScriptSubstituteSingleGlyph( HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa, OPENTYPE_TAG tagScript,
++        OPENTYPE_TAG tagLangSys, OPENTYPE_TAG tagFeature, LONG lParameter, WORD wGlyphId, WORD *pwOutGlyphId )
++{
++    HRESULT hr;
++
++    TRACE("(%p, %p, %p, %s, %s, %s, %ld, 0x%04x, %p)\n", hdc, psc, psa, debugstr_an((char *)&tagScript, 4),
++          debugstr_an((char *)&tagLangSys, 4), debugstr_an((char *)&tagFeature, 4), lParameter, wGlyphId, pwOutGlyphId);
++
++    if (!pwOutGlyphId) return E_INVALIDARG;
++    if ((hr = init_script_cache( hdc, psc )) != S_OK) return hr;
++    *pwOutGlyphId = wGlyphId;
++    if (!lParameter) return S_OK; /* the feature is off */
++    return SHAPE_SubstituteSingleGlyph( hdc, (ScriptCache *)*psc, tagScript, tagLangSys, tagFeature, wGlyphId, pwOutGlyphId );
++}
++
+ HRESULT WINAPI ScriptGetFontAlternateGlyphs( HDC hdc, SCRIPT_CACHE *sc, SCRIPT_ANALYSIS *sa, OPENTYPE_TAG tag_script, OPENTYPE_TAG tag_langsys, OPENTYPE_TAG tag_feature,
+                  WORD id, int size, WORD *list, int *count )
+ {
+diff --git a/dlls/gdi32/uniscribe/usp10_internal.h b/dlls/gdi32/uniscribe/usp10_internal.h
+index d144647..3b18cae 100644
+--- a/dlls/gdi32/uniscribe/usp10_internal.h
++++ b/dlls/gdi32/uniscribe/usp10_internal.h
+@@ -280,6 +280,8 @@ HRESULT SHAPE_GetFontScriptTags(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
+ HRESULT SHAPE_GetFontLanguageTags(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
+                                   OPENTYPE_TAG tagScript, int cMaxTags,
+                                   OPENTYPE_TAG *pLangSysTags, int *pcTags);
++HRESULT SHAPE_SubstituteSingleGlyph(HDC hdc, ScriptCache *psc, OPENTYPE_TAG tagScript,
++        OPENTYPE_TAG tagLangSys, OPENTYPE_TAG tagFeature, WORD glyph, WORD *out);
+ HRESULT SHAPE_GetFontFeatureTags(HDC hdc, ScriptCache *psc, SCRIPT_ANALYSIS *psa,
+                                  OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys,
+                                  int cMaxTags, OPENTYPE_TAG *pFeatureTags, int *pcTags);
+diff --git a/dlls/usp10/usp10.spec b/dlls/usp10/usp10.spec
+index 70bce16..3e25d8b 100644
+--- a/dlls/usp10/usp10.spec
++++ b/dlls/usp10/usp10.spec
+@@ -36,7 +36,7 @@
+ @ stdcall ScriptString_pLogAttr(ptr) gdi32.ScriptString_pLogAttr
+ @ stdcall ScriptString_pSize(ptr) gdi32.ScriptString_pSize
+ @ stdcall ScriptString_pcOutChars(ptr) gdi32.ScriptString_pcOutChars
+-@ stdcall ScriptSubstituteSingleGlyph() gdi32.ScriptSubstituteSingleGlyph
++@ stdcall ScriptSubstituteSingleGlyph(long ptr ptr long long long long long ptr) gdi32.ScriptSubstituteSingleGlyph
+ @ stdcall ScriptTextOut(ptr ptr long long long ptr ptr ptr long ptr long ptr ptr ptr) gdi32.ScriptTextOut
+ @ stdcall ScriptXtoCP(long long long ptr ptr ptr ptr ptr ptr) gdi32.ScriptXtoCP
+ @ stdcall UspAllocCache() gdi32.UspAllocCache
+diff --git a/include/usp10.h b/include/usp10.h
+index 00f2fc2..e1b301d 100644
+--- a/include/usp10.h
++++ b/include/usp10.h
+@@ -243,6 +243,9 @@ HRESULT WINAPI ScriptItemizeOpenType(const WCHAR *pwcInChars, int cInChars, int
+         OPENTYPE_TAG *pScriptTags, int *pcItems);
+ HRESULT WINAPI ScriptGetCMap(HDC hdc, SCRIPT_CACHE *psc, const WCHAR *pwcInChars, int cChars,
+                              DWORD dwFlags, WORD *pwOutGlyphs);
++HRESULT WINAPI ScriptSubstituteSingleGlyph(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa,
++        OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys, OPENTYPE_TAG tagFeature, LONG lParameter,
++        WORD wGlyphId, WORD *pwOutGlyphId);
+ HRESULT WINAPI ScriptGetFontFeatureTags(HDC hdc, SCRIPT_CACHE *psc, SCRIPT_ANALYSIS *psa,
+         OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys, int cMaxTags, OPENTYPE_TAG *pFeatureTags,
+         int *pcTags);
