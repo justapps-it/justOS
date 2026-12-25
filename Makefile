@@ -169,7 +169,7 @@ comma    := ,
 # kept apart, so that the image and the tests' image (without Wine) do not
 # undo each other's, even when make builds both at once (make -j image
 # test). With Wine the image needs room for the files (0.7 GiB, 0.3 of
-# them Wine's DLLs, without their debugging sections: tools/linux/pestrip.py)
+# them Wine's DLLs, without their symbols: tools/linux/pestrip.py)
 # and for the C: drive Wine makes at its first start, which copies the DLLs
 # again (335 MiB more, measured): 5 GiB leaves about 3.9 GiB for the user's
 # files and the programs of the store after that.
@@ -328,7 +328,7 @@ root: live-root $(LINUX)/usr/PACKAGES
 	# Venus (Vulkan on virtio-gpu) from Mesa 26: Debian's (Mesa 25.0) lacks
 	# what DXVK needs, which then draws with the processor.
 	sh tools/linux/mesavenus.sh $(ROOT) $(BUILD)/mesavenus
-	# Wine's Windows DLLs without what is left of debugging sections: they
+	# Wine's Windows DLLs without their symbols: they
 	# are copied again into every C: drive.
 	if [ -d $(ROOT)/usr/lib/x86_64-linux-gnu/wine ]; then tools/linux/pestrip.py $(ROOT)/usr/lib/x86_64-linux-gnu/wine; fi
 	# The alternatives the scripts of debianutils and mawk would register.

@@ -284,8 +284,8 @@ fn expected() -> u64 {
 }
 
 /// A new prefix takes about this much (in percent) of the size of the
-/// Windows programs Wine ships (measured on Wine 10, its DLLs without
-/// their debugging sections: 335 MiB for 283).
+/// Windows programs Wine ships: they are copied, and the registry, the
+/// typefaces and the shortcuts are about 50 MiB more (Wine 11).
 const ESTIMATE_PERCENT: u64 = 118;
 
 /// The work of a preparation, on its own thread.

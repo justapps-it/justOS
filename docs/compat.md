@@ -558,17 +558,18 @@ Start, che diventa `Notepad++.desktop` (quindi una voce del launcher) e che
 (`CreateFileW`/`FindFirstFileW` con «caffè àèìòù 日本.txt») e tornano
 uguali. Non provati: un MSI a 32 bit vero e proprio.
 
-**Quanto spazio.** Debian costruisce le DLL di Wine con le informazioni di
-debug dentro: 1302 MiB, di cui 1019 servono solo a un debugger. Quando si
-costruisce l'immagine `tools/linux/pestrip.py` toglie quelle sezioni, che
-sono sempre le ultime del file, e lascia uguale tutto il resto, compreso il
+**Quanto spazio.** Wine si costruisce senza informazioni di debug
+(`tools/linux/winebuild.sh`), ma ogni file di Windows ha in fondo la tabella
+di tutti i suoi simboli, che serve solo a un debugger ed è quasi metà del totale:
+`tools/linux/pestrip.py` la toglie, e lascia uguale tutto il resto, compreso il
 segno «Wine builtin DLL» con cui Wine riconosce le proprie (`strip` e
-`objcopy` lo riscriverebbero). Le DLL restano 283 MiB. Accanto ci sono
+`objcopy` lo riscriverebbero). Le DLL, a 64 e a 32 bit, passano da 550 a circa 340 MiB.
+Accanto ci sono
 431 MiB di Wine Mono e Wine Gecko, circa 220 MiB di Mesa (soprattutto LLVM,
 per llvmpipe e lavapipe) e 7 MiB di caratteri Liberation, Carlito e
 Caladea. Il disco `C:` che Wine prepara al primo avvio copia le DLL in
 `system32` e `syswow64` (Mono e Gecko no: Wine li usa dalla loro
-cartella): 335 MiB scritti invece di 1,4 GiB, e la preparazione dura meno.
+cartella), quindi quello che si toglie si risparmia due volte.
 L'immagine resta da 5 GiB: dopo restano circa 3 GiB per i file dell'utente
 e i programmi dello store. `make SIZE=8G` la fa più grande.
 

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Takes the debugging information out of Wine's Windows DLLs and programs.
+"""Takes out of Wine's Windows DLLs and programs what only a debugger reads.
 
-Debian builds Wine's PE files (lib/x86_64-linux-gnu/wine/*-windows) with
-DWARF sections, 812 of their 1302 MiB. Wine never reads them, but the
-first start of a Windows program copies all those files into the C: drive
-(winprep), so they were written to the disk twice: 1.4 GiB at the first
-start instead of half a GiB.
+What Wine's PE files (lib/x86_64-linux-gnu/wine/*-windows) are linked with
+beside their code: the table of all their symbols, which is half of them,
+and the DWARF sections if they were built with -g. Wine never reads those,
+but the first start of a Windows program copies all the files into the C:
+drive (winprep), so they would be written to the disk twice.
 
-The sections go only when they are the file's last ones (they always are
-in Debian's files): everything before them stays byte for byte, the DOS
+They go only when they are the file's last things: everything before them stays byte for byte, the DOS
 header with Wine's "Wine builtin DLL" mark included (strip and objcopy
 rewrite it, and Wine would take its own DLLs for native ones). Then the
 headers say so: fewer sections, a smaller image, no COFF symbols; the
@@ -16,7 +15,7 @@ long section names that remain (".eh_frame") keep a string table of their
 own after the last section.
 
 Usage: pestrip.py <folder>...   (every file under them, in place; files
-that are not PE, or have no such sections, are left as they are)
+that are not PE, or have nothing of that, are left as they are)
 """
 import os
 import struct
@@ -24,7 +23,7 @@ import sys
 
 
 def strip(d):
-    """The file without its trailing .debug sections, or None."""
+    """The file without its trailing .debug sections and symbols, or None."""
     if len(d) < 0x40 or d[:2] != b"MZ":
         return None
     pe = struct.unpack_from("<I", d, 0x3C)[0]
@@ -52,9 +51,15 @@ def strip(d):
     keep = len(secs)
     while keep and secs[keep - 1][0].startswith(b".debug"):
         keep -= 1
-    if keep == len(secs) or any(s[0].startswith(b".debug") for s in secs[:keep]):
+    if (keep == len(secs) and not nsym) or any(s[0].startswith(b".debug") for s in secs[:keep]):
         return None
     end = max((rp + rs for (_, _, _, rp, rs) in secs[:keep] if rs), default=0)
+    if keep == len(secs):
+        # Only the symbols and their names come after the sections.
+        if symp < end or strtab + 4 > len(d) or any(d[end:symp]):
+            return None
+        if any(d[strtab + struct.unpack_from("<I", d, strtab)[0]:]):
+            return None
     # Nothing after the kept sections may be needed: a certificate table
     # (data directory 4, a file offset) would be cut off.
     ndirs = struct.unpack_from("<I", d, opt + (92 if magic == 0x10B else 108))[0]

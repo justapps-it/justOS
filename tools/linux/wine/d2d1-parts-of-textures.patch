@@ -1,0 +1,183 @@
+d2d1-parts-of-textures
+
+Direct2D draws on a surface that is one part of a texture (a mip level or a
+slice, from IDXGIResource1::CreateSubresourceSurface): such a surface is not
+the texture and tells which one it is of by IDXGISurface2::GetResource. The
+compositor of WinUI 3 makes its targets so, and with them refused drew
+nothing at all: its windows were black.
+
+diff --git a/dlls/d2d1/bitmap.c b/dlls/d2d1/bitmap.c
+index 07a1797..b703465 100644
+--- a/dlls/d2d1/bitmap.c
++++ b/dlls/d2d1/bitmap.c
+@@ -412,12 +412,78 @@ bool d2d_bitmap_is_format_supported(DXGI_FORMAT format)
+     return false;
+ }
+ 
++/* The resource a surface is of. That of one part of a texture (a mip level, a
++ * slice) is not the texture itself, and says which part it is. */
++static HRESULT d2d_surface_get_resource(IDXGISurface *surface, REFIID iid, void **resource, UINT *part)
++{
++    IDXGISurface2 *surface2;
++    HRESULT hr;
++
++    *part = 0;
++    if (SUCCEEDED(hr = IDXGISurface_QueryInterface(surface, iid, resource)))
++        return hr;
++    if (FAILED(IDXGISurface_QueryInterface(surface, &IID_IDXGISurface2, (void **)&surface2)))
++        return hr;
++    hr = IDXGISurface2_GetResource(surface2, iid, resource, part);
++    IDXGISurface2_Release(surface2);
++    return hr;
++}
++
++/* Part 0 of a texture that has no other needs nothing said. */
++static BOOL d2d_get_part_views(ID3D11Resource *resource, UINT part, DXGI_FORMAT format,
++        D3D11_RENDER_TARGET_VIEW_DESC *rtv, D3D11_SHADER_RESOURCE_VIEW_DESC *srv)
++{
++    D3D11_TEXTURE2D_DESC desc;
++    ID3D11Texture2D *texture;
++    UINT mip, slice;
++
++    if (FAILED(ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void **)&texture)))
++        return FALSE;
++    ID3D11Texture2D_GetDesc(texture, &desc);
++    ID3D11Texture2D_Release(texture);
++    if (desc.SampleDesc.Count > 1 || (desc.MipLevels == 1 && desc.ArraySize == 1))
++        return FALSE;
++    mip = part % desc.MipLevels;
++    slice = part / desc.MipLevels;
++
++    memset(rtv, 0, sizeof(*rtv));
++    rtv->Format = format;
++    rtv->ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
++    rtv->Texture2DArray.MipSlice = mip;
++    rtv->Texture2DArray.FirstArraySlice = slice;
++    rtv->Texture2DArray.ArraySize = 1;
++
++    memset(srv, 0, sizeof(*srv));
++    srv->Format = format;
++    if (desc.ArraySize == 1)
++    {
++        srv->ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
++        srv->Texture2D.MostDetailedMip = mip;
++        srv->Texture2D.MipLevels = 1;
++    }
++    else
++    {
++        srv->ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
++        srv->Texture2DArray.MostDetailedMip = mip;
++        srv->Texture2DArray.MipLevels = 1;
++        srv->Texture2DArray.FirstArraySlice = slice;
++        srv->Texture2DArray.ArraySize = 1;
++    }
++    return TRUE;
++}
++
+ static void d2d_bitmap_init(struct d2d_bitmap *bitmap, struct d2d_device_context *context,
+-        ID3D11Resource *resource, D2D1_SIZE_U size, const D2D1_BITMAP_PROPERTIES1 *desc)
++        ID3D11Resource *resource, D2D1_SIZE_U size, const D2D1_BITMAP_PROPERTIES1 *desc,
++        IDXGISurface *surface, UINT part)
+ {
++    D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc;
++    D3D11_RENDER_TARGET_VIEW_DESC rtv_desc;
+     ID3D11Device *d3d_device;
++    BOOL is_part;
+     HRESULT hr;
+ 
++    is_part = surface && d2d_get_part_views(resource, part, desc->pixelFormat.format, &rtv_desc, &srv_desc);
++
+     bitmap->ID2D1Bitmap1_iface.lpVtbl = &d2d_bitmap_vtbl;
+     bitmap->refcount = 1;
+     ID2D1Factory_AddRef(bitmap->factory = context->factory);
+@@ -429,19 +495,21 @@ static void d2d_bitmap_init(struct d2d_bitmap *bitmap, struct d2d_device_context
+     bitmap->options = desc->bitmapOptions;
+     if ((bitmap->color_context = desc->colorContext)) ID2D1ColorContext_AddRef(bitmap->color_context);
+ 
+-    if (d2d_device_context_is_dxgi_target(context))
++    if (surface && is_part)
++        IDXGISurface_AddRef(bitmap->surface = surface);
++    else if (d2d_device_context_is_dxgi_target(context))
+         ID3D11Resource_QueryInterface(resource, &IID_IDXGISurface, (void **)&bitmap->surface);
+ 
+     ID3D11Resource_GetDevice(resource, &d3d_device);
+     if (bitmap->options & D2D1_BITMAP_OPTIONS_TARGET)
+     {
+-        if (FAILED(hr = ID3D11Device_CreateRenderTargetView(d3d_device, resource, NULL, &bitmap->rtv)))
++        if (FAILED(hr = ID3D11Device_CreateRenderTargetView(d3d_device, resource, is_part ? &rtv_desc : NULL, &bitmap->rtv)))
+             WARN("Failed to create RTV, hr %#lx.\n", hr);
+     }
+ 
+     if (!(bitmap->options & D2D1_BITMAP_OPTIONS_CANNOT_DRAW))
+     {
+-        if (FAILED(hr = ID3D11Device_CreateShaderResourceView(d3d_device, resource, NULL, &bitmap->srv)))
++        if (FAILED(hr = ID3D11Device_CreateShaderResourceView(d3d_device, resource, is_part ? &srv_desc : NULL, &bitmap->srv)))
+             WARN("Failed to create SRV, hr %#lx.\n", hr);
+     }
+     ID3D11Device_Release(d3d_device);
+@@ -537,7 +605,7 @@ HRESULT d2d_bitmap_create(struct d2d_device_context *context, D2D1_SIZE_U size,
+ 
+     if ((*bitmap = calloc(1, sizeof(**bitmap))))
+     {
+-        d2d_bitmap_init(*bitmap, context, (ID3D11Resource *)texture, size, desc);
++        d2d_bitmap_init(*bitmap, context, (ID3D11Resource *)texture, size, desc, NULL, 0);
+         TRACE("Created bitmap %p.\n", *bitmap);
+     }
+     ID3D11Texture2D_Release(texture);
+@@ -550,8 +618,9 @@ unsigned int d2d_get_bitmap_options_for_surface(IDXGISurface *surface)
+     D3D11_TEXTURE2D_DESC desc;
+     unsigned int options = 0;
+     ID3D11Texture2D *texture;
++    UINT part;
+ 
+-    if (FAILED(IDXGISurface_QueryInterface(surface, &IID_ID3D11Texture2D, (void **)&texture)))
++    if (FAILED(d2d_surface_get_resource(surface, &IID_ID3D11Texture2D, (void **)&texture, &part)))
+         return 0;
+ 
+     ID3D11Texture2D_GetDesc(texture, &desc);
+@@ -644,6 +713,7 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
+     if (IsEqualGUID(iid, &IID_ID2D1Bitmap))
+     {
+         struct d2d_bitmap *src_impl = unsafe_impl_from_ID2D1Bitmap(data);
++        UINT part = 0;
+         ID3D11Device *device;
+         HRESULT hr = S_OK;
+ 
+@@ -693,7 +763,15 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
+             goto failed;
+         }
+ 
+-        d2d_bitmap_init(*bitmap, context, src_impl->resource, src_impl->pixel_size, desc);
++        /* The same part of the texture, if it was one. */
++        if (src_impl->surface)
++        {
++            ID3D11Resource *same;
++
++            if (SUCCEEDED(d2d_surface_get_resource(src_impl->surface, &IID_ID3D11Resource, (void **)&same, &part)))
++                ID3D11Resource_Release(same);
++        }
++        d2d_bitmap_init(*bitmap, context, src_impl->resource, src_impl->pixel_size, desc, src_impl->surface, part);
+         TRACE("Created bitmap %p.\n", *bitmap);
+ 
+     failed:
+@@ -707,9 +785,10 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
+         ID3D11Resource *resource;
+         D2D1_SIZE_U pixel_size;
+         ID3D11Device *device;
++        UINT part;
+         HRESULT hr;
+ 
+-        if (FAILED(IDXGISurface_QueryInterface(surface, &IID_ID3D11Resource, (void **)&resource)))
++        if (FAILED(d2d_surface_get_resource(surface, &IID_ID3D11Resource, (void **)&resource, &part)))
+         {
+             WARN("Failed to get d3d resource from dxgi surface.\n");
+             return E_FAIL;
+@@ -760,7 +839,7 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
+         pixel_size.width = surface_desc.Width;
+         pixel_size.height = surface_desc.Height;
+ 
+-        d2d_bitmap_init(*bitmap, context, resource, pixel_size, &d);
++        d2d_bitmap_init(*bitmap, context, resource, pixel_size, &d, surface, part);
+         ID3D11Resource_Release(resource);
+         TRACE("Created bitmap %p.\n", *bitmap);
+ 
