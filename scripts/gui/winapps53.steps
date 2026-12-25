@@ -32,7 +32,7 @@ serial cd sys:/usr/bin
 # The calls of the system by the two libraries that fail, and by no other.
 serial ./sh -c "cd /usr/lib/wine && ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayFromInclude /d 'Microsoft.UI.Windowing.Core.dll;dcompi.dll' /f; echo relay-set"
 wait 20
-serial export WINEDEBUG=err+all,fixme+all,warn+module,+dcomp,+dxgi,+loaddll,+etw,+relay
+serial export WINEDEBUG=err+all,fixme+all,warn+module,+dcomp,+dxgi,+d3d11,+loaddll,+etw,+relay
 serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>&1 | grep -a --line-buffered -v -E ':Call |:Ret .*retval=(0{0,8}[0-7]|00000000|ffffffff[0-7]|ffffffffffffff|[0-9a-f]{9})' >> /home/ptrun.log; echo ptrun-ended" &
 wait 260
 shot powertoys

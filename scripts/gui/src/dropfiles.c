@@ -100,6 +100,15 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DragFinish((HDROP)wp);
         return 0;
     }
+    if (msg == WM_TIMER)
+    {
+        /* Beside the window of the Files app, that opens in the middle. */
+        KillTimer(hwnd, 1);
+        SetWindowPos(windows[0], 0, 20, 560, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        SetWindowPos(windows[1], 0, 350, 560, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        say("open");
+        return 0;
+    }
     if (msg == WM_DESTROY) PostQuitMessage(0);
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
@@ -144,11 +153,10 @@ int main(void)
         wc.hbrBackground = CreateSolidBrush(colours[i]);
         RegisterClassA(&wc);
         windows[i] = CreateWindowExA(i ? 0 : WS_EX_ACCEPTFILES, name, i ? "OLE" : "Vecchio modo", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                                     60, 420, 300, 180, NULL, NULL, NULL, NULL);
-        if (i) SetWindowPos(windows[i], 0, 400, 420, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+                                     CW_USEDEFAULT, CW_USEDEFAULT, 300, 180, NULL, NULL, NULL, NULL);
     }
     say("target %lx", RegisterDragDrop(windows[1], &target));
-    say("open");
+    SetTimer(windows[0], 1, 2000, NULL);
     while (GetMessageA(&msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&msg);

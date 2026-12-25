@@ -1,0 +1,170 @@
+d2d1-zzzz-compositor-pictures
+
+The compositor of WinUI 3 (dwmcorei.dll) draws its pictures with an interface
+of its own on Direct2D's device context, that nothing describes. What three of
+its methods do is told by when they are called and what with: the bitmap to
+draw on, the rectangle to stay in, and an object of the compositor's that
+draws by itself with Direct3D, once the target, the viewport and the clip are
+set. With them its windows have their content; they were black.
+
+diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
+index 0443a0f..d7ef934 100644
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -245,6 +245,9 @@ struct d2d_device_context
+     D2D1_RENDER_TARGET_PROPERTIES desc;
+     D2D1_SIZE_U pixel_size;
+     struct d2d_clip_stack clip_stack;
++    /* What the Windows App SDK's compositor clips to, in pixels. */
++    BOOL compositor_clipped;
++    D2D1_RECT_F compositor_clip;
+ 
+     struct d2d_indexed_objects vertex_buffers;
+     D2D1_RENDERING_CONTROLS rendering_controls;
+@@ -764,6 +767,8 @@ struct d2d_device
+ };
+ 
+ struct d2d_device *unsafe_impl_from_ID2D1Device(ID2D1Device1 *iface);
++HRESULT d2d_device_context_call_compositor(ID2D1DeviceContext6 *iface, IUnknown *callback);
++void d2d_device_context_set_compositor_clip(ID2D1DeviceContext6 *iface, const D2D1_RECT_F *clip);
+ HRESULT d2d_compositor_object_create(IUnknown *object, const char *name, const GUID *iid, void **out);
+ HRESULT d2d_device_add_indexed_object(struct d2d_indexed_objects *objects, const GUID *id,
+         IUnknown *object);
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 12742fe..97edbcc 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -119,6 +119,23 @@ static float d2d_device_context_dpi_y(const struct d2d_device_context *context)
+     return context->drawing_state.unitMode == D2D1_UNIT_MODE_PIXELS ? 96.0f : context->desc.dpiY;
+ }
+ 
++static void d2d_scissor_from_clip(D3D11_RECT *scissor, const D2D1_RECT_F *clip)
++{
++    scissor->left = max(scissor->left, ceilf(clip->left - 0.5f));
++    scissor->top = max(scissor->top, ceilf(clip->top - 0.5f));
++    scissor->right = min(scissor->right, ceilf(clip->right - 0.5f));
++    scissor->bottom = min(scissor->bottom, ceilf(clip->bottom - 0.5f));
++}
++
++static void d2d_device_context_get_scissor(const struct d2d_device_context *context, D3D11_RECT *scissor)
++{
++    SetRect(scissor, 0, 0, context->pixel_size.width, context->pixel_size.height);
++    if (context->clip_stack.count)
++        d2d_scissor_from_clip(scissor, &context->clip_stack.stack[context->clip_stack.count - 1]);
++    if (context->compositor_clipped)
++        d2d_scissor_from_clip(scissor, &context->compositor_clip);
++}
++
+ static void d2d_device_context_draw(struct d2d_device_context *render_target, enum d2d_shape_type shape_type,
+         ID3D11Buffer *ib, unsigned int index_count, ID3D11Buffer *vb, unsigned int vb_stride,
+         struct d2d_brush *brush, struct d2d_brush *opacity_brush)
+@@ -155,23 +172,7 @@ static void d2d_device_context_draw(struct d2d_device_context *render_target, en
+     ID3D11DeviceContext1_PSSetConstantBuffers(context, 0, 1, &ps_cb);
+     ID3D11DeviceContext1_PSSetShader(context, render_target->ps, NULL, 0);
+     ID3D11DeviceContext1_RSSetViewports(context, 1, &vp);
+-    if (render_target->clip_stack.count)
+-    {
+-        const D2D1_RECT_F *clip_rect;
+-
+-        clip_rect = &render_target->clip_stack.stack[render_target->clip_stack.count - 1];
+-        scissor_rect.left = ceilf(clip_rect->left - 0.5f);
+-        scissor_rect.top = ceilf(clip_rect->top - 0.5f);
+-        scissor_rect.right = ceilf(clip_rect->right - 0.5f);
+-        scissor_rect.bottom = ceilf(clip_rect->bottom - 0.5f);
+-    }
+-    else
+-    {
+-        scissor_rect.left = 0.0f;
+-        scissor_rect.top = 0.0f;
+-        scissor_rect.right = render_target->pixel_size.width;
+-        scissor_rect.bottom = render_target->pixel_size.height;
+-    }
++    d2d_device_context_get_scissor(render_target, &scissor_rect);
+     ID3D11DeviceContext1_RSSetScissorRects(context, 1, &scissor_rect);
+     ID3D11DeviceContext1_RSSetState(context, render_target->rs);
+     ID3D11DeviceContext1_OMSetRenderTargets(context, 1, &render_target->target.bitmap->rtv, NULL);
+@@ -5641,3 +5642,44 @@ BOOL d2d_device_get_indexed_object(struct d2d_indexed_objects *objects, const GU
+     if (object) *object = NULL;
+     return FALSE;
+ }
++
++void d2d_device_context_set_compositor_clip(ID2D1DeviceContext6 *iface, const D2D1_RECT_F *clip)
++{
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++
++    TRACE("iface %p, clip %s.\n", iface, debug_d2d_rect_f(clip));
++
++    if ((context->compositor_clipped = !!clip)) context->compositor_clip = *clip;
++}
++
++/* The compositor draws with Direct3D in the middle of what it draws with
++ * Direct2D: its callback finds the target set, with the clip, and sets all
++ * the rest by itself. */
++HRESULT d2d_device_context_call_compositor(ID2D1DeviceContext6 *iface, IUnknown *callback)
++{
++    struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    HRESULT (WINAPI *draw)(IUnknown *, void *, void *, void *) = ((void **)callback->lpVtbl)[3];
++    ID3D11DeviceContext1 *d3d_context;
++    D3D11_VIEWPORT viewport = {0};
++    D3D11_RECT scissor;
++    HRESULT hr;
++
++    TRACE("iface %p, callback %p.\n", iface, callback);
++
++    if (context->target.type != D2D_TARGET_BITMAP || !context->target.bitmap->rtv) return D2DERR_WRONG_STATE;
++
++    viewport.Width = context->pixel_size.width;
++    viewport.Height = context->pixel_size.height;
++    viewport.MaxDepth = 1.0f;
++    d2d_device_context_get_scissor(context, &scissor);
++
++    ID3D11Device1_GetImmediateContext1(context->d3d_device, &d3d_context);
++    ID3D11DeviceContext1_RSSetViewports(d3d_context, 1, &viewport);
++    ID3D11DeviceContext1_RSSetScissorRects(d3d_context, 1, &scissor);
++    ID3D11DeviceContext1_OMSetRenderTargets(d3d_context, 1, &context->target.bitmap->rtv, NULL);
++    hr = draw(callback, NULL, NULL, NULL);
++    ID3D11DeviceContext1_OMSetRenderTargets(d3d_context, 0, NULL, NULL);
++    ID3D11DeviceContext1_Release(d3d_context);
++    TRACE("The callback gave %#lx.\n", hr);
++    return hr;
++}
+diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
+index f5e1df8..91a8c3d 100644
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -192,6 +192,11 @@ static ULONG STDMETHODCALLTYPE d2d_compositor_object_Release(IUnknown *iface)
+     return refcount;
+ }
+ 
++/* The interface the compositor draws a picture with: what its methods are is
++ * told by when they are called, and with what. */
++static const GUID IID_d2d_compositor_context =
++        {0x2ea67ed7, 0xd42e, 0x4c07, {0x9d, 0xd5, 0xa9, 0x1e, 0xa2, 0x3e, 0x01, 0xd2}};
++
+ /* A call that only sets something, like the rendering state that the compositor
+  * gives a new context, works; one that wants something back does not. */
+ static HRESULT d2d_compositor_object_call(const struct d2d_compositor_object *object, unsigned int method,
+@@ -199,6 +204,23 @@ static HRESULT d2d_compositor_object_call(const struct d2d_compositor_object *ob
+ {
+     unsigned int i;
+ 
++    if (IsEqualGUID(&object->iid, &IID_d2d_compositor_context))
++    {
++        ID2D1DeviceContext6 *context = (ID2D1DeviceContext6 *)object->object;
++
++        switch (method)
++        {
++            case 7: /* The bitmap to draw on, after BeginDraw(). */
++                ID2D1DeviceContext6_SetTarget(context, (ID2D1Image *)args[0]);
++                return S_OK;
++            case 10: /* The rectangle to stay in, or none. */
++                d2d_device_context_set_compositor_clip(context, (const D2D1_RECT_F *)args[0]);
++                return S_OK;
++            case 15: /* Something that draws by itself. */
++                return d2d_device_context_call_compositor(context, (IUnknown *)args[0]);
++        }
++    }
++
+     d2d_compositor_log(object->name, &object->iid, method, args);
+     for (i = 0; i < 4; ++i)
+     {
