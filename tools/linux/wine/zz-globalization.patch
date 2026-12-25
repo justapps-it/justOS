@@ -1,0 +1,3638 @@
+zz-globalization
+
+Windows.Globalization has the calendar, and the formatters of dates and of
+numbers: Calendar (Gregorian, in any time zone of the registry), DateTimeFormatter
+with its templates and patterns, DecimalFormatter, PercentFormatter,
+PermilleFormatter and the two rounders. Language tells whether a tag is well
+formed, its names and its script, and GlobalizationPreferences the clock, the
+currency and the first day of the week. WinUI 3 makes its CalendarView, its
+DatePicker and its NumberBox with them. DesignMode answers that no designer
+runs the program, instead of an error.
+
+diff --git a/dlls/windows.applicationmodel/designmode.c b/dlls/windows.applicationmodel/designmode.c
+index fc1da5d..e145daa 100644
+--- a/dlls/windows.applicationmodel/designmode.c
++++ b/dlls/windows.applicationmodel/designmode.c
+@@ -125,9 +125,12 @@ DEFINE_IINSPECTABLE(design_mode_statics, IDesignModeStatics, struct design_mode_
+ 
+ static HRESULT WINAPI design_mode_statics_DesignModeEnabled(IDesignModeStatics *iface, boolean *value)
+ {
+-    FIXME("iface %p, value %p.\n", iface, value);
++    TRACE("iface %p, value %p.\n", iface, value);
+ 
+-    return E_NOTIMPL;
++    /* No designer runs the program. */
++    if (!value) return E_POINTER;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static const struct IDesignModeStaticsVtbl design_mode_statics_vtbl =
+@@ -147,9 +150,12 @@ DEFINE_IINSPECTABLE(design_mode_statics2, IDesignModeStatics2, struct design_mod
+ 
+ static HRESULT WINAPI design_mode_statics2_DesignMode2Enabled(IDesignModeStatics2 *iface, boolean *value)
+ {
+-    FIXME("iface %p, value %p.\n", iface, value);
++    TRACE("iface %p, value %p.\n", iface, value);
+ 
+-    return E_NOTIMPL;
++    /* No designer runs the program. */
++    if (!value) return E_POINTER;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static const struct IDesignModeStatics2Vtbl design_mode_statics2_vtbl =
+diff --git a/dlls/windows.globalization/Makefile.in b/dlls/windows.globalization/Makefile.in
+index 1410076..940e349 100644
+--- a/dlls/windows.globalization/Makefile.in
++++ b/dlls/windows.globalization/Makefile.in
+@@ -1,7 +1,10 @@
+ MODULE = windows.globalization.dll
+-IMPORTS = combase uuid
++IMPORTS = combase uuid advapi32
+ 
+ SOURCES = \
++	calendar.c \
+ 	classes.idl \
++	datetime.c \
+ 	geographic_region.c \
+-	main.c
++	main.c \
++	numbers.c
+diff --git a/dlls/windows.globalization/calendar.c b/dlls/windows.globalization/calendar.c
+new file mode 100644
+index 0000000..420ff07
+--- /dev/null
++++ b/dlls/windows.globalization/calendar.c
+@@ -0,0 +1,962 @@
++/* WinRT Windows.Globalization.Calendar implementation
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++
++#include <limits.h>
++#include <stdlib.h>
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(locale);
++
++/* The Gregorian calendar, in a time zone. The other ones a program may ask for
++ * are said in the log and refused. */
++
++#define TICKS_PER_SEC   ((INT64)10000000)
++#define TICKS_PER_DAY   (86400 * TICKS_PER_SEC)
++#define FIRST_YEAR      1
++#define LAST_YEAR       9999
++
++static const WCHAR gregorian[] = L"GregorianCalendar";
++static const WCHAR clock12[] = L"12HourClock";
++static const WCHAR clock24[] = L"24HourClock";
++
++struct date
++{
++    int year, month, day;
++    int hour, minute, second;
++    int ticks;                  /* of the second */
++};
++
++struct calendar
++{
++    ICalendar ICalendar_iface;
++    ITimeZoneOnCalendar ITimeZoneOnCalendar_iface;
++    LONG ref;
++
++    IVectorView_HSTRING *languages;
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    const WCHAR *clock;
++    DYNAMIC_TIME_ZONE_INFORMATION zone;
++    INT64 time;                 /* UTC, as in a DateTime */
++};
++
++static BOOL is_leap( int year )
++{
++    return !(year % 4) && ((year % 100) || !(year % 400));
++}
++
++static int month_days( int year, int month )
++{
++    static const int days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
++    return days[month - 1] + (month == 2 && is_leap( year ));
++}
++
++/* days from 1 January 1601 */
++static INT64 days_from_date( int year, int month, int day )
++{
++    INT64 y = year - 1, days = y * 365 + y / 4 - y / 100 + y / 400;
++    int i;
++
++    for (i = 1; i < month; i++) days += month_days( year, i );
++    return days + day - 1 - 584388;     /* the days of the first 1600 years */
++}
++
++static INT64 floor_div( INT64 a, INT64 b )
++{
++    INT64 q = a / b;
++    return a % b < 0 ? q - 1 : q;
++}
++
++static void split_time( INT64 time, struct date *date )
++{
++    INT64 days = floor_div( time, TICKS_PER_DAY ), rest = time - days * TICKS_PER_DAY, year;
++
++    year = floor_div( days * 400, 146097 ) + 1601;
++    while (days_from_date( year, 1, 1 ) > days) year--;
++    while (days_from_date( year + 1, 1, 1 ) <= days) year++;
++    days -= days_from_date( year, 1, 1 );
++    date->year = year;
++    for (date->month = 1; days >= month_days( year, date->month ); date->month++) days -= month_days( year, date->month );
++    date->day = days + 1;
++    date->ticks = rest % TICKS_PER_SEC;
++    rest /= TICKS_PER_SEC;
++    date->hour = rest / 3600;
++    date->minute = rest / 60 % 60;
++    date->second = rest % 60;
++}
++
++static INT64 join_time( const struct date *date )
++{
++    return days_from_date( date->year, date->month, date->day ) * TICKS_PER_DAY
++           + (date->hour * 3600 + date->minute * 60 + date->second) * TICKS_PER_SEC + date->ticks;
++}
++
++/* what there is to add to the time for that of the zone, or the opposite */
++static INT64 zone_offset( const struct calendar *impl, INT64 time, BOOL to_utc )
++{
++    INT64 seconds = floor_div( time, TICKS_PER_SEC ) * TICKS_PER_SEC;
++    ULARGE_INTEGER value;
++    SYSTEMTIME from, to;
++    FILETIME ft;
++    BOOL ret;
++
++    /* a day at each end, as the other time has to be one too */
++    if (time > TICKS_PER_DAY)
++    {
++        value.QuadPart = seconds;
++        ft.dwLowDateTime = value.u.LowPart;
++        ft.dwHighDateTime = value.u.HighPart;
++        if (FileTimeToSystemTime( &ft, &from ))
++        {
++            if (to_utc) ret = TzSpecificLocalTimeToSystemTimeEx( &impl->zone, &from, &to );
++            else ret = SystemTimeToTzSpecificLocalTimeEx( &impl->zone, &from, &to );
++            if (ret && SystemTimeToFileTime( &to, &ft ))
++            {
++                value.u.LowPart = ft.dwLowDateTime;
++                value.u.HighPart = ft.dwHighDateTime;
++                return (INT64)value.QuadPart - seconds;
++            }
++        }
++    }
++    return (impl->zone.Bias + impl->zone.StandardBias) * 60 * TICKS_PER_SEC * (to_utc ? 1 : -1);
++}
++
++static void get_date( const struct calendar *impl, struct date *date )
++{
++    split_time( impl->time + zone_offset( impl, impl->time, FALSE ), date );
++}
++
++static HRESULT set_date( struct calendar *impl, const struct date *date )
++{
++    INT64 local;
++
++    if (date->year < FIRST_YEAR || date->year > LAST_YEAR) return E_INVALIDARG;
++    local = join_time( date );
++    impl->time = local + zone_offset( impl, local, TRUE );
++    return S_OK;
++}
++
++static HRESULT add_ticks( struct calendar *impl, INT64 count, INT64 unit )
++{
++    INT64 time = impl->time + count * unit;
++    struct date date;
++
++    split_time( time, &date );
++    if (date.year < FIRST_YEAR || date.year > LAST_YEAR) return E_INVALIDARG;
++    impl->time = time;
++    return S_OK;
++}
++
++static HRESULT add_days( struct calendar *impl, INT64 count )
++{
++    struct date date;
++
++    /* the same time of another day, whatever the zone does between them */
++    get_date( impl, &date );
++    split_time( join_time( &date ) + count * TICKS_PER_DAY, &date );
++    return set_date( impl, &date );
++}
++
++static HRESULT add_months( struct calendar *impl, INT64 count )
++{
++    struct date date;
++    INT64 months;
++
++    get_date( impl, &date );
++    months = date.year * 12 + date.month - 1 + count;
++    if (months < FIRST_YEAR * 12 || months >= (LAST_YEAR + 1) * 12) return E_INVALIDARG;
++    date.year = months / 12;
++    date.month = months % 12 + 1;
++    date.day = min( date.day, month_days( date.year, date.month ) );
++    return set_date( impl, &date );
++}
++
++static void calendar_destroy( struct calendar *impl )
++{
++    IVectorView_HSTRING_Release( impl->languages );
++    free( impl );
++}
++
++DEFINE_OUTER( calendar, ICalendar, struct calendar, RuntimeClass_Windows_Globalization_Calendar )
++
++static HRESULT WINAPI calendar_QueryInterface( ICalendar *iface, REFIID iid, void **out )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ICalendar ))
++        *out = &impl->ICalendar_iface;
++    else if (IsEqualGUID( iid, &IID_ITimeZoneOnCalendar ))
++        *out = &impl->ITimeZoneOnCalendar_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_Clone( ICalendar *iface, ICalendar **value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface ), *copy;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!value) return E_POINTER;
++    if (!(copy = malloc( sizeof(*copy) ))) return E_OUTOFMEMORY;
++    *copy = *impl;
++    copy->ref = 1;
++    IVectorView_HSTRING_AddRef( copy->languages );
++    *value = &copy->ICalendar_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_SetToMin( ICalendar *iface )
++{
++    static const struct date date = { FIRST_YEAR, 1, 1 };
++    return set_date( impl_from_ICalendar( iface ), &date );
++}
++
++static HRESULT WINAPI calendar_SetToMax( ICalendar *iface )
++{
++    static const struct date date = { LAST_YEAR, 12, 31, 23, 59, 59, TICKS_PER_SEC - 1 };
++    return set_date( impl_from_ICalendar( iface ), &date );
++}
++
++static HRESULT WINAPI calendar_get_Languages( ICalendar *iface, IVectorView_HSTRING **value )
++{
++    if (!value) return E_POINTER;
++    IVectorView_HSTRING_AddRef( (*value = impl_from_ICalendar( iface )->languages) );
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_get_NumeralSystem( ICalendar *iface, HSTRING *value )
++{
++    return string_result( L"Latn", value );
++}
++
++static HRESULT WINAPI calendar_put_NumeralSystem( ICalendar *iface, HSTRING value )
++{
++    if (wcsicmp( WindowsGetStringRawBuffer( value, NULL ), L"Latn" ))
++        FIXME( "iface %p, value %s: Latin digits are used.\n", iface, debugstr_hstring( value ) );
++    return S_OK;
++}
++
++HRESULT check_calendar_system( HSTRING system )
++{
++    if (!wcsicmp( WindowsGetStringRawBuffer( system, NULL ), gregorian )) return S_OK;
++    FIXME( "%s is not supported.\n", debugstr_hstring( system ) );
++    return E_INVALIDARG;
++}
++
++HRESULT clock_from_string( HSTRING clock, const WCHAR *locale, const WCHAR **out )
++{
++    const WCHAR *name = WindowsGetStringRawBuffer( clock, NULL );
++    DWORD hours = 1;
++
++    if (WindowsIsStringEmpty( clock ))
++    {
++        GetLocaleInfoEx( locale, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (WCHAR *)&hours, sizeof(hours) / sizeof(WCHAR) );
++        *out = hours ? clock24 : clock12;
++    }
++    else if (!wcsicmp( name, clock12 )) *out = clock12;
++    else if (!wcsicmp( name, clock24 )) *out = clock24;
++    else return E_INVALIDARG;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_GetCalendarSystem( ICalendar *iface, HSTRING *value )
++{
++    return string_result( gregorian, value );
++}
++
++static HRESULT WINAPI calendar_ChangeCalendarSystem( ICalendar *iface, HSTRING value )
++{
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return check_calendar_system( value );
++}
++
++static HRESULT WINAPI calendar_GetClock( ICalendar *iface, HSTRING *value )
++{
++    return string_result( impl_from_ICalendar( iface )->clock, value );
++}
++
++static HRESULT WINAPI calendar_ChangeClock( ICalendar *iface, HSTRING value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    if (WindowsIsStringEmpty( value )) return E_INVALIDARG;
++    return clock_from_string( value, impl->locale, &impl->clock );
++}
++
++static HRESULT WINAPI calendar_GetDateTime( ICalendar *iface, DateTime *result )
++{
++    if (!result) return E_POINTER;
++    result->UniversalTime = impl_from_ICalendar( iface )->time;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_SetDateTime( ICalendar *iface, DateTime value )
++{
++    struct date date;
++
++    TRACE( "iface %p, value %I64d.\n", iface, value.UniversalTime );
++    split_time( value.UniversalTime, &date );
++    if (date.year < FIRST_YEAR || date.year > LAST_YEAR) return E_INVALIDARG;
++    impl_from_ICalendar( iface )->time = value.UniversalTime;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_SetToNow( ICalendar *iface )
++{
++    ULARGE_INTEGER value;
++    FILETIME now;
++
++    GetSystemTimeAsFileTime( &now );
++    value.u.LowPart = now.dwLowDateTime;
++    value.u.HighPart = now.dwHighDateTime;
++    impl_from_ICalendar( iface )->time = value.QuadPart;
++    return S_OK;
++}
++
++#define GETTER( name, value_expr ) \
++static HRESULT WINAPI calendar_get_##name( ICalendar *iface, INT32 *value ) \
++{ \
++    struct calendar *impl = impl_from_ICalendar( iface ); \
++    struct date date; \
++    if (!value) return E_POINTER; \
++    get_date( impl, &date ); \
++    *value = value_expr; \
++    return S_OK; \
++}
++#define SETTER( name, check, change ) \
++static HRESULT WINAPI calendar_put_##name( ICalendar *iface, INT32 value ) \
++{ \
++    struct calendar *impl = impl_from_ICalendar( iface ); \
++    struct date date; \
++    TRACE( "iface %p, value %d.\n", iface, value ); \
++    get_date( impl, &date ); \
++    if (!(check)) return E_INVALIDARG; \
++    change; \
++    return set_date( impl, &date ); \
++}
++
++static BOOL is_12h( const struct calendar *impl )
++{
++    return impl->clock == clock12;
++}
++
++/* the hour of a clock, with 12 before 1 on one of twelve */
++static int clock_hour( const struct calendar *impl, int hour )
++{
++    if (!is_12h( impl )) return hour;
++    return hour % 12 ? hour % 12 : 12;
++}
++
++GETTER( FirstEra, 1 )
++GETTER( LastEra, 1 )
++GETTER( NumberOfEras, 1 )
++GETTER( Era, 1 )
++SETTER( Era, value == 1, (void)0 )
++GETTER( FirstYearInThisEra, FIRST_YEAR )
++GETTER( LastYearInThisEra, LAST_YEAR )
++GETTER( NumberOfYearsInThisEra, LAST_YEAR - FIRST_YEAR + 1 )
++GETTER( Year, date.year )
++SETTER( Year, value >= FIRST_YEAR && value <= LAST_YEAR,
++        (date.year = value, date.day = min( date.day, month_days( value, date.month ) )) )
++GETTER( FirstMonthInThisYear, 1 )
++GETTER( LastMonthInThisYear, 12 )
++GETTER( NumberOfMonthsInThisYear, 12 )
++GETTER( Month, date.month )
++SETTER( Month, value >= 1 && value <= 12,
++        (date.month = value, date.day = min( date.day, month_days( date.year, value ) )) )
++GETTER( FirstDayInThisMonth, 1 )
++GETTER( LastDayInThisMonth, month_days( date.year, date.month ) )
++GETTER( NumberOfDaysInThisMonth, month_days( date.year, date.month ) )
++GETTER( Day, date.day )
++SETTER( Day, value >= 1 && value <= month_days( date.year, date.month ), date.day = value )
++GETTER( FirstPeriodInThisDay, 1 )
++GETTER( LastPeriodInThisDay, is_12h( impl ) ? 2 : 1 )
++GETTER( NumberOfPeriodsInThisDay, is_12h( impl ) ? 2 : 1 )
++GETTER( Period, is_12h( impl ) && date.hour >= 12 ? 2 : 1 )
++SETTER( Period, value == 1 || (value == 2 && is_12h( impl )),
++        if (is_12h( impl )) date.hour = date.hour % 12 + (value - 1) * 12 )
++GETTER( FirstHourInThisPeriod, is_12h( impl ) ? 12 : 0 )
++GETTER( LastHourInThisPeriod, is_12h( impl ) ? 11 : 23 )
++GETTER( NumberOfHoursInThisPeriod, is_12h( impl ) ? 12 : 24 )
++GETTER( Hour, clock_hour( impl, date.hour ) )
++SETTER( Hour, is_12h( impl ) ? value >= 1 && value <= 12 : value >= 0 && value <= 23,
++        date.hour = is_12h( impl ) ? value % 12 + (date.hour >= 12 ? 12 : 0) : value )
++GETTER( FirstMinuteInThisHour, 0 )
++GETTER( LastMinuteInThisHour, 59 )
++GETTER( NumberOfMinutesInThisHour, 60 )
++GETTER( Minute, date.minute )
++SETTER( Minute, value >= 0 && value <= 59, date.minute = value )
++GETTER( FirstSecondInThisMinute, 0 )
++GETTER( LastSecondInThisMinute, 59 )
++GETTER( NumberOfSecondsInThisMinute, 60 )
++GETTER( Second, date.second )
++SETTER( Second, value >= 0 && value <= 59, date.second = value )
++GETTER( Nanosecond, date.ticks * 100 )
++SETTER( Nanosecond, value >= 0 && value <= 999999999, date.ticks = value / 100 )
++
++#define ADDER( name, call ) \
++static HRESULT WINAPI calendar_Add##name( ICalendar *iface, INT32 count ) \
++{ \
++    struct calendar *impl = impl_from_ICalendar( iface ); \
++    TRACE( "iface %p, count %d.\n", iface, count ); \
++    return call; \
++}
++ADDER( Eras, count ? E_INVALIDARG : add_ticks( impl, 0, 1 ) )
++ADDER( Years, add_months( impl, (INT64)count * 12 ) )
++ADDER( Months, add_months( impl, count ) )
++ADDER( Weeks, add_days( impl, (INT64)count * 7 ) )
++ADDER( Days, add_days( impl, count ) )
++ADDER( Periods, add_ticks( impl, (INT64)count * (is_12h( impl ) ? 12 : 24), 3600 * TICKS_PER_SEC ) )
++ADDER( Hours, add_ticks( impl, count, 3600 * TICKS_PER_SEC ) )
++ADDER( Minutes, add_ticks( impl, count, 60 * TICKS_PER_SEC ) )
++ADDER( Seconds, add_ticks( impl, count, TICKS_PER_SEC ) )
++ADDER( Nanoseconds, add_ticks( impl, count / 100, 1 ) )
++
++static HRESULT number_string( int value, int digits, HSTRING *out )
++{
++    WCHAR text[64];
++
++    if (digits < 0 || digits > 32) return E_INVALIDARG;
++    swprintf( text, ARRAY_SIZE(text), L"%0*d", digits, value );
++    return string_result( text, out );
++}
++
++#define NUMBER_STRING( name, value, digits, ... ) \
++static HRESULT WINAPI calendar_##name( ICalendar *iface, __VA_ARGS__ HSTRING *result ) \
++{ \
++    struct calendar *impl = impl_from_ICalendar( iface ); \
++    struct date date; \
++    get_date( impl, &date ); \
++    return number_string( value, digits, result ); \
++}
++#define DIGITS INT32 min_digits,
++NUMBER_STRING( YearAsString, date.year, 1 )
++NUMBER_STRING( YearAsPaddedString, date.year, min_digits, DIGITS )
++NUMBER_STRING( MonthAsNumericString, date.month, 1 )
++NUMBER_STRING( MonthAsPaddedNumericString, date.month, min_digits, DIGITS )
++NUMBER_STRING( DayAsString, date.day, 1 )
++NUMBER_STRING( DayAsPaddedString, date.day, min_digits, DIGITS )
++NUMBER_STRING( HourAsString, clock_hour( impl, date.hour ), 1 )
++NUMBER_STRING( HourAsPaddedString, clock_hour( impl, date.hour ), min_digits, DIGITS )
++NUMBER_STRING( MinuteAsString, date.minute, 1 )
++NUMBER_STRING( MinuteAsPaddedString, date.minute, min_digits, DIGITS )
++NUMBER_STRING( SecondAsString, date.second, 1 )
++NUMBER_STRING( SecondAsPaddedString, date.second, min_digits, DIGITS )
++NUMBER_STRING( NanosecondAsString, date.ticks * 100, 1 )
++NUMBER_STRING( NanosecondAsPaddedString, date.ticks * 100, min_digits, DIGITS )
++
++static HRESULT WINAPI calendar_YearAsTruncatedString( ICalendar *iface, INT32 remaining_digits, HSTRING *result )
++{
++    struct date date;
++    int i, limit = 1;
++
++    if (remaining_digits < 1) return E_INVALIDARG;
++    for (i = 0; i < remaining_digits && i < 5; i++) limit *= 10;
++    get_date( impl_from_ICalendar( iface ), &date );
++    if (date.year < limit) return number_string( date.year, 1, result );
++    return number_string( date.year % limit, remaining_digits, result );
++}
++
++/* The first of the words of the language that is no longer than what is wanted, or the shortest of them. */
++static HRESULT word_string( const struct calendar *impl, const LCTYPE *types, UINT count, int ideal_length, HSTRING *out )
++{
++    WCHAR text[80], shortest[80];
++    UINT i;
++
++    if (ideal_length < 1) return E_INVALIDARG;
++    shortest[0] = 0;
++    for (i = 0; i < count; i++)
++    {
++        if (!GetLocaleInfoEx( impl->locale, types[i], text, ARRAY_SIZE(text) ) || !text[0]) continue;
++        if (wcslen( text ) <= ideal_length) return string_result( text, out );
++        if (!shortest[0] || wcslen( text ) < wcslen( shortest )) wcscpy( shortest, text );
++    }
++    return string_result( shortest, out );
++}
++
++static HRESULT month_string( ICalendar *iface, int ideal_length, BOOL solo, HSTRING *out )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    LCTYPE types[2], flags = solo ? 0 : LOCALE_RETURN_GENITIVE_NAMES;
++    struct date date;
++
++    get_date( impl, &date );
++    types[0] = (LOCALE_SMONTHNAME1 + date.month - 1) | flags;
++    types[1] = (LOCALE_SABBREVMONTHNAME1 + date.month - 1) | flags;
++    return word_string( impl, types, ARRAY_SIZE(types), ideal_length, out );
++}
++
++static int day_of_week( const struct calendar *impl )
++{
++    struct date date;
++    INT64 days;
++
++    get_date( impl, &date );
++    days = days_from_date( date.year, date.month, date.day );
++    return days - floor_div( days, 7 ) * 7;     /* 1 January 1601 was a Monday */
++}
++
++static HRESULT day_string( ICalendar *iface, int ideal_length, HSTRING *out )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    int day = day_of_week( impl );
++    LCTYPE types[] = { LOCALE_SDAYNAME1 + day, LOCALE_SABBREVDAYNAME1 + day, LOCALE_SSHORTESTDAYNAME1 + day };
++
++    return word_string( impl, types, ARRAY_SIZE(types), ideal_length, out );
++}
++
++static HRESULT period_string( ICalendar *iface, int ideal_length, HSTRING *out )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    struct date date;
++    WCHAR text[32];
++    LCTYPE type;
++
++    if (ideal_length < 1) return E_INVALIDARG;
++    get_date( impl, &date );
++    type = date.hour >= 12 ? LOCALE_S2359 : LOCALE_S1159;
++    if (!GetLocaleInfoEx( impl->locale, type, text, ARRAY_SIZE(text) ) || !text[0])
++        wcscpy( text, date.hour >= 12 ? L"PM" : L"AM" );
++    return string_result( text, out );
++}
++
++static HRESULT WINAPI calendar_EraAsFullString( ICalendar *iface, HSTRING *result )
++{
++    return string_result( L"A.D.", result );
++}
++
++static HRESULT WINAPI calendar_EraAsString( ICalendar *iface, INT32 ideal_length, HSTRING *result )
++{
++    if (ideal_length < 1) return E_INVALIDARG;
++    return string_result( ideal_length < 4 ? L"AD" : L"A.D.", result );
++}
++
++static HRESULT WINAPI calendar_MonthAsFullString( ICalendar *iface, HSTRING *result )
++{
++    return month_string( iface, INT_MAX, FALSE, result );
++}
++
++static HRESULT WINAPI calendar_MonthAsString( ICalendar *iface, INT32 ideal_length, HSTRING *result )
++{
++    return month_string( iface, ideal_length, FALSE, result );
++}
++
++static HRESULT WINAPI calendar_MonthAsFullSoloString( ICalendar *iface, HSTRING *result )
++{
++    return month_string( iface, INT_MAX, TRUE, result );
++}
++
++static HRESULT WINAPI calendar_MonthAsSoloString( ICalendar *iface, INT32 ideal_length, HSTRING *result )
++{
++    return month_string( iface, ideal_length, TRUE, result );
++}
++
++static HRESULT WINAPI calendar_get_DayOfWeek( ICalendar *iface, enum DayOfWeek *value )
++{
++    if (!value) return E_POINTER;
++    *value = (day_of_week( impl_from_ICalendar( iface ) ) + 1) % 7;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsFullString( ICalendar *iface, HSTRING *result )
++{
++    return day_string( iface, INT_MAX, result );
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsString( ICalendar *iface, INT32 ideal_length, HSTRING *result )
++{
++    return day_string( iface, ideal_length, result );
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsFullSoloString( ICalendar *iface, HSTRING *result )
++{
++    return day_string( iface, INT_MAX, result );
++}
++
++static HRESULT WINAPI calendar_DayOfWeekAsSoloString( ICalendar *iface, INT32 ideal_length, HSTRING *result )
++{
++    return day_string( iface, ideal_length, result );
++}
++
++static HRESULT WINAPI calendar_PeriodAsFullString( ICalendar *iface, HSTRING *result )
++{
++    return period_string( iface, INT_MAX, result );
++}
++
++static HRESULT WINAPI calendar_PeriodAsString( ICalendar *iface, INT32 ideal_length, HSTRING *result )
++{
++    return period_string( iface, ideal_length, result );
++}
++
++static HRESULT WINAPI calendar_CompareDateTime( ICalendar *iface, DateTime other, INT32 *result )
++{
++    INT64 time = impl_from_ICalendar( iface )->time;
++
++    if (!result) return E_POINTER;
++    *result = (time > other.UniversalTime) - (time < other.UniversalTime);
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_Compare( ICalendar *iface, ICalendar *other, INT32 *result )
++{
++    DateTime time;
++    HRESULT hr;
++
++    if (!other) return E_INVALIDARG;
++    if (FAILED(hr = ICalendar_GetDateTime( other, &time ))) return hr;
++    return calendar_CompareDateTime( iface, time, result );
++}
++
++static HRESULT WINAPI calendar_CopyTo( ICalendar *iface, ICalendar *other )
++{
++    struct calendar *impl = impl_from_ICalendar( iface ), *copy;
++
++    TRACE( "iface %p, other %p.\n", iface, other );
++
++    if (!other || other->lpVtbl != iface->lpVtbl) return E_INVALIDARG;
++    copy = impl_from_ICalendar( other );
++    IVectorView_HSTRING_AddRef( impl->languages );
++    IVectorView_HSTRING_Release( copy->languages );
++    copy->languages = impl->languages;
++    wcscpy( copy->locale, impl->locale );
++    copy->clock = impl->clock;
++    copy->zone = impl->zone;
++    copy->time = impl->time;
++    return S_OK;
++}
++
++static HRESULT WINAPI calendar_get_ResolvedLanguage( ICalendar *iface, HSTRING *value )
++{
++    return string_result( impl_from_ICalendar( iface )->locale, value );
++}
++
++static HRESULT WINAPI calendar_get_IsDaylightSavingTime( ICalendar *iface, boolean *value )
++{
++    struct calendar *impl = impl_from_ICalendar( iface );
++    TIME_ZONE_INFORMATION zone;
++    struct date date;
++
++    if (!value) return E_POINTER;
++    get_date( impl, &date );
++    *value = date.year > 1601 && GetTimeZoneInformationForYear( date.year, &impl->zone, &zone )
++             && zone.DaylightDate.wMonth && zone.DaylightBias != zone.StandardBias
++             && zone_offset( impl, impl->time, FALSE ) == -(zone.Bias + zone.DaylightBias) * 60 * TICKS_PER_SEC;
++    return S_OK;
++}
++
++static const struct ICalendarVtbl calendar_vtbl =
++{
++    INSPECTABLE_METHODS( calendar ),
++    calendar_Clone,
++    calendar_SetToMin,
++    calendar_SetToMax,
++    calendar_get_Languages,
++    calendar_get_NumeralSystem,
++    calendar_put_NumeralSystem,
++    calendar_GetCalendarSystem,
++    calendar_ChangeCalendarSystem,
++    calendar_GetClock,
++    calendar_ChangeClock,
++    calendar_GetDateTime,
++    calendar_SetDateTime,
++    calendar_SetToNow,
++    calendar_get_FirstEra,
++    calendar_get_LastEra,
++    calendar_get_NumberOfEras,
++    calendar_get_Era,
++    calendar_put_Era,
++    calendar_AddEras,
++    calendar_EraAsFullString,
++    calendar_EraAsString,
++    calendar_get_FirstYearInThisEra,
++    calendar_get_LastYearInThisEra,
++    calendar_get_NumberOfYearsInThisEra,
++    calendar_get_Year,
++    calendar_put_Year,
++    calendar_AddYears,
++    calendar_YearAsString,
++    calendar_YearAsTruncatedString,
++    calendar_YearAsPaddedString,
++    calendar_get_FirstMonthInThisYear,
++    calendar_get_LastMonthInThisYear,
++    calendar_get_NumberOfMonthsInThisYear,
++    calendar_get_Month,
++    calendar_put_Month,
++    calendar_AddMonths,
++    calendar_MonthAsFullString,
++    calendar_MonthAsString,
++    calendar_MonthAsFullSoloString,
++    calendar_MonthAsSoloString,
++    calendar_MonthAsNumericString,
++    calendar_MonthAsPaddedNumericString,
++    calendar_AddWeeks,
++    calendar_get_FirstDayInThisMonth,
++    calendar_get_LastDayInThisMonth,
++    calendar_get_NumberOfDaysInThisMonth,
++    calendar_get_Day,
++    calendar_put_Day,
++    calendar_AddDays,
++    calendar_DayAsString,
++    calendar_DayAsPaddedString,
++    calendar_get_DayOfWeek,
++    calendar_DayOfWeekAsFullString,
++    calendar_DayOfWeekAsString,
++    calendar_DayOfWeekAsFullSoloString,
++    calendar_DayOfWeekAsSoloString,
++    calendar_get_FirstPeriodInThisDay,
++    calendar_get_LastPeriodInThisDay,
++    calendar_get_NumberOfPeriodsInThisDay,
++    calendar_get_Period,
++    calendar_put_Period,
++    calendar_AddPeriods,
++    calendar_PeriodAsFullString,
++    calendar_PeriodAsString,
++    calendar_get_FirstHourInThisPeriod,
++    calendar_get_LastHourInThisPeriod,
++    calendar_get_NumberOfHoursInThisPeriod,
++    calendar_get_Hour,
++    calendar_put_Hour,
++    calendar_AddHours,
++    calendar_HourAsString,
++    calendar_HourAsPaddedString,
++    calendar_get_Minute,
++    calendar_put_Minute,
++    calendar_AddMinutes,
++    calendar_MinuteAsString,
++    calendar_MinuteAsPaddedString,
++    calendar_get_Second,
++    calendar_put_Second,
++    calendar_AddSeconds,
++    calendar_SecondAsString,
++    calendar_SecondAsPaddedString,
++    calendar_get_Nanosecond,
++    calendar_put_Nanosecond,
++    calendar_AddNanoseconds,
++    calendar_NanosecondAsString,
++    calendar_NanosecondAsPaddedString,
++    calendar_Compare,
++    calendar_CompareDateTime,
++    calendar_CopyTo,
++    calendar_get_FirstMinuteInThisHour,
++    calendar_get_LastMinuteInThisHour,
++    calendar_get_NumberOfMinutesInThisHour,
++    calendar_get_FirstSecondInThisMinute,
++    calendar_get_LastSecondInThisMinute,
++    calendar_get_NumberOfSecondsInThisMinute,
++    calendar_get_ResolvedLanguage,
++    calendar_get_IsDaylightSavingTime,
++};
++
++DEFINE_IINSPECTABLE( zone, ITimeZoneOnCalendar, struct calendar, ICalendar_iface )
++
++/* The names are the ones of the registry, which has no others. */
++static HRESULT WINAPI zone_GetTimeZone( ITimeZoneOnCalendar *iface, HSTRING *value )
++{
++    struct calendar *impl = impl_from_ITimeZoneOnCalendar( iface );
++    return string_result( impl->zone.TimeZoneKeyName, value );
++}
++
++static HRESULT WINAPI zone_ChangeTimeZone( ITimeZoneOnCalendar *iface, HSTRING time_zone_id )
++{
++    struct calendar *impl = impl_from_ITimeZoneOnCalendar( iface );
++    const WCHAR *name = WindowsGetStringRawBuffer( time_zone_id, NULL );
++    DYNAMIC_TIME_ZONE_INFORMATION zone;
++    DWORD i;
++
++    TRACE( "iface %p, time_zone_id %s.\n", iface, debugstr_hstring( time_zone_id ) );
++
++    if (!name[0]) return E_INVALIDARG;
++    for (i = 0; !EnumDynamicTimeZoneInformation( i, &zone ); i++)
++    {
++        if (wcsicmp( zone.TimeZoneKeyName, name )) continue;
++        impl->zone = zone;
++        return S_OK;
++    }
++    if (!wcsicmp( name, L"UTC" ) || !wcsicmp( name, L"Etc/UTC" ) || !wcsicmp( name, L"Etc/GMT" ))
++    {
++        memset( &impl->zone, 0, sizeof(impl->zone) );
++        wcscpy( impl->zone.TimeZoneKeyName, L"UTC" );
++        wcscpy( impl->zone.StandardName, L"UTC" );
++        return S_OK;
++    }
++    FIXME( "%s is not known.\n", debugstr_hstring( time_zone_id ) );
++    return E_INVALIDARG;
++}
++
++static HRESULT WINAPI zone_TimeZoneAsFullString( ITimeZoneOnCalendar *iface, HSTRING *result )
++{
++    struct calendar *impl = impl_from_ITimeZoneOnCalendar( iface );
++    boolean daylight = FALSE;
++
++    calendar_get_IsDaylightSavingTime( &impl->ICalendar_iface, &daylight );
++    return string_result( daylight ? impl->zone.DaylightName : impl->zone.StandardName, result );
++}
++
++static HRESULT WINAPI zone_TimeZoneAsString( ITimeZoneOnCalendar *iface, INT32 ideal_length, HSTRING *result )
++{
++    if (ideal_length < 1) return E_INVALIDARG;
++    return zone_TimeZoneAsFullString( iface, result );
++}
++
++static const struct ITimeZoneOnCalendarVtbl zone_vtbl =
++{
++    INSPECTABLE_METHODS( zone ),
++    zone_GetTimeZone,
++    zone_ChangeTimeZone,
++    zone_TimeZoneAsFullString,
++    zone_TimeZoneAsString,
++};
++
++HRESULT calendar_create( IIterable_HSTRING *languages, IVectorView_HSTRING *view, const WCHAR *locale,
++                         const WCHAR *clock, ICalendar **out )
++{
++    struct calendar *impl;
++    HRESULT hr;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ICalendar_iface.lpVtbl = &calendar_vtbl;
++    impl->ITimeZoneOnCalendar_iface.lpVtbl = &zone_vtbl;
++    impl->ref = 1;
++    if (view)
++    {
++        IVectorView_HSTRING_AddRef( (impl->languages = view) );
++        wcscpy( impl->locale, locale );
++    }
++    else if (FAILED(hr = resolve_languages( languages, &impl->languages, impl->locale )))
++    {
++        free( impl );
++        return hr;
++    }
++    if (clock) impl->clock = clock;
++    else clock_from_string( NULL, impl->locale, &impl->clock );
++    GetDynamicTimeZoneInformation( &impl->zone );
++    calendar_SetToNow( &impl->ICalendar_iface );
++    *out = &impl->ICalendar_iface;
++    return S_OK;
++}
++
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    ICalendarFactory ICalendarFactory_iface;
++    ICalendarFactory2 ICalendarFactory2_iface;
++};
++
++DEFINE_FACTORY( factory, struct factory )
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = impl_from_IActivationFactory_factory( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_ICalendarFactory )) *out = &impl->ICalendarFactory_iface;
++    else if (IsEqualGUID( iid, &IID_ICalendarFactory2 )) *out = &impl->ICalendarFactory2_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    if (!instance) return E_POINTER;
++    return calendar_create( NULL, NULL, NULL, NULL, (ICalendar **)instance );
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    INSPECTABLE_METHODS( factory ),
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( factory1, ICalendarFactory, struct factory, IActivationFactory_iface )
++
++static HRESULT WINAPI factory1_CreateCalendarDefaultCalendarAndClock( ICalendarFactory *iface,
++                                                                      IIterable_HSTRING *languages, ICalendar **result )
++{
++    TRACE( "iface %p, languages %p, result %p.\n", iface, languages, result );
++    if (!result) return E_POINTER;
++    *result = NULL;
++    if (!languages) return E_INVALIDARG;
++    return calendar_create( languages, NULL, NULL, NULL, result );
++}
++
++static HRESULT WINAPI factory1_CreateCalendar( ICalendarFactory *iface, IIterable_HSTRING *languages,
++                                               HSTRING calendar, HSTRING clock, ICalendar **result )
++{
++    const WCHAR *name;
++    HRESULT hr;
++
++    TRACE( "iface %p, languages %p, calendar %s, clock %s, result %p.\n", iface, languages,
++           debugstr_hstring( calendar ), debugstr_hstring( clock ), result );
++
++    if (!result) return E_POINTER;
++    *result = NULL;
++    if (!languages || WindowsIsStringEmpty( clock )) return E_INVALIDARG;
++    if (FAILED(hr = check_calendar_system( calendar ))) return hr;
++    if (FAILED(hr = clock_from_string( clock, NULL, &name ))) return hr;
++    return calendar_create( languages, NULL, NULL, name, result );
++}
++
++static const struct ICalendarFactoryVtbl factory1_vtbl =
++{
++    INSPECTABLE_METHODS( factory1 ),
++    factory1_CreateCalendarDefaultCalendarAndClock,
++    factory1_CreateCalendar,
++};
++
++DEFINE_IINSPECTABLE( factory2, ICalendarFactory2, struct factory, IActivationFactory_iface )
++
++static HRESULT WINAPI factory2_CreateCalendarWithTimeZone( ICalendarFactory2 *iface, IIterable_HSTRING *languages,
++                                                           HSTRING calendar, HSTRING clock, HSTRING time_zone_id,
++                                                           ICalendar **result )
++{
++    struct factory *impl = impl_from_ICalendarFactory2( iface );
++    HRESULT hr;
++
++    if (FAILED(hr = factory1_CreateCalendar( &impl->ICalendarFactory_iface, languages, calendar, clock, result ))) return hr;
++    if (FAILED(hr = zone_ChangeTimeZone( &impl_from_ICalendar( *result )->ITimeZoneOnCalendar_iface, time_zone_id )))
++    {
++        ICalendar_Release( *result );
++        *result = NULL;
++    }
++    return hr;
++}
++
++static const struct ICalendarFactory2Vtbl factory2_vtbl =
++{
++    INSPECTABLE_METHODS( factory2 ),
++    factory2_CreateCalendarWithTimeZone,
++};
++
++static struct factory factory = { {&factory_vtbl}, {&factory1_vtbl}, {&factory2_vtbl} };
++IActivationFactory *calendar_factory = &factory.IActivationFactory_iface;
+diff --git a/dlls/windows.globalization/classes.idl b/dlls/windows.globalization/classes.idl
+index 1a295fe..d10859d 100644
+--- a/dlls/windows.globalization/classes.idl
++++ b/dlls/windows.globalization/classes.idl
+@@ -28,6 +28,8 @@ import "windowscontracts.idl";
+ import "windows.foundation.idl";
+ import "windows.system.idl";
+ import "windows.globalization.idl";
++import "windows.globalization.datetimeformatting.idl";
++import "windows.globalization.numberformatting.idl";
+ import "windows.system.userprofile.idl";
+ 
+ namespace Windows.System.UserProfile {
+@@ -37,4 +39,15 @@ namespace Windows.Globalization {
+     runtimeclass Language;
+     runtimeclass GeographicRegion;
+     runtimeclass ApplicationLanguages;
++    runtimeclass Calendar;
++}
++namespace Windows.Globalization.DateTimeFormatting {
++    runtimeclass DateTimeFormatter;
++}
++namespace Windows.Globalization.NumberFormatting {
++    runtimeclass DecimalFormatter;
++    runtimeclass IncrementNumberRounder;
++    runtimeclass PercentFormatter;
++    runtimeclass PermilleFormatter;
++    runtimeclass SignificantDigitsNumberRounder;
+ }
+diff --git a/dlls/windows.globalization/datetime.c b/dlls/windows.globalization/datetime.c
+new file mode 100644
+index 0000000..0af136f
+--- /dev/null
++++ b/dlls/windows.globalization/datetime.c
+@@ -0,0 +1,819 @@
++/* WinRT Windows.Globalization.DateTimeFormatting implementation
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++
++#include <stdio.h>
++#include <stdlib.h>
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(locale);
++
++/* A date or a time is written after a pattern, words in braces with what is
++ * between them: "{month.full} {day.integer}". A program gives one, or a template
++ * that names what it wants, "month day", and the order and the words between are
++ * those that the language has in its own formats. */
++
++enum field { YEAR, MONTH, DAY, DAY_OF_WEEK, HOUR, MINUTE, SECOND, FIELD_COUNT };
++
++struct formatter
++{
++    IDateTimeFormatter IDateTimeFormatter_iface;
++    IDateTimeFormatter2 IDateTimeFormatter2_iface;
++    LONG ref;
++
++    IVectorView_HSTRING *languages;
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    HSTRING region;
++    const WCHAR *clock;
++    int include[FIELD_COUNT];       /* the YearFormat, MonthFormat… of each */
++    WCHAR *template;
++    WCHAR *pattern;
++};
++
++static void formatter_destroy( struct formatter *impl )
++{
++    if (impl->languages) IVectorView_HSTRING_Release( impl->languages );
++    WindowsDeleteString( impl->region );
++    free( impl->template );
++    free( impl->pattern );
++    free( impl );
++}
++
++DEFINE_OUTER( formatter, IDateTimeFormatter, struct formatter,
++              RuntimeClass_Windows_Globalization_DateTimeFormatting_DateTimeFormatter )
++
++static HRESULT WINAPI formatter_QueryInterface( IDateTimeFormatter *iface, REFIID iid, void **out )
++{
++    struct formatter *impl = impl_from_IDateTimeFormatter( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDateTimeFormatter ))
++        *out = &impl->IDateTimeFormatter_iface;
++    else if (IsEqualGUID( iid, &IID_IDateTimeFormatter2 ))
++        *out = &impl->IDateTimeFormatter2_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_get_Languages( IDateTimeFormatter *iface, IVectorView_HSTRING **value )
++{
++    if (!value) return E_POINTER;
++    IVectorView_HSTRING_AddRef( (*value = impl_from_IDateTimeFormatter( iface )->languages) );
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_get_GeographicRegion( IDateTimeFormatter *iface, HSTRING *value )
++{
++    if (!value) return E_POINTER;
++    return WindowsDuplicateString( impl_from_IDateTimeFormatter( iface )->region, value );
++}
++
++static HRESULT WINAPI formatter_get_Calendar( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return string_result( L"GregorianCalendar", value );
++}
++
++static HRESULT WINAPI formatter_get_Clock( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return string_result( impl_from_IDateTimeFormatter( iface )->clock, value );
++}
++
++static HRESULT WINAPI formatter_get_NumeralSystem( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return string_result( L"Latn", value );
++}
++
++static HRESULT WINAPI formatter_put_NumeralSystem( IDateTimeFormatter *iface, HSTRING value )
++{
++    if (wcsicmp( WindowsGetStringRawBuffer( value, NULL ), L"Latn" ))
++        FIXME( "iface %p, value %s: Latin digits are used.\n", iface, debugstr_hstring( value ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_get_Patterns( IDateTimeFormatter *iface, IVectorView_HSTRING **value )
++{
++    HSTRING pattern;
++    HRESULT hr;
++
++    if (!value) return E_POINTER;
++    if (FAILED(hr = string_result( impl_from_IDateTimeFormatter( iface )->pattern, &pattern ))) return hr;
++    if (FAILED(hr = hstring_vector_create( &pattern, 1, value ))) WindowsDeleteString( pattern );
++    return hr;
++}
++
++static HRESULT WINAPI formatter_get_Template( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return string_result( impl_from_IDateTimeFormatter( iface )->template, value );
++}
++
++/* What a word in braces stands for, "name" or "name(digits)" with the braces gone. */
++static HRESULT format_word( ICalendar *calendar, const WCHAR *word, SIZE_T len, HSTRING *out )
++{
++    WCHAR name[64], *paren;
++    ITimeZoneOnCalendar *zone;
++    int count = 0;
++    HRESULT hr;
++
++    if (len >= ARRAY_SIZE(name)) return E_INVALIDARG;
++    memcpy( name, word, len * sizeof(WCHAR) );
++    name[len] = 0;
++    if ((paren = wcschr( name, '(' )))
++    {
++        *paren++ = 0;
++        count = wcstol( paren, &paren, 10 );
++        if (count < 1 || wcscmp( paren, L")" )) return E_INVALIDARG;
++    }
++
++#define FULL( text, call ) if (!wcscmp( name, text )) return count ? E_INVALIDARG : call( calendar, out )
++#define SHORT( text, call, usual ) if (!wcscmp( name, text )) return call( calendar, count ? count : usual, out )
++#define NUMBER( text, call ) if (!wcscmp( name, text )) return call( calendar, count ? count : 1, out )
++    FULL( L"year.full", ICalendar_YearAsString );
++    SHORT( L"year.abbreviated", ICalendar_YearAsTruncatedString, 2 );
++    FULL( L"month.full", ICalendar_MonthAsFullString );
++    SHORT( L"month.abbreviated", ICalendar_MonthAsString, 4 );
++    FULL( L"month.solo.full", ICalendar_MonthAsFullSoloString );
++    SHORT( L"month.solo.abbreviated", ICalendar_MonthAsSoloString, 4 );
++    NUMBER( L"month.integer", ICalendar_MonthAsPaddedNumericString );
++    NUMBER( L"day.integer", ICalendar_DayAsPaddedString );
++    FULL( L"dayofweek.full", ICalendar_DayOfWeekAsFullString );
++    SHORT( L"dayofweek.abbreviated", ICalendar_DayOfWeekAsString, 4 );
++    FULL( L"dayofweek.solo.full", ICalendar_DayOfWeekAsFullSoloString );
++    SHORT( L"dayofweek.solo.abbreviated", ICalendar_DayOfWeekAsSoloString, 4 );
++    SHORT( L"era.abbreviated", ICalendar_EraAsString, 4 );
++    SHORT( L"period.abbreviated", ICalendar_PeriodAsString, 4 );
++    NUMBER( L"hour.integer", ICalendar_HourAsPaddedString );
++    NUMBER( L"minute.integer", ICalendar_MinuteAsPaddedString );
++    NUMBER( L"second.integer", ICalendar_SecondAsPaddedString );
++#undef FULL
++#undef SHORT
++#undef NUMBER
++    if (!wcscmp( name, L"timezone.full" ) || !wcscmp( name, L"timezone.abbreviated" ))
++    {
++        if (FAILED(hr = ICalendar_QueryInterface( calendar, &IID_ITimeZoneOnCalendar, (void **)&zone ))) return hr;
++        hr = ITimeZoneOnCalendar_TimeZoneAsFullString( zone, out );
++        ITimeZoneOnCalendar_Release( zone );
++        return hr;
++    }
++    WARN( "%s is not known.\n", debugstr_w( name ) );
++    return E_INVALIDARG;
++}
++
++static HRESULT format_pattern( const WCHAR *pattern, ICalendar *calendar, HSTRING *out )
++{
++    const WCHAR *p, *end;
++    HSTRING text = NULL, part, joined;
++    HRESULT hr = S_OK;
++
++    for (p = pattern; *p && SUCCEEDED(hr); p = end)
++    {
++        if (*p == '{')
++        {
++            if (!wcsncmp( p, L"{openbrace}", 11 ) || !wcsncmp( p, L"{closebrace}", 12 ))
++            {
++                end = wcschr( p, '}' ) + 1;
++                hr = string_result( p[1] == 'o' ? L"{" : L"}", &part );
++            }
++            else
++            {
++                if (!(end = wcschr( p, '}' )))
++                {
++                    hr = E_INVALIDARG;
++                    break;
++                }
++                hr = format_word( calendar, p + 1, end - p - 1, &part );
++                end++;
++            }
++        }
++        else
++        {
++            if (!(end = wcschr( p, '{' ))) end = p + wcslen( p );
++            hr = WindowsCreateString( p, end - p, &part );
++        }
++        if (FAILED(hr)) break;
++        hr = WindowsConcatString( text, part, &joined );
++        WindowsDeleteString( part );
++        if (FAILED(hr)) break;
++        WindowsDeleteString( text );
++        text = joined;
++    }
++    if (SUCCEEDED(hr)) *out = text;
++    else WindowsDeleteString( text );
++    return hr;
++}
++
++static HRESULT format_time( struct formatter *impl, DateTime value, HSTRING zone_id, HSTRING *result )
++{
++    ITimeZoneOnCalendar *zone;
++    ICalendar *calendar;
++    HRESULT hr;
++
++    if (!result) return E_POINTER;
++    *result = NULL;
++    if (FAILED(hr = calendar_create( NULL, impl->languages, impl->locale, impl->clock, &calendar ))) return hr;
++    if (!WindowsIsStringEmpty( zone_id )
++            && SUCCEEDED(hr = ICalendar_QueryInterface( calendar, &IID_ITimeZoneOnCalendar, (void **)&zone )))
++    {
++        hr = ITimeZoneOnCalendar_ChangeTimeZone( zone, zone_id );
++        ITimeZoneOnCalendar_Release( zone );
++    }
++    if (SUCCEEDED(hr)) hr = ICalendar_SetDateTime( calendar, value );
++    if (SUCCEEDED(hr)) hr = format_pattern( impl->pattern, calendar, result );
++    ICalendar_Release( calendar );
++    TRACE( "%s: %s, hr %#lx.\n", debugstr_w( impl->pattern ), debugstr_hstring( *result ), hr );
++    return hr;
++}
++
++static HRESULT WINAPI formatter_Format( IDateTimeFormatter *iface, DateTime value, HSTRING *result )
++{
++    TRACE( "iface %p, value %I64d, result %p.\n", iface, value.UniversalTime, result );
++    return format_time( impl_from_IDateTimeFormatter( iface ), value, NULL, result );
++}
++
++#define INCLUDE( name, type, field ) \
++static HRESULT WINAPI formatter_get_Include##name( IDateTimeFormatter *iface, type *value ) \
++{ \
++    if (!value) return E_POINTER; \
++    *value = impl_from_IDateTimeFormatter( iface )->include[field]; \
++    return S_OK; \
++}
++INCLUDE( Year, YearFormat, YEAR )
++INCLUDE( Month, MonthFormat, MONTH )
++INCLUDE( DayOfWeek, DayOfWeekFormat, DAY_OF_WEEK )
++INCLUDE( Day, DayFormat, DAY )
++INCLUDE( Hour, HourFormat, HOUR )
++INCLUDE( Minute, MinuteFormat, MINUTE )
++INCLUDE( Second, SecondFormat, SECOND )
++#undef INCLUDE
++
++static HRESULT WINAPI formatter_get_ResolvedLanguage( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return string_result( impl_from_IDateTimeFormatter( iface )->locale, value );
++}
++
++static HRESULT WINAPI formatter_get_ResolvedGeographicRegion( IDateTimeFormatter *iface, HSTRING *value )
++{
++    return formatter_get_GeographicRegion( iface, value );
++}
++
++static const struct IDateTimeFormatterVtbl formatter_vtbl =
++{
++    INSPECTABLE_METHODS( formatter ),
++    formatter_get_Languages,
++    formatter_get_GeographicRegion,
++    formatter_get_Calendar,
++    formatter_get_Clock,
++    formatter_get_NumeralSystem,
++    formatter_put_NumeralSystem,
++    formatter_get_Patterns,
++    formatter_get_Template,
++    formatter_Format,
++    formatter_get_IncludeYear,
++    formatter_get_IncludeMonth,
++    formatter_get_IncludeDayOfWeek,
++    formatter_get_IncludeDay,
++    formatter_get_IncludeHour,
++    formatter_get_IncludeMinute,
++    formatter_get_IncludeSecond,
++    formatter_get_ResolvedLanguage,
++    formatter_get_ResolvedGeographicRegion,
++};
++
++DEFINE_IINSPECTABLE( formatter2, IDateTimeFormatter2, struct formatter, IDateTimeFormatter_iface )
++
++static HRESULT WINAPI formatter2_FormatUsingTimeZone( IDateTimeFormatter2 *iface, DateTime datetime,
++                                                      HSTRING time_zone_id, HSTRING *result )
++{
++    TRACE( "iface %p, datetime %I64d, time_zone_id %s, result %p.\n", iface, datetime.UniversalTime,
++           debugstr_hstring( time_zone_id ), result );
++    return format_time( impl_from_IDateTimeFormatter2( iface ), datetime, time_zone_id, result );
++}
++
++static const struct IDateTimeFormatter2Vtbl formatter2_vtbl =
++{
++    INSPECTABLE_METHODS( formatter2 ),
++    formatter2_FormatUsingTimeZone,
++};
++
++/* A picture of the language's, "d MMMM yyyy", in pieces: its letters, or what is between them. */
++struct piece
++{
++    WCHAR letter;               /* 0 for a text */
++    int count;
++    WCHAR text[32];
++};
++
++static int split_picture( const WCHAR *p, struct piece *pieces, int size )
++{
++    int count = 0, len;
++    BOOL quoted = FALSE;
++
++    while (*p && count < size)
++    {
++        if (!quoted && wcschr( L"dMyghHmst", *p ))
++        {
++            pieces[count].letter = *p;
++            pieces[count].text[0] = 0;
++            for (len = 1; p[len] == *p; len++) ;
++            pieces[count++].count = len;
++            p += len;
++            continue;
++        }
++        pieces[count].letter = 0;
++        for (len = 0; *p; p++)
++        {
++            if (*p == '\'')
++            {
++                if (p[1] == '\'') p++;
++                else
++                {
++                    quoted = !quoted;
++                    continue;
++                }
++            }
++            else if (!quoted && wcschr( L"dMyghHmst", *p )) break;
++            if (len < ARRAY_SIZE(pieces->text) - 1) pieces[count].text[len++] = *p;
++        }
++        pieces[count].text[len] = 0;
++        pieces[count].count = len;
++        if (len) count++;
++    }
++    return count;
++}
++
++static int piece_field( const struct piece *piece )
++{
++    switch (piece->letter)
++    {
++    case 'y': return YEAR;
++    case 'M': return MONTH;
++    case 'd': return piece->count > 2 ? DAY_OF_WEEK : DAY;
++    case 'h':
++    case 'H': return HOUR;
++    case 'm': return MINUTE;
++    case 's': return SECOND;
++    case 't': return HOUR;
++    default: return -1;
++    }
++}
++
++static void remove_piece( struct piece *pieces, int *count, int index )
++{
++    memmove( pieces + index, pieces + index + 1, (*count - index - 1) * sizeof(*pieces) );
++    --*count;
++}
++
++/* Takes away what is not wanted, with the text that goes with it. */
++static void keep_fields( struct piece *pieces, int *count, const int *include, BOOL time )
++{
++    int i, field;
++
++    for (i = 0; i < *count; i++)
++    {
++        if (!pieces[i].letter) continue;
++        field = piece_field( &pieces[i] );
++        if (field >= 0 && include[field]) continue;
++        remove_piece( pieces, count, i );
++        /* "dddd, " goes whole, and so does ", yyyy" at the end; in a time it is ":ss" that does */
++        if (time && i && i < *count && !pieces[i - 1].letter && !pieces[i].letter)
++        {
++            remove_piece( pieces, count, --i );
++            i--;
++            continue;
++        }
++        if (i < *count && !pieces[i].letter && (i == 0 || !pieces[i - 1].letter || pieces[i].text[0] != ' ')) remove_piece( pieces, count, i );
++        else if (i && !pieces[i - 1].letter && (i == *count || !pieces[i].letter)) remove_piece( pieces, count, --i );
++        i--;
++    }
++    while (*count && !pieces[0].letter) remove_piece( pieces, count, 0 );
++    while (*count && !pieces[*count - 1].letter)
++    {
++        /* the text after the last one can belong to it, as the year's in Japanese */
++        if (pieces[*count - 1].text[0] > 0x2e80) break;
++        --*count;
++    }
++}
++
++static void append_piece( WCHAR *pattern, SIZE_T size, const struct piece *piece, const int *include, BOOL genitive )
++{
++    const WCHAR *word = NULL;
++    WCHAR buffer[48];
++    int digits = 0;
++
++    switch (piece->letter)
++    {
++    case 0:
++        word = piece->text;
++        break;
++    case 'y':
++        if (include[YEAR] == YearFormat_Abbreviated || (include[YEAR] != YearFormat_Full && piece->count <= 2))
++            word = L"{year.abbreviated(2)}";
++        else word = L"{year.full}";
++        break;
++    case 'M':
++        if (include[MONTH] == MonthFormat_Numeric || (include[MONTH] == MonthFormat_Default && piece->count <= 2))
++            digits = min( piece->count, 2 ), word = L"{month.integer";
++        else if (include[MONTH] == MonthFormat_Abbreviated || (include[MONTH] == MonthFormat_Default && piece->count == 3))
++            word = genitive ? L"{month.abbreviated}" : L"{month.solo.abbreviated}";
++        else word = genitive ? L"{month.full}" : L"{month.solo.full}";
++        break;
++    case 'd':
++        if (piece->count <= 2) digits = piece->count, word = L"{day.integer";
++        else if (include[DAY_OF_WEEK] == DayOfWeekFormat_Abbreviated) word = L"{dayofweek.abbreviated}";
++        else word = L"{dayofweek.full}";
++        break;
++    case 'g':
++        word = L"{era.abbreviated}";
++        break;
++    case 'h':
++    case 'H':
++        digits = piece->count, word = L"{hour.integer";
++        break;
++    case 'm':
++        digits = piece->count, word = L"{minute.integer";
++        break;
++    case 's':
++        digits = piece->count, word = L"{second.integer";
++        break;
++    case 't':
++        word = L"{period.abbreviated}";
++        break;
++    }
++    if (digits)
++    {
++        if (digits > 1) swprintf( buffer, ARRAY_SIZE(buffer), L"%s(%d)}", word, digits );
++        else swprintf( buffer, ARRAY_SIZE(buffer), L"%s}", word );
++        word = buffer;
++    }
++    if (wcslen( pattern ) + wcslen( word ) < size) wcscat( pattern, word );
++}
++
++/* The pattern of what a template names. */
++static HRESULT make_pattern( struct formatter *impl )
++{
++    const int *include = impl->include;
++    struct piece pieces[32];
++    WCHAR picture[96], pattern[512];
++    BOOL date = include[YEAR] || include[MONTH] || include[DAY] || include[DAY_OF_WEEK];
++    BOOL time = include[HOUR] || include[MINUTE] || include[SECOND];
++    BOOL twelve = wcsicmp( impl->clock, L"24HourClock" ) != 0, found;
++    int count, i;
++    LCTYPE type;
++
++    pattern[0] = 0;
++    if (date)
++    {
++        if (include[MONTH] == MonthFormat_Numeric) type = LOCALE_SSHORTDATE;
++        else if (include[YEAR] && include[MONTH] && !include[DAY] && !include[DAY_OF_WEEK]) type = LOCALE_SYEARMONTH;
++        else if (include[MONTH] && include[DAY] && !include[YEAR] && !include[DAY_OF_WEEK]) type = LOCALE_SMONTHDAY;
++        else type = LOCALE_SLONGDATE;
++        if (!GetLocaleInfoEx( impl->locale, type, picture, ARRAY_SIZE(picture) )) wcscpy( picture, L"dddd, MMMM d, yyyy" );
++        count = split_picture( picture, pieces, ARRAY_SIZE(pieces) - 2 );
++        for (i = 0, found = FALSE; i < count; i++) if (piece_field( &pieces[i] ) == DAY_OF_WEEK) found = TRUE;
++        if (include[DAY_OF_WEEK] && !found)
++        {
++            /* a language that has none in its date */
++            memmove( pieces + 2, pieces, count * sizeof(*pieces) );
++            pieces[0].letter = 'd';
++            pieces[0].count = 4;
++            pieces[1].letter = 0;
++            wcscpy( pieces[1].text, L", " );
++            count += 2;
++        }
++        keep_fields( pieces, &count, include, FALSE );
++        for (i = 0; i < count; i++)
++            append_piece( pattern, ARRAY_SIZE(pattern), &pieces[i], include, include[DAY] );
++    }
++    if (time)
++    {
++        if (!GetLocaleInfoEx( impl->locale, LOCALE_STIMEFORMAT, picture, ARRAY_SIZE(picture) )) wcscpy( picture, L"h:mm:ss tt" );
++        count = split_picture( picture, pieces, ARRAY_SIZE(pieces) - 2 );
++        /* of twelve hours or of twenty-four, whatever the language's is */
++        for (i = 0, found = FALSE; i < count; i++)
++        {
++            if (pieces[i].letter == 't' && !twelve)
++            {
++                remove_piece( pieces, &count, i );
++                if (i && !pieces[i - 1].letter) remove_piece( pieces, &count, --i );
++                else if (i < count && !pieces[i].letter) remove_piece( pieces, &count, i );
++                i--;
++            }
++            else if (pieces[i].letter == 't') found = TRUE;
++            else if (pieces[i].letter == 'h' && !twelve) pieces[i].letter = 'H', pieces[i].count = 2;
++            else if (pieces[i].letter == 'H' && twelve) pieces[i].letter = 'h', pieces[i].count = 1;
++        }
++        if (twelve && !found && include[HOUR])
++        {
++            pieces[count].letter = 0;
++            wcscpy( pieces[count++].text, L" " );
++            pieces[count].letter = 't';
++            pieces[count++].count = 2;
++        }
++        keep_fields( pieces, &count, include, TRUE );
++        if (pattern[0]) wcscat( pattern, L" " );
++        for (i = 0; i < count; i++) append_piece( pattern, ARRAY_SIZE(pattern), &pieces[i], include, TRUE );
++    }
++    if (!pattern[0]) return E_INVALIDARG;
++    if (!(impl->pattern = wcsdup( pattern ))) return E_OUTOFMEMORY;
++    return S_OK;
++}
++
++/* "month.full day", "shortdate", "{day.integer}/{month.integer}" */
++static HRESULT parse_template( struct formatter *impl, const WCHAR *template )
++{
++    static const struct
++    {
++        const WCHAR *name;
++        int field, value;
++    }
++    names[] =
++    {
++        { L"year", YEAR, YearFormat_Default },
++        { L"year.full", YEAR, YearFormat_Full },
++        { L"year.abbreviated", YEAR, YearFormat_Abbreviated },
++        { L"month", MONTH, MonthFormat_Default },
++        { L"month.full", MONTH, MonthFormat_Full },
++        { L"month.abbreviated", MONTH, MonthFormat_Abbreviated },
++        { L"month.numeric", MONTH, MonthFormat_Numeric },
++        { L"day", DAY, DayFormat_Default },
++        { L"dayofweek", DAY_OF_WEEK, DayOfWeekFormat_Default },
++        { L"dayofweek.full", DAY_OF_WEEK, DayOfWeekFormat_Full },
++        { L"dayofweek.abbreviated", DAY_OF_WEEK, DayOfWeekFormat_Abbreviated },
++        { L"hour", HOUR, HourFormat_Default },
++        { L"minute", MINUTE, MinuteFormat_Default },
++        { L"second", SECOND, SecondFormat_Default },
++    };
++    int *include = impl->include;
++    WCHAR word[40];
++    const WCHAR *p = template, *end;
++    BOOL braces = wcschr( template, '{' ) != NULL;
++    int i;
++
++    while (*p)
++    {
++        if (braces)
++        {
++            /* a pattern: only what it has is wanted from it */
++            if (!(p = wcschr( p, '{' ))) break;
++            if (!(end = wcschr( ++p, '}' ))) return E_INVALIDARG;
++        }
++        else
++        {
++            while (*p == ' ' || *p == ',') p++;
++            if (!*p) break;
++            for (end = p; *end && *end != ' ' && *end != ','; end++) ;
++        }
++        lstrcpynW( word, p, min( end - p + 1, ARRAY_SIZE(word) ) );
++        p = end;
++        if (braces)
++        {
++            WCHAR *q;
++            if ((q = wcschr( word, '(' ))) *q = 0;
++            if ((q = wcsstr( word, L".solo" ))) memmove( q, q + 5, (wcslen( q + 5 ) + 1) * sizeof(WCHAR) );
++            if (!wcscmp( word, L"month.integer" )) wcscpy( word, L"month.numeric" );
++            else if ((q = wcsstr( word, L".integer" ))) *q = 0;
++        }
++        if (!wcsicmp( word, L"shortdate" ))
++        {
++            include[YEAR] = YearFormat_Default;
++            include[MONTH] = MonthFormat_Numeric;
++            include[DAY] = DayFormat_Default;
++            continue;
++        }
++        if (!wcsicmp( word, L"longdate" ))
++        {
++            include[YEAR] = YearFormat_Full;
++            include[MONTH] = MonthFormat_Full;
++            include[DAY] = DayFormat_Default;
++            include[DAY_OF_WEEK] = DayOfWeekFormat_Full;
++            continue;
++        }
++        if (!wcsicmp( word, L"shorttime" ) || !wcsicmp( word, L"longtime" ))
++        {
++            include[HOUR] = HourFormat_Default;
++            include[MINUTE] = MinuteFormat_Default;
++            if (!wcsicmp( word, L"longtime" )) include[SECOND] = SecondFormat_Default;
++            continue;
++        }
++        if (!wcsicmp( word, L"timezone" ) || !wcsicmp( word, L"timezone.full" ) || !wcsicmp( word, L"timezone.abbreviated" ))
++            continue;
++        for (i = 0; i < ARRAY_SIZE(names); i++) if (!wcsicmp( word, names[i].name )) break;
++        if (i < ARRAY_SIZE(names)) include[names[i].field] = names[i].value;
++        else if (!braces)
++        {
++            WARN( "%s in %s is not known.\n", debugstr_w( word ), debugstr_w( template ) );
++            return E_INVALIDARG;
++        }
++    }
++    if (!braces) return make_pattern( impl );
++    if (!(impl->pattern = wcsdup( template ))) return E_OUTOFMEMORY;
++    return S_OK;
++}
++
++/* TEMPLATE, or INCLUDE when there is none. */
++static HRESULT formatter_create( const WCHAR *template, const int *include, IIterable_HSTRING *languages, HSTRING region,
++                                 HSTRING calendar, HSTRING clock, IDateTimeFormatter **out )
++{
++    static const WCHAR *words[FIELD_COUNT][5] =
++    {
++        { L"", L"year", L"year.abbreviated", L"year.full" },
++        { L"", L"month", L"month.abbreviated", L"month.full", L"month.numeric" },
++        { L"", L"day" },
++        { L"", L"dayofweek", L"dayofweek.abbreviated", L"dayofweek.full" },
++        { L"", L"hour" },
++        { L"", L"minute" },
++        { L"", L"second" },
++    };
++    struct formatter *impl;
++    WCHAR buffer[256];
++    ICalendar *test;
++    HSTRING text;
++    HRESULT hr;
++    int i;
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!template)
++    {
++        buffer[0] = 0;
++        for (i = 0; i < FIELD_COUNT; i++)
++        {
++            if ((UINT)include[i] >= ARRAY_SIZE(words[i]) || !words[i][include[i]]) return E_INVALIDARG;
++            if (include[i] && buffer[0]) wcscat( buffer, L" " );
++            wcscat( buffer, words[i][include[i]] );
++        }
++        template = buffer;
++    }
++    if (!template[0]) return E_INVALIDARG;
++    if (!WindowsIsStringEmpty( calendar ) && FAILED(hr = check_calendar_system( calendar ))) return hr;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IDateTimeFormatter_iface.lpVtbl = &formatter_vtbl;
++    impl->IDateTimeFormatter2_iface.lpVtbl = &formatter2_vtbl;
++    impl->ref = 1;
++    if (!(impl->template = wcsdup( template ))) hr = E_OUTOFMEMORY;
++    else hr = resolve_languages( languages, &impl->languages, impl->locale );
++    if (SUCCEEDED(hr)) hr = geographic_region_of( impl->locale, region, &impl->region );
++    if (SUCCEEDED(hr)) hr = clock_from_string( clock, impl->locale, &impl->clock );
++    if (SUCCEEDED(hr)) hr = parse_template( impl, template );
++    /* a pattern with a word that is not one is refused now, not when it is used */
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = calendar_create( NULL, impl->languages, impl->locale, impl->clock, &test )))
++    {
++        if (SUCCEEDED(hr = format_pattern( impl->pattern, test, &text ))) WindowsDeleteString( text );
++        ICalendar_Release( test );
++    }
++    TRACE( "template %s, locale %s: %s, hr %#lx.\n", debugstr_w( template ), debugstr_w( impl->locale ),
++           debugstr_w( impl->pattern ), hr );
++    if (FAILED(hr)) formatter_destroy( impl );
++    else *out = &impl->IDateTimeFormatter_iface;
++    return hr;
++}
++
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IDateTimeFormatterFactory IDateTimeFormatterFactory_iface;
++    IDateTimeFormatterStatics IDateTimeFormatterStatics_iface;
++};
++
++DEFINE_FACTORY( factory, struct factory )
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = impl_from_IActivationFactory_factory( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IDateTimeFormatterFactory )) *out = &impl->IDateTimeFormatterFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IDateTimeFormatterStatics )) *out = &impl->IDateTimeFormatterStatics_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    return E_NOTIMPL;       /* the class has no constructor without arguments */
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    INSPECTABLE_METHODS( factory ),
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( create, IDateTimeFormatterFactory, struct factory, IActivationFactory_iface )
++
++static HRESULT WINAPI create_CreateDateTimeFormatter( IDateTimeFormatterFactory *iface, HSTRING template,
++                                                      IDateTimeFormatter **result )
++{
++    return formatter_create( WindowsGetStringRawBuffer( template, NULL ), NULL, NULL, NULL, NULL, NULL, result );
++}
++
++static HRESULT WINAPI create_CreateDateTimeFormatterLanguages( IDateTimeFormatterFactory *iface, HSTRING template,
++                                                               IIterable_HSTRING *languages, IDateTimeFormatter **result )
++{
++    if (!languages) return E_INVALIDARG;
++    return formatter_create( WindowsGetStringRawBuffer( template, NULL ), NULL, languages, NULL, NULL, NULL, result );
++}
++
++static HRESULT WINAPI create_CreateDateTimeFormatterContext( IDateTimeFormatterFactory *iface, HSTRING template,
++                                                             IIterable_HSTRING *languages, HSTRING region,
++                                                             HSTRING calendar, HSTRING clock, IDateTimeFormatter **result )
++{
++    if (!languages) return E_INVALIDARG;
++    return formatter_create( WindowsGetStringRawBuffer( template, NULL ), NULL, languages, region, calendar, clock, result );
++}
++
++static HRESULT WINAPI create_CreateDateTimeFormatterDate( IDateTimeFormatterFactory *iface, YearFormat year, MonthFormat month,
++                                                          DayFormat day, DayOfWeekFormat day_of_week, IDateTimeFormatter **result )
++{
++    const int include[] = { year, month, day, day_of_week, 0, 0, 0 };
++    return formatter_create( NULL, include, NULL, NULL, NULL, NULL, result );
++}
++
++static HRESULT WINAPI create_CreateDateTimeFormatterTime( IDateTimeFormatterFactory *iface, HourFormat hour, MinuteFormat minute,
++                                                          SecondFormat second, IDateTimeFormatter **result )
++{
++    const int include[] = { 0, 0, 0, 0, hour, minute, second };
++    return formatter_create( NULL, include, NULL, NULL, NULL, NULL, result );
++}
++
++static HRESULT WINAPI create_CreateDateTimeFormatterDateTimeLanguages( IDateTimeFormatterFactory *iface, YearFormat year,
++        MonthFormat month, DayFormat day, DayOfWeekFormat day_of_week, HourFormat hour, MinuteFormat minute, SecondFormat second,
++        IIterable_HSTRING *languages, IDateTimeFormatter **result )
++{
++    const int include[] = { year, month, day, day_of_week, hour, minute, second };
++    if (!languages) return E_INVALIDARG;
++    return formatter_create( NULL, include, languages, NULL, NULL, NULL, result );
++}
++
++static HRESULT WINAPI create_CreateDateTimeFormatterDateTimeContext( IDateTimeFormatterFactory *iface, YearFormat year,
++        MonthFormat month, DayFormat day, DayOfWeekFormat day_of_week, HourFormat hour, MinuteFormat minute, SecondFormat second,
++        IIterable_HSTRING *languages, HSTRING region, HSTRING calendar, HSTRING clock, IDateTimeFormatter **result )
++{
++    const int include[] = { year, month, day, day_of_week, hour, minute, second };
++    if (!languages) return E_INVALIDARG;
++    return formatter_create( NULL, include, languages, region, calendar, clock, result );
++}
++
++static const struct IDateTimeFormatterFactoryVtbl create_vtbl =
++{
++    INSPECTABLE_METHODS( create ),
++    create_CreateDateTimeFormatter,
++    create_CreateDateTimeFormatterLanguages,
++    create_CreateDateTimeFormatterContext,
++    create_CreateDateTimeFormatterDate,
++    create_CreateDateTimeFormatterTime,
++    create_CreateDateTimeFormatterDateTimeLanguages,
++    create_CreateDateTimeFormatterDateTimeContext,
++};
++
++DEFINE_IINSPECTABLE( statics, IDateTimeFormatterStatics, struct factory, IActivationFactory_iface )
++
++#define STATIC( name, template ) \
++static HRESULT WINAPI statics_get_##name( IDateTimeFormatterStatics *iface, IDateTimeFormatter **value ) \
++{ \
++    return formatter_create( template, NULL, NULL, NULL, NULL, NULL, value ); \
++}
++STATIC( LongDate, L"longdate" )
++STATIC( LongTime, L"longtime" )
++STATIC( ShortDate, L"shortdate" )
++STATIC( ShortTime, L"shorttime" )
++#undef STATIC
++
++static const struct IDateTimeFormatterStaticsVtbl statics_vtbl =
++{
++    INSPECTABLE_METHODS( statics ),
++    statics_get_LongDate,
++    statics_get_LongTime,
++    statics_get_ShortDate,
++    statics_get_ShortTime,
++};
++
++static struct factory factory = { {&factory_vtbl}, {&create_vtbl}, {&statics_vtbl} };
++IActivationFactory *datetime_formatter_factory = &factory.IActivationFactory_iface;
+diff --git a/dlls/windows.globalization/main.c b/dlls/windows.globalization/main.c
+index 67ca87e..a3841f7 100644
+--- a/dlls/windows.globalization/main.c
++++ b/dlls/windows.globalization/main.c
+@@ -331,7 +331,7 @@ static const struct IVectorView_HSTRINGVtbl hstring_vector_vtbl =
+ 
+ static const struct IIterable_HSTRINGVtbl iterable_view_hstring_vtbl;
+ 
+-static HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING **out)
++HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING **out)
+ {
+     struct hstring_vector *impl;
+ 
+@@ -406,6 +406,7 @@ struct language_factory
+ {
+     IActivationFactory IActivationFactory_iface;
+     ILanguageFactory ILanguageFactory_iface;
++    ILanguageStatics ILanguageStatics_iface;
+     LONG ref;
+ };
+ 
+@@ -532,22 +533,39 @@ static HRESULT STDMETHODCALLTYPE language_get_LanguageTag(
+ static HRESULT STDMETHODCALLTYPE language_get_DisplayName(
+         ILanguage *iface, HSTRING *value)
+ {
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
++    struct language *language = impl_from_ILanguage(iface);
++    WCHAR buffer[256];
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    if (!GetLocaleInfoEx(language->name, LOCALE_SLOCALIZEDDISPLAYNAME, buffer, ARRAY_SIZE(buffer))) return E_FAIL;
++    return string_result(buffer, value);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE language_get_NativeName(
+         ILanguage *iface, HSTRING *value)
+ {
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
++    struct language *language = impl_from_ILanguage(iface);
++    WCHAR buffer[256];
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    if (!GetLocaleInfoEx(language->name, LOCALE_SNATIVEDISPLAYNAME, buffer, ARRAY_SIZE(buffer))) return E_FAIL;
++    return string_result(buffer, value);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE language_get_Script(
+         ILanguage *iface, HSTRING *value)
+ {
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
++    struct language *language = impl_from_ILanguage(iface);
++    WCHAR buffer[64], *end;
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    /* "Latn;" */
++    if (!GetLocaleInfoEx(language->name, LOCALE_SSCRIPTS, buffer, ARRAY_SIZE(buffer))) return E_FAIL;
++    if ((end = wcschr(buffer, ';'))) *end = 0;
++    return string_result(buffer, value);
+ }
+ 
+ static const struct ILanguageVtbl language_vtbl =
+@@ -725,25 +743,43 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_GetTrustLevel(
+     return E_NOTIMPL;
+ }
+ 
++static HRESULT single_string_vector(const WCHAR *str, IVectorView_HSTRING **out)
++{
++    HSTRING hstring;
++    HRESULT hr;
++
++    if (FAILED(hr = string_result(str, &hstring))) return hr;
++    if (FAILED(hr = hstring_vector_create(&hstring, 1, out))) WindowsDeleteString(hstring);
++    return hr;
++}
++
+ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Calendars(
+         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
+ {
+-    FIXME("iface %p, out %p stub!\n", iface, out);
+-    return hstring_vector_create(NULL, 0, out);
++    TRACE("iface %p, out %p.\n", iface, out);
++    return single_string_vector(L"GregorianCalendar", out);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Clocks(
+         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
+ {
+-    FIXME("iface %p, out %p stub!\n", iface, out);
+-    return hstring_vector_create(NULL, 0, out);
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    const WCHAR *clock;
++
++    TRACE("iface %p, out %p.\n", iface, out);
++    if (!GetUserDefaultLocaleName(locale, ARRAY_SIZE(locale))) return E_FAIL;
++    clock_from_string(NULL, locale, &clock);
++    return single_string_vector(clock, out);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Currencies(
+         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
+ {
+-    FIXME("iface %p, out %p stub!\n", iface, out);
+-    return hstring_vector_create(NULL, 0, out);
++    WCHAR currency[16];
++
++    TRACE("iface %p, out %p.\n", iface, out);
++    if (!GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SINTLSYMBOL, currency, ARRAY_SIZE(currency))) return E_FAIL;
++    return single_string_vector(currency, out);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Languages(
+@@ -784,8 +820,14 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_HomeGeographicReg
+ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_WeekStartsOn(
+         IGlobalizationPreferencesStatics *iface, enum DayOfWeek* out)
+ {
+-    FIXME("iface %p, out %p stub!\n", iface, out);
+-    return E_NOTIMPL;
++    DWORD day = 0;
++
++    TRACE("iface %p, out %p.\n", iface, out);
++    if (!GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK | LOCALE_RETURN_NUMBER,
++                         (WCHAR *)&day, sizeof(day) / sizeof(WCHAR))) return E_FAIL;
++    /* 0 is Monday there, and Sunday here */
++    *out = (day + 1) % 7;
++    return S_OK;
+ }
+ 
+ static const struct IGlobalizationPreferencesStaticsVtbl globalization_preferences_vtbl =
+@@ -837,6 +879,13 @@ static HRESULT STDMETHODCALLTYPE windows_globalization_language_factory_QueryInt
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID(iid, &IID_ILanguageStatics))
++    {
++        IUnknown_AddRef(iface);
++        *out = &factory->ILanguageStatics_iface;
++        return S_OK;
++    }
++
+     FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+     *out = NULL;
+     return E_NOINTERFACE;
+@@ -947,10 +996,67 @@ static const struct ILanguageFactoryVtbl language_factory_vtbl =
+     language_factory_CreateLanguage,
+ };
+ 
++DEFINE_IINSPECTABLE(language_statics, ILanguageStatics, struct language_factory, IActivationFactory_iface)
++
++static HRESULT STDMETHODCALLTYPE language_statics_IsWellFormed(ILanguageStatics *iface, HSTRING tag, BOOLEAN *result)
++{
++    const WCHAR *p = WindowsGetStringRawBuffer(tag, NULL);
++    BOOL first = TRUE, digits;
++    int len;
++
++    TRACE("iface %p, tag %s, result %p.\n", iface, debugstr_hstring(tag), result);
++
++    /* words of one to eight letters and numbers with a dash between them, and
++     * the first is the language: two letters at least, or x or i */
++    if (!result) return E_POINTER;
++    *result = FALSE;
++    for (;;)
++    {
++        for (len = 0, digits = FALSE; p[len] && p[len] != '-'; len++)
++        {
++            if (p[len] >= '0' && p[len] <= '9') digits = TRUE;
++            else if (!((p[len] | 0x20) >= 'a' && (p[len] | 0x20) <= 'z')) return S_OK;
++        }
++        if (!len || len > 8) return S_OK;
++        if (first && (digits || (len == 1 && ((p[0] | 0x20) != 'x' && (p[0] | 0x20) != 'i'))
++                      || (len == 1 && !p[1]))) return S_OK;
++        first = FALSE;
++        if (!p[len]) break;
++        p += len + 1;
++    }
++    *result = TRUE;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE language_statics_get_CurrentInputMethodLanguageTag(ILanguageStatics *iface, HSTRING *value)
++{
++    WCHAR name[LOCALE_NAME_MAX_LENGTH];
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    if (!GetUserDefaultLocaleName(name, ARRAY_SIZE(name))) return E_FAIL;
++    return string_result(name, value);
++}
++
++static const struct ILanguageStaticsVtbl language_statics_vtbl =
++{
++    language_statics_QueryInterface,
++    language_statics_AddRef,
++    language_statics_Release,
++    /* IInspectable methods */
++    language_statics_GetIids,
++    language_statics_GetRuntimeClassName,
++    language_statics_GetTrustLevel,
++    /* ILanguageStatics methods */
++    language_statics_IsWellFormed,
++    language_statics_get_CurrentInputMethodLanguageTag,
++};
++
+ static struct language_factory language_factory =
+ {
+     {&activation_factory_language_vtbl},
+     {&language_factory_vtbl},
++    {&language_statics_vtbl},
+     0
+ };
+ 
+@@ -1122,6 +1228,67 @@ static struct application_languages application_languages =
+     1
+ };
+ 
++HRESULT string_result( const WCHAR *str, HSTRING *out )
++{
++    if (!out) return E_POINTER;
++    return WindowsCreateString( str, wcslen( str ), out );
++}
++
++HRESULT resolve_languages( IIterable_HSTRING *languages, IVectorView_HSTRING **view, WCHAR *locale )
++{
++    HSTRING values[32];
++    IIterator_HSTRING *iterator;
++    UINT32 count = 0, i;
++    boolean valid;
++    HRESULT hr;
++
++    *view = NULL;
++    locale[0] = 0;
++    if (languages)
++    {
++        if (FAILED(hr = IIterable_HSTRING_First( languages, &iterator ))) return hr;
++        hr = IIterator_HSTRING_get_HasCurrent( iterator, &valid );
++        while (SUCCEEDED(hr) && valid && count < ARRAY_SIZE(values))
++        {
++            if (FAILED(hr = IIterator_HSTRING_get_Current( iterator, &values[count] ))) break;
++            count++;
++            hr = IIterator_HSTRING_MoveNext( iterator, &valid );
++        }
++        IIterator_HSTRING_Release( iterator );
++        if (SUCCEEDED(hr) && !count) hr = E_INVALIDARG;
++        for (i = 0; SUCCEEDED(hr) && i < count && !locale[0]; i++)
++        {
++            const WCHAR *name = WindowsGetStringRawBuffer( values[i], NULL );
++            if (IsValidLocaleName( name )) lstrcpynW( locale, name, LOCALE_NAME_MAX_LENGTH );
++        }
++    }
++    else
++    {
++        if (!WindowsIsStringEmpty( language_override ))
++            lstrcpynW( locale, WindowsGetStringRawBuffer( language_override, NULL ), LOCALE_NAME_MAX_LENGTH );
++        else
++            GetUserDefaultLocaleName( locale, LOCALE_NAME_MAX_LENGTH );
++        hr = string_result( locale, &values[0] );
++        if (SUCCEEDED(hr)) count = 1;
++    }
++    /* a language without a country has no formats of its own everywhere */
++    if (!locale[0] || !GetLocaleInfoEx( locale, LOCALE_SSHORTDATE, NULL, 0 ))
++        GetUserDefaultLocaleName( locale, LOCALE_NAME_MAX_LENGTH );
++
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = hstring_vector_create( values, count, view ))) return S_OK;
++    for (i = 0; i < count; i++) WindowsDeleteString( values[i] );
++    return hr;
++}
++
++HRESULT geographic_region_of( const WCHAR *locale, HSTRING region, HSTRING *out )
++{
++    WCHAR country[16];
++
++    if (!WindowsIsStringEmpty( region )) return WindowsDuplicateString( region, out );
++    if (!GetLocaleInfoEx( locale, LOCALE_SISO3166CTRYNAME, country, ARRAY_SIZE(country) )) wcscpy( country, L"ZZ" );
++    return string_result( country, out );
++}
++
+ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
+ {
+     FIXME("clsid %s, riid %s, out %p stub!\n", debugstr_guid(clsid), debugstr_guid(riid), out);
+@@ -1156,6 +1323,20 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+         *factory = &application_languages.IActivationFactory_iface;
+         IUnknown_AddRef(*factory);
+     }
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_Calendar))
++        *factory = calendar_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_DateTimeFormatting_DateTimeFormatter))
++        *factory = datetime_formatter_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_DecimalFormatter))
++        *factory = decimal_formatter_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_PercentFormatter))
++        *factory = percent_formatter_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_PermilleFormatter))
++        *factory = permille_formatter_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_SignificantDigitsNumberRounder))
++        *factory = significant_digits_rounder_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_IncrementNumberRounder))
++        *factory = increment_rounder_factory;
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/windows.globalization/numbers.c b/dlls/windows.globalization/numbers.c
+new file mode 100644
+index 0000000..b458e7b
+--- /dev/null
++++ b/dlls/windows.globalization/numbers.c
+@@ -0,0 +1,832 @@
++/* WinRT Windows.Globalization.NumberFormatting implementation
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <errno.h>
++#include <float.h>
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "private.h"
++#include "roapi.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(locale);
++
++/* The nearest whole number, or the one the algorithm asks for. A value that is
++ * off a whole number or a half only by what a double cannot hold counts as it. */
++static double round_whole( double value, RoundingAlgorithm algorithm )
++{
++    double low = floor( value ), rest = value - low, slack = max( fabs( value ), 1.0 ) * 1e-14;
++    BOOL up;
++
++    if (algorithm == RoundingAlgorithm_None) return value;
++    if (rest <= slack) return low;
++    if (1.0 - rest <= slack) return low + 1.0;
++
++    switch (algorithm)
++    {
++    case RoundingAlgorithm_RoundDown: return low;
++    case RoundingAlgorithm_RoundUp: return low + 1.0;
++    case RoundingAlgorithm_RoundTowardsZero: return value < 0 ? low + 1.0 : low;
++    case RoundingAlgorithm_RoundAwayFromZero: return value < 0 ? low : low + 1.0;
++    default: break;
++    }
++    if (fabs( rest - 0.5 ) > slack) return rest > 0.5 ? low + 1.0 : low;
++    switch (algorithm)
++    {
++    case RoundingAlgorithm_RoundHalfDown: up = FALSE; break;
++    case RoundingAlgorithm_RoundHalfTowardsZero: up = value < 0; break;
++    case RoundingAlgorithm_RoundHalfAwayFromZero: up = value > 0; break;
++    case RoundingAlgorithm_RoundHalfToEven: up = fmod( low, 2.0 ) != 0.0; break;
++    case RoundingAlgorithm_RoundHalfToOdd: up = fmod( low, 2.0 ) == 0.0; break;
++    default: up = TRUE; break;
++    }
++    return up ? low + 1.0 : low;
++}
++
++struct rounder
++{
++    INumberRounder INumberRounder_iface;
++    ISignificantDigitsNumberRounder ISignificantDigitsNumberRounder_iface;
++    IIncrementNumberRounder IIncrementNumberRounder_iface;
++    LONG ref;
++
++    BOOL by_increment;
++    RoundingAlgorithm algorithm;
++    UINT32 digits;
++    double increment;
++};
++
++static double rounder_apply( const struct rounder *rounder, double value )
++{
++    double scale, inverse;
++    int exponent;
++
++    if (rounder->algorithm == RoundingAlgorithm_None || !value || isnan( value ) || isinf( value )) return value;
++    if (rounder->by_increment)
++    {
++        /* 0.01 is not a hundredth, but a hundred is a hundred */
++        inverse = round( 1.0 / rounder->increment );
++        if (rounder->increment < 1.0 && fabs( inverse * rounder->increment - 1.0 ) < 1e-12)
++            return round_whole( value * inverse, rounder->algorithm ) / inverse;
++        return round_whole( value / rounder->increment, rounder->algorithm ) * rounder->increment;
++    }
++    if (!rounder->digits) return value;
++    exponent = (int)rounder->digits - 1 - (int)floor( log10( fabs( value ) ) );
++    if (exponent > DBL_MAX_10_EXP) return value;
++    scale = pow( 10.0, abs( exponent ) );
++    if (exponent >= 0) return round_whole( value * scale, rounder->algorithm ) / scale;
++    return round_whole( value / scale, rounder->algorithm ) * scale;
++}
++
++static void rounder_destroy( struct rounder *rounder )
++{
++    free( rounder );
++}
++
++DEFINE_OUTER( rounder, INumberRounder, struct rounder,
++              impl_from_INumberRounder( iface )->by_increment
++              ? RuntimeClass_Windows_Globalization_NumberFormatting_IncrementNumberRounder
++              : RuntimeClass_Windows_Globalization_NumberFormatting_SignificantDigitsNumberRounder )
++
++static HRESULT WINAPI rounder_QueryInterface( INumberRounder *iface, REFIID iid, void **out )
++{
++    struct rounder *impl = impl_from_INumberRounder( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_INumberRounder ))
++        *out = &impl->INumberRounder_iface;
++    else if (!impl->by_increment && IsEqualGUID( iid, &IID_ISignificantDigitsNumberRounder ))
++        *out = &impl->ISignificantDigitsNumberRounder_iface;
++    else if (impl->by_increment && IsEqualGUID( iid, &IID_IIncrementNumberRounder ))
++        *out = &impl->IIncrementNumberRounder_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++#define ROUND( name, type, low, high ) \
++static HRESULT WINAPI rounder_Round##name( INumberRounder *iface, type value, type *result ) \
++{ \
++    double rounded; \
++    TRACE( "iface %p, result %p.\n", iface, result ); \
++    if (!result) return E_POINTER; \
++    rounded = rounder_apply( impl_from_INumberRounder( iface ), value ); \
++    /* what a double cannot hold is not touched */ \
++    if (rounded == (double)value) *result = value; \
++    else if (rounded < (low) || rounded > (high)) return E_INVALIDARG; \
++    else *result = rounded; \
++    return S_OK; \
++}
++ROUND( Int32, INT32, -2147483648.0, 2147483647.0 )
++ROUND( UInt32, UINT32, 0.0, 4294967295.0 )
++ROUND( Int64, INT64, -9223372036854775808.0, 9223372036854774784.0 )
++ROUND( UInt64, UINT64, 0.0, 18446744073709549568.0 )
++ROUND( Single, FLOAT, -FLT_MAX, FLT_MAX )
++ROUND( Double, DOUBLE, -DBL_MAX, DBL_MAX )
++#undef ROUND
++
++static const struct INumberRounderVtbl rounder_vtbl =
++{
++    INSPECTABLE_METHODS( rounder ),
++    rounder_RoundInt32,
++    rounder_RoundUInt32,
++    rounder_RoundInt64,
++    rounder_RoundUInt64,
++    rounder_RoundSingle,
++    rounder_RoundDouble,
++};
++
++#define ROUNDER_ALGORITHM( pfx, iface_type ) \
++static HRESULT WINAPI pfx##_get_RoundingAlgorithm( iface_type *iface, RoundingAlgorithm *value ) \
++{ \
++    if (!value) return E_POINTER; \
++    *value = impl_from_##iface_type( iface )->algorithm; \
++    return S_OK; \
++} \
++static HRESULT WINAPI pfx##_put_RoundingAlgorithm( iface_type *iface, RoundingAlgorithm value ) \
++{ \
++    TRACE( "iface %p, value %d.\n", iface, value ); \
++    if ((UINT)value > RoundingAlgorithm_RoundHalfToOdd) return E_INVALIDARG; \
++    impl_from_##iface_type( iface )->algorithm = value; \
++    return S_OK; \
++}
++DEFINE_IINSPECTABLE( rounder_digits, ISignificantDigitsNumberRounder, struct rounder, INumberRounder_iface )
++ROUNDER_ALGORITHM( rounder_digits, ISignificantDigitsNumberRounder )
++DEFINE_IINSPECTABLE( rounder_increment, IIncrementNumberRounder, struct rounder, INumberRounder_iface )
++ROUNDER_ALGORITHM( rounder_increment, IIncrementNumberRounder )
++
++static HRESULT WINAPI rounder_digits_get_SignificantDigits( ISignificantDigitsNumberRounder *iface, UINT32 *value )
++{
++    if (!value) return E_POINTER;
++    *value = impl_from_ISignificantDigitsNumberRounder( iface )->digits;
++    return S_OK;
++}
++
++static HRESULT WINAPI rounder_digits_put_SignificantDigits( ISignificantDigitsNumberRounder *iface, UINT32 value )
++{
++    TRACE( "iface %p, value %u.\n", iface, value );
++    impl_from_ISignificantDigitsNumberRounder( iface )->digits = value;
++    return S_OK;
++}
++
++static const struct ISignificantDigitsNumberRounderVtbl rounder_digits_vtbl =
++{
++    INSPECTABLE_METHODS( rounder_digits ),
++    rounder_digits_get_RoundingAlgorithm,
++    rounder_digits_put_RoundingAlgorithm,
++    rounder_digits_get_SignificantDigits,
++    rounder_digits_put_SignificantDigits,
++};
++
++static HRESULT WINAPI rounder_increment_get_Increment( IIncrementNumberRounder *iface, DOUBLE *value )
++{
++    if (!value) return E_POINTER;
++    *value = impl_from_IIncrementNumberRounder( iface )->increment;
++    return S_OK;
++}
++
++static HRESULT WINAPI rounder_increment_put_Increment( IIncrementNumberRounder *iface, DOUBLE value )
++{
++    TRACE( "iface %p, value %g.\n", iface, value );
++    if (!(value > 0.0) || isinf( value )) return E_INVALIDARG;
++    impl_from_IIncrementNumberRounder( iface )->increment = value;
++    return S_OK;
++}
++
++static const struct IIncrementNumberRounderVtbl rounder_increment_vtbl =
++{
++    INSPECTABLE_METHODS( rounder_increment ),
++    rounder_increment_get_RoundingAlgorithm,
++    rounder_increment_put_RoundingAlgorithm,
++    rounder_increment_get_Increment,
++    rounder_increment_put_Increment,
++};
++
++static HRESULT rounder_create( BOOL by_increment, IInspectable **out )
++{
++    struct rounder *impl;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->INumberRounder_iface.lpVtbl = &rounder_vtbl;
++    impl->ISignificantDigitsNumberRounder_iface.lpVtbl = &rounder_digits_vtbl;
++    impl->IIncrementNumberRounder_iface.lpVtbl = &rounder_increment_vtbl;
++    impl->ref = 1;
++    impl->by_increment = by_increment;
++    impl->algorithm = RoundingAlgorithm_RoundHalfUp;
++    impl->increment = 1.0;
++    *out = (IInspectable *)&impl->INumberRounder_iface;
++    return S_OK;
++}
++
++enum formatter_kind { KIND_DECIMAL, KIND_PERCENT, KIND_PERMILLE };
++
++static const double formatter_scale[] = { 1.0, 100.0, 1000.0 };
++
++struct formatter
++{
++    INumberFormatterOptions INumberFormatterOptions_iface;
++    INumberFormatter INumberFormatter_iface;
++    INumberFormatter2 INumberFormatter2_iface;
++    INumberParser INumberParser_iface;
++    ISignificantDigitsOption ISignificantDigitsOption_iface;
++    INumberRounderOption INumberRounderOption_iface;
++    ISignedZeroOption ISignedZeroOption_iface;
++    LONG ref;
++
++    enum formatter_kind kind;
++    IVectorView_HSTRING *languages;
++    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
++    HSTRING region;
++    INT32 integer_digits;
++    INT32 fraction_digits;
++    INT32 significant_digits;
++    BOOL grouped;
++    BOOL always_point;
++    BOOL signed_zero;
++    INumberRounder *rounder;
++
++    WCHAR point[8], separator[8], minus[8], sign[8];
++    int groups[8];              /* sizes from the right, the last one repeats when it is not 0 */
++};
++
++static void formatter_destroy( struct formatter *impl )
++{
++    if (impl->rounder) INumberRounder_Release( impl->rounder );
++    if (impl->languages) IVectorView_HSTRING_Release( impl->languages );
++    WindowsDeleteString( impl->region );
++    free( impl );
++}
++
++DEFINE_OUTER( formatter, INumberFormatterOptions, struct formatter,
++              impl_from_INumberFormatterOptions( iface )->kind == KIND_DECIMAL
++              ? RuntimeClass_Windows_Globalization_NumberFormatting_DecimalFormatter
++              : impl_from_INumberFormatterOptions( iface )->kind == KIND_PERCENT
++              ? RuntimeClass_Windows_Globalization_NumberFormatting_PercentFormatter
++              : RuntimeClass_Windows_Globalization_NumberFormatting_PermilleFormatter )
++
++static HRESULT WINAPI formatter_QueryInterface( INumberFormatterOptions *iface, REFIID iid, void **out )
++{
++    struct formatter *impl = impl_from_INumberFormatterOptions( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_INumberFormatterOptions ))
++        *out = &impl->INumberFormatterOptions_iface;
++    else if (IsEqualGUID( iid, &IID_INumberFormatter )) *out = &impl->INumberFormatter_iface;
++    else if (IsEqualGUID( iid, &IID_INumberFormatter2 )) *out = &impl->INumberFormatter2_iface;
++    else if (IsEqualGUID( iid, &IID_INumberParser )) *out = &impl->INumberParser_iface;
++    else if (IsEqualGUID( iid, &IID_ISignificantDigitsOption )) *out = &impl->ISignificantDigitsOption_iface;
++    else if (IsEqualGUID( iid, &IID_INumberRounderOption )) *out = &impl->INumberRounderOption_iface;
++    else if (IsEqualGUID( iid, &IID_ISignedZeroOption )) *out = &impl->ISignedZeroOption_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_get_Languages( INumberFormatterOptions *iface, IVectorView_HSTRING **value )
++{
++    struct formatter *impl = impl_from_INumberFormatterOptions( iface );
++
++    if (!value) return E_POINTER;
++    IVectorView_HSTRING_AddRef( (*value = impl->languages) );
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_get_GeographicRegion( INumberFormatterOptions *iface, HSTRING *value )
++{
++    if (!value) return E_POINTER;
++    return WindowsDuplicateString( impl_from_INumberFormatterOptions( iface )->region, value );
++}
++
++#define FORMATTER_OPTION( pfx, iface_type, name, type, field, check ) \
++static HRESULT WINAPI pfx##_get_##name( iface_type *iface, type *value ) \
++{ \
++    if (!value) return E_POINTER; \
++    *value = impl_from_##iface_type( iface )->field; \
++    return S_OK; \
++} \
++static HRESULT WINAPI pfx##_put_##name( iface_type *iface, type value ) \
++{ \
++    TRACE( "iface %p, value %d.\n", iface, value ); \
++    if (!(check)) return E_INVALIDARG; \
++    impl_from_##iface_type( iface )->field = value; \
++    return S_OK; \
++}
++FORMATTER_OPTION( formatter, INumberFormatterOptions, IntegerDigits, INT32, integer_digits, value >= 0 )
++FORMATTER_OPTION( formatter, INumberFormatterOptions, FractionDigits, INT32, fraction_digits, value >= 0 )
++FORMATTER_OPTION( formatter, INumberFormatterOptions, IsGrouped, boolean, grouped, TRUE )
++FORMATTER_OPTION( formatter, INumberFormatterOptions, IsDecimalPointAlwaysDisplayed, boolean, always_point, TRUE )
++
++static HRESULT WINAPI formatter_get_NumeralSystem( INumberFormatterOptions *iface, HSTRING *value )
++{
++    return string_result( L"Latn", value );
++}
++
++static HRESULT WINAPI formatter_put_NumeralSystem( INumberFormatterOptions *iface, HSTRING value )
++{
++    if (wcsicmp( WindowsGetStringRawBuffer( value, NULL ), L"Latn" ))
++        FIXME( "iface %p, value %s: Latin digits are used.\n", iface, debugstr_hstring( value ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI formatter_get_ResolvedLanguage( INumberFormatterOptions *iface, HSTRING *value )
++{
++    return string_result( impl_from_INumberFormatterOptions( iface )->locale, value );
++}
++
++static HRESULT WINAPI formatter_get_ResolvedGeographicRegion( INumberFormatterOptions *iface, HSTRING *value )
++{
++    return formatter_get_GeographicRegion( iface, value );
++}
++
++static const struct INumberFormatterOptionsVtbl formatter_vtbl =
++{
++    INSPECTABLE_METHODS( formatter ),
++    formatter_get_Languages,
++    formatter_get_GeographicRegion,
++    formatter_get_IntegerDigits,
++    formatter_put_IntegerDigits,
++    formatter_get_FractionDigits,
++    formatter_put_FractionDigits,
++    formatter_get_IsGrouped,
++    formatter_put_IsGrouped,
++    formatter_get_IsDecimalPointAlwaysDisplayed,
++    formatter_put_IsDecimalPointAlwaysDisplayed,
++    formatter_get_NumeralSystem,
++    formatter_put_NumeralSystem,
++    formatter_get_ResolvedLanguage,
++    formatter_get_ResolvedGeographicRegion,
++};
++
++/* Is there a separator with REST digits left before the point? */
++static BOOL group_ends( const struct formatter *impl, UINT rest )
++{
++    UINT i, sum = 0, size = 0;
++
++    if (!impl->grouped || !rest) return FALSE;
++    for (i = 0; i < ARRAY_SIZE(impl->groups) && impl->groups[i]; i++)
++    {
++        size = impl->groups[i];
++        if ((sum += size) == rest) return TRUE;
++        if (sum > rest) return FALSE;
++    }
++    if (!size || (i < ARRAY_SIZE(impl->groups) - 1 && impl->groups[i + 1] == -1)) return FALSE;
++    return !((rest - sum) % size);
++}
++
++/* DIGITS with the point after the first POINT of them. */
++static HRESULT format_digits( const struct formatter *impl, const char *digits, int point, BOOL negative, HSTRING *out )
++{
++    int count = strlen( digits ), whole, fraction, i;
++    WCHAR *buffer, *p;
++    HRESULT hr;
++
++    while (count && digits[count - 1] == '0' && count > point) count--;
++    if (!count) point = 0;
++    fraction = max( count - point, 0 );
++    fraction = max( fraction, impl->fraction_digits );
++    if (impl->significant_digits)
++    {
++        /* those of nought point nought are not significant */
++        int more = impl->significant_digits - point;
++        if (!count) more = impl->significant_digits - 1;
++        fraction = max( fraction, more );
++    }
++    whole = max( point, impl->integer_digits );
++    if (!whole && !fraction) whole = 1;
++
++    if (!(buffer = malloc( ((whole * 2 + fraction) + 64) * sizeof(*buffer) * 2 ))) return E_OUTOFMEMORY;
++    p = buffer;
++    if (negative && (count || impl->signed_zero)) p += swprintf( p, 8, L"%s", impl->minus );
++    for (i = whole; i > 0; i--)
++    {
++        int at = point - i;
++        *p++ = at >= 0 && at < count ? digits[at] : '0';
++        if (group_ends( impl, i - 1 )) p += swprintf( p, 8, L"%s", impl->separator );
++    }
++    if (fraction || impl->always_point) p += swprintf( p, 8, L"%s", impl->point );
++    for (i = 0; i < fraction; i++)
++    {
++        int at = point + i;
++        *p++ = at >= 0 && at < count ? digits[at] : '0';
++    }
++    if (impl->kind != KIND_DECIMAL) p += swprintf( p, 8, L"%s", impl->sign );
++    *p = 0;
++    hr = string_result( buffer, out );
++    free( buffer );
++    return hr;
++}
++
++static HRESULT format_double( const struct formatter *impl, double value, HSTRING *out )
++{
++    char text[40], digits[24], *exponent;
++    BOOL negative;
++    int precision, i, count = 0;
++    HRESULT hr;
++
++    if (!out) return E_POINTER;
++    if (isnan( value )) return string_result( L"NaN", out );
++    if (isinf( value )) return string_result( value < 0 ? L"-\x221e" : L"\x221e", out );
++    if (impl->rounder && FAILED(hr = INumberRounder_RoundDouble( impl->rounder, value, &value ))) return hr;
++    value *= formatter_scale[impl->kind];
++
++    negative = signbit( value );
++    value = fabs( value );
++    if (!value) return format_digits( impl, "", 0, negative, out );
++
++    /* the shortest digits that are this number */
++    for (precision = 14; precision < 17; precision++)
++    {
++        sprintf( text, "%.*e", precision, value );
++        if (strtod( text, NULL ) == value || (impl->kind != KIND_DECIMAL && precision == 14)) break;
++    }
++    exponent = strchr( text, 'e' );
++    for (i = 0; text + i < exponent; i++) if (text[i] >= '0' && text[i] <= '9') digits[count++] = text[i];
++    digits[count] = 0;
++    while (count > 1 && digits[count - 1] == '0') digits[--count] = 0;
++    return format_digits( impl, digits, atoi( exponent + 1 ) + 1, negative, out );
++}
++
++static HRESULT format_whole( const struct formatter *impl, UINT64 value, BOOL negative, HSTRING *out )
++{
++    char digits[32];
++
++    if (!out) return E_POINTER;
++    if (!value) return format_digits( impl, "", 0, FALSE, out );
++    sprintf( digits, "%I64u%s", value, impl->kind == KIND_DECIMAL ? "" : impl->kind == KIND_PERCENT ? "00" : "000" );
++    return format_digits( impl, digits, strlen( digits ), negative, out );
++}
++
++static HRESULT format_int( const struct formatter *impl, INT64 value, HSTRING *out )
++{
++    HRESULT hr;
++
++    if (impl->rounder && FAILED(hr = INumberRounder_RoundInt64( impl->rounder, value, &value ))) return hr;
++    return format_whole( impl, value < 0 ? -(UINT64)value : value, value < 0, out );
++}
++
++static HRESULT format_uint( const struct formatter *impl, UINT64 value, HSTRING *out )
++{
++    HRESULT hr;
++
++    if (impl->rounder && FAILED(hr = INumberRounder_RoundUInt64( impl->rounder, value, &value ))) return hr;
++    return format_whole( impl, value, FALSE, out );
++}
++
++#define FORMAT_METHODS( pfx, iface_type ) \
++static HRESULT WINAPI pfx##_FormatInt( iface_type *iface, INT64 value, HSTRING *result ) \
++{ \
++    TRACE( "iface %p, value %I64d, result %p.\n", iface, value, result ); \
++    return format_int( impl_from_##iface_type( iface ), value, result ); \
++} \
++static HRESULT WINAPI pfx##_FormatUInt( iface_type *iface, UINT64 value, HSTRING *result ) \
++{ \
++    TRACE( "iface %p, value %I64u, result %p.\n", iface, value, result ); \
++    return format_uint( impl_from_##iface_type( iface ), value, result ); \
++} \
++static HRESULT WINAPI pfx##_FormatDouble( iface_type *iface, DOUBLE value, HSTRING *result ) \
++{ \
++    TRACE( "iface %p, value %g, result %p.\n", iface, value, result ); \
++    return format_double( impl_from_##iface_type( iface ), value, result ); \
++} \
++static const struct iface_type##Vtbl pfx##_vtbl = \
++{ \
++    INSPECTABLE_METHODS( pfx ), \
++    pfx##_FormatInt, \
++    pfx##_FormatUInt, \
++    pfx##_FormatDouble, \
++};
++DEFINE_IINSPECTABLE( formatter1, INumberFormatter, struct formatter, INumberFormatterOptions_iface )
++FORMAT_METHODS( formatter1, INumberFormatter )
++DEFINE_IINSPECTABLE( formatter2, INumberFormatter2, struct formatter, INumberFormatterOptions_iface )
++FORMAT_METHODS( formatter2, INumberFormatter2 )
++
++DEFINE_IINSPECTABLE( parser, INumberParser, struct formatter, INumberFormatterOptions_iface )
++
++static BOOL skip_text( const WCHAR **p, const WCHAR *text )
++{
++    SIZE_T len = wcslen( text );
++
++    if (!len) return FALSE;
++    if (!wcsncmp( *p, text, len ))
++    {
++        *p += len;
++        return TRUE;
++    }
++    /* the space that does not break is not on the keyboard */
++    if (len == 1 && (text[0] == 0xa0 || text[0] == 0x202f) && **p == ' ')
++    {
++        ++*p;
++        return TRUE;
++    }
++    return FALSE;
++}
++
++/* The number in TEXT with a point and no separators; FALSE when it is not one. */
++static BOOL parse_text( const struct formatter *impl, HSTRING text, char *buffer, SIZE_T size )
++{
++    const WCHAR *p = WindowsGetStringRawBuffer( text, NULL );
++    BOOL digits = FALSE, point = FALSE;
++    SIZE_T len = 0;
++
++    while (iswspace( *p )) p++;
++    if (skip_text( &p, impl->minus ) || skip_text( &p, L"-" ) || skip_text( &p, L"\x2212" )) buffer[len++] = '-';
++    else if (*p == '+') p++;
++    while (iswspace( *p )) p++;
++    while (*p && len < size - 2)
++    {
++        if (*p >= '0' && *p <= '9')
++        {
++            buffer[len++] = *p++;
++            digits = TRUE;
++        }
++        else if (!point && skip_text( &p, impl->point ))
++        {
++            buffer[len++] = '.';
++            point = TRUE;
++        }
++        else if (digits && !point && p[0] && skip_text( &p, impl->separator ))
++        {
++            if (*p < '0' || *p > '9') return FALSE;
++        }
++        else break;
++    }
++    buffer[len] = 0;
++    while (iswspace( *p )) p++;
++    if (impl->kind != KIND_DECIMAL && !skip_text( &p, impl->sign ) && !skip_text( &p, impl->kind == KIND_PERCENT ? L"%" : L"\x2030" ))
++        return FALSE;
++    while (iswspace( *p )) p++;
++    return digits && !*p;
++}
++
++static HRESULT get_property_value_statics( IPropertyValueStatics **statics )
++{
++    static const WCHAR name[] = L"Windows.Foundation.PropertyValue";
++    HSTRING_HEADER header;
++    HSTRING str;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsCreateStringReference( name, ARRAY_SIZE(name) - 1, &header, &str ))) return hr;
++    return RoGetActivationFactory( str, &IID_IPropertyValueStatics, (void **)statics );
++}
++
++#define PARSE( name, type, prop, convert, refuse ) \
++static HRESULT WINAPI parser_Parse##name( INumberParser *iface, HSTRING text, IReference_##type **result ) \
++{ \
++    struct formatter *impl = impl_from_INumberParser( iface ); \
++    IPropertyValueStatics *statics; \
++    IInspectable *boxed; \
++    char buffer[400], *end; \
++    type value; \
++    HRESULT hr; \
++    TRACE( "iface %p, text %s, result %p.\n", iface, debugstr_hstring( text ), result ); \
++    if (!result) return E_POINTER; \
++    *result = NULL; \
++    /* what is not a number is not an error */ \
++    if (!parse_text( impl, text, buffer, sizeof(buffer) )) return S_OK; \
++    errno = 0; \
++    value = convert; \
++    if (*end || errno || (refuse)) return S_OK; \
++    if (FAILED(hr = get_property_value_statics( &statics ))) return hr; \
++    if (SUCCEEDED(hr = IPropertyValueStatics_Create##prop( statics, value, &boxed ))) \
++    { \
++        hr = IInspectable_QueryInterface( boxed, &IID_IReference_##type, (void **)result ); \
++        IInspectable_Release( boxed ); \
++    } \
++    IPropertyValueStatics_Release( statics ); \
++    return hr; \
++}
++PARSE( Int, INT64, Int64, _strtoi64( buffer, &end, 10 ), FALSE )
++PARSE( UInt, UINT64, UInt64, _strtoui64( buffer, &end, 10 ), buffer[0] == '-' )
++PARSE( Double, DOUBLE, Double, strtod( buffer, &end ) / formatter_scale[impl->kind], FALSE )
++#undef PARSE
++
++static const struct INumberParserVtbl parser_vtbl =
++{
++    INSPECTABLE_METHODS( parser ),
++    parser_ParseInt,
++    parser_ParseUInt,
++    parser_ParseDouble,
++};
++
++DEFINE_IINSPECTABLE( digits_option, ISignificantDigitsOption, struct formatter, INumberFormatterOptions_iface )
++FORMATTER_OPTION( digits_option, ISignificantDigitsOption, SignificantDigits, INT32, significant_digits, value >= 0 )
++
++static const struct ISignificantDigitsOptionVtbl digits_option_vtbl =
++{
++    INSPECTABLE_METHODS( digits_option ),
++    digits_option_get_SignificantDigits,
++    digits_option_put_SignificantDigits,
++};
++
++DEFINE_IINSPECTABLE( zero_option, ISignedZeroOption, struct formatter, INumberFormatterOptions_iface )
++FORMATTER_OPTION( zero_option, ISignedZeroOption, IsZeroSigned, boolean, signed_zero, TRUE )
++
++static const struct ISignedZeroOptionVtbl zero_option_vtbl =
++{
++    INSPECTABLE_METHODS( zero_option ),
++    zero_option_get_IsZeroSigned,
++    zero_option_put_IsZeroSigned,
++};
++
++DEFINE_IINSPECTABLE( rounder_option, INumberRounderOption, struct formatter, INumberFormatterOptions_iface )
++
++static HRESULT WINAPI rounder_option_get_NumberRounder( INumberRounderOption *iface, INumberRounder **value )
++{
++    struct formatter *impl = impl_from_INumberRounderOption( iface );
++
++    if (!value) return E_POINTER;
++    if ((*value = impl->rounder)) INumberRounder_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT WINAPI rounder_option_put_NumberRounder( INumberRounderOption *iface, INumberRounder *value )
++{
++    struct formatter *impl = impl_from_INumberRounderOption( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    if (value) INumberRounder_AddRef( value );
++    if (impl->rounder) INumberRounder_Release( impl->rounder );
++    impl->rounder = value;
++    return S_OK;
++}
++
++static const struct INumberRounderOptionVtbl rounder_option_vtbl =
++{
++    INSPECTABLE_METHODS( rounder_option ),
++    rounder_option_get_NumberRounder,
++    rounder_option_put_NumberRounder,
++};
++
++static void load_groups( struct formatter *impl )
++{
++    WCHAR text[32], *p = text;
++    UINT count = 0;
++    int size;
++
++    if (!GetLocaleInfoEx( impl->locale, LOCALE_SGROUPING, text, ARRAY_SIZE(text) )) wcscpy( text, L"3;0" );
++    while (*p && count < ARRAY_SIZE(impl->groups) - 2)
++    {
++        size = wcstol( p, &p, 10 );
++        if (*p == ';') p++;
++        if (!size) return;                  /* the last one repeats */
++        impl->groups[count++] = size;
++    }
++    if (count) impl->groups[count + 1] = -1;    /* it does not */
++}
++
++static HRESULT formatter_create( enum formatter_kind kind, IIterable_HSTRING *languages, HSTRING region, IInspectable **out )
++{
++    struct formatter *impl;
++    DWORD order = 0;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->INumberFormatterOptions_iface.lpVtbl = &formatter_vtbl;
++    impl->INumberFormatter_iface.lpVtbl = &formatter1_vtbl;
++    impl->INumberFormatter2_iface.lpVtbl = &formatter2_vtbl;
++    impl->INumberParser_iface.lpVtbl = &parser_vtbl;
++    impl->ISignificantDigitsOption_iface.lpVtbl = &digits_option_vtbl;
++    impl->INumberRounderOption_iface.lpVtbl = &rounder_option_vtbl;
++    impl->ISignedZeroOption_iface.lpVtbl = &zero_option_vtbl;
++    impl->ref = 1;
++    impl->kind = kind;
++    impl->integer_digits = 1;
++    impl->fraction_digits = 2;
++
++    if (FAILED(hr = resolve_languages( languages, &impl->languages, impl->locale ))
++            || FAILED(hr = geographic_region_of( impl->locale, region, &impl->region )))
++    {
++        formatter_destroy( impl );
++        return hr;
++    }
++    if (!GetLocaleInfoEx( impl->locale, LOCALE_SDECIMAL, impl->point, ARRAY_SIZE(impl->point) )) wcscpy( impl->point, L"." );
++    if (!GetLocaleInfoEx( impl->locale, LOCALE_STHOUSAND, impl->separator, ARRAY_SIZE(impl->separator) )) wcscpy( impl->separator, L"," );
++    if (!GetLocaleInfoEx( impl->locale, LOCALE_SNEGATIVESIGN, impl->minus, ARRAY_SIZE(impl->minus) )) wcscpy( impl->minus, L"-" );
++    load_groups( impl );
++    GetLocaleInfoEx( impl->locale, LOCALE_IPOSITIVEPERCENT | LOCALE_RETURN_NUMBER, (WCHAR *)&order, sizeof(order) / sizeof(WCHAR) );
++    /* a space before the sign, where the language has it */
++    if (!order) wcscpy( impl->sign, L"\xa0" );
++    wcscat( impl->sign, kind == KIND_PERMILLE ? L"\x2030" : L"%" );
++
++    *out = (IInspectable *)&impl->INumberFormatterOptions_iface;
++    return S_OK;
++}
++
++enum factory_kind { FACTORY_DECIMAL, FACTORY_PERCENT, FACTORY_PERMILLE, FACTORY_DIGITS, FACTORY_INCREMENT };
++
++struct numbers_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IDecimalFormatterFactory IDecimalFormatterFactory_iface;
++    IPercentFormatterFactory IPercentFormatterFactory_iface;
++    IPermilleFormatterFactory IPermilleFormatterFactory_iface;
++    enum factory_kind kind;
++};
++
++DEFINE_FACTORY( numbers_factory, struct numbers_factory )
++
++static HRESULT WINAPI numbers_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct numbers_factory *impl = impl_from_IActivationFactory_numbers_factory( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (impl->kind == FACTORY_DECIMAL && IsEqualGUID( iid, &IID_IDecimalFormatterFactory ))
++        *out = &impl->IDecimalFormatterFactory_iface;
++    else if (impl->kind == FACTORY_PERCENT && IsEqualGUID( iid, &IID_IPercentFormatterFactory ))
++        *out = &impl->IPercentFormatterFactory_iface;
++    else if (impl->kind == FACTORY_PERMILLE && IsEqualGUID( iid, &IID_IPermilleFormatterFactory ))
++        *out = &impl->IPermilleFormatterFactory_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static HRESULT WINAPI numbers_factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    struct numbers_factory *impl = impl_from_IActivationFactory_numbers_factory( iface );
++
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    if (!instance) return E_POINTER;
++    switch (impl->kind)
++    {
++    case FACTORY_DIGITS: return rounder_create( FALSE, instance );
++    case FACTORY_INCREMENT: return rounder_create( TRUE, instance );
++    default: return formatter_create( (enum formatter_kind)impl->kind, NULL, NULL, instance );
++    }
++}
++
++static const struct IActivationFactoryVtbl numbers_factory_vtbl =
++{
++    INSPECTABLE_METHODS( numbers_factory ),
++    numbers_factory_ActivateInstance,
++};
++
++#define FORMATTER_FACTORY( pfx, name, kind ) \
++static HRESULT WINAPI pfx##_Create( I##name##FormatterFactory *iface, IIterable_HSTRING *languages, \
++                                    HSTRING region, INumberFormatterOptions **result ) \
++{ \
++    TRACE( "iface %p, languages %p, region %s, result %p.\n", iface, languages, debugstr_hstring( region ), result ); \
++    if (!result) return E_POINTER; \
++    if (!languages) return E_INVALIDARG; \
++    return formatter_create( kind, languages, region, (IInspectable **)result ); \
++} \
++static const struct I##name##FormatterFactoryVtbl pfx##_vtbl = \
++{ \
++    INSPECTABLE_METHODS( pfx ), \
++    pfx##_Create, \
++};
++DEFINE_IINSPECTABLE( decimal_factory, IDecimalFormatterFactory, struct numbers_factory, IActivationFactory_iface )
++FORMATTER_FACTORY( decimal_factory, Decimal, KIND_DECIMAL )
++DEFINE_IINSPECTABLE( percent_factory, IPercentFormatterFactory, struct numbers_factory, IActivationFactory_iface )
++FORMATTER_FACTORY( percent_factory, Percent, KIND_PERCENT )
++DEFINE_IINSPECTABLE( permille_factory, IPermilleFormatterFactory, struct numbers_factory, IActivationFactory_iface )
++FORMATTER_FACTORY( permille_factory, Permille, KIND_PERMILLE )
++
++static struct numbers_factory factories[] =
++{
++#define FACTORY( kind ) {{&numbers_factory_vtbl}, {&decimal_factory_vtbl}, {&percent_factory_vtbl}, {&permille_factory_vtbl}, kind}
++    FACTORY( FACTORY_DECIMAL ),
++    FACTORY( FACTORY_PERCENT ),
++    FACTORY( FACTORY_PERMILLE ),
++    FACTORY( FACTORY_DIGITS ),
++    FACTORY( FACTORY_INCREMENT ),
++#undef FACTORY
++};
++
++IActivationFactory *decimal_formatter_factory = &factories[FACTORY_DECIMAL].IActivationFactory_iface;
++IActivationFactory *percent_formatter_factory = &factories[FACTORY_PERCENT].IActivationFactory_iface;
++IActivationFactory *permille_formatter_factory = &factories[FACTORY_PERMILLE].IActivationFactory_iface;
++IActivationFactory *significant_digits_rounder_factory = &factories[FACTORY_DIGITS].IActivationFactory_iface;
++IActivationFactory *increment_rounder_factory = &factories[FACTORY_INCREMENT].IActivationFactory_iface;
+diff --git a/dlls/windows.globalization/private.h b/dlls/windows.globalization/private.h
+index 5d8e4e9..186e1cc 100644
+--- a/dlls/windows.globalization/private.h
++++ b/dlls/windows.globalization/private.h
+@@ -36,8 +36,29 @@
+ #define WIDL_using_Windows_System_UserProfile
+ #include "windows.globalization.h"
+ #include "windows.system.userprofile.h"
++#define WIDL_using_Windows_Globalization_DateTimeFormatting
++#include "windows.globalization.datetimeformatting.h"
++#define WIDL_using_Windows_Globalization_NumberFormatting
++#include "windows.globalization.numberformatting.h"
+ 
+ extern IActivationFactory *geographic_region_factory;
++extern IActivationFactory *calendar_factory;
++extern IActivationFactory *datetime_formatter_factory;
++extern IActivationFactory *decimal_formatter_factory;
++extern IActivationFactory *percent_formatter_factory;
++extern IActivationFactory *permille_formatter_factory;
++extern IActivationFactory *significant_digits_rounder_factory;
++extern IActivationFactory *increment_rounder_factory;
++
++extern HRESULT hstring_vector_create( HSTRING *values, SIZE_T count, IVectorView_HSTRING **out );
++/* The languages a program gave, or the user's, and the first of them that Wine knows. */
++extern HRESULT resolve_languages( IIterable_HSTRING *languages, IVectorView_HSTRING **view, WCHAR *locale );
++extern HRESULT string_result( const WCHAR *str, HSTRING *out );
++extern HRESULT geographic_region_of( const WCHAR *locale, HSTRING region, HSTRING *out );
++extern HRESULT calendar_create( IIterable_HSTRING *languages, IVectorView_HSTRING *view, const WCHAR *locale,
++                                const WCHAR *clock, ICalendar **out );
++extern HRESULT check_calendar_system( HSTRING system );
++extern HRESULT clock_from_string( HSTRING clock, const WCHAR *locale, const WCHAR **out );
+ 
+ #include "wine/debug.h"
+ #include "wine/list.h"
+@@ -81,3 +102,61 @@ extern IActivationFactory *geographic_region_factory;
+     DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, &impl->base_iface )
+ #define DEFINE_IINSPECTABLE_OUTER( pfx, iface_type, impl_type, outer_iface )                       \
+     DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, impl->outer_iface )
++
++/* An object whose first interface, IFACE, answers for all of them. */
++#define DEFINE_OUTER( pfx, iface_type, impl_type, class_name )                                      \
++    static inline impl_type *impl_from_##iface_type( iface_type *iface )                            \
++    {                                                                                               \
++        return CONTAINING_RECORD( iface, impl_type, iface_type##_iface );                           \
++    }                                                                                               \
++    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                           \
++    {                                                                                               \
++        return InterlockedIncrement( &impl_from_##iface_type( iface )->ref );                       \
++    }                                                                                               \
++    static ULONG WINAPI pfx##_Release( iface_type *iface )                                          \
++    {                                                                                               \
++        impl_type *impl = impl_from_##iface_type( iface );                                          \
++        ULONG ref = InterlockedDecrement( &impl->ref );                                             \
++        if (!ref) pfx##_destroy( impl );                                                            \
++        return ref;                                                                                 \
++    }                                                                                               \
++    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *iid_count, IID **iids )          \
++    {                                                                                               \
++        FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );                 \
++        return E_NOTIMPL;                                                                           \
++    }                                                                                               \
++    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *name )             \
++    {                                                                                               \
++        return string_result( class_name, name );                                                   \
++    }                                                                                               \
++    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *level )               \
++    {                                                                                               \
++        *level = BaseTrust;                                                                         \
++        return S_OK;                                                                                \
++    }
++
++#define INSPECTABLE_METHODS( pfx )                                                                  \
++    pfx##_QueryInterface, pfx##_AddRef, pfx##_Release,                                              \
++    pfx##_GetIids, pfx##_GetRuntimeClassName, pfx##_GetTrustLevel
++
++/* A class's factory: static, so that its count does not matter. */
++#define DEFINE_FACTORY( pfx, impl_type )                                                            \
++    static inline impl_type *impl_from_IActivationFactory_##pfx( IActivationFactory *iface )        \
++    {                                                                                               \
++        return CONTAINING_RECORD( iface, impl_type, IActivationFactory_iface );                     \
++    }                                                                                               \
++    static ULONG WINAPI pfx##_AddRef( IActivationFactory *iface ) { return 2; }                     \
++    static ULONG WINAPI pfx##_Release( IActivationFactory *iface ) { return 1; }                    \
++    static HRESULT WINAPI pfx##_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )      \
++    {                                                                                               \
++        return E_NOTIMPL;                                                                           \
++    }                                                                                               \
++    static HRESULT WINAPI pfx##_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )     \
++    {                                                                                               \
++        return E_NOTIMPL;                                                                           \
++    }                                                                                               \
++    static HRESULT WINAPI pfx##_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )       \
++    {                                                                                               \
++        *level = BaseTrust;                                                                         \
++        return S_OK;                                                                                \
++    }
+diff --git a/include/Makefile.in b/include/Makefile.in
+index dc9bb36..227102f 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1048,7 +1048,9 @@ SOURCES = \
+ 	windows.gaming.input.forcefeedback.idl \
+ 	windows.gaming.input.idl \
+ 	windows.gaming.ui.idl \
++	windows.globalization.datetimeformatting.idl \
+ 	windows.globalization.idl \
++	windows.globalization.numberformatting.idl \
+ 	windows.graphics.capture.idl \
+ 	windows.graphics.capture.interop.idl \
+ 	windows.graphics.directx.direct3d11.idl \
+diff --git a/include/windows.globalization.datetimeformatting.idl b/include/windows.globalization.datetimeformatting.idl
+new file mode 100644
+index 0000000..ce8756a
+--- /dev/null
++++ b/include/windows.globalization.datetimeformatting.idl
+@@ -0,0 +1,186 @@
++/*
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma makedep header install winmd
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.globalization.idl";
++
++namespace Windows {
++    namespace Globalization {
++        namespace DateTimeFormatting {
++            typedef enum DayFormat DayFormat;
++            typedef enum DayOfWeekFormat DayOfWeekFormat;
++            typedef enum HourFormat HourFormat;
++            typedef enum MinuteFormat MinuteFormat;
++            typedef enum MonthFormat MonthFormat;
++            typedef enum SecondFormat SecondFormat;
++            typedef enum YearFormat YearFormat;
++            interface IDateTimeFormatter;
++            interface IDateTimeFormatter2;
++            interface IDateTimeFormatterFactory;
++            interface IDateTimeFormatterStatics;
++            runtimeclass DateTimeFormatter;
++        }
++    }
++}
++
++namespace Windows {
++    namespace Globalization {
++        namespace DateTimeFormatting {
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum DayFormat
++            {
++                None        = 0,
++                Default     = 1
++            };
++
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum DayOfWeekFormat
++            {
++                None        = 0,
++                Default     = 1,
++                Abbreviated = 2,
++                Full        = 3
++            };
++
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum HourFormat
++            {
++                None        = 0,
++                Default     = 1
++            };
++
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum MinuteFormat
++            {
++                None        = 0,
++                Default     = 1
++            };
++
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum MonthFormat
++            {
++                None        = 0,
++                Default     = 1,
++                Abbreviated = 2,
++                Full        = 3,
++                Numeric     = 4
++            };
++
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum SecondFormat
++            {
++                None        = 0,
++                Default     = 1
++            };
++
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum YearFormat
++            {
++                None        = 0,
++                Default     = 1,
++                Abbreviated = 2,
++                Full        = 3
++            };
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++                uuid(95eeca10-73e0-4e4b-a183-3d6ad0ba35ec)
++            ]
++            interface IDateTimeFormatter : IInspectable
++            {
++                [propget] HRESULT Languages([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> * *value);
++                [propget] HRESULT GeographicRegion([out, retval] HSTRING *value);
++                [propget] HRESULT Calendar([out, retval] HSTRING *value);
++                [propget] HRESULT Clock([out, retval] HSTRING *value);
++                [propget] HRESULT NumeralSystem([out, retval] HSTRING *value);
++                [propput] HRESULT NumeralSystem([in] HSTRING value);
++                [propget] HRESULT Patterns([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> * *value);
++                [propget] HRESULT Template([out, retval] HSTRING *value);
++                HRESULT Format([in] Windows.Foundation.DateTime value, [out, retval] HSTRING *result);
++                [propget] HRESULT IncludeYear([out, retval] Windows.Globalization.DateTimeFormatting.YearFormat *value);
++                [propget] HRESULT IncludeMonth([out, retval] Windows.Globalization.DateTimeFormatting.MonthFormat *value);
++                [propget] HRESULT IncludeDayOfWeek([out, retval] Windows.Globalization.DateTimeFormatting.DayOfWeekFormat *value);
++                [propget] HRESULT IncludeDay([out, retval] Windows.Globalization.DateTimeFormatting.DayFormat *value);
++                [propget] HRESULT IncludeHour([out, retval] Windows.Globalization.DateTimeFormatting.HourFormat *value);
++                [propget] HRESULT IncludeMinute([out, retval] Windows.Globalization.DateTimeFormatting.MinuteFormat *value);
++                [propget] HRESULT IncludeSecond([out, retval] Windows.Globalization.DateTimeFormatting.SecondFormat *value);
++                [propget] HRESULT ResolvedLanguage([out, retval] HSTRING *value);
++                [propget] HRESULT ResolvedGeographicRegion([out, retval] HSTRING *value);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++                uuid(27c91a86-bdaa-4fd0-9e36-671d5aa5ee03)
++            ]
++            interface IDateTimeFormatter2 : IInspectable
++            {
++                HRESULT FormatUsingTimeZone([in] Windows.Foundation.DateTime datetime, [in] HSTRING time_zone_id, [out, retval] HSTRING *result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++                uuid(ec8d8a53-1a2e-412d-8815-3b745fb1a2a0)
++            ]
++            interface IDateTimeFormatterFactory : IInspectable
++            {
++                HRESULT CreateDateTimeFormatter([in] HSTRING format_template, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++                HRESULT CreateDateTimeFormatterLanguages([in] HSTRING format_template, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++                HRESULT CreateDateTimeFormatterContext([in] HSTRING format_template, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING geographic_region, [in] HSTRING calendar, [in] HSTRING clock, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++                HRESULT CreateDateTimeFormatterDate([in] Windows.Globalization.DateTimeFormatting.YearFormat year_format, [in] Windows.Globalization.DateTimeFormatting.MonthFormat month_format, [in] Windows.Globalization.DateTimeFormatting.DayFormat day_format, [in] Windows.Globalization.DateTimeFormatting.DayOfWeekFormat dayofweek_format, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++                HRESULT CreateDateTimeFormatterTime([in] Windows.Globalization.DateTimeFormatting.HourFormat hour_format, [in] Windows.Globalization.DateTimeFormatting.MinuteFormat minute_format, [in] Windows.Globalization.DateTimeFormatting.SecondFormat second_format, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++                HRESULT CreateDateTimeFormatterDateTimeLanguages([in] Windows.Globalization.DateTimeFormatting.YearFormat year_format, [in] Windows.Globalization.DateTimeFormatting.MonthFormat month_format, [in] Windows.Globalization.DateTimeFormatting.DayFormat day_format, [in] Windows.Globalization.DateTimeFormatting.DayOfWeekFormat dayofweek_format, [in] Windows.Globalization.DateTimeFormatting.HourFormat hour_format, [in] Windows.Globalization.DateTimeFormatting.MinuteFormat minute_format, [in] Windows.Globalization.DateTimeFormatting.SecondFormat second_format, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++                HRESULT CreateDateTimeFormatterDateTimeContext([in] Windows.Globalization.DateTimeFormatting.YearFormat year_format, [in] Windows.Globalization.DateTimeFormatting.MonthFormat month_format, [in] Windows.Globalization.DateTimeFormatting.DayFormat day_format, [in] Windows.Globalization.DateTimeFormatting.DayOfWeekFormat dayofweek_format, [in] Windows.Globalization.DateTimeFormatting.HourFormat hour_format, [in] Windows.Globalization.DateTimeFormatting.MinuteFormat minute_format, [in] Windows.Globalization.DateTimeFormatting.SecondFormat second_format, [in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING geographic_region, [in] HSTRING calendar, [in] HSTRING clock, [out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter **result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.DateTimeFormatting.DateTimeFormatter),
++                uuid(bfcde7c0-df4c-4a2e-9012-f47daf3f1212)
++            ]
++            interface IDateTimeFormatterStatics : IInspectable
++            {
++                [propget] HRESULT LongDate([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter * *value);
++                [propget] HRESULT LongTime([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter * *value);
++                [propget] HRESULT ShortDate([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter * *value);
++                [propget] HRESULT ShortTime([out, retval] Windows.Globalization.DateTimeFormatting.DateTimeFormatter * *value);
++            }
++
++            [
++                activatable(Windows.Globalization.DateTimeFormatting.IDateTimeFormatterFactory, Windows.Foundation.UniversalApiContract, 1.0),
++                static(Windows.Globalization.DateTimeFormatting.IDateTimeFormatterStatics, Windows.Foundation.UniversalApiContract, 1.0),
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                marshaling_behavior(agile)
++            ]
++            runtimeclass DateTimeFormatter
++            {
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.DateTimeFormatting.IDateTimeFormatter;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.DateTimeFormatting.IDateTimeFormatter2;
++            }
++        }
++    }
++}
+diff --git a/include/windows.globalization.numberformatting.idl b/include/windows.globalization.numberformatting.idl
+new file mode 100644
+index 0000000..c8c4799
+--- /dev/null
++++ b/include/windows.globalization.numberformatting.idl
+@@ -0,0 +1,303 @@
++/*
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma makedep header install winmd
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.globalization.idl";
++
++namespace Windows {
++    namespace Globalization {
++        namespace NumberFormatting {
++            typedef enum RoundingAlgorithm RoundingAlgorithm;
++            interface INumberRounder;
++            interface INumberFormatter;
++            interface INumberFormatter2;
++            interface INumberParser;
++            interface INumberFormatterOptions;
++            interface INumberRounderOption;
++            interface ISignedZeroOption;
++            interface ISignificantDigitsOption;
++            interface ISignificantDigitsNumberRounder;
++            interface IIncrementNumberRounder;
++            interface IDecimalFormatterFactory;
++            interface IPercentFormatterFactory;
++            interface IPermilleFormatterFactory;
++            runtimeclass DecimalFormatter;
++            runtimeclass PercentFormatter;
++            runtimeclass PermilleFormatter;
++            runtimeclass SignificantDigitsNumberRounder;
++            runtimeclass IncrementNumberRounder;
++        }
++    }
++}
++
++namespace Windows {
++    namespace Globalization {
++        namespace NumberFormatting {
++            [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++            enum RoundingAlgorithm
++            {
++                None                   = 0,
++                RoundDown              = 1,
++                RoundUp                = 2,
++                RoundTowardsZero       = 3,
++                RoundAwayFromZero      = 4,
++                RoundHalfDown          = 5,
++                RoundHalfUp            = 6,
++                RoundHalfTowardsZero   = 7,
++                RoundHalfAwayFromZero  = 8,
++                RoundHalfToEven        = 9,
++                RoundHalfToOdd         = 10
++            };
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(5473c375-38ed-4631-b80c-ef34fc48b7f5)
++            ]
++            interface INumberRounder : IInspectable
++            {
++                HRESULT RoundInt32([in] INT32 value, [out, retval] INT32 *result);
++                HRESULT RoundUInt32([in] UINT32 value, [out, retval] UINT32 *result);
++                HRESULT RoundInt64([in] INT64 value, [out, retval] INT64 *result);
++                HRESULT RoundUInt64([in] UINT64 value, [out, retval] UINT64 *result);
++                HRESULT RoundSingle([in] FLOAT value, [out, retval] FLOAT *result);
++                HRESULT RoundDouble([in] DOUBLE value, [out, retval] DOUBLE *result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(a5007c49-7676-4db7-8631-1b6ff265caa9)
++            ]
++            interface INumberFormatter : IInspectable
++            {
++                [overload("Format")] HRESULT FormatInt([in] INT64 value, [out, retval] HSTRING *result);
++                [overload("Format")] HRESULT FormatUInt([in] UINT64 value, [out, retval] HSTRING *result);
++                [overload("Format")] HRESULT FormatDouble([in] DOUBLE value, [out, retval] HSTRING *result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(d4a8c1f0-80d0-4b0d-a89e-882c1e8f8310)
++            ]
++            interface INumberFormatter2 : IInspectable
++            {
++                HRESULT FormatInt([in] INT64 value, [out, retval] HSTRING *result);
++                HRESULT FormatUInt([in] UINT64 value, [out, retval] HSTRING *result);
++                HRESULT FormatDouble([in] DOUBLE value, [out, retval] HSTRING *result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(e6659412-4a13-4a53-83a1-392fbe4cff9f)
++            ]
++            interface INumberParser : IInspectable
++            {
++                HRESULT ParseInt([in] HSTRING text, [out, retval] Windows.Foundation.IReference<INT64> **result);
++                HRESULT ParseUInt([in] HSTRING text, [out, retval] Windows.Foundation.IReference<UINT64> **result);
++                HRESULT ParseDouble([in] HSTRING text, [out, retval] Windows.Foundation.IReference<DOUBLE> **result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(80332d21-aee1-4a39-baa2-07ed8c96daf6)
++            ]
++            interface INumberFormatterOptions : IInspectable
++            {
++                [propget] HRESULT Languages([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> * *value);
++                [propget] HRESULT GeographicRegion([out, retval] HSTRING *value);
++                [propget] HRESULT IntegerDigits([out, retval] INT32 *value);
++                [propput] HRESULT IntegerDigits([in] INT32 value);
++                [propget] HRESULT FractionDigits([out, retval] INT32 *value);
++                [propput] HRESULT FractionDigits([in] INT32 value);
++                [propget] HRESULT IsGrouped([out, retval] boolean *value);
++                [propput] HRESULT IsGrouped([in] boolean value);
++                [propget] HRESULT IsDecimalPointAlwaysDisplayed([out, retval] boolean *value);
++                [propput] HRESULT IsDecimalPointAlwaysDisplayed([in] boolean value);
++                [propget] HRESULT NumeralSystem([out, retval] HSTRING *value);
++                [propput] HRESULT NumeralSystem([in] HSTRING value);
++                [propget] HRESULT ResolvedLanguage([out, retval] HSTRING *value);
++                [propget] HRESULT ResolvedGeographicRegion([out, retval] HSTRING *value);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(3b088433-646f-4efe-8d48-66eb2e49e736)
++            ]
++            interface INumberRounderOption : IInspectable
++            {
++                [propget] HRESULT NumberRounder([out, retval] Windows.Globalization.NumberFormatting.INumberRounder * *value);
++                [propput] HRESULT NumberRounder([in] Windows.Globalization.NumberFormatting.INumberRounder * value);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(fd1cdd31-0a3c-49c4-a642-96a1564f4f30)
++            ]
++            interface ISignedZeroOption : IInspectable
++            {
++                [propget] HRESULT IsZeroSigned([out, retval] boolean *value);
++                [propput] HRESULT IsZeroSigned([in] boolean value);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                uuid(1d4dfcdd-2d43-4ee8-bbf1-c1b26a711a58)
++            ]
++            interface ISignificantDigitsOption : IInspectable
++            {
++                [propget] HRESULT SignificantDigits([out, retval] INT32 *value);
++                [propput] HRESULT SignificantDigits([in] INT32 value);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.NumberFormatting.SignificantDigitsNumberRounder),
++                uuid(f5941bca-6646-4913-8c76-1b191ff94dfd)
++            ]
++            interface ISignificantDigitsNumberRounder : IInspectable
++            {
++                [propget] HRESULT RoundingAlgorithm([out, retval] Windows.Globalization.NumberFormatting.RoundingAlgorithm *value);
++                [propput] HRESULT RoundingAlgorithm([in] Windows.Globalization.NumberFormatting.RoundingAlgorithm value);
++                [propget] HRESULT SignificantDigits([out, retval] UINT32 *value);
++                [propput] HRESULT SignificantDigits([in] UINT32 value);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.NumberFormatting.IncrementNumberRounder),
++                uuid(70a64ff8-66ab-4155-9da1-739e46764543)
++            ]
++            interface IIncrementNumberRounder : IInspectable
++            {
++                [propget] HRESULT RoundingAlgorithm([out, retval] Windows.Globalization.NumberFormatting.RoundingAlgorithm *value);
++                [propput] HRESULT RoundingAlgorithm([in] Windows.Globalization.NumberFormatting.RoundingAlgorithm value);
++                [propget] HRESULT Increment([out, retval] DOUBLE *value);
++                [propput] HRESULT Increment([in] DOUBLE value);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.NumberFormatting.DecimalFormatter),
++                uuid(0d018c9a-e393-46b8-b830-7a69c8f89fbb)
++            ]
++            interface IDecimalFormatterFactory : IInspectable
++            {
++                HRESULT CreateDecimalFormatter([in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING geographic_region, [out, retval] Windows.Globalization.NumberFormatting.DecimalFormatter **result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.NumberFormatting.PercentFormatter),
++                uuid(b7828aef-fed4-4018-a6e2-e09961e03765)
++            ]
++            interface IPercentFormatterFactory : IInspectable
++            {
++                HRESULT CreatePercentFormatter([in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING geographic_region, [out, retval] Windows.Globalization.NumberFormatting.PercentFormatter **result);
++            }
++
++            [
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                exclusiveto(Windows.Globalization.NumberFormatting.PermilleFormatter),
++                uuid(2b37b4ac-e638-4ed5-a998-62f6b06a49ae)
++            ]
++            interface IPermilleFormatterFactory : IInspectable
++            {
++                HRESULT CreatePermilleFormatter([in] Windows.Foundation.Collections.IIterable<HSTRING> *languages, [in] HSTRING geographic_region, [out, retval] Windows.Globalization.NumberFormatting.PermilleFormatter **result);
++            }
++
++            [
++                activatable(Windows.Foundation.UniversalApiContract, 1.0),
++                activatable(Windows.Globalization.NumberFormatting.IDecimalFormatterFactory, Windows.Foundation.UniversalApiContract, 1.0),
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                marshaling_behavior(agile)
++            ]
++            runtimeclass DecimalFormatter
++            {
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.NumberFormatting.INumberFormatterOptions;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberFormatter;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberFormatter2;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberParser;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.ISignificantDigitsOption;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberRounderOption;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.ISignedZeroOption;
++            }
++
++            [
++                activatable(Windows.Foundation.UniversalApiContract, 1.0),
++                activatable(Windows.Globalization.NumberFormatting.IPercentFormatterFactory, Windows.Foundation.UniversalApiContract, 1.0),
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                marshaling_behavior(agile)
++            ]
++            runtimeclass PercentFormatter
++            {
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.NumberFormatting.INumberFormatterOptions;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberFormatter;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberFormatter2;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberParser;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.ISignificantDigitsOption;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberRounderOption;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.ISignedZeroOption;
++            }
++
++            [
++                activatable(Windows.Foundation.UniversalApiContract, 1.0),
++                activatable(Windows.Globalization.NumberFormatting.IPermilleFormatterFactory, Windows.Foundation.UniversalApiContract, 1.0),
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                marshaling_behavior(agile)
++            ]
++            runtimeclass PermilleFormatter
++            {
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.NumberFormatting.INumberFormatterOptions;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberFormatter;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberFormatter2;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberParser;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.ISignificantDigitsOption;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.INumberRounderOption;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.ISignedZeroOption;
++            }
++
++            [
++                activatable(Windows.Foundation.UniversalApiContract, 1.0),
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                marshaling_behavior(agile)
++            ]
++            runtimeclass SignificantDigitsNumberRounder
++            {
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.NumberFormatting.INumberRounder;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.ISignificantDigitsNumberRounder;
++            }
++
++            [
++                activatable(Windows.Foundation.UniversalApiContract, 1.0),
++                contract(Windows.Foundation.UniversalApiContract, 1.0),
++                marshaling_behavior(agile)
++            ]
++            runtimeclass IncrementNumberRounder
++            {
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] [default] interface Windows.Globalization.NumberFormatting.INumberRounder;
++                [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.Globalization.NumberFormatting.IIncrementNumberRounder;
++            }
++        }
++    }
++}

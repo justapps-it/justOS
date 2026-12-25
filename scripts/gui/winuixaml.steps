@@ -1,9 +1,11 @@
 # A window of WinUI 3 with XAML (scripts/gui/src/winuixaml.c), with Microsoft's
 # libraries as PowerToys brings them: a blue page, a text, a coloured box, a
 # button and a box to write in, whose words are in a file beside the library
-# (scripts/gui/src/muitest.c).
+# (scripts/gui/src/muitest.c). And Windows' numbers, dates and calendar, which
+# its boxes use (scripts/gui/src/globtest.c).
 # download winuixaml.exe cc:scripts/gui/src/winuixaml.c
 # download muitest.exe cc:scripts/gui/src/muitest.c
+# download globtest.exe cc:scripts/gui/src/globtest.c
 # download xi/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.interactiveexperiences/2.7.0/microsoft.windowsappsdk.interactiveexperiences.2.7.0.nupkg
 # download xf/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.0/microsoft.windowsappsdk.foundation.2.7.0.nupkg
 # download xw/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.winui/2.7.0/microsoft.windowsappsdk.winui.2.7.0.nupkg
@@ -14,7 +16,8 @@ serial cd sys:/usr/lib/wine
 serial ./wine64 wineboot --init
 wait 120
 serial ./wine64 'Z:\home\muitest.exe' 'Z:\home\xw\runtimes-framework\win-x64\native\Microsoft.ui.xaml.dll' 5036 Paste
-wait 30
+serial ./wine64 'Z:\home\globtest.exe'
+wait 40
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
