@@ -3362,6 +3362,9 @@ Soundkarte
 Volume e suoni compaiono quando ce n'è una.
 Lautstärke und Töne erscheinen, wenn eine da ist.
 
+Manca la memoria
+Zu wenig Speicher
+
 Riduci movimento
 Bewegung reduzieren
 

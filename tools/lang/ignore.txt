@@ -88,13 +88,13 @@ justos-connect 1
 justOS
 justOS {}
 justOS {}{}
-Foto {}-{}-{} alle {}.{}.{}.qoi
+Foto {}-{}-{} alle {}.{}.{}.jpg
 {} · {}
 +1 min
 +5 min
 {} h {} min
 Benvenuto.txt
-Disegno {}-{}-{} alle {}.{}.qoi
+Disegno {}-{}-{} alle {}.{}.png
 2 min
 5 min
 15 min
@@ -124,7 +124,7 @@ Just+V
 Emoji (Win+.)
 Just+.
 {}/.wine
-Schermata {}-{}-{} alle {}.{}.{}.qoi
+Schermata {}-{}-{} alle {}.{}.{}.png
 Desktop {}
 Just+W
 Just+Q
@@ -138,7 +138,7 @@ Just+L
 Just+D
 Just+ +, -, Esc
 00 app
-Ritaglio {}-{}-{} alle {}.{}.{}.qoi
+Ritaglio {}-{}-{} alle {}.{}.{}.png
 Chiavetta · 16 GB
 foto 2.qoi
 b/foto 2.qoi
@@ -185,7 +185,7 @@ DEB={}
 A2DP: streaming
 {} {}
 {} {}-{}-{} {} {}.{}.{}.wav
-{} {}-{}-{} {} {}.{}.{}.qoi
+{} {}-{}-{} {} {}.{}.{}.png
 app store shop negozio apps
 preferences preferenze control panel pannello di controllo einstellungen systemsteuerung
 Benvenuto in justOS!

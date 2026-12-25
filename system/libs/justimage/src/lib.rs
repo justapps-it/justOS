@@ -15,6 +15,7 @@ mod png;
 pub mod yuv;
 
 pub use jpeg_enc::encode as encode_jpeg;
+pub use png::encode as encode_png;
 
 use justgfx::Canvas;
 

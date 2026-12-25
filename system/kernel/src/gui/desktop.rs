@@ -14,6 +14,7 @@ use super::dnd;
 use super::gfx::{Canvas, Rect};
 use super::res;
 use super::settings;
+use super::shots::Says;
 use super::text::{self, Font};
 use super::ui::{self, Anim, Event, Looper, View};
 use super::wm::{self, Action, App, Hit, Window};
@@ -1961,7 +1962,7 @@ impl Desktop {
             MenuAct::Sleep => crate::sleep::request("sleep chosen from the menu"),
             MenuAct::About => self.open_id(l, "about"),
             MenuAct::Lock => self.lock_screen(l),
-            MenuAct::Screenshot => self.screenshot(l),
+            MenuAct::Screenshot => self.screenshot(),
             MenuAct::Settings => self.open_id(l, "settings"),
             MenuAct::Display => {
                 apps::settings_at_screen();
@@ -2018,23 +2019,25 @@ impl Desktop {
     }
 
     /// Saves a picture of the screen in Immagini.
-    fn screenshot(&mut self, l: &mut Looper) {
+    fn screenshot(&mut self) {
         let screen = self.screen();
         let mut shot = Canvas::new_at(self.w, self.h, 0xFF00_0000, super::scale());
         self.paint_desktop(&mut shot, screen);
         let d = now();
-        let dir = "sys:/home/Immagini";
-        let name = format!("{} {}-{:02}-{:02} {} {:02}.{:02}.{:02}.qoi", justlang::tr("Schermata"), d.year, d.month, d.day, justlang::at(), d.hour, d.min, d.sec);
-        let saved = fs::abs(dir).and_then(|p| {
-            if !fs::exists(&p) {
-                fs::make_dir(&p)?;
-            }
-            fs::write_file(&p.join(&name), &super::qoi::encode(&shot))
-        });
-        match saved {
-            Ok(()) => self.notify(l, String::from("Schermata salvata"), format!("In Immagini: {name}"), String::from("photos")),
-            Err(e) => self.notify(l, String::from("Schermata non salvata"), format!("{e}"), String::from("photos")),
-        }
+        let name = format!(
+            "{} {}-{:02}-{:02} {} {:02}.{:02}.{:02}.png",
+            justlang::tr("Schermata"),
+            d.year,
+            d.month,
+            d.day,
+            justlang::at(),
+            d.hour,
+            d.min,
+            d.sec
+        );
+        let says =
+            Says { saved: "Schermata salvata", failed: "Schermata non salvata", body: format!("In Immagini: {name}"), icon: "photos" };
+        super::shots::save(shot, "sys:/home/Immagini", name, says);
     }
 
     fn show_popup(&mut self, l: &mut Looper, p: Popup) {
@@ -2460,7 +2463,7 @@ impl Desktop {
             Key::Lock => return self.lock_screen(l),
             Key::PrintScreen => {
                 self.close_popup(l);
-                return self.screenshot(l);
+                return self.screenshot();
             }
             Key::VolumeUp | Key::VolumeDown | Key::Mute => return self.volume_key(l, k.key),
             Key::PlayPause => return self.media(l, wm::Media::Toggle),

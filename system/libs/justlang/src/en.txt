@@ -3359,6 +3359,9 @@ Sound card
 Volume e suoni compaiono quando ce n'è una.
 Volume and sounds appear when there is one.
 
+Manca la memoria
+Not enough memory
+
 Riduci movimento
 Reduce motion
 

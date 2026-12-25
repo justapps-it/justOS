@@ -41,6 +41,7 @@ pub mod pace;
 pub(crate) mod res;
 pub mod settings;
 mod setup;
+mod shots;
 pub use setup::{device_name as set_device_name, done as setup_done, skip as setup_skip};
 mod splash;
 mod textarea;
