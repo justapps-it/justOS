@@ -1,0 +1,38 @@
+winui3-windows-zz-t-window-attributes
+
+SetWindowCompositionAttribute succeeds for a window. What it asks is not
+drawn, but WinUI 3 asks it for every window with a backdrop (Mica, or one
+of the program's) and ends when it fails: PowerToys' settings, Shortcut
+Guide and Color Picker did.
+
+diff --git a/dlls/user32/win.c b/dlls/user32/win.c
+index a04914b..8509d5c 100644
+--- a/dlls/user32/win.c
++++ b/dlls/user32/win.c
+@@ -1637,9 +1637,23 @@ BOOL WINAPI SetWindowDisplayAffinity(HWND hwnd, DWORD affinity)
+  */
+ BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd, void *data)
+ {
+-    FIXME("(%p, %p): stub\n", hwnd, data);
+-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+-    return FALSE;
++    /* How the desktop draws a window: a blur or a colour behind it, dark
++     * colours. None of it is drawn, and it is no reason for a program to stop:
++     * WinUI 3 ends when this fails. */
++    struct { DWORD attribute; void *data; SIZE_T size; } *attr = data;
++
++    if (!IsWindow( hwnd ))
++    {
++        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
++        return FALSE;
++    }
++    if (!attr || !attr->data || !attr->size)
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    FIXME( "(%p, attribute %lu, %Iu bytes): semi-stub\n", hwnd, attr->attribute, attr->size );
++    return TRUE;
+ }
+ 
+ /**********************************************************************
