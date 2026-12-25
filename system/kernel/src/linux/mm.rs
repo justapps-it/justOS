@@ -58,7 +58,9 @@ pub enum Backing {
     /// A file (private: what the mapping writes stays its own).
     File(Arc<FileData>),
     /// Shared memory: the same frames for every mapping (true), or a
-    /// private copy of each page made when it is first touched.
+    /// private copy of each page made when it is first written to: until
+    /// then the mapping sees what others write (Wine's programs follow
+    /// wineserver's memory so).
     Shm(Arc<Shm>, bool),
     /// A file mapped MAP_SHARED: its frames, the same for every mapping.
     SharedFile(Arc<SharedFile>),
@@ -1016,7 +1018,8 @@ fn fault_in(pid: u32, cr3: u64, addr: u64, write: bool) -> bool {
             Some(f) => (Some((f, w)), None),
             None => return false,
         },
-        Backing::Shm(shm, false) => (None, shm.existing(at / PAGE_SIZE)),
+        Backing::Shm(shm, false) if write => (None, shm.existing(at / PAGE_SIZE)),
+        Backing::Shm(shm, false) => (shm.frame(at / PAGE_SIZE).map(|f| (f, 0)), None),
         Backing::SharedFile(file) => match file.frame(at / PAGE_SIZE) {
             Some(f) => (Some((f, w)), None),
             None => return false,

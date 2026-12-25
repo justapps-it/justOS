@@ -309,6 +309,21 @@ int main(int argc, char **argv) {
         for (int i = 1; i < argc; i++)
             row &= argv[i] == argv[i - 1] + strlen(argv[i - 1]) + 1;
         printf("dt: arguments in a row=%d\n", row);
+        /* A private mapping shows what others write to the memory until it
+           is written itself (Wine's programs follow wineserver's so). */
+        int fd = memfd_create("dt", 0);
+        if (fd >= 0 && ftruncate(fd, 8192) == 0) {
+            volatile int *all = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            volatile int *own = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+            int before = own[0] + own[1024];
+            all[0] = 1;
+            all[1024] = 2;
+            int seen = own[0] * 10 + own[1024];
+            own[0] = 7;
+            all[0] = 3;
+            all[1024] = 4;
+            printf("dt: memfd private before=%d seen=%d then=%d,%d all=%d\n", before, seen, own[0], own[1024], all[0]);
+        }
         return 0;
     }
     if (argc > 2 && strcmp(argv[1], "fdcheck") == 0) {
