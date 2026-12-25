@@ -1,6 +1,7 @@
 # PowerToys: its setup's logs, which are in UTF-16, then the program and
 # its settings.
-# download powertoys.exe gh:microsoft/PowerToys:PowerToysSetup-[0-9.]+-x64\.exe
+# The installer is not called powertoys.exe: it ends the programs of that name.
+# download ptsetup.exe gh:microsoft/PowerToys:PowerToysSetup-[0-9.]+-x64\.exe
 # download loadone.exe cc:scripts/gui/src/loadone.c
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -14,7 +15,7 @@ serial export XDG_RUNTIME_DIR=/home/tmp
 serial export M=done
 serial export WINEDEBUG=err+all,fixme+msi,fixme+wintrust,fixme+appxdeploymentclient
 serial cd sys:/usr/bin
-serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\powertoys.exe' /quiet /norestart /log 'Z:\home\powertoys.txt' 2>/home/powertoys.log; echo inst-powertoys=$?; for f in /home/powertoys*.txt; do echo log $f; tr -d '\000' < $f | cut -c1-300 | tail -n 25; done; echo wine-says; grep -a -v -E 'winediag|init_peb' /home/powertoys.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 60; echo $M-powertoys"
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\ptsetup.exe' /quiet /norestart /log 'Z:\home\powertoys.txt' 2>/home/powertoys.log; echo inst-powertoys=$?; for f in /home/powertoys*.txt; do echo log $f; tr -d '\000' < $f | cut -c1-300 | tail -n 25; done; echo wine-says; grep -a -v -E 'winediag|init_peb' /home/powertoys.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 60; echo $M-powertoys"
 until 1500 done-powertoys
 # The setup's last part starts the program, that shows its welcome the first time.
 until 200 powertoys.awake.exe
