@@ -83,12 +83,15 @@ pub const NO_PLACE: u64 = 0x8000_0000_8000_0000;
 /// size by itself (units).
 pub const RESIZE: u64 = 0x4a57_0011;
 /// `[icon, pixels ptr, width, height, tip ptr, tip len | program len << 32,
-/// program ptr]` -> the icon's handle: an icon next to the dock's status, of
+/// program ptr, flags]` -> the icon's handle: an icon next to the dock's status, of
 /// a program that goes on with no window open (Discord, Steam). `icon` 0
 /// makes one, else that one changes. The picture is `width` x `height`
 /// pixels of 0xAARRGGBB (none: the one it has stays); `tip` says what it is;
 /// `program` is its file name ("discord.exe").
 pub const TRAY: u64 = 0x4a57_0012;
+/// A flag of a new icon: it is not in the dock, only the notifications of
+/// its program are shown.
+pub const TRAY_HIDDEN: u64 = 1;
 /// `[icon]`: the icon goes.
 pub const TRAY_CLOSE: u64 = 0x4a57_0013;
 /// `[icon, title ptr, title len | text len << 32, text ptr]`: a notification
@@ -179,7 +182,8 @@ pub const EV_CLOSE: u64 = 9;
 pub const EV_RELATIVE: u64 = 10;
 /// The window, minimised, came back (from the dock or the taskbar).
 pub const EV_RESTORE: u64 = 11;
-/// A press on a tray icon: a is the button (evdev), b how many in a row (2:
+/// A press on a tray icon: a is the button (evdev; 0: the user opened a
+/// notification of its program instead), b how many in a row (2:
 /// a double click), c where on the screen (`x | y << 32`, units).
 pub const EV_TRAY: u64 = 12;
 /// The window's content is at (a, b) of the screen now (units, signed); c

@@ -1,0 +1,71 @@
+winui3-windows-zz-u-languages
+
+bcp47langs: GetApplicationLanguages and LanguageListAsMuiForm. The Windows
+App SDK gives them to a WinUI 3 program for its texts; PowerToys' settings
+ended when it could not.
+
+diff --git a/dlls/bcp47langs/bcp47langs.spec b/dlls/bcp47langs/bcp47langs.spec
+index 4d92929..062064b 100644
+--- a/dlls/bcp47langs/bcp47langs.spec
++++ b/dlls/bcp47langs/bcp47langs.spec
+@@ -31,7 +31,7 @@
+ @ stub DllGetActivationFactory
+ @ stub DllGetClassObject
+ @ stub GetApplicationLanguageOverride
+-@ stdcall GetApplicationLanguages(ptr ptr ptr ptr)
++@ stdcall GetApplicationLanguages(wstr long ptr)
+ @ stub GetApplicationManifestLanguages
+ @ stub GetAppropriateUserLocaleForUserLanguages
+ @ stub GetAppropriateUserPreferredAndDisplayLanguagesForUser
+@@ -53,7 +53,7 @@
+ @ stub GetUserLanguagesForUser
+ @ stub GetUserLocaleFromLanguageProfileOptOut
+ @ stub IsTransientLcid
+-@ stdcall LanguageListAsMuiForm(ptr ptr ptr ptr)
++@ stdcall LanguageListAsMuiForm(long ptr ptr ptr)
+ @ stub LcidFromBcp47
+ @ stub RemoveInputsForAllLanguagesInternal
+ @ stub RemoveUserLanguageInputMethods
+diff --git a/dlls/bcp47langs/main.c b/dlls/bcp47langs/main.c
+index 3837f1e..fb465c4 100644
+--- a/dlls/bcp47langs/main.c
++++ b/dlls/bcp47langs/main.c
+@@ -89,14 +89,32 @@ HRESULT WINAPI GetUserLanguages(WCHAR delimiter, HSTRING *langs)
+     return hr;
+ }
+ 
+-HRESULT WINAPI GetApplicationLanguages(void *p1, void *p2, void *p3, void *p4)
++/* The languages of a program (NULL: this one), as GetUserLanguages has them:
++ * it has none of its own. */
++HRESULT WINAPI GetApplicationLanguages(const WCHAR *app, WCHAR delimiter, HSTRING *langs)
+ {
+-    FIXME("%p, %p, %p, %p stub!\n", p1, p2, p3, p4);
+-    return E_NOTIMPL;
++    TRACE("%s, %#x, %p\n", debugstr_w(app), delimiter, langs);
++    return GetUserLanguages(delimiter, langs);
+ }
+ 
+-HRESULT WINAPI LanguageListAsMuiForm(void *p1, void *p2, void *p3, void *p4)
++/* A list of languages in the form SetProcessPreferredUILanguages takes: each
++ * ends in a null, and a null after the last. */
++HRESULT WINAPI LanguageListAsMuiForm(WCHAR delimiter, HSTRING langs, void *unknown, HSTRING *mui)
+ {
+-    FIXME("%p, %p, %p, %p stub!\n", p1, p2, p3, p4);
+-    return E_NOTIMPL;
++    const WCHAR *src;
++    UINT32 i, len;
++    WCHAR *buf;
++    HRESULT hr;
++
++    TRACE("%#x, %s, %p, %p\n", delimiter, debugstr_hstring(langs), unknown, mui);
++    if (!mui) return E_INVALIDARG;
++    *mui = NULL;
++    if (unknown) FIXME("%p not understood\n", unknown);
++    src = WindowsGetStringRawBuffer(langs, &len);
++    if (!(buf = calloc(len + 1, sizeof(WCHAR)))) return E_OUTOFMEMORY;
++    for (i = 0; i < len; i++) if (src[i] != delimiter) buf[i] = src[i];
++    /* The string's own null is the second one. */
++    hr = WindowsCreateString(buf, len + 1, mui);
++    free(buf);
++    return hr;
+ }

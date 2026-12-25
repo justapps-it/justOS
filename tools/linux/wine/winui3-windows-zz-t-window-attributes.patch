@@ -6,7 +6,7 @@ of the program's) and ends when it fails: PowerToys' settings, Shortcut
 Guide and Color Picker did.
 
 diff --git a/dlls/user32/win.c b/dlls/user32/win.c
-index a04914b..8509d5c 100644
+index a04914b..01eedd6 100644
 --- a/dlls/user32/win.c
 +++ b/dlls/user32/win.c
 @@ -1637,9 +1637,23 @@ BOOL WINAPI SetWindowDisplayAffinity(HWND hwnd, DWORD affinity)
@@ -19,7 +19,7 @@ index a04914b..8509d5c 100644
 +    /* How the desktop draws a window: a blur or a colour behind it, dark
 +     * colours. None of it is drawn, and it is no reason for a program to stop:
 +     * WinUI 3 ends when this fails. */
-+    struct { DWORD attribute; void *data; SIZE_T size; } *attr = data;
++    struct { DWORD attribute; void *data; ULONG size; } *attr = data;
 +
 +    if (!IsWindow( hwnd ))
 +    {
@@ -31,7 +31,7 @@ index a04914b..8509d5c 100644
 +        SetLastError( ERROR_INVALID_PARAMETER );
 +        return FALSE;
 +    }
-+    FIXME( "(%p, attribute %lu, %Iu bytes): semi-stub\n", hwnd, attr->attribute, attr->size );
++    FIXME( "(%p, attribute %lu, %lu bytes): semi-stub\n", hwnd, attr->attribute, attr->size );
 +    return TRUE;
  }
  

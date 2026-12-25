@@ -62,6 +62,9 @@ No results for “{}”
 Notifiche
 Notifications
 
+ora
+now
+
 Notifica silenziata
 Notification muted
 

@@ -454,6 +454,8 @@ pub(super) struct Note {
     icon: String,
     /// The app it is from ("justOS" when it is not an app's).
     app: String,
+    /// The tray icon of its program ([`super::super::Notice`]).
+    from: u64,
 }
 
 /// The song loaded in a window (see [`wm::Live::Music`]).
@@ -1868,17 +1870,20 @@ impl Desktop {
 
     /// A notification: it comes out of the bar (or waits for it), or with
     /// "Non disturbare" the bar only says that one came.
-    pub(super) fn shell_notify(&mut self, l: &mut Looper, title: String, body: String, icon: String) {
+    pub(super) fn shell_notify(&mut self, l: &mut Looper, notice: Notice) {
         if self.quiet {
             self.sh.said = Said::Silenced;
             self.transient(l, BarState::Silent, SILENT_MS);
             return;
         }
-        let app = apps::BUILT_IN.iter().find(|(_, _, i)| *i == icon).map_or("justOS", |(_, n, _)| justlang::app_name(n));
+        let Notice { title, body, icon, app, from } = notice;
+        let app = app.unwrap_or_else(|| {
+            String::from(apps::BUILT_IN.iter().find(|(_, _, i)| *i == icon).map_or("justOS", |(_, n, _)| justlang::app_name(n)))
+        });
         if self.sh.queue.len() >= 5 {
             self.sh.queue.pop_front();
         }
-        self.sh.queue.push_back(Note { title, body, icon, app: String::from(app) });
+        self.sh.queue.push_back(Note { title, body, icon, app, from });
         self.next_note(l);
     }
 
@@ -2488,8 +2493,14 @@ impl Desktop {
                 self.slide(l, x, y);
             }
             // The mini pill: the bar takes it in and becomes the
-            // notification; a click on that puts it away.
-            Part::Note | Part::NoteClose if self.sh.bar.state == BarState::Notify => self.go(l, BarState::Idle),
+            // notification; a click on that puts it away, and its program
+            // hears of it (it shows the message).
+            Part::Note | Part::NoteClose if self.sh.bar.state == BarState::Notify => {
+                if let Some(n) = self.sh.note.as_ref().filter(|_| p == Part::Note) {
+                    tray::opened(n.from);
+                }
+                self.go(l, BarState::Idle);
+            }
             Part::NoteClose => {}
             Part::Like => {
                 if let Some(t) = self.sh.song.as_ref().map(|s| s.title.clone()) {

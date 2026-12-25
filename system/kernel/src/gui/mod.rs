@@ -464,9 +464,19 @@ pub fn boot_progress(percent: u32) {
     splash::show(percent);
 }
 
-/// Notifications waiting for the desktop: title, text, icon.
-static NOTIFICATIONS: IrqLock<alloc::vec::Vec<(alloc::string::String, alloc::string::String, alloc::string::String)>> =
-    IrqLock::new(alloc::vec::Vec::new());
+/// A notification.
+pub struct Notice {
+    pub title: alloc::string::String,
+    pub body: alloc::string::String,
+    pub icon: alloc::string::String,
+    /// The program it is from, when it is not one of justOS's own.
+    pub app: Option<alloc::string::String>,
+    /// That program's tray icon, told when the user opens it (0: none).
+    pub from: u64,
+}
+
+/// Notifications waiting for the desktop.
+static NOTIFICATIONS: IrqLock<alloc::vec::Vec<Notice>> = IrqLock::new(alloc::vec::Vec::new());
 
 /// The text on the clipboard (from any thread).
 pub fn clipboard() -> alloc::string::String {
@@ -515,12 +525,16 @@ pub fn simulate_stick(name: Option<&str>) {
 }
 
 pub fn notify(title: &str, body: &str, icon: &str) {
+    show_notice(Notice { title: title.into(), body: body.into(), icon: icon.into(), app: None, from: 0 });
+}
+
+pub fn show_notice(notice: Notice) {
     if !active() {
         return;
     }
     let mut q = NOTIFICATIONS.lock();
     if q.len() < 8 {
-        q.push((title.into(), body.into(), icon.into()));
+        q.push(notice);
     }
 }
 
@@ -559,7 +573,7 @@ pub fn pick_file(app: &str, save: bool, name: &str) -> Option<alloc::string::Str
     apps::prompt::pick(app, save, name)
 }
 
-fn take_notification() -> Option<(alloc::string::String, alloc::string::String, alloc::string::String)> {
+fn take_notification() -> Option<Notice> {
     let mut q = NOTIFICATIONS.lock();
     if q.is_empty() {
         None

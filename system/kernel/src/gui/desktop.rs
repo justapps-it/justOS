@@ -18,7 +18,7 @@ use super::text::{self, Font};
 use super::ui::{self, Anim, Event, Looper, View};
 use super::wm::{self, Action, App, Hit, Window};
 use super::cursor::Shape;
-use super::Display;
+use super::{Display, Notice};
 use crate::dev::input::{self, Key, KeyEvent};
 use crate::fs;
 use crate::time::{self, DateTime};
@@ -1676,11 +1676,15 @@ impl Desktop {
     }
 
     fn notify(&mut self, l: &mut Looper, title: String, body: String, icon: String) {
+        self.show_notice(l, Notice { title, body, icon, app: None, from: 0 });
+    }
+
+    fn show_notice(&mut self, l: &mut Looper, notice: Notice) {
         let (clock, _) = clock_strings();
         if self.history.len() >= 30 {
             self.history.remove(0);
         }
-        self.history.push((title.clone(), body.clone(), icon.clone(), clock));
+        self.history.push((notice.title.clone(), notice.body.clone(), notice.icon.clone(), clock));
         // The notification centre counts it, or shows it if it is open.
         if self.sh.bar.state == BarState::Notes {
             self.damage_bar(l);
@@ -1689,7 +1693,7 @@ impl Desktop {
         }
         // It comes out of the bar (with "Non disturbare" the bar only says
         // one came).
-        self.shell_notify(l, title, body, icon);
+        self.shell_notify(l, notice);
     }
 
     fn act(&mut self, l: &mut Looper, from: Option<u32>, action: Action) {
@@ -1990,7 +1994,8 @@ impl Desktop {
                     }
                     Err(e) => {
                         crate::warn!("desktop", "restart into Windows: {e}");
-                        self.shell_notify(l, String::from("Non riesco a riavviare in Windows"), e, String::from("info"));
+                        let title = String::from("Non riesco a riavviare in Windows");
+                        self.shell_notify(l, Notice { title, body: e, icon: String::from("info"), app: None, from: 0 });
                     }
                 }
             }
@@ -3821,8 +3826,8 @@ impl Desktop {
                 if settings::changes() != self.settings_seen {
                     self.reload_pinned(l);
                 }
-                while let Some((title, body, icon)) = super::take_notification() {
-                    self.notify(l, title, body, icon);
+                while let Some(notice) = super::take_notification() {
+                    self.show_notice(l, notice);
                 }
                 if super::take_sleep_lock() && settings::has_password() {
                     self.lock_screen(l);

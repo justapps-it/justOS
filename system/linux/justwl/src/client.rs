@@ -211,7 +211,7 @@ const GLOBALS: &[(&str, u32, Iface)] = &[
     ("justos_placement_v1", 2, Iface::Placement),
     // Ours too: the icons of Windows's notification area, next to the dock's
     // status (tools/linux/wine/winewayland-tray.patch).
-    ("justos_tray_v1", 1, Iface::Tray),
+    ("justos_tray_v1", 2, Iface::Tray),
     // The icon of a window (Wine gives the one Windows would show).
     ("xdg_toplevel_icon_manager_v1", 1, Iface::IconManager),
     // Where each monitor is in units (Wine goes by this, not by wl_output).
@@ -424,6 +424,8 @@ struct TrayIcon {
     /// Its picture: pixels, and how many in a row.
     px: Vec<u32>,
     w: i32,
+    /// Not in the dock: there for its program's notifications.
+    hidden: bool,
     /// The desktop was not told of the last change yet.
     changed: bool,
 }
@@ -1297,12 +1299,12 @@ impl Client {
                 self.send_xdg_output(id, ver, out);
             }
             (Iface::XdgOutputs | Iface::XdgOutput, 0) => self.destroyed(obj),
-            // justos_tray_v1.create_icon
-            (Iface::Tray, 0) => {
+            // justos_tray_v1: create_icon, create_hidden_icon.
+            (Iface::Tray, 0 | 1) => {
                 let (id, program) = (a.uint(), a.text());
                 self.add(id, Iface::TrayIcon, 1, Data::None);
                 let mut icon = TrayIcon::default();
-                (icon.program, icon.changed) = (program, true);
+                (icon.program, icon.changed, icon.hidden) = (program, true, op == 1);
                 self.icons.insert(id, icon);
             }
             (Iface::Tray, _) => {}
@@ -1864,7 +1866,7 @@ impl Client {
     fn sync_icons(&mut self) {
         for (&id, i) in self.icons.iter_mut().filter(|(_, i)| i.changed) {
             i.changed = false;
-            i.handle = bridge::tray(i.handle, &self.inbox, id, &i.program, &i.tip, &i.px, i.w);
+            i.handle = bridge::tray(i.handle, &self.inbox, id, &i.program, &i.tip, (&i.px, i.w), i.hidden);
         }
     }
 
@@ -4141,8 +4143,15 @@ mod tests {
         c.input(40, Input::Tray(0x111, 1, 600, 700));
         assert_eq!(events(&mut c), [(40, 0, vec![0x111, 1, 600, 700])]);
         send(&mut c, 40, 0, &[]);
-        let calls: Vec<_> = bridge::calls().iter().map(|c| (c.0, c.1[0], c.1[5])).collect();
-        assert_eq!(calls, [(wb::TRAY, 0, 7 | 11 << 32), (wb::TRAY_NOTE, 101, 0), (wb::TRAY_CLOSE, 101, 0)]);
+        // Of a program with none, only for its notifications.
+        send(&mut c, 9, 1, &[&[41], &text("chat.exe")[..]].concat());
+        c.sync_icons();
+        c.input(41, Input::Tray(0, 1, 0, 0));
+        assert_eq!(events(&mut c).last(), Some(&(41, 0, vec![0, 1, 0, 0])));
+        let calls: Vec<_> = bridge::calls().iter().map(|c| (c.0, c.1[0], c.1[5], c.1[7])).collect();
+        let icons = [(wb::TRAY, 0, 7 | 11 << 32, 0), (wb::TRAY_NOTE, 101, 0, 0), (wb::TRAY_CLOSE, 101, 0, 0)];
+        assert_eq!(calls[..3], icons);
+        assert_eq!(calls[3..], [(wb::TRAY, 0, 8 << 32, wb::TRAY_HIDDEN)]);
     }
 
     #[test]

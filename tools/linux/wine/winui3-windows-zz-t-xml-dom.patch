@@ -1,0 +1,2646 @@
+winui3-windows-zz-t-xml-dom
+
+msxml6: Windows.Data.Xml.Dom, over MSXML. Programs write the text of their
+notifications with it (Chromium, Electron, WinToast).
+
+diff --git a/dlls/msxml6/Makefile.in b/dlls/msxml6/Makefile.in
+index 04ff713..1e4c3c8 100644
+--- a/dlls/msxml6/Makefile.in
++++ b/dlls/msxml6/Makefile.in
+@@ -1,10 +1,12 @@
+ MODULE    = msxml6.dll
+-IMPORTS   = oleaut32 ole32 advapi32
++IMPORTS   = oleaut32 ole32 advapi32 combase uuid
+ 
+ VER_FILEDESCRIPTION_STR = "Wine MSXML 6.0"
+ VER_PRODUCTVERSION      = 6,30,7601,24498
+ VER_OLESELFREGISTER     = 1
+ 
+ SOURCES = \
++	classes.idl \
+ 	msxml6_tlb.idl \
+-	rsrc.rc
++	rsrc.rc \
++	winrt.c
+diff --git a/dlls/msxml6/classes.idl b/dlls/msxml6/classes.idl
+new file mode 100644
+index 0000000..95c9f0d
+--- /dev/null
++++ b/dlls/msxml6/classes.idl
+@@ -0,0 +1,28 @@
++/*
++ * Windows.Data.Xml.Dom
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep register
++#pragma winrt ns_prefix
++
++import "windows.data.xml.dom.idl";
++
++namespace Windows.Data.Xml.Dom
++{
++    runtimeclass XmlDocument;
++    runtimeclass XmlLoadSettings;
++}
+diff --git a/dlls/msxml6/msxml6.spec b/dlls/msxml6/msxml6.spec
+index 5fd4c28..56d77ae 100644
+--- a/dlls/msxml6/msxml6.spec
++++ b/dlls/msxml6/msxml6.spec
+@@ -1,4 +1,5 @@
+ @ stdcall -private DllCanUnloadNow()
+ @ stdcall -private DllGetClassObject(ptr ptr ptr) msxml3.DllGetClassObject
++@ stdcall -private DllGetActivationFactory(ptr ptr)
+ @ stdcall -private DllRegisterServer()
+ @ stdcall -private DllUnregisterServer()
+diff --git a/dlls/msxml6/private.h b/dlls/msxml6/private.h
+new file mode 100644
+index 0000000..d1d42ac
+--- /dev/null
++++ b/dlls/msxml6/private.h
+@@ -0,0 +1,79 @@
++/*
++ * Windows.Data.Xml.Dom
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __MSXML6_PRIVATE_H
++#define __MSXML6_PRIVATE_H
++
++#include <stdarg.h>
++
++#define COBJMACROS
++#include "windef.h"
++#include "winbase.h"
++#include "winstring.h"
++#include "roapi.h"
++#include "objbase.h"
++#include "oleauto.h"
++#include "msxml6.h"
++
++#include "activation.h"
++
++#define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Foundation_Collections
++#include "windows.foundation.h"
++#define WIDL_using_Windows_Data_Xml_Dom
++#include "windows.data.xml.dom.h"
++
++#define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
++    static inline impl_type *impl_from( iface_type *iface )                                        \
++    {                                                                                              \
++        return CONTAINING_RECORD( iface, impl_type, iface_mem );                                   \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_QueryInterface( iface_type *iface, REFIID iid, void **out )        \
++    {                                                                                              \
++        impl_type *impl = impl_from( iface );                                                      \
++        return IInspectable_QueryInterface( (IInspectable *)(expr), iid, out );                    \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                          \
++    {                                                                                              \
++        impl_type *impl = impl_from( iface );                                                      \
++        return IInspectable_AddRef( (IInspectable *)(expr) );                                      \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_Release( iface_type *iface )                                         \
++    {                                                                                              \
++        impl_type *impl = impl_from( iface );                                                      \
++        return IInspectable_Release( (IInspectable *)(expr) );                                     \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *iid_count, IID **iids )         \
++    {                                                                                              \
++        impl_type *impl = impl_from( iface );                                                      \
++        return IInspectable_GetIids( (IInspectable *)(expr), iid_count, iids );                    \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *class_name )      \
++    {                                                                                              \
++        impl_type *impl = impl_from( iface );                                                      \
++        return IInspectable_GetRuntimeClassName( (IInspectable *)(expr), class_name );             \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *trust_level )        \
++    {                                                                                              \
++        impl_type *impl = impl_from( iface );                                                      \
++        return IInspectable_GetTrustLevel( (IInspectable *)(expr), trust_level );                  \
++    }
++#define DEFINE_IINSPECTABLE( pfx, iface_type, impl_type, base_iface )                              \
++    DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, &impl->base_iface )
++
++#endif /* __MSXML6_PRIVATE_H */
+diff --git a/dlls/msxml6/winrt.c b/dlls/msxml6/winrt.c
+new file mode 100644
+index 0000000..3655328
+--- /dev/null
++++ b/dlls/msxml6/winrt.c
+@@ -0,0 +1,2487 @@
++/*
++ * Windows.Data.Xml.Dom
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* Every node is a face of the same node of MSXML, which does the work. */
++
++#include "initguid.h"
++#include "private.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(msxml);
++
++struct node
++{
++    IXmlNode IXmlNode_iface;
++    IXmlNodeSelector IXmlNodeSelector_iface;
++    IXmlNodeSerializer IXmlNodeSerializer_iface;
++    /* One of these. */
++    IXmlDocument IXmlDocument_iface;
++    IXmlElement IXmlElement_iface;
++    IXmlAttribute IXmlAttribute_iface;
++    IXmlText IXmlText_iface;
++    IXmlComment IXmlComment_iface;
++    IXmlCDataSection IXmlCDataSection_iface;
++    IXmlProcessingInstruction IXmlProcessingInstruction_iface;
++    IXmlDocumentType IXmlDocumentType_iface;
++    IXmlDocumentFragment IXmlDocumentFragment_iface;
++    IXmlEntityReference IXmlEntityReference_iface;
++    /* With them. */
++    IXmlDocumentIO IXmlDocumentIO_iface;
++    IXmlCharacterData IXmlCharacterData_iface;
++    LONG ref;
++
++    IXMLDOMNode *node;
++    DOMNodeType type;
++};
++
++struct node_list
++{
++    IXmlNodeList IXmlNodeList_iface;
++    IXmlNamedNodeMap IXmlNamedNodeMap_iface;
++    IVectorView_IXmlNode IVectorView_IXmlNode_iface;
++    IIterable_IXmlNode IIterable_IXmlNode_iface;
++    LONG ref;
++
++    IXMLDOMNodeList *list; /* one or the other */
++    IXMLDOMNamedNodeMap *map;
++};
++
++struct node_iterator
++{
++    IIterator_IXmlNode IIterator_IXmlNode_iface;
++    LONG ref;
++
++    struct node_list *list;
++    UINT32 index, count;
++};
++
++struct load_settings
++{
++    IXmlLoadSettings IXmlLoadSettings_iface;
++    LONG ref;
++
++    UINT32 max_depth;
++    boolean prohibit_dtd, resolve_externals, validate, whitespace;
++};
++
++struct dom_implementation
++{
++    IXmlDomImplementation IXmlDomImplementation_iface;
++    LONG ref;
++
++    IXMLDOMImplementation *implementation;
++};
++
++static HRESULT node_create( IXMLDOMNode *dom, REFIID iid, void **out );
++static HRESULT list_create( IXMLDOMNodeList *list, IXMLDOMNamedNodeMap *map, REFIID iid, void **out );
++
++/* Text: HSTRINGs here, BSTRs in MSXML. */
++
++static BSTR bstr_from_hstring( HSTRING str )
++{
++    UINT32 len;
++    const WCHAR *buf = WindowsGetStringRawBuffer( str, &len );
++    return SysAllocStringLen( buf, len );
++}
++
++/* Takes the BSTR. MSXML says S_FALSE for a text that is not there: empty. */
++static HRESULT hstring_from_bstr( HRESULT hr, BSTR str, HSTRING *out )
++{
++    *out = NULL;
++    if (hr == S_OK) hr = WindowsCreateString( str, SysStringLen( str ), out );
++    SysFreeString( str );
++    return hr == S_FALSE ? S_OK : hr;
++}
++
++/* A text as an object: none for one that is not there. */
++static HRESULT inspectable_from_bstr( HRESULT hr, BSTR str, IInspectable **out )
++{
++    static const WCHAR name[] = L"Windows.Foundation.PropertyValue";
++    IPropertyValueStatics *statics;
++    HSTRING_HEADER header;
++    HSTRING class, value;
++
++    *out = NULL;
++    if (hr != S_OK || !str)
++    {
++        SysFreeString( str );
++        return FAILED(hr) ? hr : S_OK;
++    }
++    if (FAILED(hr = hstring_from_bstr( S_OK, str, &value ))) return hr;
++    WindowsCreateStringReference( name, ARRAY_SIZE(name) - 1, &header, &class );
++    if (SUCCEEDED(hr = RoGetActivationFactory( class, &IID_IPropertyValueStatics, (void **)&statics )))
++    {
++        hr = IPropertyValueStatics_CreateString( statics, value, out );
++        IPropertyValueStatics_Release( statics );
++    }
++    WindowsDeleteString( value );
++    return hr;
++}
++
++static HRESULT bstr_from_inspectable( IInspectable *obj, BSTR *out )
++{
++    IPropertyValue *value;
++    HSTRING str;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!obj) return S_OK;
++    if (FAILED(hr = IInspectable_QueryInterface( obj, &IID_IPropertyValue, (void **)&value ))) return hr;
++    if (SUCCEEDED(hr = IPropertyValue_GetString( value, &str )))
++    {
++        *out = bstr_from_hstring( str );
++        WindowsDeleteString( str );
++    }
++    IPropertyValue_Release( value );
++    return hr;
++}
++
++/* Takes the node; none is S_OK too. */
++static HRESULT wrap( HRESULT hr, void *dom, REFIID iid, void **out )
++{
++    IXMLDOMNode *node;
++
++    *out = NULL;
++    if (FAILED(hr)) return hr;
++    if (!dom) return S_OK;
++    if (SUCCEEDED(hr = IUnknown_QueryInterface( (IUnknown *)dom, &IID_IXMLDOMNode, (void **)&node )))
++        hr = node_create( node, iid, out );
++    IUnknown_Release( (IUnknown *)dom );
++    return hr;
++}
++
++#define WRAP( hr, dom, type, out ) wrap( hr, dom, &IID_##type, (void **)(out) )
++
++static HRESULT wrap_list( HRESULT hr, IXMLDOMNodeList *list, IXmlNodeList **out )
++{
++    *out = NULL;
++    if (FAILED(hr)) return hr;
++    return list_create( list, NULL, &IID_IXmlNodeList, (void **)out );
++}
++
++static inline struct node *node_from_iface( IXmlNode *iface )
++{
++    return CONTAINING_RECORD( iface, struct node, IXmlNode_iface );
++}
++
++static HRESULT WINAPI node_QueryInterface( IXmlNode *iface, REFIID iid, void **out )
++{
++    struct node *impl = node_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IXmlNode ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IXmlNode_iface;
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IXmlNodeSelector ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IXmlNodeSelector_iface;
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IXmlNodeSerializer ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IXmlNodeSerializer_iface;
++        return S_OK;
++    }
++    switch (impl->type)
++    {
++    case NODE_DOCUMENT:
++        if (IsEqualGUID( iid, &IID_IXmlDocument ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlDocument_iface;
++            return S_OK;
++        }
++        if (IsEqualGUID( iid, &IID_IXmlDocumentIO ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlDocumentIO_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_ELEMENT:
++        if (IsEqualGUID( iid, &IID_IXmlElement ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlElement_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_ATTRIBUTE:
++        if (IsEqualGUID( iid, &IID_IXmlAttribute ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlAttribute_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_TEXT:
++        if (IsEqualGUID( iid, &IID_IXmlText ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlText_iface;
++            return S_OK;
++        }
++        if (IsEqualGUID( iid, &IID_IXmlCharacterData ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlCharacterData_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_COMMENT:
++        if (IsEqualGUID( iid, &IID_IXmlComment ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlComment_iface;
++            return S_OK;
++        }
++        if (IsEqualGUID( iid, &IID_IXmlCharacterData ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlCharacterData_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_CDATA_SECTION:
++        if (IsEqualGUID( iid, &IID_IXmlCDataSection ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlCDataSection_iface;
++            return S_OK;
++        }
++        if (IsEqualGUID( iid, &IID_IXmlText ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlText_iface;
++            return S_OK;
++        }
++        if (IsEqualGUID( iid, &IID_IXmlCharacterData ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlCharacterData_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_PROCESSING_INSTRUCTION:
++        if (IsEqualGUID( iid, &IID_IXmlProcessingInstruction ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlProcessingInstruction_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_DOCUMENT_TYPE:
++        if (IsEqualGUID( iid, &IID_IXmlDocumentType ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlDocumentType_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_DOCUMENT_FRAGMENT:
++        if (IsEqualGUID( iid, &IID_IXmlDocumentFragment ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlDocumentFragment_iface;
++            return S_OK;
++        }
++        break;
++    case NODE_ENTITY_REFERENCE:
++        if (IsEqualGUID( iid, &IID_IXmlEntityReference ))
++        {
++            iface->lpVtbl->AddRef( iface );
++            *out = &impl->IXmlEntityReference_iface;
++            return S_OK;
++        }
++        break;
++    default:
++        break;
++    }
++
++    *out = NULL;
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI node_AddRef( IXmlNode *iface )
++{
++    struct node *impl = node_from_iface( iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG WINAPI node_Release( IXmlNode *iface )
++{
++    struct node *impl = node_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IXMLDOMNode_Release( impl->node );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI node_GetIids( IXmlNode *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI node_GetRuntimeClassName( IXmlNode *iface, HSTRING *class_name )
++{
++    static const WCHAR *names[] =
++    {
++        NULL, L"XmlElement", L"XmlAttribute", L"XmlText", L"XmlCDataSection", L"XmlEntityReference", L"DtdEntity",
++        L"XmlProcessingInstruction", L"XmlComment", L"XmlDocument", L"XmlDocumentType", L"XmlDocumentFragment", L"DtdNotation"
++    };
++    struct node *impl = node_from_iface( iface );
++    WCHAR name[64];
++
++    if (impl->type >= ARRAY_SIZE(names) || !names[impl->type]) return E_UNEXPECTED;
++    swprintf( name, ARRAY_SIZE(name), L"Windows.Data.Xml.Dom.%s", names[impl->type] );
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI node_GetTrustLevel( IXmlNode *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static IXMLDOMNode *dom_from_node( IXmlNode *iface );
++
++static IXMLDOMNode *dom_node( IXmlNode *iface )
++{
++    return node_from_iface( iface )->node;
++}
++
++static HRESULT WINAPI node_get_NodeValue( IXmlNode *iface, IInspectable **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    VARIANT var;
++    HRESULT hr;
++
++    *value = NULL;
++    VariantInit( &var );
++    if (FAILED(hr = IXMLDOMNode_get_nodeValue( dom, &var )) || hr == S_FALSE) return FAILED(hr) ? hr : S_OK;
++    if (V_VT(&var) != VT_BSTR && FAILED(VariantChangeType( &var, &var, 0, VT_BSTR )))
++    {
++        VariantClear( &var );
++        return S_OK;
++    }
++    return inspectable_from_bstr( S_OK, V_BSTR(&var), value );
++}
++
++static HRESULT WINAPI node_put_NodeValue( IXmlNode *iface, IInspectable *value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    VARIANT var;
++    HRESULT hr;
++
++    V_VT(&var) = VT_BSTR;
++    if (FAILED(hr = bstr_from_inspectable( value, &V_BSTR(&var) ))) return hr;
++    hr = IXMLDOMNode_put_nodeValue( dom, var );
++    VariantClear( &var );
++    return hr;
++}
++
++static HRESULT WINAPI node_get_NodeType( IXmlNode *iface, NodeType *value )
++{
++    *value = (NodeType)node_from_iface( iface )->type; /* the same numbers */
++    return S_OK;
++}
++
++static HRESULT WINAPI node_get_NodeName( IXmlNode *iface, HSTRING *value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMNode_get_nodeName( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI node_get_ParentNode( IXmlNode *iface, IXmlNode **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNode_get_parentNode( dom, &ret );
++    return WRAP( hr, ret, IXmlNode, value );
++}
++
++static HRESULT WINAPI node_get_ChildNodes( IXmlNode *iface, IXmlNodeList **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNodeList *list = NULL;
++    HRESULT hr = IXMLDOMNode_get_childNodes( dom, &list );
++    return wrap_list( hr, list, value );
++}
++
++static HRESULT WINAPI node_get_FirstChild( IXmlNode *iface, IXmlNode **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNode_get_firstChild( dom, &ret );
++    return WRAP( hr, ret, IXmlNode, value );
++}
++
++static HRESULT WINAPI node_get_LastChild( IXmlNode *iface, IXmlNode **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNode_get_lastChild( dom, &ret );
++    return WRAP( hr, ret, IXmlNode, value );
++}
++
++static HRESULT WINAPI node_get_PreviousSibling( IXmlNode *iface, IXmlNode **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNode_get_previousSibling( dom, &ret );
++    return WRAP( hr, ret, IXmlNode, value );
++}
++
++static HRESULT WINAPI node_get_NextSibling( IXmlNode *iface, IXmlNode **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNode_get_nextSibling( dom, &ret );
++    return WRAP( hr, ret, IXmlNode, value );
++}
++
++static HRESULT WINAPI node_get_Attributes( IXmlNode *iface, IXmlNamedNodeMap **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNamedNodeMap *map = NULL;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = IXMLDOMNode_get_attributes( dom, &map ))) return hr;
++    if (!map) return S_OK;
++    return list_create( NULL, map, &IID_IXmlNamedNodeMap, (void **)value );
++}
++
++static HRESULT WINAPI node_HasChildNodes( IXmlNode *iface, boolean *value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    VARIANT_BOOL has = VARIANT_FALSE;
++    HRESULT hr = IXMLDOMNode_hasChildNodes( dom, &has );
++    *value = !!has;
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static HRESULT WINAPI node_get_OwnerDocument( IXmlNode *iface, IXmlDocument **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMDocument *ret = NULL;
++    HRESULT hr = IXMLDOMNode_get_ownerDocument( dom, &ret );
++    return WRAP( hr, ret, IXmlDocument, value );
++}
++
++static HRESULT WINAPI node_InsertBefore( IXmlNode *iface, IXmlNode *child, IXmlNode *reference, IXmlNode **out )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *new_node = dom_from_node( child ), *ret = NULL;
++    VARIANT ref;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!new_node) return E_INVALIDARG;
++    V_VT(&ref) = VT_NULL;
++    if (reference)
++    {
++        V_VT(&ref) = VT_UNKNOWN;
++        if (!(V_UNKNOWN(&ref) = (IUnknown *)dom_from_node( reference ))) return E_INVALIDARG;
++    }
++    hr = IXMLDOMNode_insertBefore( dom, new_node, ref, &ret );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI node_ReplaceChild( IXmlNode *iface, IXmlNode *child, IXmlNode *reference, IXmlNode **out )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *new_node = dom_from_node( child ), *old = dom_from_node( reference ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!old) return E_INVALIDARG;
++    hr = IXMLDOMNode_replaceChild( dom, new_node, old, &ret );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI node_RemoveChild( IXmlNode *iface, IXmlNode *child, IXmlNode **out )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *node = dom_from_node( child ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!node) return E_INVALIDARG;
++    hr = IXMLDOMNode_removeChild( dom, node, &ret );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI node_AppendChild( IXmlNode *iface, IXmlNode *child, IXmlNode **out )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *node = dom_from_node( child ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!node) return E_INVALIDARG;
++    hr = IXMLDOMNode_appendChild( dom, node, &ret );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI node_CloneNode( IXmlNode *iface, boolean deep, IXmlNode **out )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNode_cloneNode( dom, deep ? VARIANT_TRUE : VARIANT_FALSE, &ret );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI node_get_NamespaceUri( IXmlNode *iface, IInspectable **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMNode_get_namespaceURI( dom, &str );
++    return inspectable_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI node_get_LocalName( IXmlNode *iface, IInspectable **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMNode_get_baseName( dom, &str );
++    return inspectable_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI node_get_Prefix( IXmlNode *iface, IInspectable **value )
++{
++    IXMLDOMNode *dom = dom_node( iface );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMNode_get_prefix( dom, &str );
++    return inspectable_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI node_Normalize( IXmlNode *iface )
++{
++    IXMLDOMElement *element;
++
++    if (FAILED(IXMLDOMNode_QueryInterface( dom_node( iface ), &IID_IXMLDOMElement, (void **)&element ))) return S_OK;
++    IXMLDOMElement_normalize( element );
++    IXMLDOMElement_Release( element );
++    return S_OK;
++}
++
++static HRESULT WINAPI node_put_Prefix( IXmlNode *iface, IInspectable *value )
++{
++    FIXME( "(%p, %p): stub!\n", iface, value );
++    return E_NOTIMPL;
++}
++
++static const IXmlNodeVtbl node_vtbl =
++{
++    node_QueryInterface,
++    node_AddRef,
++    node_Release,
++    node_GetIids,
++    node_GetRuntimeClassName,
++    node_GetTrustLevel,
++    node_get_NodeValue,
++    node_put_NodeValue,
++    node_get_NodeType,
++    node_get_NodeName,
++    node_get_ParentNode,
++    node_get_ChildNodes,
++    node_get_FirstChild,
++    node_get_LastChild,
++    node_get_PreviousSibling,
++    node_get_NextSibling,
++    node_get_Attributes,
++    node_HasChildNodes,
++    node_get_OwnerDocument,
++    node_InsertBefore,
++    node_ReplaceChild,
++    node_RemoveChild,
++    node_AppendChild,
++    node_CloneNode,
++    node_get_NamespaceUri,
++    node_get_LocalName,
++    node_get_Prefix,
++    node_Normalize,
++    node_put_Prefix,
++};
++
++/* MSXML's node of one of ours. */
++static IXMLDOMNode *dom_from_node( IXmlNode *iface )
++{
++    if (!iface || iface->lpVtbl != &node_vtbl) return NULL;
++    return node_from_iface( iface )->node;
++}
++
++/* "xmlns:a='…' xmlns:b='…'", the prefixes of the paths that follow. */
++static HRESULT set_namespaces( IXMLDOMNode *dom, IInspectable *namespaces )
++{
++    IXMLDOMDocument *doc = NULL;
++    IXMLDOMDocument2 *doc2;
++    BSTR name;
++    VARIANT var;
++    HRESULT hr;
++
++    if (!namespaces) return S_OK;
++    V_VT(&var) = VT_BSTR;
++    if (FAILED(hr = bstr_from_inspectable( namespaces, &V_BSTR(&var) ))) return hr;
++    if (IXMLDOMNode_get_ownerDocument( dom, &doc ) != S_OK || !doc)
++        hr = IXMLDOMNode_QueryInterface( dom, &IID_IXMLDOMDocument2, (void **)&doc2 );
++    else
++    {
++        hr = IXMLDOMDocument_QueryInterface( doc, &IID_IXMLDOMDocument2, (void **)&doc2 );
++        IXMLDOMDocument_Release( doc );
++    }
++    if (SUCCEEDED(hr))
++    {
++        name = SysAllocString( L"SelectionNamespaces" );
++        hr = IXMLDOMDocument2_setProperty( doc2, name, var );
++        SysFreeString( name );
++        IXMLDOMDocument2_Release( doc2 );
++    }
++    VariantClear( &var );
++    return hr;
++}
++
++DEFINE_IINSPECTABLE( selector, IXmlNodeSelector, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI selector_SelectSingleNodeNS( IXmlNodeSelector *iface, HSTRING path, IInspectable *namespaces, IXmlNode **out )
++{
++    IXMLDOMNode *dom = impl_from_IXmlNodeSelector( iface )->node;
++    IXMLDOMNode *ret = NULL;
++    BSTR str;
++    HRESULT hr;
++
++    TRACE( "(%p, %s, %p, %p)\n", iface, debugstr_hstring( path ), namespaces, out );
++
++    *out = NULL;
++    if (FAILED(hr = set_namespaces( dom, namespaces ))) return hr;
++    str = bstr_from_hstring( path );
++    hr = IXMLDOMNode_selectSingleNode( dom, str, &ret );
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI selector_SelectNodesNS( IXmlNodeSelector *iface, HSTRING path, IInspectable *namespaces, IXmlNodeList **out )
++{
++    IXMLDOMNode *dom = impl_from_IXmlNodeSelector( iface )->node;
++    IXMLDOMNodeList *ret = NULL;
++    BSTR str;
++    HRESULT hr;
++
++    TRACE( "(%p, %s, %p, %p)\n", iface, debugstr_hstring( path ), namespaces, out );
++
++    *out = NULL;
++    if (FAILED(hr = set_namespaces( dom, namespaces ))) return hr;
++    str = bstr_from_hstring( path );
++    hr = IXMLDOMNode_selectNodes( dom, str, &ret );
++    SysFreeString( str );
++    return wrap_list( hr, ret, out );
++}
++
++static HRESULT WINAPI selector_SelectSingleNode( IXmlNodeSelector *iface, HSTRING path, IXmlNode **out )
++{
++    return selector_SelectSingleNodeNS( iface, path, NULL, out );
++}
++
++static HRESULT WINAPI selector_SelectNodes( IXmlNodeSelector *iface, HSTRING path, IXmlNodeList **out )
++{
++    return selector_SelectNodesNS( iface, path, NULL, out );
++}
++
++static const IXmlNodeSelectorVtbl selector_vtbl =
++{
++    selector_QueryInterface,
++    selector_AddRef,
++    selector_Release,
++    selector_GetIids,
++    selector_GetRuntimeClassName,
++    selector_GetTrustLevel,
++    selector_SelectSingleNode,
++    selector_SelectNodes,
++    selector_SelectSingleNodeNS,
++    selector_SelectNodesNS,
++};
++
++DEFINE_IINSPECTABLE( serializer, IXmlNodeSerializer, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI serializer_GetXml( IXmlNodeSerializer *iface, HSTRING *xml )
++{
++    IXMLDOMNode *dom = impl_from_IXmlNodeSerializer( iface )->node;
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMNode_get_xml( dom, &str );
++    return hstring_from_bstr( hr, str, xml );
++}
++
++static HRESULT WINAPI serializer_get_InnerText( IXmlNodeSerializer *iface, HSTRING *value )
++{
++    IXMLDOMNode *dom = impl_from_IXmlNodeSerializer( iface )->node;
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMNode_get_text( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI serializer_put_InnerText( IXmlNodeSerializer *iface, HSTRING value )
++{
++    IXMLDOMNode *dom = impl_from_IXmlNodeSerializer( iface )->node;
++    BSTR str = bstr_from_hstring( value );
++    HRESULT hr = IXMLDOMNode_put_text( dom, str );
++    SysFreeString( str );
++    return hr;
++}
++
++static const IXmlNodeSerializerVtbl serializer_vtbl =
++{
++    serializer_QueryInterface,
++    serializer_AddRef,
++    serializer_Release,
++    serializer_GetIids,
++    serializer_GetRuntimeClassName,
++    serializer_GetTrustLevel,
++    serializer_GetXml,
++    serializer_get_InnerText,
++    serializer_put_InnerText,
++};
++
++/* The interface of MSXML for a kind of node; the node keeps it alive. */
++static void *dom_as( struct node *impl, REFIID iid )
++{
++    void *ret = NULL;
++
++    if (FAILED(IXMLDOMNode_QueryInterface( impl->node, iid, &ret ))) return NULL;
++    IXMLDOMNode_Release( impl->node );
++    return ret;
++}
++
++static HRESULT create_node( IXMLDOMDocument *doc, DOMNodeType type, IInspectable *namespace_uri, HSTRING name, IXMLDOMNode **out )
++{
++    BSTR name_str, uri;
++    VARIANT var;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = bstr_from_inspectable( namespace_uri, &uri ))) return hr;
++    name_str = bstr_from_hstring( name );
++    V_VT(&var) = VT_I4;
++    V_I4(&var) = type;
++    hr = IXMLDOMDocument_createNode( doc, var, name_str, uri, out );
++    SysFreeString( name_str );
++    SysFreeString( uri );
++    return hr;
++}
++
++DEFINE_IINSPECTABLE( document, IXmlDocument, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI document_get_Doctype( IXmlDocument *iface, IXmlDocumentType **value )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    IXMLDOMDocumentType *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_get_doctype( dom, &ret );
++    return WRAP( hr, ret, IXmlDocumentType, value );
++}
++
++static HRESULT implementation_create( IXMLDOMImplementation *implementation, IXmlDomImplementation **out );
++
++static HRESULT WINAPI document_get_Implementation( IXmlDocument *iface, IXmlDomImplementation **value )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    IXMLDOMImplementation *ret = NULL;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = IXMLDOMDocument_get_implementation( dom, &ret ))) return hr;
++    return implementation_create( ret, value );
++}
++
++static HRESULT WINAPI document_get_DocumentElement( IXmlDocument *iface, IXmlElement **value )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    IXMLDOMElement *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_get_documentElement( dom, &ret );
++    return WRAP( hr, ret, IXmlElement, value );
++}
++
++static HRESULT WINAPI document_CreateElement( IXmlDocument *iface, HSTRING text, IXmlElement **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( text );
++    IXMLDOMElement *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createElement( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlElement, out );
++}
++
++static HRESULT WINAPI document_CreateDocumentFragment( IXmlDocument *iface, IXmlDocumentFragment **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    IXMLDOMDocumentFragment *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createDocumentFragment( dom, &ret );
++    return WRAP( hr, ret, IXmlDocumentFragment, out );
++}
++
++static HRESULT WINAPI document_CreateTextNode( IXmlDocument *iface, HSTRING text, IXmlText **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( text );
++    IXMLDOMText *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createTextNode( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlText, out );
++}
++
++static HRESULT WINAPI document_CreateComment( IXmlDocument *iface, HSTRING text, IXmlComment **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( text );
++    IXMLDOMComment *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createComment( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlComment, out );
++}
++
++static HRESULT WINAPI document_CreateProcessingInstruction( IXmlDocument *iface, HSTRING target, HSTRING data, IXmlProcessingInstruction **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR target_str = bstr_from_hstring( target ), data_str = bstr_from_hstring( data );
++    IXMLDOMProcessingInstruction *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createProcessingInstruction( dom, target_str, data_str, &ret );
++
++    SysFreeString( target_str );
++    SysFreeString( data_str );
++    return WRAP( hr, ret, IXmlProcessingInstruction, out );
++}
++
++static HRESULT WINAPI document_CreateAttribute( IXmlDocument *iface, HSTRING text, IXmlAttribute **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( text );
++    IXMLDOMAttribute *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createAttribute( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlAttribute, out );
++}
++
++static HRESULT WINAPI document_CreateEntityReference( IXmlDocument *iface, HSTRING text, IXmlEntityReference **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( text );
++    IXMLDOMEntityReference *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createEntityReference( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlEntityReference, out );
++}
++
++static HRESULT WINAPI document_GetElementsByTagName( IXmlDocument *iface, HSTRING name, IXmlNodeList **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( name );
++    IXMLDOMNodeList *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_getElementsByTagName( dom, str, &ret );
++
++    SysFreeString( str );
++    return wrap_list( hr, ret, out );
++}
++
++static HRESULT WINAPI document_CreateCDataSection( IXmlDocument *iface, HSTRING text, IXmlCDataSection **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( text );
++    IXMLDOMCDATASection *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_createCDATASection( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlCDataSection, out );
++}
++
++static HRESULT WINAPI document_get_DocumentUri( IXmlDocument *iface, HSTRING *value )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMDocument_get_url( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI document_CreateAttributeNS( IXmlDocument *iface, IInspectable *namespace_uri, HSTRING name, IXmlAttribute **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    IXMLDOMNode *ret;
++    HRESULT hr = create_node( dom, NODE_ATTRIBUTE, namespace_uri, name, &ret );
++    return WRAP( hr, ret, IXmlAttribute, out );
++}
++
++static HRESULT WINAPI document_CreateElementNS( IXmlDocument *iface, IInspectable *namespace_uri, HSTRING name, IXmlElement **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    IXMLDOMNode *ret;
++    HRESULT hr = create_node( dom, NODE_ELEMENT, namespace_uri, name, &ret );
++    return WRAP( hr, ret, IXmlElement, out );
++}
++
++static HRESULT WINAPI document_GetElementById( IXmlDocument *iface, HSTRING id, IXmlElement **out )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument );
++    BSTR str = bstr_from_hstring( id );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMDocument_nodeFromID( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlElement, out );
++}
++
++static HRESULT WINAPI document_ImportNode( IXmlDocument *iface, IXmlNode *node, boolean deep, IXmlNode **out )
++{
++    IXMLDOMDocument3 *dom = dom_as( impl_from_IXmlDocument( iface ), &IID_IXMLDOMDocument3 );
++    IXMLDOMNode *from = dom_from_node( node ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!from) return E_INVALIDARG;
++    hr = IXMLDOMDocument3_importNode( dom, from, deep ? VARIANT_TRUE : VARIANT_FALSE, &ret );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static const IXmlDocumentVtbl document_vtbl =
++{
++    document_QueryInterface,
++    document_AddRef,
++    document_Release,
++    document_GetIids,
++    document_GetRuntimeClassName,
++    document_GetTrustLevel,
++    document_get_Doctype,
++    document_get_Implementation,
++    document_get_DocumentElement,
++    document_CreateElement,
++    document_CreateDocumentFragment,
++    document_CreateTextNode,
++    document_CreateComment,
++    document_CreateProcessingInstruction,
++    document_CreateAttribute,
++    document_CreateEntityReference,
++    document_GetElementsByTagName,
++    document_CreateCDataSection,
++    document_get_DocumentUri,
++    document_CreateAttributeNS,
++    document_CreateElementNS,
++    document_GetElementById,
++    document_ImportNode,
++};
++
++static HRESULT load_document( IXMLDOMDocument *dom, const WCHAR *xml, UINT32 len, IXmlLoadSettings *settings )
++{
++    boolean prohibit_dtd = TRUE, resolve = FALSE, validate = FALSE, whitespace = FALSE;
++    IXMLDOMParseError *error;
++    IXMLDOMDocument2 *doc2;
++    VARIANT_BOOL loaded = VARIANT_FALSE;
++    LONG code = 0;
++    HRESULT hr;
++    BSTR str;
++
++    if (settings)
++    {
++        IXmlLoadSettings_get_ProhibitDtd( settings, &prohibit_dtd );
++        IXmlLoadSettings_get_ResolveExternals( settings, &resolve );
++        IXmlLoadSettings_get_ValidateOnParse( settings, &validate );
++        IXmlLoadSettings_get_ElementContentWhiteSpace( settings, &whitespace );
++    }
++    IXMLDOMDocument_put_async( dom, VARIANT_FALSE );
++    IXMLDOMDocument_put_resolveExternals( dom, resolve ? VARIANT_TRUE : VARIANT_FALSE );
++    IXMLDOMDocument_put_validateOnParse( dom, validate ? VARIANT_TRUE : VARIANT_FALSE );
++    IXMLDOMDocument_put_preserveWhiteSpace( dom, whitespace ? VARIANT_TRUE : VARIANT_FALSE );
++    if (SUCCEEDED(IXMLDOMDocument_QueryInterface( dom, &IID_IXMLDOMDocument2, (void **)&doc2 )))
++    {
++        VARIANT var;
++
++        V_VT(&var) = VT_BOOL;
++        V_BOOL(&var) = prohibit_dtd ? VARIANT_TRUE : VARIANT_FALSE;
++        str = SysAllocString( L"ProhibitDTD" );
++        IXMLDOMDocument2_setProperty( doc2, str, var );
++        SysFreeString( str );
++        IXMLDOMDocument2_Release( doc2 );
++    }
++
++    if (!(str = SysAllocStringLen( xml, len ))) return E_OUTOFMEMORY;
++    hr = IXMLDOMDocument_loadXML( dom, str, &loaded );
++    SysFreeString( str );
++    if (FAILED(hr)) return hr;
++    if (loaded) return S_OK;
++    if (SUCCEEDED(IXMLDOMDocument_get_parseError( dom, &error )))
++    {
++        IXMLDOMParseError_get_errorCode( error, &code );
++        IXMLDOMParseError_Release( error );
++    }
++    WARN( "not loaded, %#lx\n", code );
++    return FAILED(code) ? code : E_FAIL;
++}
++
++DEFINE_IINSPECTABLE( document_io, IXmlDocumentIO, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI document_io_LoadXmlWithSettings( IXmlDocumentIO *iface, HSTRING xml, IXmlLoadSettings *settings )
++{
++    IXMLDOMDocument *dom = dom_as( impl_from_IXmlDocumentIO( iface ), &IID_IXMLDOMDocument );
++    const WCHAR *str;
++    UINT32 len;
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_hstring( xml ), settings );
++
++    str = WindowsGetStringRawBuffer( xml, &len );
++    return load_document( dom, str, len, settings );
++}
++
++static HRESULT WINAPI document_io_LoadXml( IXmlDocumentIO *iface, HSTRING xml )
++{
++    return document_io_LoadXmlWithSettings( iface, xml, NULL );
++}
++
++static HRESULT WINAPI document_io_SaveToFileAsync( IXmlDocumentIO *iface, __x_ABI_CWindows_CStorage_CIStorageFile *file, IAsyncAction **out )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, file, out );
++    return E_NOTIMPL;
++}
++
++static const IXmlDocumentIOVtbl document_io_vtbl =
++{
++    document_io_QueryInterface,
++    document_io_AddRef,
++    document_io_Release,
++    document_io_GetIids,
++    document_io_GetRuntimeClassName,
++    document_io_GetTrustLevel,
++    document_io_LoadXml,
++    document_io_LoadXmlWithSettings,
++    document_io_SaveToFileAsync,
++};
++
++DEFINE_IINSPECTABLE( element, IXmlElement, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI element_get_TagName( IXmlElement *iface, HSTRING *value )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMElement_get_tagName( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI element_GetAttribute( IXmlElement *iface, HSTRING name, HSTRING *value )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    BSTR str = bstr_from_hstring( name );
++    VARIANT var;
++    HRESULT hr;
++
++    *value = NULL;
++    VariantInit( &var );
++    hr = IXMLDOMElement_getAttribute( dom, str, &var );
++    SysFreeString( str );
++    if (hr != S_OK || V_VT(&var) == VT_NULL) return FAILED(hr) ? hr : S_OK; /* not there: empty */
++    if (V_VT(&var) != VT_BSTR && FAILED(hr = VariantChangeType( &var, &var, 0, VT_BSTR ))) return hr;
++    return hstring_from_bstr( S_OK, V_BSTR(&var), value );
++}
++
++static HRESULT WINAPI element_SetAttribute( IXmlElement *iface, HSTRING name, HSTRING value )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    BSTR str = bstr_from_hstring( name );
++    VARIANT var;
++    HRESULT hr;
++
++    V_VT(&var) = VT_BSTR;
++    V_BSTR(&var) = bstr_from_hstring( value );
++    hr = IXMLDOMElement_setAttribute( dom, str, var );
++    SysFreeString( str );
++    VariantClear( &var );
++    return hr;
++}
++
++static HRESULT WINAPI element_RemoveAttribute( IXmlElement *iface, HSTRING name )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    BSTR str = bstr_from_hstring( name );
++    HRESULT hr = IXMLDOMElement_removeAttribute( dom, str );
++    SysFreeString( str );
++    return hr == S_FALSE ? S_OK : hr;
++}
++
++static HRESULT WINAPI element_GetAttributeNode( IXmlElement *iface, HSTRING name, IXmlAttribute **out )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    BSTR str = bstr_from_hstring( name );
++    IXMLDOMAttribute *ret = NULL;
++    HRESULT hr = IXMLDOMElement_getAttributeNode( dom, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlAttribute, out );
++}
++
++static IXMLDOMAttribute *dom_from_attribute( IXmlAttribute *iface );
++
++static HRESULT WINAPI element_SetAttributeNode( IXmlElement *iface, IXmlAttribute *attribute, IXmlAttribute **out )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    IXMLDOMAttribute *attr = dom_from_attribute( attribute ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!attr) return E_INVALIDARG;
++    hr = IXMLDOMElement_setAttributeNode( dom, attr, &ret );
++    return WRAP( hr, ret, IXmlAttribute, out );
++}
++
++static HRESULT WINAPI element_RemoveAttributeNode( IXmlElement *iface, IXmlAttribute *attribute, IXmlAttribute **out )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    IXMLDOMAttribute *attr = dom_from_attribute( attribute ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!attr) return E_INVALIDARG;
++    hr = IXMLDOMElement_removeAttributeNode( dom, attr, &ret );
++    return WRAP( hr, ret, IXmlAttribute, out );
++}
++
++static HRESULT WINAPI element_SetAttributeNodeNS( IXmlElement *iface, IXmlAttribute *attribute, IXmlAttribute **out )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    IXMLDOMAttribute *attr = dom_from_attribute( attribute ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!attr) return E_INVALIDARG;
++    hr = IXMLDOMElement_setAttributeNode( dom, attr, &ret );
++    return WRAP( hr, ret, IXmlAttribute, out );
++}
++
++static HRESULT WINAPI element_GetElementsByTagName( IXmlElement *iface, HSTRING name, IXmlNodeList **out )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    BSTR str = bstr_from_hstring( name );
++    IXMLDOMNodeList *ret = NULL;
++    HRESULT hr = IXMLDOMElement_getElementsByTagName( dom, str, &ret );
++
++    SysFreeString( str );
++    return wrap_list( hr, ret, out );
++}
++
++static HRESULT WINAPI element_SetAttributeNS( IXmlElement *iface, IInspectable *namespace_uri, HSTRING name, HSTRING value )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    IXMLDOMAttribute *attr, *old = NULL;
++    IXMLDOMDocument *doc = NULL;
++    IXMLDOMNode *node = NULL;
++    HRESULT hr;
++    BSTR str;
++
++    if (FAILED(hr = IXMLDOMElement_get_ownerDocument( dom, &doc ))) return hr;
++    hr = create_node( doc, NODE_ATTRIBUTE, namespace_uri, name, &node );
++    IXMLDOMDocument_Release( doc );
++    if (FAILED(hr)) return hr;
++    str = bstr_from_hstring( value );
++    hr = IXMLDOMNode_put_text( node, str );
++    SysFreeString( str );
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = IXMLDOMNode_QueryInterface( node, &IID_IXMLDOMAttribute, (void **)&attr )))
++    {
++        hr = IXMLDOMElement_setAttributeNode( dom, attr, &old );
++        if (old) IXMLDOMAttribute_Release( old );
++        IXMLDOMAttribute_Release( attr );
++    }
++    IXMLDOMNode_Release( node );
++    return hr;
++}
++
++/* The attribute of a namespace, taken away with remove. */
++static HRESULT attribute_ns( IXMLDOMElement *dom, IInspectable *namespace_uri, HSTRING name, BOOL remove, IXMLDOMNode **out )
++{
++    IXMLDOMNamedNodeMap *map;
++    BSTR str, uri;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = bstr_from_inspectable( namespace_uri, &uri ))) return hr;
++    if (SUCCEEDED(hr = IXMLDOMElement_get_attributes( dom, &map )))
++    {
++        str = bstr_from_hstring( name );
++        hr = IXMLDOMNamedNodeMap_getQualifiedItem( map, str, uri, out );
++        if (hr == S_OK && remove) hr = IXMLDOMNamedNodeMap_removeQualifiedItem( map, str, uri, NULL );
++        SysFreeString( str );
++        IXMLDOMNamedNodeMap_Release( map );
++    }
++    SysFreeString( uri );
++    return hr;
++}
++
++static HRESULT WINAPI element_GetAttributeNS( IXmlElement *iface, IInspectable *namespace_uri, HSTRING name, HSTRING *value )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    IXMLDOMNode *node;
++    BSTR str = NULL;
++    HRESULT hr;
++
++    *value = NULL;
++    if ((hr = attribute_ns( dom, namespace_uri, name, FALSE, &node )) != S_OK) return FAILED(hr) ? hr : S_OK;
++    hr = IXMLDOMNode_get_text( node, &str );
++    IXMLDOMNode_Release( node );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI element_RemoveAttributeNS( IXmlElement *iface, IInspectable *namespace_uri, HSTRING name )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    IXMLDOMNode *node;
++    HRESULT hr = attribute_ns( dom, namespace_uri, name, TRUE, &node );
++
++    if (node) IXMLDOMNode_Release( node );
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static HRESULT WINAPI element_GetAttributeNodeNS( IXmlElement *iface, IInspectable *namespace_uri, HSTRING name, IXmlAttribute **out )
++{
++    IXMLDOMElement *dom = dom_as( impl_from_IXmlElement( iface ), &IID_IXMLDOMElement );
++    IXMLDOMNode *node;
++    HRESULT hr = attribute_ns( dom, namespace_uri, name, FALSE, &node );
++    return WRAP( hr, node, IXmlAttribute, out );
++}
++
++static const IXmlElementVtbl element_vtbl =
++{
++    element_QueryInterface,
++    element_AddRef,
++    element_Release,
++    element_GetIids,
++    element_GetRuntimeClassName,
++    element_GetTrustLevel,
++    element_get_TagName,
++    element_GetAttribute,
++    element_SetAttribute,
++    element_RemoveAttribute,
++    element_GetAttributeNode,
++    element_SetAttributeNode,
++    element_RemoveAttributeNode,
++    element_GetElementsByTagName,
++    element_SetAttributeNS,
++    element_GetAttributeNS,
++    element_RemoveAttributeNS,
++    element_SetAttributeNodeNS,
++    element_GetAttributeNodeNS,
++};
++
++DEFINE_IINSPECTABLE( attribute, IXmlAttribute, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI attribute_get_Name( IXmlAttribute *iface, HSTRING *value )
++{
++    IXMLDOMAttribute *dom = dom_as( impl_from_IXmlAttribute( iface ), &IID_IXMLDOMAttribute );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMAttribute_get_name( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI attribute_get_Specified( IXmlAttribute *iface, boolean *value )
++{
++    IXMLDOMAttribute *dom = dom_as( impl_from_IXmlAttribute( iface ), &IID_IXMLDOMAttribute );
++    VARIANT_BOOL specified = VARIANT_FALSE;
++    HRESULT hr = IXMLDOMAttribute_get_specified( dom, &specified );
++    *value = !!specified;
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static HRESULT WINAPI attribute_get_Value( IXmlAttribute *iface, HSTRING *value )
++{
++    IXMLDOMAttribute *dom = dom_as( impl_from_IXmlAttribute( iface ), &IID_IXMLDOMAttribute );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMAttribute_get_text( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI attribute_put_Value( IXmlAttribute *iface, HSTRING value )
++{
++    IXMLDOMAttribute *dom = dom_as( impl_from_IXmlAttribute( iface ), &IID_IXMLDOMAttribute );
++    BSTR str = bstr_from_hstring( value );
++    HRESULT hr = IXMLDOMAttribute_put_text( dom, str );
++    SysFreeString( str );
++    return hr;
++}
++
++static const IXmlAttributeVtbl attribute_vtbl =
++{
++    attribute_QueryInterface,
++    attribute_AddRef,
++    attribute_Release,
++    attribute_GetIids,
++    attribute_GetRuntimeClassName,
++    attribute_GetTrustLevel,
++    attribute_get_Name,
++    attribute_get_Specified,
++    attribute_get_Value,
++    attribute_put_Value,
++};
++
++static IXMLDOMAttribute *dom_from_attribute( IXmlAttribute *iface )
++{
++    if (!iface || iface->lpVtbl != &attribute_vtbl) return NULL;
++    return dom_as( impl_from_IXmlAttribute( iface ), &IID_IXMLDOMAttribute );
++}
++
++DEFINE_IINSPECTABLE( character_data, IXmlCharacterData, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI character_data_get_Data( IXmlCharacterData *iface, HSTRING *value )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMCharacterData_get_data( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI character_data_put_Data( IXmlCharacterData *iface, HSTRING value )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    BSTR str = bstr_from_hstring( value );
++    HRESULT hr = IXMLDOMCharacterData_put_data( dom, str );
++    SysFreeString( str );
++    return hr;
++}
++
++static HRESULT WINAPI character_data_get_Length( IXmlCharacterData *iface, UINT32 *value )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    LONG length = 0;
++    HRESULT hr = IXMLDOMCharacterData_get_length( dom, &length );
++    *value = length;
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static HRESULT WINAPI character_data_SubstringData( IXmlCharacterData *iface, UINT32 offset, UINT32 count, HSTRING *data )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMCharacterData_substringData( dom, offset, count, &str );
++    return hstring_from_bstr( hr, str, data );
++}
++
++static HRESULT WINAPI character_data_AppendData( IXmlCharacterData *iface, HSTRING data )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    BSTR str = bstr_from_hstring( data );
++    HRESULT hr = IXMLDOMCharacterData_appendData( dom, str );
++    SysFreeString( str );
++    return hr;
++}
++
++static HRESULT WINAPI character_data_InsertData( IXmlCharacterData *iface, UINT32 offset, HSTRING data )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    BSTR str = bstr_from_hstring( data );
++    HRESULT hr = IXMLDOMCharacterData_insertData( dom, offset, str );
++    SysFreeString( str );
++    return hr;
++}
++
++static HRESULT WINAPI character_data_DeleteData( IXmlCharacterData *iface, UINT32 offset, UINT32 count )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    return IXMLDOMCharacterData_deleteData( dom, offset, count );
++}
++
++static HRESULT WINAPI character_data_ReplaceData( IXmlCharacterData *iface, UINT32 offset, UINT32 count, HSTRING data )
++{
++    IXMLDOMCharacterData *dom = dom_as( impl_from_IXmlCharacterData( iface ), &IID_IXMLDOMCharacterData );
++    BSTR str = bstr_from_hstring( data );
++    HRESULT hr = IXMLDOMCharacterData_replaceData( dom, offset, count, str );
++    SysFreeString( str );
++    return hr;
++}
++
++static const IXmlCharacterDataVtbl character_data_vtbl =
++{
++    character_data_QueryInterface,
++    character_data_AddRef,
++    character_data_Release,
++    character_data_GetIids,
++    character_data_GetRuntimeClassName,
++    character_data_GetTrustLevel,
++    character_data_get_Data,
++    character_data_put_Data,
++    character_data_get_Length,
++    character_data_SubstringData,
++    character_data_AppendData,
++    character_data_InsertData,
++    character_data_DeleteData,
++    character_data_ReplaceData,
++};
++
++DEFINE_IINSPECTABLE( text, IXmlText, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI text_SplitText( IXmlText *iface, UINT32 offset, IXmlText **out )
++{
++    IXMLDOMText *dom = dom_as( impl_from_IXmlText( iface ), &IID_IXMLDOMText );
++    IXMLDOMText *ret = NULL;
++    HRESULT hr = IXMLDOMText_splitText( dom, offset, &ret );
++    return WRAP( hr, ret, IXmlText, out );
++}
++
++static const IXmlTextVtbl text_vtbl =
++{
++    text_QueryInterface,
++    text_AddRef,
++    text_Release,
++    text_GetIids,
++    text_GetRuntimeClassName,
++    text_GetTrustLevel,
++    text_SplitText,
++};
++
++DEFINE_IINSPECTABLE( comment, IXmlComment, struct node, IXmlNode_iface )
++
++static const IXmlCommentVtbl comment_vtbl =
++{
++    comment_QueryInterface,
++    comment_AddRef,
++    comment_Release,
++    comment_GetIids,
++    comment_GetRuntimeClassName,
++    comment_GetTrustLevel,
++};
++
++DEFINE_IINSPECTABLE( cdata, IXmlCDataSection, struct node, IXmlNode_iface )
++
++static const IXmlCDataSectionVtbl cdata_vtbl =
++{
++    cdata_QueryInterface,
++    cdata_AddRef,
++    cdata_Release,
++    cdata_GetIids,
++    cdata_GetRuntimeClassName,
++    cdata_GetTrustLevel,
++};
++
++DEFINE_IINSPECTABLE( fragment, IXmlDocumentFragment, struct node, IXmlNode_iface )
++
++static const IXmlDocumentFragmentVtbl fragment_vtbl =
++{
++    fragment_QueryInterface,
++    fragment_AddRef,
++    fragment_Release,
++    fragment_GetIids,
++    fragment_GetRuntimeClassName,
++    fragment_GetTrustLevel,
++};
++
++DEFINE_IINSPECTABLE( entity_reference, IXmlEntityReference, struct node, IXmlNode_iface )
++
++static const IXmlEntityReferenceVtbl entity_reference_vtbl =
++{
++    entity_reference_QueryInterface,
++    entity_reference_AddRef,
++    entity_reference_Release,
++    entity_reference_GetIids,
++    entity_reference_GetRuntimeClassName,
++    entity_reference_GetTrustLevel,
++};
++
++DEFINE_IINSPECTABLE( pi, IXmlProcessingInstruction, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI pi_get_Target( IXmlProcessingInstruction *iface, HSTRING *value )
++{
++    IXMLDOMProcessingInstruction *dom = dom_as( impl_from_IXmlProcessingInstruction( iface ), &IID_IXMLDOMProcessingInstruction );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMProcessingInstruction_get_target( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI pi_get_Data( IXmlProcessingInstruction *iface, HSTRING *value )
++{
++    IXMLDOMProcessingInstruction *dom = dom_as( impl_from_IXmlProcessingInstruction( iface ), &IID_IXMLDOMProcessingInstruction );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMProcessingInstruction_get_data( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI pi_put_Data( IXmlProcessingInstruction *iface, HSTRING value )
++{
++    IXMLDOMProcessingInstruction *dom = dom_as( impl_from_IXmlProcessingInstruction( iface ), &IID_IXMLDOMProcessingInstruction );
++    BSTR str = bstr_from_hstring( value );
++    HRESULT hr = IXMLDOMProcessingInstruction_put_data( dom, str );
++    SysFreeString( str );
++    return hr;
++}
++
++static const IXmlProcessingInstructionVtbl pi_vtbl =
++{
++    pi_QueryInterface,
++    pi_AddRef,
++    pi_Release,
++    pi_GetIids,
++    pi_GetRuntimeClassName,
++    pi_GetTrustLevel,
++    pi_get_Target,
++    pi_get_Data,
++    pi_put_Data,
++};
++
++DEFINE_IINSPECTABLE( doctype, IXmlDocumentType, struct node, IXmlNode_iface )
++
++static HRESULT WINAPI doctype_get_Name( IXmlDocumentType *iface, HSTRING *value )
++{
++    IXMLDOMDocumentType *dom = dom_as( impl_from_IXmlDocumentType( iface ), &IID_IXMLDOMDocumentType );
++    BSTR str = NULL;
++    HRESULT hr = IXMLDOMDocumentType_get_name( dom, &str );
++    return hstring_from_bstr( hr, str, value );
++}
++
++static HRESULT WINAPI doctype_get_Entities( IXmlDocumentType *iface, IXmlNamedNodeMap **value )
++{
++    IXMLDOMDocumentType *dom = dom_as( impl_from_IXmlDocumentType( iface ), &IID_IXMLDOMDocumentType );
++    IXMLDOMNamedNodeMap *map = NULL;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = IXMLDOMDocumentType_get_entities( dom, &map ))) return hr;
++    if (!map) return S_OK;
++    return list_create( NULL, map, &IID_IXmlNamedNodeMap, (void **)value );
++}
++
++static HRESULT WINAPI doctype_get_Notations( IXmlDocumentType *iface, IXmlNamedNodeMap **value )
++{
++    IXMLDOMDocumentType *dom = dom_as( impl_from_IXmlDocumentType( iface ), &IID_IXMLDOMDocumentType );
++    IXMLDOMNamedNodeMap *map = NULL;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = IXMLDOMDocumentType_get_notations( dom, &map ))) return hr;
++    if (!map) return S_OK;
++    return list_create( NULL, map, &IID_IXmlNamedNodeMap, (void **)value );
++}
++
++static const IXmlDocumentTypeVtbl doctype_vtbl =
++{
++    doctype_QueryInterface,
++    doctype_AddRef,
++    doctype_Release,
++    doctype_GetIids,
++    doctype_GetRuntimeClassName,
++    doctype_GetTrustLevel,
++    doctype_get_Name,
++    doctype_get_Entities,
++    doctype_get_Notations,
++};
++
++/* Takes the node. */
++static HRESULT node_create( IXMLDOMNode *dom, REFIID iid, void **out )
++{
++    struct node *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) )))
++    {
++        IXMLDOMNode_Release( dom );
++        return E_OUTOFMEMORY;
++    }
++    impl->IXmlNode_iface.lpVtbl = &node_vtbl;
++    impl->IXmlNodeSelector_iface.lpVtbl = &selector_vtbl;
++    impl->IXmlNodeSerializer_iface.lpVtbl = &serializer_vtbl;
++    impl->IXmlDocument_iface.lpVtbl = &document_vtbl;
++    impl->IXmlElement_iface.lpVtbl = &element_vtbl;
++    impl->IXmlAttribute_iface.lpVtbl = &attribute_vtbl;
++    impl->IXmlText_iface.lpVtbl = &text_vtbl;
++    impl->IXmlComment_iface.lpVtbl = &comment_vtbl;
++    impl->IXmlCDataSection_iface.lpVtbl = &cdata_vtbl;
++    impl->IXmlProcessingInstruction_iface.lpVtbl = &pi_vtbl;
++    impl->IXmlDocumentType_iface.lpVtbl = &doctype_vtbl;
++    impl->IXmlDocumentFragment_iface.lpVtbl = &fragment_vtbl;
++    impl->IXmlEntityReference_iface.lpVtbl = &entity_reference_vtbl;
++    impl->IXmlDocumentIO_iface.lpVtbl = &document_io_vtbl;
++    impl->IXmlCharacterData_iface.lpVtbl = &character_data_vtbl;
++    impl->ref = 1;
++    impl->node = dom;
++    IXMLDOMNode_get_nodeType( dom, &impl->type );
++
++    hr = IXmlNode_QueryInterface( &impl->IXmlNode_iface, iid, out );
++    IXmlNode_Release( &impl->IXmlNode_iface );
++    return hr;
++}
++
++static inline struct node_list *node_list_from_iface( IXmlNodeList *iface )
++{
++    return CONTAINING_RECORD( iface, struct node_list, IXmlNodeList_iface );
++}
++
++static HRESULT WINAPI list_QueryInterface( IXmlNodeList *iface, REFIID iid, void **out )
++{
++    struct node_list *impl = node_list_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, impl->map ? &IID_IXmlNamedNodeMap : &IID_IXmlNodeList ))
++    {
++        IXmlNodeList_AddRef( iface );
++        *out = impl->map ? (void *)&impl->IXmlNamedNodeMap_iface : (void *)&impl->IXmlNodeList_iface;
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IVectorView_IXmlNode ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IVectorView_IXmlNode_iface;
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IIterable_IXmlNode ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IIterable_IXmlNode_iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI list_AddRef( IXmlNodeList *iface )
++{
++    struct node_list *impl = node_list_from_iface( iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG WINAPI list_Release( IXmlNodeList *iface )
++{
++    struct node_list *impl = node_list_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        if (impl->list) IXMLDOMNodeList_Release( impl->list );
++        if (impl->map) IXMLDOMNamedNodeMap_Release( impl->map );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI list_GetIids( IXmlNodeList *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI list_GetRuntimeClassName( IXmlNodeList *iface, HSTRING *class_name )
++{
++    const WCHAR *name = node_list_from_iface( iface )->map ? L"Windows.Data.Xml.Dom.XmlNamedNodeMap" : L"Windows.Data.Xml.Dom.XmlNodeList";
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI list_GetTrustLevel( IXmlNodeList *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT list_length( struct node_list *impl, UINT32 *value )
++{
++    LONG length = 0;
++    HRESULT hr = impl->map ? IXMLDOMNamedNodeMap_get_length( impl->map, &length ) : IXMLDOMNodeList_get_length( impl->list, &length );
++    *value = length;
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static HRESULT list_item( struct node_list *impl, UINT32 index, IXmlNode **out )
++{
++    IXMLDOMNode *node = NULL;
++    HRESULT hr = impl->map ? IXMLDOMNamedNodeMap_get_item( impl->map, index, &node ) : IXMLDOMNodeList_get_item( impl->list, index, &node );
++    return WRAP( hr, node, IXmlNode, out );
++}
++
++static HRESULT WINAPI list_get_Length( IXmlNodeList *iface, UINT32 *value )
++{
++    return list_length( node_list_from_iface( iface ), value );
++}
++
++static HRESULT WINAPI list_Item( IXmlNodeList *iface, UINT32 index, IXmlNode **out )
++{
++    return list_item( node_list_from_iface( iface ), index, out );
++}
++
++static const IXmlNodeListVtbl list_vtbl =
++{
++    list_QueryInterface,
++    list_AddRef,
++    list_Release,
++    list_GetIids,
++    list_GetRuntimeClassName,
++    list_GetTrustLevel,
++    list_get_Length,
++    list_Item,
++};
++
++DEFINE_IINSPECTABLE( map, IXmlNamedNodeMap, struct node_list, IXmlNodeList_iface )
++
++static HRESULT WINAPI map_get_Length( IXmlNamedNodeMap *iface, UINT32 *value )
++{
++    return list_length( impl_from_IXmlNamedNodeMap( iface ), value );
++}
++
++static HRESULT WINAPI map_Item( IXmlNamedNodeMap *iface, UINT32 index, IXmlNode **out )
++{
++    return list_item( impl_from_IXmlNamedNodeMap( iface ), index, out );
++}
++
++static HRESULT WINAPI map_GetNamedItem( IXmlNamedNodeMap *iface, HSTRING name, IXmlNode **out )
++{
++    IXMLDOMNamedNodeMap *map = impl_from_IXmlNamedNodeMap( iface )->map;
++    BSTR str = bstr_from_hstring( name );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNamedNodeMap_getNamedItem( map, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI map_RemoveNamedItem( IXmlNamedNodeMap *iface, HSTRING name, IXmlNode **out )
++{
++    IXMLDOMNamedNodeMap *map = impl_from_IXmlNamedNodeMap( iface )->map;
++    BSTR str = bstr_from_hstring( name );
++    IXMLDOMNode *ret = NULL;
++    HRESULT hr = IXMLDOMNamedNodeMap_removeNamedItem( map, str, &ret );
++
++    SysFreeString( str );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI map_SetNamedItem( IXmlNamedNodeMap *iface, IXmlNode *node, IXmlNode **out )
++{
++    IXMLDOMNamedNodeMap *map = impl_from_IXmlNamedNodeMap( iface )->map;
++    IXMLDOMNode *item = dom_from_node( node ), *ret = NULL;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!item) return E_INVALIDARG;
++    hr = IXMLDOMNamedNodeMap_setNamedItem( map, item, &ret );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI map_GetNamedItemNS( IXmlNamedNodeMap *iface, IInspectable *namespace_uri, HSTRING name, IXmlNode **out )
++{
++    IXMLDOMNamedNodeMap *map = impl_from_IXmlNamedNodeMap( iface )->map;
++    IXMLDOMNode *ret = NULL;
++    BSTR str, uri;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = bstr_from_inspectable( namespace_uri, &uri ))) return hr;
++    str = bstr_from_hstring( name );
++    hr = IXMLDOMNamedNodeMap_getQualifiedItem( map, str, uri, &ret );
++    SysFreeString( str );
++    SysFreeString( uri );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI map_RemoveNamedItemNS( IXmlNamedNodeMap *iface, IInspectable *namespace_uri, HSTRING name, IXmlNode **out )
++{
++    IXMLDOMNamedNodeMap *map = impl_from_IXmlNamedNodeMap( iface )->map;
++    IXMLDOMNode *ret = NULL;
++    BSTR str, uri;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = bstr_from_inspectable( namespace_uri, &uri ))) return hr;
++    str = bstr_from_hstring( name );
++    hr = IXMLDOMNamedNodeMap_removeQualifiedItem( map, str, uri, &ret );
++    SysFreeString( str );
++    SysFreeString( uri );
++    return WRAP( hr, ret, IXmlNode, out );
++}
++
++static HRESULT WINAPI map_SetNamedItemNS( IXmlNamedNodeMap *iface, IXmlNode *node, IXmlNode **out )
++{
++    return map_SetNamedItem( iface, node, out );
++}
++
++static const IXmlNamedNodeMapVtbl map_vtbl =
++{
++    map_QueryInterface,
++    map_AddRef,
++    map_Release,
++    map_GetIids,
++    map_GetRuntimeClassName,
++    map_GetTrustLevel,
++    map_get_Length,
++    map_Item,
++    map_GetNamedItem,
++    map_SetNamedItem,
++    map_RemoveNamedItem,
++    map_GetNamedItemNS,
++    map_RemoveNamedItemNS,
++    map_SetNamedItemNS,
++};
++
++DEFINE_IINSPECTABLE( view, IVectorView_IXmlNode, struct node_list, IXmlNodeList_iface )
++
++static HRESULT WINAPI view_GetAt( IVectorView_IXmlNode *iface, UINT32 index, IXmlNode **value )
++{
++    struct node_list *impl = impl_from_IVectorView_IXmlNode( iface );
++    HRESULT hr = list_item( impl, index, value );
++    return SUCCEEDED(hr) && !*value ? E_BOUNDS : hr;
++}
++
++static HRESULT WINAPI view_get_Size( IVectorView_IXmlNode *iface, UINT32 *value )
++{
++    return list_length( impl_from_IVectorView_IXmlNode( iface ), value );
++}
++
++static HRESULT WINAPI view_IndexOf( IVectorView_IXmlNode *iface, IXmlNode *element, UINT32 *index, BOOLEAN *found )
++{
++    struct node_list *impl = impl_from_IVectorView_IXmlNode( iface );
++    IUnknown *wanted = NULL, *unk;
++    UINT32 i, count;
++    IXmlNode *node;
++
++    *index = 0;
++    *found = FALSE;
++    if (!dom_from_node( element )) return S_OK;
++    IXMLDOMNode_QueryInterface( dom_from_node( element ), &IID_IUnknown, (void **)&wanted );
++    list_length( impl, &count );
++    for (i = 0; i < count && !*found; i++)
++    {
++        if (FAILED(list_item( impl, i, &node )) || !node) break;
++        IXMLDOMNode_QueryInterface( dom_from_node( node ), &IID_IUnknown, (void **)&unk );
++        if (unk == wanted)
++        {
++            *index = i;
++            *found = TRUE;
++        }
++        IUnknown_Release( unk );
++        IXmlNode_Release( node );
++    }
++    IUnknown_Release( wanted );
++    return S_OK;
++}
++
++static HRESULT WINAPI view_GetMany( IVectorView_IXmlNode *iface, UINT32 start, UINT32 capacity, IXmlNode **items, UINT32 *count )
++{
++    struct node_list *impl = impl_from_IVectorView_IXmlNode( iface );
++    UINT32 i;
++
++    for (i = 0; i < capacity; i++)
++        if (FAILED(list_item( impl, start + i, &items[i] )) || !items[i]) break;
++    *count = i;
++    return S_OK;
++}
++
++static const IVectorView_IXmlNodeVtbl view_vtbl =
++{
++    view_QueryInterface,
++    view_AddRef,
++    view_Release,
++    view_GetIids,
++    view_GetRuntimeClassName,
++    view_GetTrustLevel,
++    view_GetAt,
++    view_get_Size,
++    view_IndexOf,
++    view_GetMany,
++};
++
++static inline struct node_iterator *node_iterator_from_iface( IIterator_IXmlNode *iface )
++{
++    return CONTAINING_RECORD( iface, struct node_iterator, IIterator_IXmlNode_iface );
++}
++
++static HRESULT WINAPI iterator_QueryInterface( IIterator_IXmlNode *iface, REFIID iid, void **out )
++{
++    struct node_iterator *impl = node_iterator_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IIterator_IXmlNode ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IIterator_IXmlNode_iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI iterator_AddRef( IIterator_IXmlNode *iface )
++{
++    struct node_iterator *impl = node_iterator_from_iface( iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG WINAPI iterator_Release( IIterator_IXmlNode *iface )
++{
++    struct node_iterator *impl = node_iterator_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IXmlNodeList_Release( &impl->list->IXmlNodeList_iface );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI iterator_GetIids( IIterator_IXmlNode *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI iterator_GetRuntimeClassName( IIterator_IXmlNode *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Foundation.Collections.IIterator`1<Windows.Data.Xml.Dom.IXmlNode>";
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI iterator_GetTrustLevel( IIterator_IXmlNode *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_get_Current( IIterator_IXmlNode *iface, IXmlNode **value )
++{
++    struct node_iterator *impl = node_iterator_from_iface( iface );
++
++    *value = NULL;
++    if (impl->index >= impl->count) return E_BOUNDS;
++    return list_item( impl->list, impl->index, value );
++}
++
++static HRESULT WINAPI iterator_get_HasCurrent( IIterator_IXmlNode *iface, boolean *value )
++{
++    struct node_iterator *impl = node_iterator_from_iface( iface );
++    *value = impl->index < impl->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_MoveNext( IIterator_IXmlNode *iface, boolean *value )
++{
++    struct node_iterator *impl = node_iterator_from_iface( iface );
++    if (impl->index < impl->count) impl->index++;
++    *value = impl->index < impl->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_GetMany( IIterator_IXmlNode *iface, UINT32 capacity, IXmlNode **items, UINT32 *count )
++{
++    struct node_iterator *impl = node_iterator_from_iface( iface );
++    HRESULT hr = view_GetMany( &impl->list->IVectorView_IXmlNode_iface, impl->index, capacity, items, count );
++    impl->index += *count;
++    return hr;
++}
++
++static const IIterator_IXmlNodeVtbl iterator_vtbl =
++{
++    iterator_QueryInterface,
++    iterator_AddRef,
++    iterator_Release,
++    iterator_GetIids,
++    iterator_GetRuntimeClassName,
++    iterator_GetTrustLevel,
++    iterator_get_Current,
++    iterator_get_HasCurrent,
++    iterator_MoveNext,
++    iterator_GetMany,
++};
++
++DEFINE_IINSPECTABLE( iterable, IIterable_IXmlNode, struct node_list, IXmlNodeList_iface )
++
++static HRESULT WINAPI iterable_First( IIterable_IXmlNode *iface, IIterator_IXmlNode **value )
++{
++    struct node_list *list = impl_from_IIterable_IXmlNode( iface );
++    struct node_iterator *impl;
++
++    *value = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IIterator_IXmlNode_iface.lpVtbl = &iterator_vtbl;
++    impl->ref = 1;
++    impl->list = list;
++    IXmlNodeList_AddRef( &list->IXmlNodeList_iface );
++    list_length( list, &impl->count );
++    *value = &impl->IIterator_IXmlNode_iface;
++    return S_OK;
++}
++
++static const IIterable_IXmlNodeVtbl iterable_vtbl =
++{
++    iterable_QueryInterface,
++    iterable_AddRef,
++    iterable_Release,
++    iterable_GetIids,
++    iterable_GetRuntimeClassName,
++    iterable_GetTrustLevel,
++    iterable_First,
++};
++
++/* Takes the list or the map. */
++static HRESULT list_create( IXMLDOMNodeList *list, IXMLDOMNamedNodeMap *map, REFIID iid, void **out )
++{
++    struct node_list *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!list && !map) return S_OK;
++    if (!(impl = calloc( 1, sizeof(*impl) )))
++    {
++        if (list) IXMLDOMNodeList_Release( list );
++        if (map) IXMLDOMNamedNodeMap_Release( map );
++        return E_OUTOFMEMORY;
++    }
++    impl->IXmlNodeList_iface.lpVtbl = &list_vtbl;
++    impl->IXmlNamedNodeMap_iface.lpVtbl = &map_vtbl;
++    impl->IVectorView_IXmlNode_iface.lpVtbl = &view_vtbl;
++    impl->IIterable_IXmlNode_iface.lpVtbl = &iterable_vtbl;
++    impl->ref = 1;
++    impl->list = list;
++    impl->map = map;
++
++    hr = IXmlNodeList_QueryInterface( &impl->IXmlNodeList_iface, iid, out );
++    IXmlNodeList_Release( &impl->IXmlNodeList_iface );
++    return hr;
++}
++
++static inline struct dom_implementation *dom_implementation_from_iface( IXmlDomImplementation *iface )
++{
++    return CONTAINING_RECORD( iface, struct dom_implementation, IXmlDomImplementation_iface );
++}
++
++static HRESULT WINAPI implementation_QueryInterface( IXmlDomImplementation *iface, REFIID iid, void **out )
++{
++    struct dom_implementation *impl = dom_implementation_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IXmlDomImplementation ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IXmlDomImplementation_iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI implementation_AddRef( IXmlDomImplementation *iface )
++{
++    struct dom_implementation *impl = dom_implementation_from_iface( iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG WINAPI implementation_Release( IXmlDomImplementation *iface )
++{
++    struct dom_implementation *impl = dom_implementation_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IXMLDOMImplementation_Release( impl->implementation );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI implementation_GetIids( IXmlDomImplementation *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI implementation_GetRuntimeClassName( IXmlDomImplementation *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Data.Xml.Dom.XmlDomImplementation";
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI implementation_GetTrustLevel( IXmlDomImplementation *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI implementation_HasFeature( IXmlDomImplementation *iface, HSTRING feature, IInspectable *version, boolean *supported )
++{
++    struct dom_implementation *impl = dom_implementation_from_iface( iface );
++    VARIANT_BOOL has = VARIANT_FALSE;
++    BSTR feature_str, version_str;
++    HRESULT hr;
++
++    *supported = FALSE;
++    if (FAILED(hr = bstr_from_inspectable( version, &version_str ))) return hr;
++    feature_str = bstr_from_hstring( feature );
++    hr = IXMLDOMImplementation_hasFeature( impl->implementation, feature_str, version_str, &has );
++    SysFreeString( feature_str );
++    SysFreeString( version_str );
++    *supported = !!has;
++    return FAILED(hr) ? hr : S_OK;
++}
++
++static const IXmlDomImplementationVtbl implementation_vtbl =
++{
++    implementation_QueryInterface,
++    implementation_AddRef,
++    implementation_Release,
++    implementation_GetIids,
++    implementation_GetRuntimeClassName,
++    implementation_GetTrustLevel,
++    implementation_HasFeature,
++};
++
++static HRESULT implementation_create( IXMLDOMImplementation *implementation, IXmlDomImplementation **out )
++{
++    struct dom_implementation *impl;
++
++    if (!(impl = calloc( 1, sizeof(*impl) )))
++    {
++        IXMLDOMImplementation_Release( implementation );
++        return E_OUTOFMEMORY;
++    }
++    impl->IXmlDomImplementation_iface.lpVtbl = &implementation_vtbl;
++    impl->ref = 1;
++    impl->implementation = implementation;
++    *out = &impl->IXmlDomImplementation_iface;
++    return S_OK;
++}
++
++static inline struct load_settings *load_settings_from_iface( IXmlLoadSettings *iface )
++{
++    return CONTAINING_RECORD( iface, struct load_settings, IXmlLoadSettings_iface );
++}
++
++static HRESULT WINAPI settings_QueryInterface( IXmlLoadSettings *iface, REFIID iid, void **out )
++{
++    struct load_settings *impl = load_settings_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IXmlLoadSettings ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IXmlLoadSettings_iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI settings_AddRef( IXmlLoadSettings *iface )
++{
++    struct load_settings *impl = load_settings_from_iface( iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG WINAPI settings_Release( IXmlLoadSettings *iface )
++{
++    struct load_settings *impl = load_settings_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI settings_GetIids( IXmlLoadSettings *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI settings_GetRuntimeClassName( IXmlLoadSettings *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Data.Xml.Dom.XmlLoadSettings";
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI settings_GetTrustLevel( IXmlLoadSettings *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_get_MaxElementDepth( IXmlLoadSettings *iface, UINT32 *value )
++{
++    *value = load_settings_from_iface( iface )->max_depth;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_put_MaxElementDepth( IXmlLoadSettings *iface, UINT32 value )
++{
++    load_settings_from_iface( iface )->max_depth = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_get_ProhibitDtd( IXmlLoadSettings *iface, boolean *value )
++{
++    *value = load_settings_from_iface( iface )->prohibit_dtd;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_put_ProhibitDtd( IXmlLoadSettings *iface, boolean value )
++{
++    load_settings_from_iface( iface )->prohibit_dtd = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_get_ResolveExternals( IXmlLoadSettings *iface, boolean *value )
++{
++    *value = load_settings_from_iface( iface )->resolve_externals;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_put_ResolveExternals( IXmlLoadSettings *iface, boolean value )
++{
++    load_settings_from_iface( iface )->resolve_externals = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_get_ValidateOnParse( IXmlLoadSettings *iface, boolean *value )
++{
++    *value = load_settings_from_iface( iface )->validate;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_put_ValidateOnParse( IXmlLoadSettings *iface, boolean value )
++{
++    load_settings_from_iface( iface )->validate = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_get_ElementContentWhiteSpace( IXmlLoadSettings *iface, boolean *value )
++{
++    *value = load_settings_from_iface( iface )->whitespace;
++    return S_OK;
++}
++
++static HRESULT WINAPI settings_put_ElementContentWhiteSpace( IXmlLoadSettings *iface, boolean value )
++{
++    load_settings_from_iface( iface )->whitespace = value;
++    return S_OK;
++}
++
++static const IXmlLoadSettingsVtbl settings_vtbl =
++{
++    settings_QueryInterface,
++    settings_AddRef,
++    settings_Release,
++    settings_GetIids,
++    settings_GetRuntimeClassName,
++    settings_GetTrustLevel,
++    settings_get_MaxElementDepth,
++    settings_put_MaxElementDepth,
++    settings_get_ProhibitDtd,
++    settings_put_ProhibitDtd,
++    settings_get_ResolveExternals,
++    settings_put_ResolveExternals,
++    settings_get_ValidateOnParse,
++    settings_put_ValidateOnParse,
++    settings_get_ElementContentWhiteSpace,
++    settings_put_ElementContentWhiteSpace,
++};
++
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IXmlDocumentStatics IXmlDocumentStatics_iface;
++    LONG ref;
++    BOOL document;
++};
++
++static inline struct factory *factory_from_iface( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = factory_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IActivationFactory ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IActivationFactory_iface;
++        return S_OK;
++    }
++    if (impl->document && IsEqualGUID( iid, &IID_IXmlDocumentStatics ))
++    {
++        iface->lpVtbl->AddRef( iface );
++        *out = &impl->IXmlDocumentStatics_iface;
++        return S_OK;
++    }
++
++    *out = NULL;
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return InterlockedIncrement( &factory_from_iface( iface )->ref );
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return InterlockedDecrement( &factory_from_iface( iface )->ref );
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    FIXME( "(%p, %p): stub!\n", iface, class_name );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **out )
++{
++    HRESULT (WINAPI *get_class_object)( REFCLSID, REFIID, void ** );
++    IClassFactory *class_factory;
++    struct load_settings *impl;
++    IXMLDOMNode *dom;
++    HRESULT hr;
++
++    TRACE( "(%p, %p)\n", iface, out );
++
++    *out = NULL;
++    if (factory_from_iface( iface )->document)
++    {
++        /* Not CoCreateInstance: this thread need not have COM. */
++        get_class_object = (void *)GetProcAddress( LoadLibraryW( L"msxml3.dll" ), "DllGetClassObject" );
++        if (!get_class_object) return CLASS_E_CLASSNOTAVAILABLE;
++        if (FAILED(hr = get_class_object( &CLSID_FreeThreadedDOMDocument60, &IID_IClassFactory, (void **)&class_factory ))) return hr;
++        hr = IClassFactory_CreateInstance( class_factory, NULL, &IID_IXMLDOMNode, (void **)&dom );
++        IClassFactory_Release( class_factory );
++        if (FAILED(hr)) return hr;
++        return node_create( dom, &IID_IInspectable, (void **)out );
++    }
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IXmlLoadSettings_iface.lpVtbl = &settings_vtbl;
++    impl->ref = 1;
++    impl->max_depth = 256;
++    impl->prohibit_dtd = TRUE;
++    *out = (IInspectable *)&impl->IXmlLoadSettings_iface;
++    return S_OK;
++}
++
++static const IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( statics, IXmlDocumentStatics, struct factory, IActivationFactory_iface )
++
++static HRESULT WINAPI statics_LoadFromUriAsync( IXmlDocumentStatics *iface, IUriRuntimeClass *uri, IAsyncOperation_XmlDocument **out )
++{
++    FIXME( "(%p, %p): stub!\n", iface, out );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI statics_LoadFromUriWithSettingsAsync( IXmlDocumentStatics *iface, IUriRuntimeClass *uri, IXmlLoadSettings *settings, IAsyncOperation_XmlDocument **out )
++{
++    FIXME( "(%p, %p): stub!\n", iface, out );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI statics_LoadFromFileAsync( IXmlDocumentStatics *iface, __x_ABI_CWindows_CStorage_CIStorageFile *file, IAsyncOperation_XmlDocument **out )
++{
++    FIXME( "(%p, %p): stub!\n", iface, out );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI statics_LoadFromFileWithSettingsAsync( IXmlDocumentStatics *iface, __x_ABI_CWindows_CStorage_CIStorageFile *file, IXmlLoadSettings *settings, IAsyncOperation_XmlDocument **out )
++{
++    FIXME( "(%p, %p): stub!\n", iface, out );
++    return E_NOTIMPL;
++}
++
++static const IXmlDocumentStaticsVtbl statics_vtbl =
++{
++    statics_QueryInterface,
++    statics_AddRef,
++    statics_Release,
++    statics_GetIids,
++    statics_GetRuntimeClassName,
++    statics_GetTrustLevel,
++    statics_LoadFromUriAsync,
++    statics_LoadFromUriWithSettingsAsync,
++    statics_LoadFromFileAsync,
++    statics_LoadFromFileWithSettingsAsync,
++};
++
++static struct factory document_factory = {{&factory_vtbl}, {&statics_vtbl}, 1, TRUE};
++static struct factory settings_factory = {{&factory_vtbl}, {NULL}, 1, FALSE};
++
++HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
++{
++    const WCHAR *name = WindowsGetStringRawBuffer( classid, NULL );
++
++    TRACE( "(%s, %p)\n", debugstr_hstring( classid ), factory );
++
++    *factory = NULL;
++    if (!wcscmp( name, RuntimeClass_Windows_Data_Xml_Dom_XmlDocument )) *factory = &document_factory.IActivationFactory_iface;
++    else if (!wcscmp( name, RuntimeClass_Windows_Data_Xml_Dom_XmlLoadSettings )) *factory = &settings_factory.IActivationFactory_iface;
++    else return CLASS_E_CLASSNOTAVAILABLE;
++    IActivationFactory_AddRef( *factory );
++    return S_OK;
++}

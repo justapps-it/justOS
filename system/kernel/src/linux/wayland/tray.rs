@@ -26,6 +26,8 @@ pub struct Icon {
     /// What it says of itself ("Discord", "3 unread messages").
     pub tip: String,
     pub picture: Arc<Canvas>,
+    /// Not in the dock: only its program's notifications are shown.
+    hidden: bool,
     bridge: Weak<Bridge>,
 }
 
@@ -35,7 +37,7 @@ static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 /// The icons, the oldest first.
 pub fn icons() -> Vec<Icon> {
-    ICONS.lock().clone()
+    ICONS.lock().iter().filter(|i| !i.hidden).cloned().collect()
 }
 
 pub fn changes() -> u64 {
@@ -49,7 +51,7 @@ fn changed() {
 
 /// Is there any?
 pub fn any() -> bool {
-    !ICONS.lock().is_empty()
+    ICONS.lock().iter().any(|i| !i.hidden)
 }
 
 impl Icon {
@@ -59,6 +61,15 @@ impl Icon {
         if let Some(b) = self.bridge.upgrade() {
             b.push(Event { handle: self.handle, kind: wb::EV_TRAY, a: button, b: clicks, c: x as u32 as u64 | (y as u32 as u64) << 32 });
         }
+    }
+}
+
+/// The user opened a notification of the program of icon `handle`: a press
+/// with no button.
+pub fn opened(handle: u64) {
+    let icon = ICONS.lock().iter().find(|i| i.handle == handle).cloned();
+    if let Some(i) = icon {
+        i.press(0, 1, 0, 0);
     }
 }
 
@@ -117,10 +128,20 @@ fn set(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
     }
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
     let picture = picture.unwrap_or_else(|| Arc::new(Canvas::new_layer(1, 1)));
-    crate::info!("wayland", "tray: {program} has an icon ({tip})");
-    icons.push(Icon { handle, program, tip, picture, bridge: Arc::downgrade(b) });
+    let hidden = w[7] & wb::TRAY_HIDDEN != 0;
+    if !hidden {
+        crate::info!("wayland", "tray: {program} has an icon ({tip})");
+    }
+    icons.push(Icon { handle, program, tip, picture, hidden, bridge: Arc::downgrade(b) });
     changed();
     handle as i64
+}
+
+/// A name for a program the desktop has none of: "Chat" for "chat.exe".
+fn name_of(program: &str) -> String {
+    let stem = program.strip_suffix(".exe").unwrap_or(program);
+    let mut chars = stem.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// A notification: the desktop's, with the program's icon.
@@ -131,7 +152,10 @@ fn note(w: &[u64; 8]) -> i64 {
     };
     let Some(program) = ICONS.lock().iter().find(|i| i.handle == w[0]).map(|i| i.program.clone()) else { return -err::ENOENT };
     let icon = crate::gui::window::icon_for_class(&program).unwrap_or_else(|| crate::gui::window::icon_for(&program));
-    crate::gui::notify(&title, &text, &icon);
+    let app = crate::gui::program_face("", Some(&program)).map(|(name, _)| name).unwrap_or_else(|| name_of(&program));
+    let title = if title.is_empty() { app.clone() } else { title };
+    crate::info!("wayland", "notification of {program}");
+    crate::gui::show_notice(crate::gui::Notice { title, body: text, icon, app: Some(app), from: w[0] });
     0
 }
 

@@ -369,11 +369,12 @@ pub fn icon(h: u64, px: &[u32], w: i32) {
 /// Tray icon `h` (0: a new one, for object `icon` of the client with
 /// `inbox`) of `program`, with its tip and its picture `w` pixels wide.
 /// Its handle (0 if the desktop said no).
-pub fn tray(h: u64, inbox: &Arc<Inbox>, icon: u32, program: &str, tip: &str, px: &[u32], w: i32) -> u64 {
+pub fn tray(h: u64, inbox: &Arc<Inbox>, icon: u32, program: &str, tip: &str, (px, w): (&[u32], i32), hidden: bool) -> u64 {
     let rows = if w > 0 { px.len() as u64 / w as u64 } else { 0 };
     let picture = if rows > 0 { px.as_ptr() as u64 } else { 0 };
     let lens = tip.len() as u64 | (program.len() as u64) << 32;
-    let r = call(wb::TRAY, &mut [h, picture, w as u64, rows, tip.as_ptr() as u64, lens, program.as_ptr() as u64, 0]);
+    let flags = if hidden { wb::TRAY_HIDDEN } else { 0 };
+    let r = call(wb::TRAY, &mut [h, picture, w as u64, rows, tip.as_ptr() as u64, lens, program.as_ptr() as u64, flags]);
     if r <= 0 {
         eprintln!("justwl: no tray icon for {program} ({r})");
         return h;

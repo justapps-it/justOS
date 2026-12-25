@@ -1,0 +1,24 @@
+# A notification of a Windows program, as those of today ask for one: it
+# comes out of the dock, and the program hears that the user opened it.
+# download wintoast.exe cc:scripts/gui/src/wintoast.c
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,trace+wpnapps ./wine64 'Z:\home\wintoast.exe' 2>/home/wt.log" &
+until 240 shown,
+wait 1
+shot pill
+click 800 772
+wait 1.5
+shot opened
+click 800 780
+until 20 chat=7
+shot after
+serial tail -n 20 /home/wt.log
+wait 3

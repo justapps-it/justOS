@@ -62,6 +62,9 @@ Keine Ergebnisse für „{}“
 Notifiche
 Mitteilungen
 
+ora
+jetzt
+
 Notifica silenziata
 Mitteilung stummgeschaltet
 

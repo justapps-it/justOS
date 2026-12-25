@@ -1,0 +1,1381 @@
+winui3-windows-zz-u-toasts
+
+wpnapps: ToastNotification and showing it. A toast is the balloon of an icon
+that is not shown (justos_tray_v1's create_hidden_icon): a notification of
+justOS. The program hears when the user opens it, or is started for it: its
+shortcut's ToastActivatorCLSID, kept in the registry as shell32 saves it, or
+its link.
+
+diff --git a/dlls/shell32/shelllink.c b/dlls/shell32/shelllink.c
+index a052d34..5d62be4 100644
+--- a/dlls/shell32/shelllink.c
++++ b/dlls/shell32/shelllink.c
+@@ -52,6 +52,7 @@
+ #include "appmgmt.h"
+ 
+ #include "initguid.h"
++#include "propkey.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(shell);
+ 
+@@ -346,6 +347,25 @@ static BOOL StartLinkProcessor( LPCOLESTR szLink )
+     return ret;
+ }
+ 
++static DWORD propertystore_find(IShellLinkImpl *This, REFPROPERTYKEY key);
++
++/* A shortcut with both the AppUserModelID of its program and the class to
++ * tell when the user opens one of its notifications: kept where wpnapps.dll
++ * looks for it. */
++static void save_toast_activator(IShellLinkImpl *This)
++{
++    DWORD id = propertystore_find(This, &PKEY_AppUserModel_ID);
++    DWORD activator = propertystore_find(This, &PKEY_AppUserModel_ToastActivatorCLSID);
++    WCHAR path[MAX_PATH], clsid[40];
++
++    if (id == ~0u || activator == ~0u || This->prop_values[id].vt != VT_LPWSTR ||
++        This->prop_values[activator].vt != VT_CLSID) return;
++    if (wcslen(This->prop_values[id].pwszVal) > 128 || wcschr(This->prop_values[id].pwszVal, '\\')) return;
++    swprintf(path, ARRAY_SIZE(path), L"Software\\Classes\\AppUserModelId\\%s", This->prop_values[id].pwszVal);
++    StringFromGUID2(This->prop_values[activator].puuid, clsid, ARRAY_SIZE(clsid));
++    RegSetKeyValueW(HKEY_CURRENT_USER, path, L"CustomActivator", REG_SZ, clsid, (wcslen(clsid) + 1) * sizeof(WCHAR));
++}
++
+ static HRESULT WINAPI IPersistFile_fnSave(IPersistFile* iface, LPCOLESTR pszFileName, BOOL fRemember)
+ {
+     IShellLinkImpl *This = impl_from_IPersistFile(iface);
+@@ -372,6 +392,7 @@ static HRESULT WINAPI IPersistFile_fnSave(IPersistFile* iface, LPCOLESTR pszFile
+         if( SUCCEEDED( r ) )
+ 	{
+             StartLinkProcessor( pszFileName );
++            save_toast_activator( This );
+ 
+             if (fRemember)
+             {
+diff --git a/dlls/winewayland.drv/justos-tray-v1.xml b/dlls/winewayland.drv/justos-tray-v1.xml
+index 360c438..f6708ab 100644
+--- a/dlls/winewayland.drv/justos-tray-v1.xml
++++ b/dlls/winewayland.drv/justos-tray-v1.xml
+@@ -5,7 +5,7 @@
+     Part of justOS: the icons of Windows's notification area.
+   </copyright>
+ 
+-  <interface name="justos_tray_v1" version="1">
++  <interface name="justos_tray_v1" version="2">
+     <description summary="icons of programs that go on without a window">
+       A program that stays on with its window closed (a chat, a download)
+       has an icon next to the status of justOS's dock.
+@@ -18,6 +18,14 @@
+       <arg name="id" type="new_id" interface="justos_tray_icon_v1"/>
+       <arg name="program" type="string"/>
+     </request>
++
++    <request name="create_hidden_icon" since="2">
++      <description summary="an icon that is not shown">
++        Of a program that only has notifications to show.
++      </description>
++      <arg name="id" type="new_id" interface="justos_tray_icon_v1"/>
++      <arg name="program" type="string"/>
++    </request>
+   </interface>
+ 
+   <interface name="justos_tray_icon_v1" version="1">
+@@ -52,7 +60,8 @@
+       <description summary="the user pressed it">
+         A press and its release, with a button (its code in Linux's
+         input-event-codes.h), how many in a row there were, and where on
+-        the screen: its menu goes there.
++        the screen: its menu goes there. Button 0: the user opened a
++        notification of the program.
+       </description>
+       <arg name="button" type="uint"/>
+       <arg name="clicks" type="uint"/>
+diff --git a/dlls/winewayland.drv/wayland.c b/dlls/winewayland.drv/wayland.c
+index c8314c0..db568c5 100644
+--- a/dlls/winewayland.drv/wayland.c
++++ b/dlls/winewayland.drv/wayland.c
+@@ -168,7 +168,7 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
+     else if (strcmp(interface, "justos_tray_v1") == 0)
+     {
+         process_wayland.justos_tray_v1 =
+-            wl_registry_bind(registry, id, &justos_tray_v1_interface, 1);
++            wl_registry_bind(registry, id, &justos_tray_v1_interface, min(version, 2));
+     }
+     else if (strcmp(interface, "wl_subcompositor") == 0)
+     {
+diff --git a/dlls/winewayland.drv/wayland_systray.c b/dlls/winewayland.drv/wayland_systray.c
+index 2f97e1d..6d49189 100644
+--- a/dlls/winewayland.drv/wayland_systray.c
++++ b/dlls/winewayland.drv/wayland_systray.c
+@@ -49,6 +49,7 @@ struct tray_icon
+     WCHAR tip[128];
+     struct wayland_shm_buffer *image;
+     struct justos_tray_icon_v1 *justos_tray_icon_v1; /* NULL while hidden */
++    struct justos_tray_icon_v1 *notifier; /* shows the balloons while hidden */
+ };
+ 
+ static struct list icon_list = LIST_INIT(icon_list);
+@@ -95,6 +96,7 @@ static void delete_icon(struct tray_icon *icon)
+     TRACE("hwnd=%p id=%#x\n", icon->owner, icon->id);
+ 
+     if (icon->justos_tray_icon_v1) justos_tray_icon_v1_destroy(icon->justos_tray_icon_v1);
++    if (icon->notifier) justos_tray_icon_v1_destroy(icon->notifier);
+     if (icon->image) wayland_shm_buffer_unref(icon->image);
+     list_remove(&icon->entry);
+     free(icon);
+@@ -150,7 +152,8 @@ static void tray_icon_handle_press(void *user_data, struct justos_tray_icon_v1 *
+     pthread_mutex_lock(&icon_mutex);
+     LIST_FOR_EACH_ENTRY(icon, &icon_list, struct tray_icon, entry)
+     {
+-        if (icon->justos_tray_icon_v1 != justos_tray_icon_v1) continue;
++        if (icon->justos_tray_icon_v1 != justos_tray_icon_v1 &&
++            icon->notifier != justos_tray_icon_v1) continue;
+         press = *icon;
+         break;
+     }
+@@ -158,6 +161,14 @@ static void tray_icon_handle_press(void *user_data, struct justos_tray_icon_v1 *
+ 
+     if (!press.owner) return;
+ 
++    if (!button) /* the user opened a notification */
++    {
++        pos.x = pos.y = 0;
++        NtUserPostMessage(press.owner, WM_WAYLAND_ICON_PRESSED, 0, 0);
++        notify_owner(&press, NIN_BALLOONUSERCLICK, pos);
++        return;
++    }
++
+     switch (button)
+     {
+     case BTN_LEFT: msg = WM_LBUTTONDOWN; break;
+@@ -218,6 +229,20 @@ static void show_icon(struct tray_icon *icon)
+     set_icon_tip(icon);
+ }
+ 
++/* What shows the balloons of an icon. */
++static struct justos_tray_icon_v1 *get_notifier(struct tray_icon *icon)
++{
++    char *program;
++
++    if (icon->justos_tray_icon_v1) return icon->justos_tray_icon_v1;
++    if (icon->notifier || justos_tray_v1_get_version(process_wayland.justos_tray_v1) < 2) return icon->notifier;
++    program = get_window_program(icon->owner);
++    icon->notifier = justos_tray_v1_create_hidden_icon(process_wayland.justos_tray_v1, program ? program : "");
++    free(program);
++    if (icon->notifier) justos_tray_icon_v1_add_listener(icon->notifier, &tray_icon_listener, NULL);
++    return icon->notifier;
++}
++
+ static struct wayland_shm_buffer *create_icon_image(HICON handle)
+ {
+     struct wayland_shm_buffer *image = NULL;
+@@ -237,6 +262,7 @@ static struct wayland_shm_buffer *create_icon_image(HICON handle)
+ 
+ static void modify_icon(struct tray_icon *icon, const NOTIFYICONDATAW *data)
+ {
++    struct justos_tray_icon_v1 *notifier;
+     struct wayland_shm_buffer *image;
+ 
+     TRACE("hwnd=%p id=%#x flags=%#x\n", data->hWnd, data->uID, data->uFlags);
+@@ -268,11 +294,11 @@ static void modify_icon(struct tray_icon *icon, const NOTIFYICONDATAW *data)
+     }
+ 
+     /* A balloon: the desktop's notification. */
+-    if ((data->uFlags & NIF_INFO) && data->szInfo[0] && icon->justos_tray_icon_v1)
++    if ((data->uFlags & NIF_INFO) && data->szInfo[0] && (notifier = get_notifier(icon)))
+     {
+         char *title = strdupWtoU8(data->szInfoTitle), *text = strdupWtoU8(data->szInfo);
+ 
+-        if (title && text) justos_tray_icon_v1_notify(icon->justos_tray_icon_v1, title, text);
++        if (title && text) justos_tray_icon_v1_notify(notifier, title, text);
+         free(title);
+         free(text);
+     }
+diff --git a/dlls/wpnapps/Makefile.in b/dlls/wpnapps/Makefile.in
+index 60b26a2..d5f6099 100644
+--- a/dlls/wpnapps/Makefile.in
++++ b/dlls/wpnapps/Makefile.in
+@@ -1,7 +1,9 @@
+ MODULE    = wpnapps.dll
+-IMPORTS   = combase
++IMPORTS   = combase uuid ole32 user32 advapi32
++DELAYIMPORTS = shell32
+ 
+ SOURCES = \
+ 	classes.idl \
+ 	main.c \
++	toast.c \
+ 	toast_notification.c
+diff --git a/dlls/wpnapps/main.c b/dlls/wpnapps/main.c
+index 9a34398..0b4a520 100644
+--- a/dlls/wpnapps/main.c
++++ b/dlls/wpnapps/main.c
+@@ -20,6 +20,7 @@
+ #define COBJMACROS
+ #include <roapi.h>
+ #include <winstring.h>
++#include <notificationactivationcallback.h>
+ 
+ #include "private.h"
+ 
+diff --git a/dlls/wpnapps/private.h b/dlls/wpnapps/private.h
+index bc8c045..9b57c45 100644
+--- a/dlls/wpnapps/private.h
++++ b/dlls/wpnapps/private.h
+@@ -21,6 +21,7 @@
+ 
+ #include <activation.h>
+ 
++#define WIDL_using_Windows_Foundation
+ #define WIDL_using_Windows_Foundation_Collections
+ #define WIDL_using_Windows_Data_Xml_Dom
+ #include <windows.data.xml.dom.h>
+@@ -30,6 +31,11 @@
+ extern IActivationFactory *toast_manager_factory;
+ extern IActivationFactory *toast_notification_factory;
+ 
++extern HRESULT create_xml_document( const WCHAR *xml, IXmlDocument **out );
++extern HRESULT toast_create( IXmlDocument *content, IToastNotification **out );
++extern HRESULT toast_show( IToastNotification *iface, HSTRING app_id );
++extern HRESULT toast_hide( IToastNotification *iface );
++
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+     {                                                                                              \
+diff --git a/dlls/wpnapps/toast.c b/dlls/wpnapps/toast.c
+new file mode 100644
+index 0000000..9907a29
+--- /dev/null
++++ b/dlls/wpnapps/toast.c
+@@ -0,0 +1,937 @@
++/*
++ * A toast: its content, and showing it
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* A toast is a notification of justOS's desktop, asked for as the balloon of
++ * an icon of the notification area that is not there. */
++
++#include <stdarg.h>
++
++#define COBJMACROS
++#include <windef.h>
++#include <winbase.h>
++#include <winuser.h>
++#include <winreg.h>
++#include <roapi.h>
++#include <winstring.h>
++#include <shellapi.h>
++#include <notificationactivationcallback.h>
++
++#include "private.h"
++
++#include <wine/debug.h>
++
++WINE_DEFAULT_DEBUG_CHANNEL(wpnapps);
++
++/* How long the user has to open it, in milliseconds. */
++#define TOAST_TIME 60000
++
++#define WM_TOAST_SHOW (WM_APP + 1)
++#define WM_TOAST_HIDE (WM_APP + 2)
++#define WM_TOAST_ICON (WM_APP + 3)
++
++enum toast_event
++{
++    EVENT_DISMISSED,
++    EVENT_ACTIVATED,
++    EVENT_FAILED,
++    EVENT_COUNT
++};
++
++struct handler
++{
++    struct handler *next;
++    IUnknown *handler;
++    INT64 token;
++};
++
++struct toast
++{
++    IToastNotification IToastNotification_iface;
++    IToastNotification2 IToastNotification2_iface;
++    IToastNotification4 IToastNotification4_iface;
++    IToastNotification6 IToastNotification6_iface;
++    LONG ref;
++
++    IXmlDocument *content;
++    IReference_DateTime *expiration;
++    INotificationData *data;
++    HSTRING tag, group;
++    ToastNotificationPriority priority;
++    boolean suppress_popup, expires_on_reboot;
++
++    CRITICAL_SECTION cs;
++    struct handler *handlers[EVENT_COUNT];
++
++    /* While it is shown; the toasts' thread has them. */
++    struct toast *next;
++    UINT id;
++    HSTRING app_id;
++};
++
++static struct toast *shown_toasts;
++static CRITICAL_SECTION window_cs;
++static CRITICAL_SECTION_DEBUG window_cs_debug =
++{
++    0, 0, &window_cs,
++    { &window_cs_debug.ProcessLocksList, &window_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": window_cs") }
++};
++static CRITICAL_SECTION window_cs = { &window_cs_debug, -1, 0, 0, 0, 0 };
++static HWND toasts_window;
++
++/* What an event says. */
++struct event_args
++{
++    IToastActivatedEventArgs IToastActivatedEventArgs_iface;
++    IToastDismissedEventArgs IToastDismissedEventArgs_iface;
++    IToastFailedEventArgs IToastFailedEventArgs_iface;
++    LONG ref;
++
++    enum toast_event event;
++    HSTRING arguments;
++    ToastDismissalReason reason;
++    HRESULT error;
++};
++
++static inline struct event_args *args_from_iface( IToastActivatedEventArgs *iface )
++{
++    return CONTAINING_RECORD( iface, struct event_args, IToastActivatedEventArgs_iface );
++}
++
++static HRESULT WINAPI args_QueryInterface( IToastActivatedEventArgs *iface, REFIID iid, void **out )
++{
++    struct event_args *impl = args_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (impl->event == EVENT_ACTIVATED && IsEqualGUID( iid, &IID_IToastActivatedEventArgs ))
++        *out = &impl->IToastActivatedEventArgs_iface;
++    else if (impl->event == EVENT_DISMISSED && IsEqualGUID( iid, &IID_IToastDismissedEventArgs ))
++        *out = &impl->IToastDismissedEventArgs_iface;
++    else if (impl->event == EVENT_FAILED && IsEqualGUID( iid, &IID_IToastFailedEventArgs ))
++        *out = &impl->IToastFailedEventArgs_iface;
++    else if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ))
++        *out = &impl->IToastActivatedEventArgs_iface;
++    if (*out)
++    {
++        IToastActivatedEventArgs_AddRef( iface );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI args_AddRef( IToastActivatedEventArgs *iface )
++{
++    return InterlockedIncrement( &args_from_iface( iface )->ref );
++}
++
++static ULONG WINAPI args_Release( IToastActivatedEventArgs *iface )
++{
++    struct event_args *impl = args_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        WindowsDeleteString( impl->arguments );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI args_GetIids( IToastActivatedEventArgs *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI args_GetRuntimeClassName( IToastActivatedEventArgs *iface, HSTRING *class_name )
++{
++    static const WCHAR *names[] =
++    {
++        L"Windows.UI.Notifications.ToastDismissedEventArgs",
++        L"Windows.UI.Notifications.ToastActivatedEventArgs",
++        L"Windows.UI.Notifications.ToastFailedEventArgs"
++    };
++    const WCHAR *name = names[args_from_iface( iface )->event];
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI args_GetTrustLevel( IToastActivatedEventArgs *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI args_get_Arguments( IToastActivatedEventArgs *iface, HSTRING *value )
++{
++    return WindowsDuplicateString( args_from_iface( iface )->arguments, value );
++}
++
++static const IToastActivatedEventArgsVtbl args_vtbl =
++{
++    args_QueryInterface,
++    args_AddRef,
++    args_Release,
++    args_GetIids,
++    args_GetRuntimeClassName,
++    args_GetTrustLevel,
++    args_get_Arguments,
++};
++
++DEFINE_IINSPECTABLE( dismissed, IToastDismissedEventArgs, struct event_args, IToastActivatedEventArgs_iface )
++
++static HRESULT WINAPI dismissed_get_Reason( IToastDismissedEventArgs *iface, ToastDismissalReason *value )
++{
++    *value = impl_from_IToastDismissedEventArgs( iface )->reason;
++    return S_OK;
++}
++
++static const IToastDismissedEventArgsVtbl dismissed_vtbl =
++{
++    dismissed_QueryInterface,
++    dismissed_AddRef,
++    dismissed_Release,
++    dismissed_GetIids,
++    dismissed_GetRuntimeClassName,
++    dismissed_GetTrustLevel,
++    dismissed_get_Reason,
++};
++
++DEFINE_IINSPECTABLE( failed, IToastFailedEventArgs, struct event_args, IToastActivatedEventArgs_iface )
++
++static HRESULT WINAPI failed_get_ErrorCode( IToastFailedEventArgs *iface, HRESULT *value )
++{
++    *value = impl_from_IToastFailedEventArgs( iface )->error;
++    return S_OK;
++}
++
++static const IToastFailedEventArgsVtbl failed_vtbl =
++{
++    failed_QueryInterface,
++    failed_AddRef,
++    failed_Release,
++    failed_GetIids,
++    failed_GetRuntimeClassName,
++    failed_GetTrustLevel,
++    failed_get_ErrorCode,
++};
++
++static struct event_args *args_create( enum toast_event event )
++{
++    struct event_args *impl;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return NULL;
++    impl->IToastActivatedEventArgs_iface.lpVtbl = &args_vtbl;
++    impl->IToastDismissedEventArgs_iface.lpVtbl = &dismissed_vtbl;
++    impl->IToastFailedEventArgs_iface.lpVtbl = &failed_vtbl;
++    impl->ref = 1;
++    impl->event = event;
++    return impl;
++}
++
++/* The toast. */
++
++static inline struct toast *toast_from_iface( IToastNotification *iface )
++{
++    return CONTAINING_RECORD( iface, struct toast, IToastNotification_iface );
++}
++
++static HRESULT WINAPI toast_QueryInterface( IToastNotification *iface, REFIID iid, void **out )
++{
++    struct toast *impl = toast_from_iface( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IToastNotification ))
++        *out = &impl->IToastNotification_iface;
++    else if (IsEqualGUID( iid, &IID_IToastNotification2 ))
++        *out = &impl->IToastNotification2_iface;
++    else if (IsEqualGUID( iid, &IID_IToastNotification4 ))
++        *out = &impl->IToastNotification4_iface;
++    else if (IsEqualGUID( iid, &IID_IToastNotification6 ))
++        *out = &impl->IToastNotification6_iface;
++    if (*out)
++    {
++        IToastNotification_AddRef( iface );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI toast_AddRef( IToastNotification *iface )
++{
++    return InterlockedIncrement( &toast_from_iface( iface )->ref );
++}
++
++static ULONG WINAPI toast_Release( IToastNotification *iface )
++{
++    struct toast *impl = toast_from_iface( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++    struct handler *handler, *next;
++    int i;
++
++    if (!ref)
++    {
++        for (i = 0; i < EVENT_COUNT; i++)
++        {
++            for (handler = impl->handlers[i]; handler; handler = next)
++            {
++                next = handler->next;
++                IUnknown_Release( handler->handler );
++                free( handler );
++            }
++        }
++        if (impl->content) IXmlDocument_Release( impl->content );
++        if (impl->expiration) IReference_DateTime_Release( impl->expiration );
++        if (impl->data) INotificationData_Release( impl->data );
++        WindowsDeleteString( impl->tag );
++        WindowsDeleteString( impl->group );
++        WindowsDeleteString( impl->app_id );
++        DeleteCriticalSection( &impl->cs );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI toast_GetIids( IToastNotification *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI toast_GetRuntimeClassName( IToastNotification *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.UI.Notifications.ToastNotification";
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI toast_GetTrustLevel( IToastNotification *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_get_Content( IToastNotification *iface, IXmlDocument **value )
++{
++    struct toast *impl = toast_from_iface( iface );
++    if ((*value = impl->content)) IXmlDocument_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_put_ExpirationTime( IToastNotification *iface, IReference_DateTime *value )
++{
++    struct toast *impl = toast_from_iface( iface );
++    if (value) IReference_DateTime_AddRef( value );
++    if ((value = InterlockedExchangePointer( (void **)&impl->expiration, value ))) IReference_DateTime_Release( value );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_get_ExpirationTime( IToastNotification *iface, IReference_DateTime **value )
++{
++    struct toast *impl = toast_from_iface( iface );
++    if ((*value = impl->expiration)) IReference_DateTime_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT add_handler( struct toast *impl, enum toast_event event, void *obj, EventRegistrationToken *token )
++{
++    static LONG64 last;
++    struct handler *handler;
++
++    TRACE( "toast %p, event %u, handler %p\n", impl, event, obj );
++
++    token->value = 0;
++    if (!obj) return E_INVALIDARG;
++    if (!(handler = calloc( 1, sizeof(*handler) ))) return E_OUTOFMEMORY;
++    handler->handler = obj;
++    IUnknown_AddRef( handler->handler );
++    token->value = handler->token = InterlockedIncrement64( &last );
++    EnterCriticalSection( &impl->cs );
++    handler->next = impl->handlers[event];
++    impl->handlers[event] = handler;
++    LeaveCriticalSection( &impl->cs );
++    return S_OK;
++}
++
++static HRESULT remove_handler( struct toast *impl, enum toast_event event, EventRegistrationToken token )
++{
++    struct handler **prev, *handler = NULL;
++
++    EnterCriticalSection( &impl->cs );
++    for (prev = &impl->handlers[event]; *prev; prev = &(*prev)->next)
++    {
++        if ((*prev)->token != token.value) continue;
++        handler = *prev;
++        *prev = handler->next;
++        break;
++    }
++    LeaveCriticalSection( &impl->cs );
++    if (handler)
++    {
++        IUnknown_Release( handler->handler );
++        free( handler );
++    }
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_add_Dismissed( IToastNotification *iface, ITypedEventHandler_ToastNotification_ToastDismissedEventArgs *handler,
++                                           EventRegistrationToken *token )
++{
++    return add_handler( toast_from_iface( iface ), EVENT_DISMISSED, handler, token );
++}
++
++static HRESULT WINAPI toast_remove_Dismissed( IToastNotification *iface, EventRegistrationToken token )
++{
++    return remove_handler( toast_from_iface( iface ), EVENT_DISMISSED, token );
++}
++
++static HRESULT WINAPI toast_add_Activated( IToastNotification *iface, ITypedEventHandler_ToastNotification_IInspectable *handler,
++                                           EventRegistrationToken *token )
++{
++    return add_handler( toast_from_iface( iface ), EVENT_ACTIVATED, handler, token );
++}
++
++static HRESULT WINAPI toast_remove_Activated( IToastNotification *iface, EventRegistrationToken token )
++{
++    return remove_handler( toast_from_iface( iface ), EVENT_ACTIVATED, token );
++}
++
++static HRESULT WINAPI toast_add_Failed( IToastNotification *iface, ITypedEventHandler_ToastNotification_ToastFailedEventArgs *handler,
++                                        EventRegistrationToken *token )
++{
++    return add_handler( toast_from_iface( iface ), EVENT_FAILED, handler, token );
++}
++
++static HRESULT WINAPI toast_remove_Failed( IToastNotification *iface, EventRegistrationToken token )
++{
++    return remove_handler( toast_from_iface( iface ), EVENT_FAILED, token );
++}
++
++static const IToastNotificationVtbl toast_vtbl =
++{
++    toast_QueryInterface,
++    toast_AddRef,
++    toast_Release,
++    toast_GetIids,
++    toast_GetRuntimeClassName,
++    toast_GetTrustLevel,
++    toast_get_Content,
++    toast_put_ExpirationTime,
++    toast_get_ExpirationTime,
++    toast_add_Dismissed,
++    toast_remove_Dismissed,
++    toast_add_Activated,
++    toast_remove_Activated,
++    toast_add_Failed,
++    toast_remove_Failed,
++};
++
++DEFINE_IINSPECTABLE( toast2, IToastNotification2, struct toast, IToastNotification_iface )
++
++static HRESULT set_string( HSTRING *str, HSTRING value )
++{
++    HSTRING copy;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( *str );
++    *str = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI toast2_put_Tag( IToastNotification2 *iface, HSTRING value )
++{
++    return set_string( &impl_from_IToastNotification2( iface )->tag, value );
++}
++
++static HRESULT WINAPI toast2_get_Tag( IToastNotification2 *iface, HSTRING *value )
++{
++    return WindowsDuplicateString( impl_from_IToastNotification2( iface )->tag, value );
++}
++
++static HRESULT WINAPI toast2_put_Group( IToastNotification2 *iface, HSTRING value )
++{
++    return set_string( &impl_from_IToastNotification2( iface )->group, value );
++}
++
++static HRESULT WINAPI toast2_get_Group( IToastNotification2 *iface, HSTRING *value )
++{
++    return WindowsDuplicateString( impl_from_IToastNotification2( iface )->group, value );
++}
++
++static HRESULT WINAPI toast2_put_SuppressPopup( IToastNotification2 *iface, boolean value )
++{
++    impl_from_IToastNotification2( iface )->suppress_popup = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI toast2_get_SuppressPopup( IToastNotification2 *iface, boolean *value )
++{
++    *value = impl_from_IToastNotification2( iface )->suppress_popup;
++    return S_OK;
++}
++
++static const IToastNotification2Vtbl toast2_vtbl =
++{
++    toast2_QueryInterface,
++    toast2_AddRef,
++    toast2_Release,
++    toast2_GetIids,
++    toast2_GetRuntimeClassName,
++    toast2_GetTrustLevel,
++    toast2_put_Tag,
++    toast2_get_Tag,
++    toast2_put_Group,
++    toast2_get_Group,
++    toast2_put_SuppressPopup,
++    toast2_get_SuppressPopup,
++};
++
++DEFINE_IINSPECTABLE( toast4, IToastNotification4, struct toast, IToastNotification_iface )
++
++static HRESULT WINAPI toast4_get_Data( IToastNotification4 *iface, INotificationData **value )
++{
++    struct toast *impl = impl_from_IToastNotification4( iface );
++    if ((*value = impl->data)) INotificationData_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast4_put_Data( IToastNotification4 *iface, INotificationData *value )
++{
++    struct toast *impl = impl_from_IToastNotification4( iface );
++    if (value) INotificationData_AddRef( value );
++    if ((value = InterlockedExchangePointer( (void **)&impl->data, value ))) INotificationData_Release( value );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast4_get_Priority( IToastNotification4 *iface, ToastNotificationPriority *value )
++{
++    *value = impl_from_IToastNotification4( iface )->priority;
++    return S_OK;
++}
++
++static HRESULT WINAPI toast4_put_Priority( IToastNotification4 *iface, ToastNotificationPriority value )
++{
++    impl_from_IToastNotification4( iface )->priority = value;
++    return S_OK;
++}
++
++static const IToastNotification4Vtbl toast4_vtbl =
++{
++    toast4_QueryInterface,
++    toast4_AddRef,
++    toast4_Release,
++    toast4_GetIids,
++    toast4_GetRuntimeClassName,
++    toast4_GetTrustLevel,
++    toast4_get_Data,
++    toast4_put_Data,
++    toast4_get_Priority,
++    toast4_put_Priority,
++};
++
++DEFINE_IINSPECTABLE( toast6, IToastNotification6, struct toast, IToastNotification_iface )
++
++static HRESULT WINAPI toast6_get_ExpiresOnReboot( IToastNotification6 *iface, boolean *value )
++{
++    *value = impl_from_IToastNotification6( iface )->expires_on_reboot;
++    return S_OK;
++}
++
++static HRESULT WINAPI toast6_put_ExpiresOnReboot( IToastNotification6 *iface, boolean value )
++{
++    impl_from_IToastNotification6( iface )->expires_on_reboot = value;
++    return S_OK;
++}
++
++static const IToastNotification6Vtbl toast6_vtbl =
++{
++    toast6_QueryInterface,
++    toast6_AddRef,
++    toast6_Release,
++    toast6_GetIids,
++    toast6_GetRuntimeClassName,
++    toast6_GetTrustLevel,
++    toast6_get_ExpiresOnReboot,
++    toast6_put_ExpiresOnReboot,
++};
++
++HRESULT toast_create( IXmlDocument *content, IToastNotification **out )
++{
++    struct toast *impl;
++
++    *out = NULL;
++    if (!content) return E_INVALIDARG;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IToastNotification_iface.lpVtbl = &toast_vtbl;
++    impl->IToastNotification2_iface.lpVtbl = &toast2_vtbl;
++    impl->IToastNotification4_iface.lpVtbl = &toast4_vtbl;
++    impl->IToastNotification6_iface.lpVtbl = &toast6_vtbl;
++    impl->ref = 1;
++    IXmlDocument_AddRef( (impl->content = content) );
++    InitializeCriticalSection( &impl->cs );
++    *out = &impl->IToastNotification_iface;
++    return S_OK;
++}
++
++/* What it says. */
++
++HRESULT create_xml_document( const WCHAR *xml, IXmlDocument **out )
++{
++    static const WCHAR name[] = L"Windows.Data.Xml.Dom.XmlDocument";
++    HSTRING_HEADER name_header, xml_header;
++    HSTRING class, text;
++    IInspectable *document;
++    IXmlDocumentIO *io;
++    HRESULT hr;
++
++    *out = NULL;
++    WindowsCreateStringReference( name, ARRAY_SIZE(name) - 1, &name_header, &class );
++    WindowsCreateStringReference( xml, wcslen( xml ), &xml_header, &text );
++    if (FAILED(hr = RoActivateInstance( class, &document ))) return hr;
++    if (SUCCEEDED(hr = IInspectable_QueryInterface( document, &IID_IXmlDocumentIO, (void **)&io )))
++    {
++        hr = IXmlDocumentIO_LoadXml( io, text );
++        IXmlDocumentIO_Release( io );
++    }
++    if (SUCCEEDED(hr)) hr = IInspectable_QueryInterface( document, &IID_IXmlDocument, (void **)out );
++    IInspectable_Release( document );
++    return hr;
++}
++
++/* The text of the nodes a path finds, a line each, from the first; as much as
++ * there is room for. */
++static void get_texts( struct toast *toast, const WCHAR *path, UINT32 first, UINT32 count, WCHAR *buffer, UINT size )
++{
++    IXmlNodeSerializer *serializer;
++    IXmlNodeSelector *selector;
++    IXmlNodeList *list = NULL;
++    HSTRING_HEADER header;
++    UINT32 i, length = 0;
++    HSTRING str;
++    IXmlNode *node;
++    UINT used = 0;
++
++    buffer[0] = 0;
++    if (FAILED(IXmlDocument_QueryInterface( toast->content, &IID_IXmlNodeSelector, (void **)&selector ))) return;
++    WindowsCreateStringReference( path, wcslen( path ), &header, &str );
++    IXmlNodeSelector_SelectNodes( selector, str, &list );
++    IXmlNodeSelector_Release( selector );
++    if (!list) return;
++
++    IXmlNodeList_get_Length( list, &length );
++    for (i = first; i < length && i - first < count && used + 2 < size; i++)
++    {
++        if (FAILED(IXmlNodeList_Item( list, i, &node )) || !node) break;
++        if (SUCCEEDED(IXmlNode_QueryInterface( node, &IID_IXmlNodeSerializer, (void **)&serializer )))
++        {
++            if (SUCCEEDED(IXmlNodeSerializer_get_InnerText( serializer, &str )))
++            {
++                const WCHAR *text = WindowsGetStringRawBuffer( str, NULL );
++
++                if (*text)
++                {
++                    if (used) buffer[used++] = '\n';
++                    lstrcpynW( buffer + used, text, size - used );
++                    used += wcslen( buffer + used );
++                }
++                WindowsDeleteString( str );
++            }
++            IXmlNodeSerializer_Release( serializer );
++        }
++        IXmlNode_Release( node );
++    }
++    IXmlNodeList_Release( list );
++}
++
++/* An attribute of the <toast>, allocated. */
++static WCHAR *get_attribute( struct toast *toast, const WCHAR *name )
++{
++    HSTRING_HEADER header;
++    IXmlElement *element;
++    HSTRING str, value;
++    WCHAR *ret = NULL;
++
++    if (FAILED(IXmlDocument_get_DocumentElement( toast->content, &element )) || !element) return NULL;
++    WindowsCreateStringReference( name, wcslen( name ), &header, &str );
++    if (SUCCEEDED(IXmlElement_GetAttribute( element, str, &value )))
++    {
++        ret = wcsdup( WindowsGetStringRawBuffer( value, NULL ) );
++        WindowsDeleteString( value );
++    }
++    IXmlElement_Release( element );
++    return ret;
++}
++
++/* What happens to it. */
++
++static BOOL raise_event( struct toast *toast, struct event_args *args )
++{
++    struct handler *handler;
++    IUnknown *handlers[16];
++    void *arg = &args->IToastActivatedEventArgs_iface;
++    UINT i, count = 0;
++
++    if (args->event == EVENT_DISMISSED) arg = &args->IToastDismissedEventArgs_iface;
++    if (args->event == EVENT_FAILED) arg = &args->IToastFailedEventArgs_iface;
++
++    EnterCriticalSection( &toast->cs );
++    for (handler = toast->handlers[args->event]; handler && count < ARRAY_SIZE(handlers); handler = handler->next)
++    {
++        IUnknown_AddRef( handler->handler );
++        handlers[count++] = handler->handler;
++    }
++    LeaveCriticalSection( &toast->cs );
++
++    TRACE( "toast %p, event %u, %u handlers\n", toast, args->event, count );
++
++    /* The three kinds of handler are called the same way. */
++    for (i = count; i--;)
++    {
++        ITypedEventHandler_ToastNotification_IInspectable_Invoke( (ITypedEventHandler_ToastNotification_IInspectable *)handlers[i],
++                                                                 &toast->IToastNotification_iface, arg );
++        IUnknown_Release( handlers[i] );
++    }
++    return !!count;
++}
++
++/* The program's object for toasts opened when it has none that listens, or is
++ * not even there: it is started. */
++static BOOL activate_program( struct toast *toast, const WCHAR *arguments )
++{
++    const WCHAR *app_id = WindowsGetStringRawBuffer( toast->app_id, NULL );
++    INotificationActivationCallback *callback;
++    WCHAR path[MAX_PATH], value[64];
++    DWORD size = sizeof(value);
++    CLSID clsid;
++    HRESULT hr;
++
++    if (!*app_id) return FALSE;
++    swprintf( path, ARRAY_SIZE(path), L"Software\\Classes\\AppUserModelId\\%s", app_id );
++    if (RegGetValueW( HKEY_CURRENT_USER, path, L"CustomActivator", RRF_RT_REG_SZ, NULL, value, &size ))
++    {
++        size = sizeof(value);
++        if (RegGetValueW( HKEY_LOCAL_MACHINE, path, L"CustomActivator", RRF_RT_REG_SZ, NULL, value, &size )) return FALSE;
++    }
++    if (FAILED(CLSIDFromString( value, &clsid ))) return FALSE;
++    hr = CoCreateInstance( &clsid, NULL, CLSCTX_LOCAL_SERVER, &IID_INotificationActivationCallback, (void **)&callback );
++    if (SUCCEEDED(hr))
++    {
++        CoAllowSetForegroundWindow( (IUnknown *)callback, NULL );
++        hr = INotificationActivationCallback_Activate( callback, app_id, arguments, NULL, 0 );
++        INotificationActivationCallback_Release( callback );
++    }
++    if (FAILED(hr)) WARN( "%s was not told, hr %#lx\n", debugstr_w( app_id ), hr );
++    return SUCCEEDED(hr);
++}
++
++static void toast_activated( struct toast *toast )
++{
++    WCHAR *arguments = get_attribute( toast, L"launch" ), *type = get_attribute( toast, L"activationType" );
++    struct event_args *args;
++
++    TRACE( "toast %p, launch %s, type %s\n", toast, debugstr_w( arguments ), debugstr_w( type ) );
++
++    if (type && !wcsicmp( type, L"protocol" ))
++    {
++        /* Only links: a toast does not start programs. */
++        if (arguments && wcschr( arguments, ':' )) ShellExecuteW( NULL, NULL, arguments, NULL, NULL, SW_SHOWNORMAL );
++    }
++    else if ((args = args_create( EVENT_ACTIVATED )))
++    {
++        if (arguments) WindowsCreateString( arguments, wcslen( arguments ), &args->arguments );
++        if (!raise_event( toast, args )) activate_program( toast, arguments ? arguments : L"" );
++        IToastActivatedEventArgs_Release( &args->IToastActivatedEventArgs_iface );
++    }
++    free( arguments );
++    free( type );
++}
++
++static void toast_dismissed( struct toast *toast, ToastDismissalReason reason )
++{
++    struct event_args *args;
++
++    if (!(args = args_create( EVENT_DISMISSED ))) return;
++    args->reason = reason;
++    raise_event( toast, args );
++    IToastActivatedEventArgs_Release( &args->IToastActivatedEventArgs_iface );
++}
++
++/* The thread of the toasts, one of the process. */
++
++static void init_icon( NOTIFYICONDATAW *data, HWND hwnd, UINT id )
++{
++    memset( data, 0, sizeof(*data) );
++    data->cbSize = sizeof(*data);
++    data->hWnd = hwnd;
++    data->uID = id;
++}
++
++/* Takes a toast that is shown away; the caller releases it. */
++static struct toast *remove_toast( HWND hwnd, UINT id )
++{
++    NOTIFYICONDATAW data;
++    struct toast **prev, *toast;
++
++    for (prev = &shown_toasts; (toast = *prev); prev = &toast->next)
++        if (toast->id == id) break;
++    if (!toast) return NULL;
++    *prev = toast->next;
++    toast->next = NULL;
++    toast->id = 0;
++    KillTimer( hwnd, id );
++    init_icon( &data, hwnd, id );
++    Shell_NotifyIconW( NIM_DELETE, &data );
++    return toast;
++}
++
++static LRESULT show_toast( HWND hwnd, struct toast *toast )
++{
++    static const WCHAR texts[] = L"/toast/visual/binding[1]//text";
++    static UINT last_id;
++    struct event_args *args;
++    NOTIFYICONDATAW data;
++    struct toast *old;
++
++    if (toast->id && (old = remove_toast( hwnd, toast->id ))) IToastNotification_Release( &old->IToastNotification_iface );
++
++    init_icon( &data, hwnd, ++last_id );
++    data.uFlags = NIF_MESSAGE | NIF_STATE | NIF_INFO;
++    data.uCallbackMessage = WM_TOAST_ICON;
++    data.dwState = data.dwStateMask = NIS_HIDDEN;
++    get_texts( toast, texts, 0, 1, data.szInfoTitle, ARRAY_SIZE(data.szInfoTitle) );
++    get_texts( toast, texts, 1, ~0u, data.szInfo, ARRAY_SIZE(data.szInfo) );
++    if (!data.szInfo[0]) /* one text: the title is the program's name */
++    {
++        get_texts( toast, texts, 0, 1, data.szInfo, ARRAY_SIZE(data.szInfo) );
++        data.szInfoTitle[0] = 0;
++    }
++    TRACE( "toast %p: %s, %s\n", toast, debugstr_w( data.szInfoTitle ), debugstr_w( data.szInfo ) );
++    if (toast->suppress_popup || !data.szInfo[0]) return TRUE;
++
++    if (!Shell_NotifyIconW( NIM_ADD, &data ))
++    {
++        WARN( "no desktop to show toast %p\n", toast );
++        if ((args = args_create( EVENT_FAILED )))
++        {
++            args->error = E_FAIL;
++            raise_event( toast, args );
++            IToastActivatedEventArgs_Release( &args->IToastActivatedEventArgs_iface );
++        }
++        return FALSE;
++    }
++    IToastNotification_AddRef( &toast->IToastNotification_iface );
++    toast->id = data.uID;
++    toast->next = shown_toasts;
++    shown_toasts = toast;
++    SetTimer( hwnd, toast->id, TOAST_TIME, NULL );
++    return TRUE;
++}
++
++static LRESULT CALLBACK toasts_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
++{
++    struct toast *toast;
++
++    switch (msg)
++    {
++    case WM_TOAST_SHOW:
++        return show_toast( hwnd, (struct toast *)lparam );
++    case WM_TOAST_HIDE:
++        toast = (struct toast *)lparam;
++        if (!toast->id || !remove_toast( hwnd, toast->id )) return FALSE;
++        toast_dismissed( toast, ToastDismissalReason_ApplicationHidden );
++        IToastNotification_Release( &toast->IToastNotification_iface );
++        return TRUE;
++    case WM_TOAST_ICON:
++        if (lparam != NIN_BALLOONUSERCLICK || !(toast = remove_toast( hwnd, wparam ))) return 0;
++        toast_activated( toast );
++        IToastNotification_Release( &toast->IToastNotification_iface );
++        return 0;
++    case WM_TIMER:
++        if (!(toast = remove_toast( hwnd, wparam ))) return 0;
++        toast_dismissed( toast, ToastDismissalReason_TimedOut );
++        IToastNotification_Release( &toast->IToastNotification_iface );
++        return 0;
++    }
++    return DefWindowProcW( hwnd, msg, wparam, lparam );
++}
++
++static DWORD WINAPI toasts_thread( void *param )
++{
++    static const WCHAR name[] = L"__wine_toasts";
++    WNDCLASSW class = { .lpfnWndProc = toasts_proc, .lpszClassName = name };
++    HMODULE module;
++    MSG msg;
++
++    /* It stays as long as the program. */
++    GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (WCHAR *)toasts_thread, &module );
++    CoInitializeEx( NULL, COINIT_MULTITHREADED );
++    class.hInstance = module;
++    RegisterClassW( &class );
++    /* Not a message-only one: those have no icons. */
++    toasts_window = CreateWindowW( name, NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, module, NULL );
++    SetEvent( param );
++    if (!toasts_window) return 1;
++    while (GetMessageW( &msg, NULL, 0, 0 )) DispatchMessageW( &msg );
++    return 0;
++}
++
++static HWND get_toasts_window(void)
++{
++    HANDLE thread, ready;
++
++    EnterCriticalSection( &window_cs );
++    if (!toasts_window && (ready = CreateEventW( NULL, TRUE, FALSE, NULL )))
++    {
++        if ((thread = CreateThread( NULL, 0, toasts_thread, ready, 0, NULL )))
++        {
++            WaitForSingleObject( ready, INFINITE );
++            CloseHandle( thread );
++        }
++        CloseHandle( ready );
++    }
++    LeaveCriticalSection( &window_cs );
++    return toasts_window;
++}
++
++HRESULT toast_show( IToastNotification *iface, HSTRING app_id )
++{
++    struct toast *impl;
++    HWND hwnd;
++
++    if (!iface || iface->lpVtbl != &toast_vtbl) return E_INVALIDARG;
++    impl = toast_from_iface( iface );
++    if (!(hwnd = get_toasts_window())) return E_FAIL;
++    set_string( &impl->app_id, app_id );
++    SendMessageW( hwnd, WM_TOAST_SHOW, 0, (LPARAM)impl );
++    return S_OK;
++}
++
++HRESULT toast_hide( IToastNotification *iface )
++{
++    if (!iface || iface->lpVtbl != &toast_vtbl) return E_INVALIDARG;
++    if (toasts_window) SendMessageW( toasts_window, WM_TOAST_HIDE, 0, (LPARAM)toast_from_iface( iface ) );
++    return S_OK;
++}
+diff --git a/dlls/wpnapps/toast_notification.c b/dlls/wpnapps/toast_notification.c
+index be7b816..08d8ea2 100644
+--- a/dlls/wpnapps/toast_notification.c
++++ b/dlls/wpnapps/toast_notification.c
+@@ -119,18 +119,18 @@ static const IActivationFactoryVtbl toast_manager_factory_vtbl =
+ 
+ DEFINE_IINSPECTABLE( toast_manager_statics, IToastNotificationManagerStatics, struct toast_manager_statics, IActivationFactory_iface );
+ 
++static HRESULT create_toast_notifier( HSTRING app_id, IToastNotifier ** );
++
+ static HRESULT WINAPI toast_manager_statics_CreateToastNotifier( IToastNotificationManagerStatics *iface, IToastNotifier **out )
+ {
+-    FIXME( "(%p, %p): stub!\n", iface, out );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %p)\n", iface, out );
++    return create_toast_notifier( NULL, out );
+ }
+ 
+-static HRESULT create_toast_notifier( IToastNotifier ** );
+-
+ static HRESULT WINAPI toast_manager_statics_CreateToastNotifierWithId( IToastNotificationManagerStatics *iface, HSTRING app_id, IToastNotifier **out )
+ {
+-    FIXME( "(%p, %s, %p): semi-stub!\n", iface, debugstr_hstring( app_id ), out );
+-    return create_toast_notifier( out );
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_hstring( app_id ), out );
++    return create_toast_notifier( app_id, out );
+ }
+ 
+ static const char *debugstr_ToastTemplateType( ToastTemplateType type )
+@@ -152,8 +152,23 @@ static const char *debugstr_ToastTemplateType( ToastTemplateType type )
+ 
+ static HRESULT WINAPI toast_manager_statics_GetTemplateContent( IToastNotificationManagerStatics *iface, ToastTemplateType type, IXmlDocument **out )
+ {
+-    FIXME( "(%p, %s, %p): stub!\n", iface, debugstr_ToastTemplateType( type ), out );
+-    return E_NOTIMPL;
++    static const WCHAR *texts[] =
++    {
++        L"<text id=\"1\"></text>",
++        L"<text id=\"1\"></text><text id=\"2\"></text>",
++        L"<text id=\"1\"></text><text id=\"2\"></text>",
++        L"<text id=\"1\"></text><text id=\"2\"></text><text id=\"3\"></text>"
++    };
++    WCHAR xml[512];
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_ToastTemplateType( type ), out );
++
++    *out = NULL;
++    if (type > ToastTemplateType_ToastText04) return E_INVALIDARG;
++    swprintf( xml, ARRAY_SIZE(xml), L"<toast><visual><binding template=\"Toast%sText0%u\">%s%s</binding></visual></toast>",
++              type < ToastTemplateType_ToastText01 ? L"ImageAnd" : L"", type % 4 + 1,
++              type < ToastTemplateType_ToastText01 ? L"<image id=\"1\" src=\"\"/>" : L"", texts[type % 4] );
++    return create_xml_document( xml, out );
+ }
+ 
+ static const IToastNotificationManagerStaticsVtbl toast_manager_statics_vtbl =
+@@ -239,46 +254,48 @@ static HRESULT WINAPI toast_notification_history_GetTrustLevel( IToastNotificati
+     return E_NOTIMPL;
+ }
+ 
++/* The desktop keeps the notifications, not the programs: there is nothing
++ * of theirs to take away. */
+ static HRESULT WINAPI toast_notification_history_RemoveGroup( IToastNotificationHistory *iface, HSTRING group)
+ {
+-    FIXME( "(%p, %s): stub!\n", iface, debugstr_hstring(group) );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %s)\n", iface, debugstr_hstring(group) );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI toast_notification_history_RemoveGroupWithId( IToastNotificationHistory *iface, HSTRING group, HSTRING id )
+ {
+-    FIXME( "(%p, %s, %s): stub!\n", iface, debugstr_hstring(group), debugstr_hstring(id) );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %s, %s)\n", iface, debugstr_hstring(group), debugstr_hstring(id) );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI toast_notification_history_RemoveGroupedTagWithId( IToastNotificationHistory *iface, HSTRING tag, HSTRING group, HSTRING id )
+ {
+-    FIXME( "(%p, %s, %s, %s): stub!\n", iface, debugstr_hstring(tag), debugstr_hstring(group), debugstr_hstring(id) );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %s, %s, %s)\n", iface, debugstr_hstring(tag), debugstr_hstring(group), debugstr_hstring(id) );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI toast_notification_history_RemoveGroupedTag( IToastNotificationHistory *iface, HSTRING tag, HSTRING group )
+ {
+-    FIXME( "(%p, %s, %s): stub!\n", iface, debugstr_hstring(tag), debugstr_hstring(group) );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %s, %s)\n", iface, debugstr_hstring(tag), debugstr_hstring(group) );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI toast_notification_history_Remove( IToastNotificationHistory *iface, HSTRING tag )
+ {
+-    FIXME( "(%p, %s): stub!\n", iface, debugstr_hstring(tag) );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %s)\n", iface, debugstr_hstring(tag) );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI toast_notification_history_Clear( IToastNotificationHistory *iface )
+ {
+-    FIXME( "(%p): stub!\n", iface );
+-    return E_NOTIMPL;
++    TRACE( "(%p)\n", iface );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI toast_notification_history_ClearWithId( IToastNotificationHistory *iface, HSTRING id )
+ {
+-    FIXME( "(%p, %s): stub!\n", iface, debugstr_hstring(id) );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %s)\n", iface, debugstr_hstring(id) );
++    return S_OK;
+ }
+ 
+ static const IToastNotificationHistoryVtbl toast_notification_history_vtbl =
+@@ -433,8 +450,8 @@ DEFINE_IINSPECTABLE( toast_factory, IToastNotificationFactory, struct toast_fact
+ 
+ static HRESULT WINAPI toast_factory_CreateToastNotification( IToastNotificationFactory *iface, IXmlDocument *content, IToastNotification **out )
+ {
+-    FIXME( "(%p, %p, %p): stub!\n", iface, content, out );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %p, %p)\n", iface, content, out );
++    return toast_create( content, out );
+ }
+ 
+ static const IToastNotificationFactoryVtbl toast_factory_vtbl =
+@@ -463,6 +480,7 @@ IActivationFactory *toast_notification_factory = &toast_factory.IActivationFacto
+ struct toast_notifier
+ {
+     IToastNotifier IToastNotifier_iface;
++    HSTRING app_id;
+     LONG ref;
+ };
+ 
+@@ -503,7 +521,11 @@ static ULONG WINAPI toast_notifier_Release( IToastNotifier *iface )
+     TRACE( "(%p)\n", iface );
+ 
+     ref = InterlockedDecrement( &impl->ref );
+-    if (!ref) free( iface );
++    if (!ref)
++    {
++        WindowsDeleteString( impl->app_id );
++        free( impl );
++    }
+     return ref;
+ }
+ 
+@@ -527,20 +549,21 @@ static HRESULT WINAPI toast_notifier_GetTrustLevel( IToastNotifier *iface, Trust
+ 
+ static HRESULT WINAPI toast_notifier_Show( IToastNotifier *iface, IToastNotification *notification )
+ {
+-    FIXME( "(%p, %p): stub!\n", iface, notification );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %p)\n", iface, notification );
++    return toast_show( notification, impl_from_IToastNotifier( iface )->app_id );
+ }
+ 
+ static HRESULT WINAPI toast_notifier_Hide( IToastNotifier *iface, IToastNotification *notification )
+ {
+-    FIXME( "(%p, %p): stub!\n", iface, notification );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %p)\n", iface, notification );
++    return toast_hide( notification );
+ }
+ 
+ static HRESULT WINAPI toast_notifier_get_Setting( IToastNotifier *iface, NotificationSetting *setting )
+ {
+-    FIXME( "(%p, %p): stub!\n", iface, setting );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %p)\n", iface, setting );
++    *setting = NotificationSetting_Enabled;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI toast_notifier_AddToSchedule( IToastNotifier *iface, IScheduledToastNotification *scheduled )
+@@ -580,13 +603,14 @@ static const IToastNotifierVtbl toast_notifier_vtbl =
+     toast_notifier_GetScheduledToastNotifications
+ };
+ 
+-static HRESULT create_toast_notifier( IToastNotifier **out )
++static HRESULT create_toast_notifier( HSTRING app_id, IToastNotifier **out )
+ {
+     struct toast_notifier *impl;
+ 
+     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+ 
+     impl->IToastNotifier_iface.lpVtbl = &toast_notifier_vtbl;
++    WindowsDuplicateString( app_id, &impl->app_id );
+     impl->ref = 1;
+     *out = &impl->IToastNotifier_iface;
+     return S_OK;
