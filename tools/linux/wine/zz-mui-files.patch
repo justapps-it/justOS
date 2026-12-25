@@ -1,0 +1,514 @@
+zz-mui-files
+
+Resources in satellite files, <directory>\<language>\<file>.mui: Microsoft's
+own programs keep their strings, dialogs and messages there. Without them
+WinUI 3's text box, among others, does not come up. GetFileMUIPath() lists them.
+
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index 4590d55..1832fd8 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -695,7 +695,7 @@
+ @ stdcall -import GetFileInformationByHandle(long ptr)
+ @ stdcall -import GetFileInformationByHandleEx(long long ptr long)
+ @ stdcall -import GetFileMUIInfo(long wstr ptr ptr)
+-@ stdcall -import GetFileMUIPath(long wstr wstr ptr ptr ptr ptr)
++@ stdcall -import GetFileMUIPath(long wstr ptr ptr ptr ptr ptr)
+ @ stdcall -import GetFileSize(long ptr)
+ @ stdcall -import GetFileSizeEx(long ptr)
+ @ stdcall -import GetFileTime(long ptr ptr ptr)
+diff --git a/dlls/kernelbase/kernelbase.spec b/dlls/kernelbase/kernelbase.spec
+index d66f731..692325e 100644
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -545,7 +545,7 @@
+ @ stdcall GetFileInformationByHandleEx(long long ptr long)
+ @ stdcall GetFileInformationByName(wstr long ptr long)
+ @ stdcall GetFileMUIInfo(long wstr ptr ptr)
+-@ stdcall GetFileMUIPath(long wstr wstr ptr ptr ptr ptr)
++@ stdcall GetFileMUIPath(long wstr ptr ptr ptr ptr ptr)
+ @ stdcall GetFileSecurityW(wstr long ptr long ptr)
+ @ stdcall GetFileSize(long ptr)
+ @ stdcall GetFileSizeEx(long ptr)
+diff --git a/dlls/kernelbase/loader.c b/dlls/kernelbase/loader.c
+index 6c6f1f3..4571161 100644
+--- a/dlls/kernelbase/loader.c
++++ b/dlls/kernelbase/loader.c
+@@ -261,6 +261,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH FreeLibrary( HINSTANCE module )
+             }
+             RtlLeaveCriticalSection( &exclusive_datafile_list_section );
+         }
++        LdrUnloadAlternateResourceModule( module );
+         return UnmapViewOfFile( ptr );
+     }
+ 
+diff --git a/dlls/kernelbase/locale.c b/dlls/kernelbase/locale.c
+index 5486b58..c73b8f9 100644
+--- a/dlls/kernelbase/locale.c
++++ b/dlls/kernelbase/locale.c
+@@ -5996,15 +5996,107 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileMUIInfo( DWORD flags, const WCHAR *path,
+ /******************************************************************************
+  *	GetFileMUIPath   (kernelbase.@)
+  */
+-BOOL WINAPI /* DECLSPEC_HOTPATCH */ GetFileMUIPath( DWORD flags, const WCHAR *filepath,
+-                                                    WCHAR *language, ULONG *languagelen,
+-                                                    WCHAR *muipath, ULONG *muipathlen,
+-                                                    ULONGLONG *enumerator )
+-{
+-    FIXME( "stub: 0x%lx, %s, %s, %p, %p, %p, %p\n", flags, debugstr_w(filepath),
++BOOL WINAPI DECLSPEC_HOTPATCH GetFileMUIPath( DWORD flags, const WCHAR *filepath,
++                                              WCHAR *language, ULONG *languagelen,
++                                              WCHAR *muipath, ULONG *muipathlen,
++                                              ULONGLONG *enumerator )
++{
++    WCHAR *languages = NULL, *path = NULL, *full = NULL, *file, name[LOCALE_NAME_MAX_LENGTH];
++    const WCHAR *lang;
++    ULONG count, size = 0, len, index = 0;
++    BOOL ret = FALSE;
++
++    TRACE( "0x%lx, %s, %s, %p, %p, %p, %p\n", flags, debugstr_w(filepath),
+            debugstr_w(language), languagelen, muipath, muipathlen, enumerator );
+-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++
++    if (!filepath || !languagelen || !muipathlen || !enumerator || (*languagelen && !language)
++            || (*muipathlen && !muipath) || (flags & (MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME))
++                == (MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++
++    if (!(len = GetFullPathNameW( filepath, 0, NULL, NULL ))) return FALSE;
++    if (!(full = HeapAlloc( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) goto nomem;
++    GetFullPathNameW( filepath, len, full, &file );
++    if (!file)
++    {
++        SetLastError( ERROR_FILE_NOT_FOUND );
++        goto done;
++    }
++    if (!(path = HeapAlloc( GetProcessHeap(), 0, (len + LOCALE_NAME_MAX_LENGTH + 5) * sizeof(WCHAR) ))) goto nomem;
++
++    if (*languagelen && language[0] && !(flags & (MUI_USER_PREFERRED_UI_LANGUAGES | MUI_USE_INSTALLED_LANGUAGES
++                                                  | MUI_USE_SEARCH_ALL_LANGUAGES)))
++    {
++        /* one language only */
++        if (!(languages = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, (LOCALE_NAME_MAX_LENGTH + 1) * sizeof(WCHAR) )))
++            goto nomem;
++        if (flags & MUI_LANGUAGE_ID) LCIDToLocaleName( wcstoul( language, NULL, 16 ), languages,
++                                                       LOCALE_NAME_MAX_LENGTH, LOCALE_ALLOW_NEUTRAL_NAMES );
++        else lstrcpynW( languages, language, LOCALE_NAME_MAX_LENGTH );
++    }
++    else
++    {
++        static const WCHAR fallbackW[] = L"en-US\0en\0";
++
++        if (!GetThreadPreferredUILanguages( MUI_LANGUAGE_NAME | MUI_UI_FALLBACK, &count, NULL, &size )) goto done;
++        if (!(languages = HeapAlloc( GetProcessHeap(), 0, size * sizeof(WCHAR) + sizeof(fallbackW) ))) goto nomem;
++        if (!GetThreadPreferredUILanguages( MUI_LANGUAGE_NAME | MUI_UI_FALLBACK, &count, languages, &size )) goto done;
++        memcpy( languages + size - 1, fallbackW, sizeof(fallbackW) );
++    }
++
++    for (lang = languages; *lang; lang += wcslen( lang ) + 1, index++)
++    {
++        const WCHAR *prev;
++
++        if (index < *enumerator) continue;
++        for (prev = languages; prev < lang; prev += wcslen( prev ) + 1)
++            if (!wcsicmp( prev, lang )) break;
++        if (prev < lang) continue;
++
++        memcpy( path, full, (file - full) * sizeof(WCHAR) );
++        path[file - full] = 0;
++        wcscat( path, lang );
++        wcscat( path, L"\\" );
++        wcscat( path, file );
++        wcscat( path, L".mui" );
++        if (GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES) continue;
++
++        if (flags & MUI_LANGUAGE_ID)
++            swprintf( name, ARRAY_SIZE(name), L"%04X", LocaleNameToLCID( lang, LOCALE_ALLOW_NEUTRAL_NAMES ));
++        else
++            wcscpy( name, lang );
++        len = wcslen( name ) + 1;
++        size = wcslen( path ) + 1;
++        if (*languagelen < len || *muipathlen < size)
++        {
++            /* with no room at all only the sizes are asked for */
++            ret = !*muipathlen && (!*languagelen || *languagelen >= len);
++            if (!ret) SetLastError( ERROR_INSUFFICIENT_BUFFER );
++        }
++        else
++        {
++            wcscpy( language, name );
++            wcscpy( muipath, path );
++            *enumerator = index + 1;
++            ret = TRUE;
++        }
++        *languagelen = len;
++        *muipathlen = size;
++        goto done;
++    }
++    SetLastError( *enumerator ? ERROR_NO_MORE_FILES : ERROR_FILE_NOT_FOUND );
++    goto done;
++
++nomem:
++    SetLastError( ERROR_NOT_ENOUGH_MEMORY );
++done:
++    HeapFree( GetProcessHeap(), 0, languages );
++    HeapFree( GetProcessHeap(), 0, path );
++    HeapFree( GetProcessHeap(), 0, full );
++    return ret;
+ }
+ 
+ 
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index 080bf65..d697958 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4042,6 +4042,7 @@ static void free_modref( WINE_MODREF *wm )
+ 
+     free_tls_slot( &wm->ldr );
+     RtlReleaseActivationContext( wm->ldr.ActivationContext );
++    LdrUnloadAlternateResourceModule( wm->ldr.DllBase );
+     NtUnmapViewOfSection( NtCurrentProcess(), wm->ldr.DllBase );
+     if (cached_modref == wm) cached_modref = NULL;
+     RtlFreeUnicodeString( &wm->ldr.FullDllName );
+diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+index 9eaf603..0803638 100644
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -119,7 +119,7 @@
+ @ stdcall LdrShutdownProcess()
+ @ stdcall LdrShutdownThread()
+ @ extern LdrSystemDllInitBlock
+-@ stub LdrUnloadAlternateResourceModule
++@ stdcall LdrUnloadAlternateResourceModule(ptr)
+ @ stdcall LdrUnloadDll(ptr)
+ @ stdcall LdrUnlockLoaderLock(long long)
+ @ stdcall LdrUnregisterDllNotification(ptr)
+diff --git a/dlls/ntdll/resource.c b/dlls/ntdll/resource.c
+index 93055f2..c2e332c 100644
+--- a/dlls/ntdll/resource.c
++++ b/dlls/ntdll/resource.c
+@@ -38,6 +38,7 @@
+ #include "wine/asm.h"
+ #include "wine/exception.h"
+ #include "wine/debug.h"
++#include "wine/list.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(resource);
+ 
+@@ -198,6 +199,264 @@ done:
+ }
+ 
+ 
++static NTSTATUS access_entry( HMODULE hmod, const IMAGE_RESOURCE_DATA_ENTRY *entry, void **ptr, ULONG *size )
++{
++    ULONG dirsize;
++
++    if (!RtlImageDirectoryEntryToData( hmod, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &dirsize ))
++        return STATUS_RESOURCE_DATA_NOT_FOUND;
++    if (ptr)
++    {
++        BOOL is_data_file = is_data_file_module(hmod);
++        hmod = (HMODULE)((ULONG_PTR)hmod & ~3);
++        if (is_data_file)
++            *ptr = RtlImageRvaToVa( RtlImageNtHeader(hmod), hmod, entry->OffsetToData, NULL );
++        else
++            *ptr = (char *)hmod + entry->OffsetToData;
++    }
++    if (size) *size = entry->Size;
++    return STATUS_SUCCESS;
++}
++
++
++/* Satellite resource files: a module whose "MUI" resource says that it is
++ * language neutral keeps its strings, dialogs and messages in
++ * <directory>\\<language>\\<file name>.mui, one file for each language. They
++ * are mapped as data the first time that something is looked up in them, and
++ * remembered for as long as the module stays. */
++
++#define MUI_SIGNATURE         0xfecdfecd
++#define MUI_FILETYPE_NEUTRAL  0x11
++
++struct mui_resource
++{
++    DWORD signature;
++    DWORD size;
++    DWORD version;
++    DWORD path_type;
++    DWORD file_type;
++    DWORD system_attributes;
++    DWORD fallback_location;
++    BYTE  service_checksum[16];
++    BYTE  checksum[16];
++    DWORD unk1[2];
++    DWORD mui_path_off;
++    DWORD mui_path_size;
++    DWORD unk2[2];
++    DWORD types[8];
++    DWORD lang_off;
++    DWORD lang_size;
++    DWORD fallback_lang_off;
++    DWORD fallback_lang_size;
++};
++
++struct satellite
++{
++    struct list entry;
++    void       *module;     /* the module that it belongs to */
++    void       *base;       /* where the file is, NULL when there is none */
++    SIZE_T      size;
++    WCHAR       lang[LOCALE_NAME_MAX_LENGTH];
++};
++
++static struct list satellites = LIST_INIT( satellites );
++static RTL_SRWLOCK satellites_lock = RTL_SRWLOCK_INIT;
++
++static inline void *module_base( HMODULE hmod )
++{
++    return (void *)((ULONG_PTR)hmod & ~3);
++}
++
++/* maps <directory>\<lang>\<file name>.mui */
++static void map_satellite( struct satellite *satellite )
++{
++    static const WCHAR suffixW[] = L".mui";
++    MEMORY_SECTION_NAME *name;
++    SIZE_T len, size = sizeof(*name) + 1024 * sizeof(WCHAR), view_size = 0;
++    WCHAR *path = NULL, *file, *p;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING str;
++    IO_STATUS_BLOCK io;
++    HANDLE handle, section;
++    NTSTATUS status;
++
++    if (!(name = RtlAllocateHeap( GetProcessHeap(), 0, size ))) return;
++    status = NtQueryVirtualMemory( NtCurrentProcess(), satellite->module, MemoryMappedFilenameInformation,
++                                   name, size, &len );
++    if (status == STATUS_BUFFER_OVERFLOW)
++    {
++        RtlFreeHeap( GetProcessHeap(), 0, name );
++        if (!(name = RtlAllocateHeap( GetProcessHeap(), 0, len ))) return;
++        status = NtQueryVirtualMemory( NtCurrentProcess(), satellite->module, MemoryMappedFilenameInformation,
++                                       name, len, &len );
++    }
++    if (status) goto done;
++    if (!(file = wcsrchr( name->SectionFileName.Buffer, '\\' ))) goto done;
++    file++;
++
++    size = name->SectionFileName.Length + (wcslen( satellite->lang ) + 1) * sizeof(WCHAR) + sizeof(suffixW);
++    if (size > 0xfffe || !(path = RtlAllocateHeap( GetProcessHeap(), 0, size ))) goto done;
++    len = file - name->SectionFileName.Buffer;
++    memcpy( path, name->SectionFileName.Buffer, len * sizeof(WCHAR) );
++    p = path + len;
++    wcscpy( p, satellite->lang );
++    wcscat( p, L"\\" );
++    wcscat( p, file );
++    wcscat( p, suffixW );
++    RtlInitUnicodeString( &str, path );
++    InitializeObjectAttributes( &attr, &str, OBJ_CASE_INSENSITIVE, 0, NULL );
++
++    if (!(status = NtOpenFile( &handle, GENERIC_READ | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ | FILE_SHARE_DELETE,
++                               FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )))
++    {
++        status = NtCreateSection( &section, SECTION_MAP_READ | SECTION_QUERY, NULL, NULL,
++                                  PAGE_READONLY, SEC_COMMIT, handle );
++        NtClose( handle );
++        if (!status)
++        {
++            void *base = NULL;
++
++            status = NtMapViewOfSection( section, NtCurrentProcess(), &base, 0, 0, NULL, &view_size,
++                                         ViewShare, 0, PAGE_READONLY );
++            NtClose( section );
++            if (!status && !RtlImageNtHeader( base ))
++            {
++                NtUnmapViewOfSection( NtCurrentProcess(), base );
++                status = STATUS_INVALID_IMAGE_FORMAT;
++            }
++            if (!status)
++            {
++                satellite->base = base;
++                satellite->size = view_size;
++            }
++        }
++    }
++    TRACE( "%p %s: %lx\n", satellite->module, debugstr_w(path), status );
++done:
++    RtlFreeHeap( GetProcessHeap(), 0, path );
++    RtlFreeHeap( GetProcessHeap(), 0, name );
++}
++
++static HMODULE get_satellite( HMODULE hmod, const WCHAR *lang )
++{
++    struct satellite *satellite;
++    void *module = module_base( hmod ), *base = NULL;
++
++    RtlAcquireSRWLockExclusive( &satellites_lock );
++    LIST_FOR_EACH_ENTRY( satellite, &satellites, struct satellite, entry )
++        if (satellite->module == module && !wcsicmp( satellite->lang, lang )) goto done;
++
++    if (!(satellite = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*satellite) )))
++    {
++        RtlReleaseSRWLockExclusive( &satellites_lock );
++        return 0;
++    }
++    satellite->module = module;
++    wcscpy( satellite->lang, lang );
++    map_satellite( satellite );
++    list_add_tail( &satellites, &satellite->entry );
++done:
++    base = satellite->base;
++    RtlReleaseSRWLockExclusive( &satellites_lock );
++    return base ? (HMODULE)((ULONG_PTR)base | 1) : 0;
++}
++
++/* the satellite that holds a resource found in it, or the module itself */
++static HMODULE get_entry_module( HMODULE hmod, const IMAGE_RESOURCE_DATA_ENTRY *entry )
++{
++    struct satellite *satellite;
++    void *module = module_base( hmod );
++
++    if (list_empty( &satellites )) return hmod;
++    RtlAcquireSRWLockShared( &satellites_lock );
++    LIST_FOR_EACH_ENTRY( satellite, &satellites, struct satellite, entry )
++    {
++        if (satellite->module != module || !satellite->base) continue;
++        if ((const char *)entry < (char *)satellite->base) continue;
++        if ((const char *)entry >= (char *)satellite->base + satellite->size) continue;
++        hmod = (HMODULE)((ULONG_PTR)satellite->base | 1);
++        break;
++    }
++    RtlReleaseSRWLockShared( &satellites_lock );
++    return hmod;
++}
++
++static NTSTATUS find_satellite_entry( HMODULE hmod, const LDR_RESOURCE_INFO *info, const void **ret )
++{
++    static const LDR_RESOURCE_INFO mui_info = { (ULONG_PTR)L"MUI", 1, 0 };
++    const IMAGE_RESOURCE_DATA_ENTRY *entry;
++    const struct mui_resource *mui;
++    WCHAR lang[LOCALE_NAME_MAX_LENGTH];
++    LANGID list[128];
++    UNICODE_STRING str;
++    HMODULE satellite;
++    ULONG i, count, size;
++    const void *res;
++    void *ptr;
++
++    /* These are the file's own, and are in every satellite too. */
++    if (info->Type == 16 /* RT_VERSION */ || info->Type == 24 /* RT_MANIFEST */)
++        return STATUS_RESOURCE_TYPE_NOT_FOUND;
++    if (!IS_INTRESOURCE( info->Type ) && !wcscmp( (const WCHAR *)info->Type, L"MUI" ))
++        return STATUS_RESOURCE_TYPE_NOT_FOUND;
++    if (find_entry( hmod, &mui_info, 3, &res, FALSE )) return STATUS_RESOURCE_TYPE_NOT_FOUND;
++    entry = res;
++    if (access_entry( hmod, entry, &ptr, &size )) return STATUS_RESOURCE_TYPE_NOT_FOUND;
++    mui = ptr;
++    if (size < sizeof(*mui) || mui->signature != MUI_SIGNATURE || mui->file_type != MUI_FILETYPE_NEUTRAL)
++        return STATUS_RESOURCE_TYPE_NOT_FOUND;
++
++    count = get_resource_lcids( list, ARRAY_SIZE(list), info->Language );
++    for (i = 0; i < count; i++)
++    {
++        if (!list[i]) continue;
++        str.Buffer = lang;
++        str.Length = 0;
++        str.MaximumLength = sizeof(lang);
++        if (RtlLcidToLocaleName( list[i], &str, 2, FALSE ) || !lang[0]) continue;
++        if ((satellite = get_satellite( hmod, lang )) && !find_entry( satellite, info, 3, ret, FALSE ))
++            return STATUS_SUCCESS;
++    }
++
++    if (PRIMARYLANGID(info->Language) != LANG_NEUTRAL) return STATUS_RESOURCE_LANG_NOT_FOUND;
++
++    /* the language that the program was written in */
++    if (mui->fallback_lang_size > sizeof(WCHAR) && mui->fallback_lang_size <= sizeof(lang)
++            && mui->fallback_lang_off <= size && mui->fallback_lang_size <= size - mui->fallback_lang_off)
++    {
++        memcpy( lang, (const char *)mui + mui->fallback_lang_off, mui->fallback_lang_size );
++        lang[mui->fallback_lang_size / sizeof(WCHAR) - 1] = 0;
++        if (lang[0] && (satellite = get_satellite( hmod, lang )) && !find_entry( satellite, info, 3, ret, FALSE ))
++            return STATUS_SUCCESS;
++    }
++    return STATUS_RESOURCE_TYPE_NOT_FOUND;
++}
++
++
++/**********************************************************************
++ *	LdrUnloadAlternateResourceModule  (NTDLL.@)
++ */
++BOOLEAN WINAPI LdrUnloadAlternateResourceModule( HMODULE hmod )
++{
++    struct satellite *satellite, *next;
++    void *module = module_base( hmod );
++    BOOLEAN ret = FALSE;
++
++    if (list_empty( &satellites )) return FALSE;
++    RtlAcquireSRWLockExclusive( &satellites_lock );
++    LIST_FOR_EACH_ENTRY_SAFE( satellite, next, &satellites, struct satellite, entry )
++    {
++        if (satellite->module != module) continue;
++        list_remove( &satellite->entry );
++        if (satellite->base) NtUnmapViewOfSection( NtCurrentProcess(), satellite->base );
++        RtlFreeHeap( GetProcessHeap(), 0, satellite );
++        ret = TRUE;
++    }
++    RtlReleaseSRWLockExclusive( &satellites_lock );
++    return ret;
++}
++
++
+ /**********************************************************************
+  *	LdrFindResourceDirectory_U  (NTDLL.@)
+  */
+@@ -242,7 +501,8 @@ NTSTATUS WINAPI DECLSPEC_HOTPATCH LdrFindResource_U( HMODULE hmod, const LDR_RES
+                      level > 1 ? debugstr_w((LPCWSTR)info->Name) : "",
+                      level > 2 ? info->Language : 0, level );
+ 
+-        status = find_entry( hmod, info, level, &res, FALSE );
++        if (level != 3 || !info || (status = find_satellite_entry( hmod, info, &res )))
++            status = find_entry( hmod, info, level, &res, FALSE );
+         if (status == STATUS_SUCCESS) *entry = res;
+     }
+     __EXCEPT_PAGE_FAULT
+@@ -267,24 +527,7 @@ static inline NTSTATUS access_resource( HMODULE hmod, const IMAGE_RESOURCE_DATA_
+ 
+     __TRY
+     {
+-        ULONG dirsize;
+-
+-        if (!RtlImageDirectoryEntryToData( hmod, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &dirsize ))
+-            status = STATUS_RESOURCE_DATA_NOT_FOUND;
+-        else
+-        {
+-            if (ptr)
+-            {
+-                BOOL is_data_file = is_data_file_module(hmod);
+-                hmod = (HMODULE)((ULONG_PTR)hmod & ~3);
+-                if (is_data_file)
+-                    *ptr = RtlImageRvaToVa( RtlImageNtHeader(hmod), hmod, entry->OffsetToData, NULL );
+-                else
+-                    *ptr = (char *)hmod + entry->OffsetToData;
+-            }
+-            if (size) *size = entry->Size;
+-            status = STATUS_SUCCESS;
+-        }
++        status = access_entry( get_entry_module( hmod, entry ), entry, ptr, size );
+     }
+     __EXCEPT_PAGE_FAULT
+     {
+diff --git a/include/winternl.h b/include/winternl.h
+index 1ba0a8d..e4eb491 100644
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -4792,6 +4792,7 @@ NTSYSAPI NTSTATUS  WINAPI LdrSetDefaultDllDirectories(ULONG);
+ NTSYSAPI NTSTATUS  WINAPI LdrSetDllDirectory(const UNICODE_STRING*);
+ NTSYSAPI void      WINAPI LdrShutdownProcess(void);
+ NTSYSAPI void      WINAPI LdrShutdownThread(void);
++NTSYSAPI BOOLEAN   WINAPI LdrUnloadAlternateResourceModule(HMODULE);
+ NTSYSAPI NTSTATUS  WINAPI LdrUnloadDll(HMODULE);
+ NTSYSAPI NTSTATUS  WINAPI LdrUnlockLoaderLock(ULONG,ULONG_PTR);
+ NTSYSAPI NTSTATUS  WINAPI LdrUnregisterDllNotification(void*);

@@ -1,0 +1,392 @@
+winui3-windows-zz-w-shapes
+
+The compositor's combined shapes and gradients, which every button of today's
+WinUI has, and drawing kept to the part of a shared texture that is being
+changed: Direct2D's Clear() erased the pictures beside it.
+
+diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
+index bc072e4..267d636 100644
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -307,12 +307,113 @@ HRESULT d2d_compositor_object_create(IUnknown *inner, const char *name, const GU
+     return S_OK;
+ }
+ 
++/* What two shapes, each with its own transformation, have together. */
++static HRESULT d2d_compositor_combine(ID2D1Factory1 *factory, D2D1_COMBINE_MODE mode, ID2D1Geometry *first,
++        const D2D1_MATRIX_3X2_F *first_transform, ID2D1Geometry *second, const D2D1_MATRIX_3X2_F *second_transform,
++        float tolerance, ID2D1Geometry **out)
++{
++    ID2D1TransformedGeometry *transformed = NULL;
++    ID2D1PathGeometry1 *path;
++    ID2D1GeometrySink *sink;
++    HRESULT hr;
++
++    *out = NULL;
++    if (first_transform)
++    {
++        if (FAILED(hr = ID2D1Factory1_CreateTransformedGeometry(factory, first, first_transform, &transformed)))
++            return hr;
++        first = (ID2D1Geometry *)transformed;
++    }
++    if (SUCCEEDED(hr = ID2D1Factory1_CreatePathGeometry(factory, &path)))
++    {
++        if (SUCCEEDED(hr = ID2D1PathGeometry1_Open(path, &sink)))
++        {
++            hr = ID2D1Geometry_CombineWithGeometry(first, second, mode, second_transform, tolerance,
++                    (ID2D1SimplifiedGeometrySink *)sink);
++            if (SUCCEEDED(hr)) hr = ID2D1GeometrySink_Close(sink);
++            ID2D1GeometrySink_Release(sink);
++        }
++        if (SUCCEEDED(hr)) *out = (ID2D1Geometry *)path;
++        else ID2D1PathGeometry1_Release(path);
++    }
++    if (transformed) ID2D1TransformedGeometry_Release(transformed);
++    if (FAILED(hr)) FIXME("Failed to combine two shapes with mode %u, %#lx.\n", mode, hr);
++    return hr;
++}
++
++/* The colours from the first stop to the last, as many as there is room for,
++ * the way the compositor's shaders read them: multiplied by their alpha. */
++static HRESULT d2d_compositor_fill_gradient(const D2D1_GRADIENT_STOP *stops, UINT32 count, BOOL premultiplied,
++        DXGI_FORMAT format, void *pixels, size_t size)
++{
++    size_t texel = format == DXGI_FORMAT_R32G32B32A32_FLOAT ? 16 : 4;
++    size_t width = size / texel, i;
++    UINT32 stop = 0, c;
++
++    if (!stops || !count || !pixels || !width) return E_INVALIDARG;
++    if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM
++            && format != DXGI_FORMAT_R32G32B32A32_FLOAT)
++    {
++        FIXME("Unhandled format %#x.\n", format);
++        return E_NOTIMPL;
++    }
++
++    for (i = 0; i < width; ++i)
++    {
++        float position = width > 1 ? (float)i / (width - 1) : 0.0f, from[4], to[4], colour[4], t = 0.0f;
++        const D2D1_GRADIENT_STOP *a, *b;
++
++        while (stop < count && stops[stop].position <= position) ++stop;
++        a = &stops[stop ? stop - 1 : 0];
++        b = &stops[min(stop, count - 1)];
++        if (b->position > a->position) t = (position - a->position) / (b->position - a->position);
++        memcpy(from, &a->color, sizeof(from));
++        memcpy(to, &b->color, sizeof(to));
++        for (c = 0; c < 3 && premultiplied; ++c)
++        {
++            from[c] *= from[3];
++            to[c] *= to[3];
++        }
++        for (c = 0; c < 4; ++c) colour[c] = from[c] + (to[c] - from[c]) * t;
++        for (c = 0; c < 3 && !premultiplied; ++c) colour[c] *= colour[3];
++
++        if (texel == 16) memcpy((float *)pixels + 4 * i, colour, sizeof(colour));
++        else for (c = 0; c < 4; ++c)
++        {
++            unsigned int place = format == DXGI_FORMAT_B8G8R8A8_UNORM && c < 3 ? 2 - c : c;
++
++            ((BYTE *)pixels)[4 * i + place] = min(max(colour[c], 0.0f), 1.0f) * 255.0f + 0.5f;
++        }
++    }
++    return S_OK;
++}
++
+ static HRESULT d2d_compositor_call(IUnknown *iface, unsigned int method, const ULONG_PTR *args)
+ {
+     ID2D1Factory7 *factory = &impl_from_compositor_iface(iface)->ID2D1Factory7_iface;
+     ID2D1Device *device;
+     HRESULT hr;
+ 
++    /* A shape made of two: how, then each with its transformation, the
++     * tolerance and where it goes. */
++    if (method == 4)
++    {
++        float tolerance;
++
++        memcpy(&tolerance, &args[5], sizeof(tolerance));
++        return d2d_compositor_combine((ID2D1Factory1 *)factory, args[0], (ID2D1Geometry *)args[1],
++                (const D2D1_MATRIX_3X2_F *)args[2], (ID2D1Geometry *)args[3], (const D2D1_MATRIX_3X2_F *)args[4],
++                tolerance, (ID2D1Geometry **)args[6]);
++    }
++
++    /* The pixels of a gradient: its stops, how many, then as for a context's
++     * gradients (two colour spaces, precision, what is outside, how colours
++     * mix), the format, the pixels and their size. */
++    if (method == 5)
++        return d2d_compositor_fill_gradient((const D2D1_GRADIENT_STOP *)args[0], args[1],
++                (UINT32)args[7] == D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, (UINT32)args[8],
++                (void *)args[9], (UINT32)args[10]);
++
+     d2d_compositor_log("factory", &IID_d2d_compositor_factory, method, args);
+ 
+     /* A device for a DXGI device: options, the device, and where it goes. */
+@@ -330,9 +431,10 @@ static HRESULT d2d_compositor_call(IUnknown *iface, unsigned int method, const U
+ 
+ #define METHOD(n) \
+ static HRESULT STDMETHODCALLTYPE d2d_compositor_method_##n(IUnknown *iface, ULONG_PTR a, ULONG_PTR b, \
+-        ULONG_PTR c, ULONG_PTR d, ULONG_PTR e, ULONG_PTR f) \
++        ULONG_PTR c, ULONG_PTR d, ULONG_PTR e, ULONG_PTR f, ULONG_PTR g, ULONG_PTR h, ULONG_PTR i, ULONG_PTR j, \
++        ULONG_PTR k, ULONG_PTR l, ULONG_PTR m, ULONG_PTR o, ULONG_PTR p, ULONG_PTR q) \
+ { \
+-    const ULONG_PTR args[] = {a, b, c, d, e, f}; \
++    const ULONG_PTR args[] = {a, b, c, d, e, f, g, h, i, j, k, l, m, o, p, q}; \
+     return d2d_compositor_call(iface, n, args); \
+ }
+ METHOD(3) METHOD(4) METHOD(5) METHOD(6) METHOD(7) METHOD(8) METHOD(9) METHOD(10)
+diff --git a/dlls/d3d11/d3d11_private.h b/dlls/d3d11/d3d11_private.h
+index 8e86fba..8e50963 100644
+--- a/dlls/d3d11/d3d11_private.h
++++ b/dlls/d3d11/d3d11_private.h
+@@ -576,6 +576,9 @@ struct d3d_device
+     IWineDXGIDeviceParent IWineDXGIDeviceParent_iface;
+     ID3D11VideoDevice1 ID3D11VideoDevice1_iface;
+     IUnknown compositor_iface;
++    /* The part of a texture that drawing may change now, see compositor_device_call(). */
++    ID3D11Resource *update_resource;
++    RECT update_rect;
+     IUnknown *outer_unk;
+     LONG refcount;
+ 
+diff --git a/dlls/d3d11/device.c b/dlls/d3d11/device.c
+index 17d7eaf..9f433e4 100644
+--- a/dlls/d3d11/device.c
++++ b/dlls/d3d11/device.c
+@@ -776,27 +776,129 @@ static void STDMETHODCALLTYPE d3d11_device_context_VSSetShader(ID3D11DeviceConte
+             vs ? vs->wined3d_shader : NULL);
+ }
+ 
++/* While WinUI 3's compositor is changing a part of a texture that holds many
++ * pictures, nothing that is drawn or cleared may touch the others: the
++ * program's own drawing (Direct2D's Clear() above all) knows nothing of them. */
++struct update_limit
++{
++    BOOL limited;
++    unsigned int rect_count;
++    RECT rects[WINED3D_MAX_VIEWPORTS];
++    struct wined3d_rasterizer_state *rasterizer_state;
++    struct d3d_rasterizer_state *with_scissor;
++};
++
++static BOOL update_limits_view(struct d3d11_device_context *context, struct d3d_rendertarget_view *view)
++{
++    return context->device->update_resource && view && view->resource == context->device->update_resource;
++}
++
++static void begin_limited_draw(struct d3d11_device_context *context, struct update_limit *limit)
++{
++    struct d3d_rasterizer_state *state;
++    struct wined3d_rendertarget_view *view;
++    D3D11_RASTERIZER_DESC2 desc;
++    unsigned int i;
++    RECT rect;
++
++    limit->limited = FALSE;
++    if (!context->device->update_resource)
++        return;
++
++    wined3d_mutex_lock();
++    if (!(view = wined3d_device_context_get_rendertarget_view(context->wined3d_context, 0))
++            || !update_limits_view(context, wined3d_rendertarget_view_get_parent(view)))
++    {
++        wined3d_mutex_unlock();
++        return;
++    }
++
++    limit->limited = TRUE;
++    limit->with_scissor = NULL;
++    limit->rect_count = ARRAY_SIZE(limit->rects);
++    wined3d_device_context_get_scissor_rects(context->wined3d_context, &limit->rect_count, limit->rects);
++    limit->rasterizer_state = wined3d_device_context_get_rasterizer_state(context->wined3d_context);
++    state = limit->rasterizer_state ? wined3d_rasterizer_state_get_parent(limit->rasterizer_state) : NULL;
++
++    rect = context->device->update_rect;
++    if (state && state->desc.ScissorEnable)
++    {
++        RECT rects[WINED3D_MAX_VIEWPORTS];
++
++        for (i = 0; i < limit->rect_count; ++i)
++        {
++            rects[i].left = max(limit->rects[i].left, rect.left);
++            rects[i].top = max(limit->rects[i].top, rect.top);
++            rects[i].right = max(rects[i].left, min(limit->rects[i].right, rect.right));
++            rects[i].bottom = max(rects[i].top, min(limit->rects[i].bottom, rect.bottom));
++        }
++        if (limit->rect_count)
++            wined3d_device_context_set_scissor_rects(context->wined3d_context, limit->rect_count, rects);
++    }
++    else
++    {
++        if (state)
++        {
++            desc = state->desc;
++        }
++        else
++        {
++            memset(&desc, 0, sizeof(desc));
++            desc.FillMode = D3D11_FILL_SOLID;
++            desc.CullMode = D3D11_CULL_BACK;
++            desc.DepthClipEnable = TRUE;
++        }
++        desc.ScissorEnable = TRUE;
++        if (SUCCEEDED(d3d_rasterizer_state_create(context->device, &desc, &limit->with_scissor)))
++        {
++            wined3d_device_context_set_rasterizer_state(context->wined3d_context, limit->with_scissor->wined3d_state);
++            wined3d_device_context_set_scissor_rects(context->wined3d_context, 1, &rect);
++        }
++    }
++    wined3d_mutex_unlock();
++}
++
++static void end_limited_draw(struct d3d11_device_context *context, struct update_limit *limit)
++{
++    if (!limit->limited)
++        return;
++
++    wined3d_mutex_lock();
++    if (limit->with_scissor)
++        wined3d_device_context_set_rasterizer_state(context->wined3d_context, limit->rasterizer_state);
++    wined3d_device_context_set_scissor_rects(context->wined3d_context, limit->rect_count, limit->rects);
++    wined3d_mutex_unlock();
++    if (limit->with_scissor)
++        ID3D11RasterizerState2_Release(&limit->with_scissor->ID3D11RasterizerState2_iface);
++}
++
+ static void STDMETHODCALLTYPE d3d11_device_context_DrawIndexed(ID3D11DeviceContext4 *iface,
+         UINT index_count, UINT start_index_location, INT base_vertex_location)
+ {
+     struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
++    struct update_limit limit;
+ 
+     TRACE("iface %p, index_count %u, start_index_location %u, base_vertex_location %d.\n",
+             iface, index_count, start_index_location, base_vertex_location);
+ 
++    begin_limited_draw(context, &limit);
+     wined3d_device_context_draw_indexed(context->wined3d_context,
+             base_vertex_location, start_index_location, index_count, 0, 0);
++    end_limited_draw(context, &limit);
+ }
+ 
+ static void STDMETHODCALLTYPE d3d11_device_context_Draw(ID3D11DeviceContext4 *iface,
+         UINT vertex_count, UINT start_vertex_location)
+ {
+     struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
++    struct update_limit limit;
+ 
+     TRACE("iface %p, vertex_count %u, start_vertex_location %u.\n",
+             iface, vertex_count, start_vertex_location);
+ 
++    begin_limited_draw(context, &limit);
+     wined3d_device_context_draw(context->wined3d_context, start_vertex_location, vertex_count, 0, 0);
++    end_limited_draw(context, &limit);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d11_device_context_Map(ID3D11DeviceContext4 *iface, ID3D11Resource *resource,
+@@ -915,28 +1017,34 @@ static void STDMETHODCALLTYPE d3d11_device_context_DrawIndexedInstanced(ID3D11De
+         UINT start_instance_location)
+ {
+     struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
++    struct update_limit limit;
+ 
+     TRACE("iface %p, instance_index_count %u, instance_count %u, start_index_location %u, "
+             "base_vertex_location %d, start_instance_location %u.\n",
+             iface, instance_index_count, instance_count, start_index_location,
+             base_vertex_location, start_instance_location);
+ 
++    begin_limited_draw(context, &limit);
+     wined3d_device_context_draw_indexed(context->wined3d_context, base_vertex_location,
+             start_index_location, instance_index_count, start_instance_location, instance_count);
++    end_limited_draw(context, &limit);
+ }
+ 
+ static void STDMETHODCALLTYPE d3d11_device_context_DrawInstanced(ID3D11DeviceContext4 *iface,
+         UINT instance_vertex_count, UINT instance_count, UINT start_vertex_location, UINT start_instance_location)
+ {
+     struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
++    struct update_limit limit;
+ 
+     TRACE("iface %p, instance_vertex_count %u, instance_count %u, start_vertex_location %u, "
+             "start_instance_location %u.\n",
+             iface, instance_vertex_count, instance_count, start_vertex_location,
+             start_instance_location);
+ 
++    begin_limited_draw(context, &limit);
+     wined3d_device_context_draw(context->wined3d_context, start_vertex_location,
+             instance_vertex_count, start_instance_location, instance_count);
++    end_limited_draw(context, &limit);
+ }
+ 
+ static void STDMETHODCALLTYPE d3d11_device_context_GSSetConstantBuffers(ID3D11DeviceContext4 *iface,
+@@ -1424,6 +1532,7 @@ static void STDMETHODCALLTYPE d3d11_device_context_ClearRenderTargetView(ID3D11D
+     struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+     struct d3d_rendertarget_view *view = unsafe_impl_from_ID3D11RenderTargetView(render_target_view);
+     const struct wined3d_color color = {color_rgba[0], color_rgba[1], color_rgba[2], color_rgba[3]};
++    const RECT *rect = NULL;
+     HRESULT hr;
+ 
+     TRACE("iface %p, render_target_view %p, color_rgba %s.\n",
+@@ -1431,8 +1540,10 @@ static void STDMETHODCALLTYPE d3d11_device_context_ClearRenderTargetView(ID3D11D
+ 
+     if (!view)
+         return;
++    if (update_limits_view(context, view))
++        rect = &context->device->update_rect;
+ 
+-    if (FAILED(hr = wined3d_device_context_clear_rendertarget_view(context->wined3d_context, view->wined3d_view, NULL,
++    if (FAILED(hr = wined3d_device_context_clear_rendertarget_view(context->wined3d_context, view->wined3d_view, rect,
+             WINED3DCLEAR_TARGET, &color, 0.0f, 0)))
+         ERR("Failed to clear view, hr %#lx.\n", hr);
+ }
+@@ -5641,10 +5752,11 @@ static inline struct d3d_device *impl_from_IUnknown(IUnknown *iface)
+ 
+ /* An interface of Microsoft's own, that no header has: WinUI 3's compositor
+  * asks for it when it is given a device to draw with, and falls without it. It
+- * calls method 3 with nothing in it at the start, 6 and 8 with a texture that
+- * it is going to draw on, and 7 when it has: the texture is shared with the
+- * compositor's own device, and has no keyed mutex. What is called is said,
+- * once each. */
++ * calls method 3 with nothing in it at the start; 6 with a texture and the
++ * rectangle of it that is going to be drawn, and 7 when it has been; 8 with a
++ * new texture. The texture is shared with the compositor's own device, and has
++ * no keyed mutex; it holds many pictures, and what is drawn between the two
++ * calls must leave the others as they are. What is called is said, once each. */
+ static const GUID IID_compositor_device =
+         {0x26c5dc23, 0xe49c, 0x4b0a, {0x8f, 0x79, 0xe7, 0xb1, 0xac, 0x80, 0x4d, 0x32}};
+ 
+@@ -5670,7 +5782,7 @@ static ULONG STDMETHODCALLTYPE compositor_device_Release(IUnknown *iface)
+ 
+ void CDECL wine_dxgi_shared_changed(IUnknown *member);
+ 
+-static HRESULT compositor_device_call(unsigned int method, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
++static HRESULT compositor_device_call(struct d3d_device *device, unsigned int method, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
+ {
+     static LONG said;
+ 
+@@ -5678,6 +5790,17 @@ static HRESULT compositor_device_call(unsigned int method, ULONG_PTR a, ULONG_PT
+ 
+     if (!(InterlockedOr(&said, 1 << method) & (1 << method)))
+         FIXME("method %u (%#Ix, %#Ix, %#Ix).\n", method, a, b, c);
++    if ((method == 6 || method == 7) && device->update_resource)
++    {
++        ID3D11Resource_Release(device->update_resource);
++        device->update_resource = NULL;
++    }
++    if (method == 6 && a && b)
++    {
++        device->update_rect = *(const RECT *)b;
++        TRACE("Only %s changes.\n", wine_dbgstr_rect(&device->update_rect));
++        IUnknown_QueryInterface((IUnknown *)a, &IID_ID3D11Resource, (void **)&device->update_resource);
++    }
+     if (method == 7 && a)
+         wine_dxgi_shared_changed((IUnknown *)a);
+     return S_OK;
+@@ -5690,7 +5813,7 @@ static HRESULT compositor_device_call(unsigned int method, ULONG_PTR a, ULONG_PT
+ #define METHOD(n) \
+ static HRESULT STDMETHODCALLTYPE compositor_device_method_##n(IUnknown *iface, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c) \
+ { \
+-    return compositor_device_call(n, a, b, c); \
++    return compositor_device_call(impl_from_compositor_iface(iface), n, a, b, c); \
+ }
+ COMPOSITOR_DEVICE_METHODS
+ #undef METHOD

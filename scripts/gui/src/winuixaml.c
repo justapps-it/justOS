@@ -131,9 +131,16 @@ static int run_copy( WCHAR **dirs, int count )
         if ((find = FindFirstFileW( path, &found )) == INVALID_HANDLE_VALUE) continue;
         do
         {
-            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
             swprintf( from, MAX_PATH, L"%ls\\%ls", dirs[i], found.cFileName );
             swprintf( path, MAX_PATH, L"%ls\\%ls", dirs[0], found.cFileName );
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            {
+                /* The words of each language. */
+                if (_wcsicmp( found.cFileName, L"en-US" )) continue;
+                CreateDirectoryW( path, NULL );
+                wcscat( from, L"\\Microsoft.ui.xaml.dll.mui" );
+                wcscat( path, L"\\Microsoft.ui.xaml.dll.mui" );
+            }
             CopyFileW( from, path, TRUE );
         } while (FindNextFileW( find, &found ));
         FindClose( find );
@@ -141,6 +148,10 @@ static int run_copy( WCHAR **dirs, int count )
     GetModuleFileNameW( NULL, self, MAX_PATH );
     swprintf( copy, MAX_PATH, L"%ls\\winuixaml.exe", dirs[0] );
     swprintf( path, MAX_PATH, L"%ls.manifest", copy );
+    /* The pages of the controls, which a program has in its own resources. */
+    swprintf( from, MAX_PATH, L"%ls\\Microsoft.UI.Xaml.Controls.pri", dirs[0] );
+    swprintf( cmdline, MAX_PATH, L"%ls\\resources.pri", dirs[0] );
+    CopyFileW( from, cmdline, FALSE );
     if (!write_manifest( dirs, count, path ) || !CopyFileW( self, copy, FALSE )) return 3;
     swprintf( cmdline, 2 * MAX_PATH, L"\"%ls\"", copy );
     if (!CreateProcessW( copy, cmdline, NULL, NULL, TRUE, 0, NULL, dirs[0], &si, &pi )) return 4;
@@ -174,7 +185,7 @@ static void try_controls( void *reader )
         L"GridView", L"ScrollViewer", L"FontIcon Glyph='a'", L"SymbolIcon Symbol='Save'", L"HyperlinkButton Content='a'",
         L"Image Source='ms-appx:///none.png'", L"Pivot", L"Frame", L"ItemsControl", L"DatePicker", L"CalendarView", L"Canvas",
         L"Viewbox", L"Path Data='M 0,0 L 10,10'", L"Ellipse Fill='Red'", L"MediaPlayerElement", L"SwapChainPanel", L"CommandBar",
-        L"ProgressRing", L"NavigationView", L"InfoBar", L"NumberBox", L"TreeView", L"TabView", L"SettingsCard",
+        L"ProgressRing", L"NavigationView", L"InfoBar", L"NumberBox", L"TreeView", L"TabView",
     };
     WCHAR xaml[512];
     void *content;
@@ -193,6 +204,49 @@ static void try_controls( void *reader )
     fflush( stdout );
 }
 
+/* The Application of a program: Windows' own with one thing added, as the
+ * tools of Microsoft write it for every program: the types of the controls
+ * that are not in XAML itself, which the pictures of the others name too. */
+static void *app_inner, *app_types, *app_instance;
+
+static HRESULT WINAPI app_QueryInterface( void *iface, REFIID iid, void **out )
+{
+    static const GUID types = { 0xa96251f0, 0x2214, 0x5d53, { 0x87, 0x46, 0xce, 0x99, 0xa2, 0x59, 0x3c, 0xd7 } };
+    static const GUID inspectable = { 0xaf86e2e0, 0xb12d, 0x4c6a, { 0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90 } };
+
+    *out = NULL;
+    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &inspectable ))
+    {
+        *out = iface;
+        return S_OK;
+    }
+    if (IsEqualGUID( iid, &types ) && app_types) return IUnknown_QueryInterface( (IUnknown *)app_types, iid, out );
+    if (!app_inner) return E_NOINTERFACE;
+    return IUnknown_QueryInterface( (IUnknown *)app_inner, iid, out );
+}
+static HRESULT WINAPI app_GetIids( void *iface, ULONG *count, void **iids ) { *count = 0; *iids = NULL; return S_OK; }
+static HRESULT WINAPI app_GetRuntimeClassName( void *iface, HSTRING *name ) { *name = str( L"winuixaml.App" ); return S_OK; }
+static HRESULT WINAPI app_GetTrustLevel( void *iface, int *level ) { *level = 0; return S_OK; }
+static ULONG WINAPI fn_AddRef( void *iface );
+static ULONG WINAPI fn_Release( void *iface );
+static void *app_vtbl[] = { app_QueryInterface, fn_AddRef, fn_Release, app_GetIids, app_GetRuntimeClassName, app_GetTrustLevel };
+static void **app_outer = app_vtbl;
+
+/* What a program has in its App.xaml: <XamlControlsResources/>. */
+static void add_controls(void)
+{
+    void *app, *resources = NULL, *list = NULL, *controls = NULL, *dictionary;
+
+    if (!(app = query( app_instance, L"{06a8f4e7-1146-55af-820d-ebd55643b021}", "IApplication" ))) return;
+    said( "its Resources", CALL( app, 6, &resources ) );
+    if (!resources) return;
+    said( "their MergedDictionaries", CALL( resources, 8, &list ) );
+    said( "new XamlControlsResources", RoActivateInstance( str( L"Microsoft.UI.Xaml.Controls.XamlControlsResources" ),
+                                                           (IInspectable **)&controls ) );
+    if ((dictionary = query( controls, L"{1b690975-a710-5783-a6e1-15836f6186c2}", "IResourceDictionary" )) && list)
+        said( "Append", CALL( list, 13, dictionary ) );
+}
+
 static HRESULT WINAPI open_window( void *iface )
 {
     static const WCHAR page[] =
@@ -206,6 +260,7 @@ static HRESULT WINAPI open_window( void *iface )
     BOOL has_mica = !!getenv( "WX_MICA" );
     WCHAR xaml[2048];
 
+    add_controls();
     if (!(factory_ = factory( L"Microsoft.UI.Xaml.Window", L"{f0441536-afef-5222-918f-324a9b2dec75}" ))) return S_OK;
     said( "new Window", CALL( factory_, 6, NULL, &inner, &window ) );
     if (!(window = query( window, L"{61f0ec79-5d52-56b5-86fb-40fa4af288b0}", "IWindow" ))) return S_OK;
@@ -238,11 +293,16 @@ static void **start_handler = started_vtbl, **open_handler = open_vtbl;
 
 static HRESULT WINAPI started( void *iface, void *params )
 {
-    void *factory_, *inner = NULL, *app = NULL, *queue = NULL;
+    void *factory_, *queue = NULL;
     boolean queued = FALSE;
 
     if ((factory_ = factory( L"Microsoft.UI.Xaml.Application", L"{9fd96657-5294-5a65-a1db-4fea143597da}" )))
-        said( "new Application", CALL( factory_, 6, NULL, &inner, &app ) );
+        said( "new Application", CALL( factory_, 6, &app_outer, &app_inner, &app_instance ) );
+    if ((factory_ = factory( L"Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider",
+                             L"{2d7eb3fd-ecdb-5084-b7e0-12f9598381ef}" )))
+        said( "Initialize", CALL( factory_, 6 ) );
+    said( "new XamlControlsXamlMetaDataProvider",
+          RoActivateInstance( str( L"Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider" ), (IInspectable **)&app_types ) );
     if ((factory_ = factory( L"Microsoft.UI.Dispatching.DispatcherQueue", L"{cd3382ea-a455-5124-b63a-ca40d34ca23c}" )))
         said( "its queue", CALL( factory_, 6, &queue ) );
     if (queue) said( "TryEnqueue", CALL( queue, 7, &open_handler, &queued ) );

@@ -1,7 +1,9 @@
 # A window of WinUI 3 with XAML (scripts/gui/src/winuixaml.c), with Microsoft's
-# libraries as PowerToys brings them: a blue page, a text, a coloured box and a
-# button.
+# libraries as PowerToys brings them: a blue page, a text, a coloured box, a
+# button and a box to write in, whose words are in a file beside the library
+# (scripts/gui/src/muitest.c).
 # download winuixaml.exe cc:scripts/gui/src/winuixaml.c
+# download muitest.exe cc:scripts/gui/src/muitest.c
 # download xi/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.interactiveexperiences/2.7.0/microsoft.windowsappsdk.interactiveexperiences.2.7.0.nupkg
 # download xf/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.0/microsoft.windowsappsdk.foundation.2.7.0.nupkg
 # download xw/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.winui/2.7.0/microsoft.windowsappsdk.winui.2.7.0.nupkg
@@ -11,9 +13,10 @@ serial export WINEDEBUG=-all
 serial cd sys:/usr/lib/wine
 serial ./wine64 wineboot --init
 wait 120
+serial ./wine64 'Z:\home\muitest.exe' 'Z:\home\xw\runtimes-framework\win-x64\native\Microsoft.ui.xaml.dll' 5036 Paste
+wait 30
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
-serial export WX_NOBOX=1
 serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,fixme+all ./wine64 'Z:\home\winuixaml.exe' 'Z:\home\xi\runtimes-framework\win-x64\native' 'Z:\home\xf\runtimes-framework\win-x64\native' 'Z:\home\xw\runtimes-framework\win-x64\native' 2>/home/wx.log | cat" &
 until 300 window-shown
