@@ -1,0 +1,346 @@
+winewayland-window-takes-files
+
+Files dragged from another program can be dropped on a window: the driver had
+no answer to wl_data_device's events. As with winex11 the window's own thread
+gives them to user32, that calls the OLE drop target or sends WM_DROPFILES.
+
+And a program whose tray icon is pressed may bring a window to the front, as
+its menu needs for the keys: the press comes through explorer.exe, and the
+server refused all but the first time.
+
+diff --git a/dlls/winewayland.drv/wayland_data_device.c b/dlls/winewayland.drv/wayland_data_device.c
+index 4683025..458d2a8 100644
+--- a/dlls/winewayland.drv/wayland_data_device.c
++++ b/dlls/winewayland.drv/wayland_data_device.c
+@@ -30,6 +30,7 @@
+ #include <unistd.h>
+ 
+ #include "waylanddrv.h"
++#include "shlobj.h"
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(clipboard);
+@@ -660,24 +661,257 @@ static void data_device_data_offer(void *data, struct wl_data_device *wl_data_de
+     wayland_data_offer_create(wl_data_offer);
+ }
+ 
++/* Files dragged from another program. Their events come to the thread that
++ * reads those of the display; the drop targets are to be called in the thread
++ * of their window, which takes what happened from here (WM_WAYLAND_DRAG). */
++static struct
++{
++    pthread_mutex_t mutex;
++    HWND hwnd;                    /* the window they are over */
++    struct wl_data_offer *offer;
++    struct format_entry *entries; /* what is dragged, until the window has it */
++    size_t entries_size;
++    POINT pos;                    /* on the screen */
++    BOOL moved, dropped, left;    /* what the window has not heard of */
++    BOOL posted;
++} drag = { .mutex = PTHREAD_MUTEX_INITIALIZER };
++
++static WCHAR *dos_name_from_uri(const char *uri, size_t len)
++{
++    static const char scheme[] = "file://";
++    char *path, *out;
++    const char *end = uri + len;
++    WCHAR *ret = NULL;
++
++    if (len < sizeof(scheme) - 1 || strncasecmp(uri, scheme, sizeof(scheme) - 1)) return NULL;
++    uri += sizeof(scheme) - 1;
++    while (uri < end && *uri != '/') uri++; /* the host */
++    if (uri == end || !(path = malloc(end - uri + 1))) return NULL;
++
++    for (out = path; uri < end; uri++)
++    {
++        unsigned int c;
++        if (*uri == '%' && end - uri > 2 && sscanf(uri + 1, "%2x", &c) == 1 && c)
++        {
++            *out++ = c;
++            uri += 2;
++        }
++        else *out++ = *uri;
++    }
++    *out = 0;
++    if (ntdll_get_dos_file_name(path, &ret, FILE_OPEN)) ret = NULL;
++    TRACE("%s -> %s\n", debugstr_a(path), debugstr_w(ret));
++    free(path);
++    return ret;
++}
++
++/* The files of a text/uri-list as CF_HDROP, for NtUserDragDropCall. */
++static struct format_entry *drop_files_from_uri_list(const char *list, size_t len, size_t *ret_size)
++{
++    const size_t head = offsetof(struct format_entry, data) + sizeof(DROPFILES);
++    const char *line = list, *end = list + len, *next;
++    size_t size = head + sizeof(WCHAR), count;
++    struct format_entry *entry, *bigger;
++    DROPFILES *drop;
++    WCHAR *name;
++
++    if (!(entry = calloc(1, size + 8))) return NULL;
++    for (; line < end; line = next)
++    {
++        for (count = 0; line + count < end && line[count] != '\r' && line[count] != '\n'; count++) ;
++        for (next = line + count; next < end && (*next == '\r' || *next == '\n'); next++) ;
++        if (!(name = dos_name_from_uri(line, count))) continue;
++        count = (wcslen(name) + 1) * sizeof(WCHAR);
++        if ((bigger = realloc(entry, size + count + 8)))
++        {
++            /* The list ends with an empty name. */
++            entry = bigger;
++            memcpy((char *)entry + size - sizeof(WCHAR), name, count);
++            memset((char *)entry + size - sizeof(WCHAR) + count, 0, sizeof(WCHAR) + 8);
++            size += count;
++        }
++        free(name);
++    }
++    if (size == head + sizeof(WCHAR))
++    {
++        free(entry);
++        return NULL;
++    }
++
++    drop = (DROPFILES *)entry->data;
++    drop->pFiles = sizeof(*drop);
++    drop->fWide = TRUE;
++    entry->format = CF_HDROP;
++    entry->size = size - offsetof(struct format_entry, data);
++    /* Entries are aligned to 8 bytes. */
++    *ret_size = (size + 7) & ~(size_t)7;
++    return entry;
++}
++
++static BOOL drag_position(HWND hwnd, wl_fixed_t x, wl_fixed_t y, POINT *pos)
++{
++    struct wayland_win_data *data;
++    BOOL ret = FALSE;
++
++    if (!(data = wayland_win_data_get(hwnd))) return FALSE;
++    if (data->wayland_surface)
++    {
++        pos->x = wl_fixed_to_double(x);
++        pos->y = wl_fixed_to_double(y);
++        *pos = map_point_from_surface(data->wayland_surface, *pos);
++        pos->x += data->wayland_surface->window.rect.left;
++        pos->y += data->wayland_surface->window.rect.top;
++        ret = TRUE;
++    }
++    wayland_win_data_release(data);
++    return ret;
++}
++
++/* With the mutex held. */
++static void drag_tell_window(void)
++{
++    if (!drag.posted) drag.posted = NtUserPostMessage(drag.hwnd, WM_WAYLAND_DRAG, 0, 0);
++}
++
++static void drag_forget_offer(void)
++{
++    if (drag.offer) wayland_data_offer_destroy(wl_data_offer_get_user_data(drag.offer));
++    drag.offer = NULL;
++}
++
++/**********************************************************************
++ *          wayland_window_drag
++ *
++ * What was dragged over a window, in the thread of that window.
++ */
++void wayland_window_drag(HWND hwnd)
++{
++    struct format_entry *entries;
++    BOOL moved, dropped, left;
++    size_t size;
++    POINT pos;
++
++    pthread_mutex_lock(&drag.mutex);
++    if (drag.hwnd != hwnd)
++    {
++        pthread_mutex_unlock(&drag.mutex);
++        return;
++    }
++    entries = drag.entries;
++    size = drag.entries_size;
++    pos = drag.pos;
++    moved = drag.moved;
++    dropped = drag.dropped;
++    left = drag.left;
++    drag.entries = NULL;
++    drag.moved = drag.dropped = drag.left = drag.posted = FALSE;
++    pthread_mutex_unlock(&drag.mutex);
++
++    TRACE("hwnd %p entries %p pos %s moved %d dropped %d left %d\n",
++          hwnd, entries, wine_dbgstr_point(&pos), moved, dropped, left);
++
++    if (entries)
++        NtUserMessageCall(0, WINE_DRAG_DROP_ENTER, size, (LPARAM)entries, NULL, NtUserDragDropCall, FALSE);
++    free(entries);
++    if (moved || dropped)
++    {
++        LPARAM lparam = MAKELONG(pos.x, pos.y);
++        NtUserMessageCall(hwnd, WINE_DRAG_DROP_DRAG, lparam, DROPEFFECT_COPY, NULL, NtUserDragDropCall, FALSE);
++        /* A target says what it does with them only when they move over it. */
++        if (dropped)
++        {
++            NtUserMessageCall(hwnd, WINE_DRAG_DROP_DRAG, lparam, DROPEFFECT_COPY, NULL, NtUserDragDropCall, FALSE);
++            NtUserMessageCall(hwnd, WINE_DRAG_DROP_DROP, 0, 0, NULL, NtUserDragDropCall, FALSE);
++        }
++    }
++    if (left) NtUserMessageCall(0, WINE_DRAG_DROP_LEAVE, 0, 0, NULL, NtUserDragDropCall, FALSE);
++}
++
+ static void data_device_enter(void *data, struct wl_data_device *wl_data_device,
+                               uint32_t serial, struct wl_surface *wl_surface,
+                               wl_fixed_t x_w, wl_fixed_t y_w,
+                               struct wl_data_offer *wl_data_offer)
+ {
++    static const char uri_list[] = "text/uri-list";
++    struct wayland_data_offer *offer;
++    struct format_entry *entries = NULL;
++    size_t size, entries_size = 0;
++    POINT pos = {0};
++    HWND hwnd;
++    char *list;
++    int fd;
++
++    if (!wl_data_offer) return;
++    offer = wl_data_offer_get_user_data(wl_data_offer);
++    hwnd = wl_surface ? wl_surface_get_user_data(wl_surface) : 0;
++
++    if (hwnd && drag_position(hwnd, x_w, y_w, &pos) &&
++        string_array_contains(&offer->types, uri_list) &&
++        (fd = wayland_data_offer_get_import_fd(offer, uri_list)) >= 0)
++    {
++        if ((list = read_all(fd, &size)))
++            entries = drop_files_from_uri_list(list, size, &entries_size);
++        free(list);
++        close(fd);
++    }
++    TRACE("hwnd %p pos %s entries %p\n", hwnd, wine_dbgstr_point(&pos), entries);
++    wl_data_offer_accept(wl_data_offer, serial, entries ? uri_list : NULL);
++    wl_display_flush(process_wayland.wl_display);
++
++    pthread_mutex_lock(&drag.mutex);
++    drag_forget_offer();
++    free(drag.entries);
++    drag.offer = wl_data_offer;
++    drag.hwnd = entries ? hwnd : 0;
++    drag.entries = entries;
++    drag.entries_size = entries_size;
++    drag.pos = pos;
++    drag.moved = TRUE;
++    drag.dropped = drag.left = drag.posted = FALSE;
++    if (entries) drag_tell_window();
++    pthread_mutex_unlock(&drag.mutex);
+ }
+ 
+ static void data_device_leave(void *data, struct wl_data_device *wl_data_device)
+ {
++    pthread_mutex_lock(&drag.mutex);
++    drag_forget_offer();
++    if (drag.hwnd)
++    {
++        drag.left = TRUE;
++        drag_tell_window();
++    }
++    pthread_mutex_unlock(&drag.mutex);
+ }
+ 
+ static void data_device_motion(void *data, struct wl_data_device *wl_data_device,
+                                uint32_t time, wl_fixed_t x_w, wl_fixed_t y_w)
+ {
++    HWND hwnd;
++    POINT pos;
++
++    pthread_mutex_lock(&drag.mutex);
++    hwnd = drag.hwnd;
++    pthread_mutex_unlock(&drag.mutex);
++    if (!hwnd || !drag_position(hwnd, x_w, y_w, &pos)) return;
++
++    pthread_mutex_lock(&drag.mutex);
++    drag.pos = pos;
++    drag.moved = TRUE;
++    drag_tell_window();
++    pthread_mutex_unlock(&drag.mutex);
+ }
+ 
+ static void data_device_drop(void *data, struct wl_data_device *wl_data_device)
+ {
++    pthread_mutex_lock(&drag.mutex);
++    drag_forget_offer();
++    if (drag.hwnd)
++    {
++        drag.dropped = TRUE;
++        drag_tell_window();
++    }
++    pthread_mutex_unlock(&drag.mutex);
+ }
+ 
+ static void data_device_selection(void *data, struct wl_data_device *wl_data_device,
+diff --git a/dlls/winewayland.drv/wayland_systray.c b/dlls/winewayland.drv/wayland_systray.c
+index 54bc1e2..2f97e1d 100644
+--- a/dlls/winewayland.drv/wayland_systray.c
++++ b/dlls/winewayland.drv/wayland_systray.c
+@@ -176,6 +176,8 @@ static void tray_icon_handle_press(void *user_data, struct justos_tray_icon_v1 *
+     input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE_NOCOALESCE;
+     NtUserSendHardwareInput(0, 0, &input, 0);
+ 
++    NtUserPostMessage(press.owner, WM_WAYLAND_ICON_PRESSED, 0, 0);
++
+     /* A double click is a second press after a whole first one. */
+     if (!notify_owner(&press, clicks % 2 ? msg : msg + WM_LBUTTONDBLCLK - WM_LBUTTONDOWN, pos))
+     {
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 7d28d96..3806b15 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -76,6 +76,8 @@ enum wayland_window_message
+     WM_WAYLAND_MOVED,
+     WM_WAYLAND_LOST_FOCUS,
+     WM_WAYLAND_CANCEL,
++    WM_WAYLAND_DRAG,
++    WM_WAYLAND_ICON_PRESSED,
+ };
+ 
+ enum wayland_surface_config_state
+@@ -477,6 +479,7 @@ void wayland_text_input_deinit(void);
+  */
+ 
+ void wayland_data_device_init(void);
++void wayland_window_drag(HWND hwnd);
+ 
+ /**********************************************************************
+  *          Helpers
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 423dbbd..9d28c48 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -32,6 +32,7 @@
+ #include "waylanddrv.h"
+ 
+ #include "wine/debug.h"
++#include "wine/server.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(waylanddrv);
+ 
+@@ -906,6 +907,19 @@ LRESULT WAYLAND_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+     case WM_WAYLAND_CANCEL:
+         wayland_window_lost_focus(hwnd, TRUE);
+         return 0;
++    case WM_WAYLAND_ICON_PRESSED:
++        /* The user turned to the program, that may have no window with the
++         * keyboard: it can bring one to the front for the menu of its icon. */
++        SERVER_START_REQ( set_user_input_time )
++        {
++            req->set = 1;
++            wine_server_call( req );
++        }
++        SERVER_END_REQ;
++        return 0;
++    case WM_WAYLAND_DRAG:
++        wayland_window_drag(hwnd);
++        return 0;
+     default:
+         FIXME("got window msg %x hwnd %p wp %lx lp %lx\n", msg, hwnd, (long)wp, lp);
+         return 0;

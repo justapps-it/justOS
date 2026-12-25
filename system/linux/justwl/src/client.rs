@@ -305,6 +305,8 @@ enum Data {
     /// decoration belongs to.
     Surface(u32),
     Source(Vec<String>),
+    /// A data offer of files carried over a window: their list.
+    Files(Arc<String>),
     /// The monitor a wl_output is: 0 the primary.
     Monitor(usize),
 }
@@ -648,7 +650,37 @@ struct Client {
     buttons: Vec<u32>,
     outside: bool,
     clip: Clip,
+    drag: Option<Drag>,
     dead: bool,
+}
+
+/// Files carried with the pointer over one of the client's surfaces.
+struct Drag {
+    /// The surface they are over.
+    surface: u32,
+    /// What the client heard of them: its data devices, each with its offer.
+    offers: Vec<(u32, u32)>,
+    /// The client takes them (`None`: it has not said yet).
+    accepted: Option<bool>,
+    /// They were let go: the client hears of it once it said that.
+    dropped: bool,
+}
+
+/// Paths as a `text/uri-list`.
+fn uri_list(paths: &[String]) -> String {
+    let mut list = String::new();
+    for p in paths {
+        list.push_str("file://");
+        for &b in p.as_bytes() {
+            if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+                list.push(b as char);
+            } else {
+                list.push_str(&format!("%{b:02X}"));
+            }
+        }
+        list.push_str("\r\n");
+    }
+    list
 }
 
 /// The selection (the clipboard), between this client and justOS.
@@ -703,6 +735,8 @@ fn put(text: &str, types: Vec<String>, from: &Arc<Inbox>) -> u64 {
     serial
 }
 
+/// What files carried over a window are offered as.
+const FILES_TYPE: &str = "text/uri-list";
 /// Text types a data source may offer, the best first; ours are all UTF-8.
 const TEXT_TYPES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
 /// How long after a window lost the focus its client is told, if no other
@@ -748,6 +782,7 @@ fn client(sock: UnixStream, pid: u32, inbox: Arc<Inbox>, name: &str) -> Client {
         buttons: Vec::new(),
         outside: false,
         clip: Clip { told: 0, source: None, own: Arc::new(AtomicU64::new(0)), text: Arc::new(String::new()), next_id: 0xff00_0000 },
+        drag: None,
         dead: false,
     }
 }
@@ -1119,13 +1154,27 @@ impl Client {
                 self.set_selection(source);
             }
             (Iface::DataDevice, 2) => self.destroyed(obj),
+            (Iface::DataOffer, 0) => {
+                let (_serial, mime) = (a.uint(), a.text());
+                self.drag_answer(obj, !mime.is_empty());
+            }
+            // Justos keeps the files where they are: always a copy.
+            (Iface::DataOffer, 4) => {
+                let (actions, _preferred) = (a.uint(), a.uint());
+                self.out.event(obj, 2).uint(actions & 1);
+            }
             (Iface::DataOffer, 1) => {
                 let mime = a.text();
                 let Some(fd) = a.fd() else {
                     self.dead = true;
                     return;
                 };
-                if !TEXT_TYPES.contains(&mime.as_str()) {
+                if let Some(Obj { data: Data::Files(list), .. }) = self.objs.get(&obj) {
+                    let list = if mime == FILES_TYPE { list.clone() } else { Arc::default() };
+                    std::thread::spawn(move || {
+                        sys::write_all(fd.as_raw_fd(), list.as_bytes(), CLIP_TIME);
+                    });
+                } else if !TEXT_TYPES.contains(&mime.as_str()) {
                     // From who made the copy, if it is still the last one;
                     // else the end of the descriptor says there is nothing.
                     let from = copied().as_ref().filter(|c| c.serial == self.clip.told && c.types.contains(&mime)).and_then(|c| c.from.upgrade());
@@ -1973,6 +2022,9 @@ impl Client {
         if self.pointer.is_some_and(|p| p.0 == id || p.1 == id) {
             self.pointer = None;
         }
+        if self.drag.as_ref().is_some_and(|d| d.surface == id) {
+            self.drag_leaves();
+        }
         if let Some(t) = root.filter(|&t| t != id) {
             self.compose(t, None);
         }
@@ -2724,6 +2776,9 @@ impl Client {
                     }
                 }
             }
+            Input::Drop(x, y, wb::DROP_OVER) => self.drag_over(t, x, y),
+            Input::Drop(_, _, wb::DROP_DONE) => self.drag_done(),
+            Input::Drop(..) => self.drag_leaves(),
             Input::Cancel => {
                 self.dismiss_popups(t);
                 for (p, v) in self.objects_of(Iface::Placement) {
@@ -2887,6 +2942,68 @@ impl Client {
         }
     }
 
+    /// A new data offer, told to data device `dev`.
+    fn new_offer(&mut self, dev: u32, version: u32, data: Data) -> u32 {
+        let id = self.clip.next_id;
+        self.clip.next_id = if id == u32::MAX { 0xff00_0000 } else { id + 1 };
+        self.objs.insert(id, Obj { iface: Iface::DataOffer, version, data });
+        self.out.event(dev, 0).uint(id);
+        id
+    }
+
+    /// Files are carried over toplevel `t`, at (x, y): as in any drag of
+    /// Wayland's, whose source is justOS.
+    fn drag_over(&mut self, t: u32, x: i32, y: i32) {
+        let Some((s, lx, ly)) = self.hit(t, x, y) else { return self.drag_leaves() };
+        if let Some(d) = self.drag.as_ref().filter(|d| d.surface == s && !d.dropped) {
+            for &(dev, _) in &d.offers {
+                self.out.event(dev, 3).uint(now()).fixed(lx).fixed(ly);
+            }
+            return;
+        }
+        self.drag_leaves();
+        let list = Arc::new(uri_list(&bridge::drop_get(self.handle_of(t))));
+        let serial = self.next_serial();
+        let mut offers = Vec::new();
+        for (dev, ver) in self.objects_of(Iface::DataDevice) {
+            let id = self.new_offer(dev, ver, Data::Files(list.clone()));
+            self.out.event(id, 0).string(FILES_TYPE);
+            if ver >= 3 {
+                self.out.event(id, 1).uint(1);
+            }
+            self.out.event(dev, 1).uint(serial).object(s).fixed(lx).fixed(ly).object(id);
+            offers.push((dev, id));
+        }
+        self.drag = Some(Drag { surface: s, offers, accepted: None, dropped: false });
+    }
+
+    fn drag_leaves(&mut self) {
+        for (dev, _) in self.drag.take().map_or(Vec::new(), |d| d.offers) {
+            self.out.event(dev, 2);
+        }
+    }
+
+    /// The files were let go: the client has them if it said it takes them.
+    fn drag_done(&mut self) {
+        match self.drag.as_mut() {
+            Some(d) if d.accepted.is_none() => d.dropped = true,
+            Some(d) if d.accepted == Some(true) => {
+                for (dev, _) in self.drag.take().map_or(Vec::new(), |d| d.offers) {
+                    self.out.event(dev, 4);
+                }
+            }
+            _ => self.drag_leaves(),
+        }
+    }
+
+    fn drag_answer(&mut self, offer: u32, takes: bool) {
+        let Some(d) = self.drag.as_mut().filter(|d| d.offers.iter().any(|o| o.1 == offer)) else { return };
+        d.accepted = Some(takes);
+        if d.dropped {
+            self.drag_done();
+        }
+    }
+
     /// Follows justOS's clipboard: a new copy cancels the client's source,
     /// and is offered to it, with the keyboard or not: Wine keeps the
     /// clipboard in its desktop process (explorer.exe), which has no window.
@@ -2925,10 +3042,7 @@ impl Client {
                 self.out.event(dev, 5).object(0);
                 continue;
             }
-            let id = self.clip.next_id;
-            self.clip.next_id = if id == u32::MAX { 0xff00_0000 } else { id + 1 };
-            self.objs.insert(id, Obj { iface: Iface::DataOffer, version: ver, data: Data::None });
-            self.out.event(dev, 0).uint(id);
+            let id = self.new_offer(dev, ver, Data::None);
             for t in &types {
                 self.out.event(id, 0).string(t);
             }
@@ -3724,6 +3838,51 @@ mod tests {
         assert_eq!(s.pixel_scale(), 2);
         s.view_dst = Some((40, 4));
         assert_eq!(s.pixel_scale(), 1);
+    }
+
+    /// Files carried over a window and let go on it.
+    #[test]
+    fn files_dropped_on_a_window() {
+        use justdk::wlbridge as wb;
+        assert_eq!(uri_list(&["/home/a b.txt".into(), "/è".into()]), "file:///home/a%20b.txt\r\nfile:///%C3%A8\r\n");
+        let mut c = wine();
+        c.add(20, Iface::DataDevice, 3, Data::None);
+        toplevel(&mut c, 10);
+        show(&mut c, 10);
+        events(&mut c);
+        let kinds = |c: &mut Client| events(c).into_iter().map(|e| (e.0, e.1)).collect::<Vec<_>>();
+        let id = 0xff00_0000u32;
+        c.input(10, Input::Drop(30, 40, wb::DROP_OVER));
+        assert_eq!(kinds(&mut c), [(20, 0), (id, 0), (id, 1), (20, 1)], "an offer comes in");
+        c.input(10, Input::Drop(31, 40, wb::DROP_OVER));
+        let moved = events(&mut c);
+        assert_eq!((moved[0].1, &moved[0].2[1..]), (3, &[31 * 256, 40 * 256][..]));
+        // Let go before it answered: it hears of it when it does.
+        c.input(10, Input::Drop(31, 40, wb::DROP_DONE));
+        assert!(events(&mut c).is_empty());
+        let (r, w) = sys::transfer_pipe().unwrap();
+        let mut body = 1u32.to_le_bytes().to_vec();
+        body.extend(14u32.to_le_bytes());
+        body.extend(b"text/uri-list\0\0\0");
+        c.request(id, 0, &mut Args::new(&body, &mut VecDeque::new()));
+        assert_eq!(kinds(&mut c), [(20, 4)], "dropped");
+        c.request(id, 1, &mut Args::new(&body[4..], &mut VecDeque::from([w])));
+        let (mut r, mut got) = (std::fs::File::from(r), Vec::new());
+        // The end read here does not wait: until the writer is done.
+        while std::io::Read::read_to_end(&mut r, &mut got).is_err() {
+            std::thread::yield_now();
+        }
+        assert_eq!(String::from_utf8(got).unwrap(), "file:///home/a%20b.txt\r\nfile:///home/%C3%A8.png\r\n");
+        // Another drag, that the client does not take; and one that goes.
+        c.input(10, Input::Drop(30, 40, wb::DROP_OVER));
+        send(&mut c, id + 1, 0, &[1, 0]);
+        events(&mut c);
+        c.input(10, Input::Drop(30, 40, wb::DROP_DONE));
+        assert_eq!(kinds(&mut c), [(20, 2)]);
+        c.input(10, Input::Drop(30, 40, wb::DROP_OVER));
+        events(&mut c);
+        c.input(10, Input::Drop(0, 0, wb::DROP_LEFT));
+        assert_eq!((kinds(&mut c), c.drag.is_none()), (vec![(20, 2)], true));
     }
 
     /// An image copied in one program and pasted in another: offered with

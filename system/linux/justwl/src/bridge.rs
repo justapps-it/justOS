@@ -33,6 +33,9 @@ pub enum Input {
     Moved(i32, i32, u32),
     /// A press beside the window while a menu of its is open.
     Cancel,
+    /// Files are carried over it, at (x, y), or let go, or gone
+    /// (`wb::DROP_*`).
+    Drop(i32, i32, u64),
     /// A press on a tray icon: the button, how many in a row, and where on
     /// the screen.
     Tray(u32, u32, i32, i32),
@@ -155,6 +158,14 @@ fn call(req: u64, w: &mut [u64; 8]) -> i64 {
             w[2] = made(|c| c.0 == wb::CLIP_SET) as u64;
             0
         }
+        // Two files are carried over any window.
+        wb::DROP_GET => {
+            let list = b"/home/a b.txt\0/home/\xc3\xa8.png\0";
+            // SAFETY: the caller's buffer, as long as it says.
+            let buf = unsafe { std::slice::from_raw_parts_mut(w[1] as *mut u8, w[2] as usize) };
+            buf[..list.len()].copy_from_slice(list);
+            list.len() as i64
+        }
         wb::SHEET | wb::TRAY if w[0] == 0 => 100 + made(|c| matches!(c.0, wb::SHEET | wb::TRAY) && c.1[0] == 0),
         wb::SHEET | wb::TRAY => w[0] as i64,
         wb::INFO => {
@@ -213,6 +224,7 @@ fn route(e: Event) {
         wb::EV_RESTORE => Input::Restore,
         wb::EV_MOVED => Input::Moved(a, b, e.c as u32),
         wb::EV_CANCEL => Input::Cancel,
+        wb::EV_DROP => Input::Drop(a, b, e.c),
         wb::EV_TRAY => Input::Tray(e.a as u32, e.b as u32, e.c as u32 as i32, (e.c >> 32) as u32 as i32),
         _ => return,
     };
@@ -453,6 +465,24 @@ pub fn clip_get() -> (String, u64) {
         buf = vec![0u8; n.min(wb::CLIP_MAX as usize)];
     }
     (String::new(), 0)
+}
+
+/// The files carried over window `handle`: their paths.
+pub fn drop_get(handle: u64) -> Vec<String> {
+    let mut buf = vec![0u8; 16 << 10];
+    for _ in 0..3 {
+        let mut a = [handle, buf.as_mut_ptr() as u64, buf.len() as u64, 0, 0, 0, 0, 0];
+        let r = call(wb::DROP_GET, &mut a);
+        if r < 0 {
+            break;
+        }
+        let n = r as usize;
+        if n <= buf.len() {
+            return buf[..n].split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect();
+        }
+        buf = vec![0u8; n];
+    }
+    Vec::new()
 }
 
 /// Puts text on justOS's clipboard: the number of that copy.

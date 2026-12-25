@@ -2868,12 +2868,10 @@ impl Desktop {
         let Some(id) = carry.over else { return };
         let Some(win) = self.window_mut(id) else { return };
         let body = win.body();
+        let taken = if body.contains(x, y) { win.app.drop_files(&carry.paths, x - body.x, y - body.y, body) } else { None };
         let _ = win.app.drop_over(None, &carry.paths, body);
         l.damage(win.bounds());
-        if !body.contains(x, y) {
-            return;
-        }
-        if let Some(action) = win.app.drop_files(&carry.paths, x - body.x, y - body.y, body) {
+        if let Some(action) = taken {
             if id != carry.from && self.focused() != Some(id) {
                 self.raise(l, id);
             }

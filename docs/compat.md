@@ -157,7 +157,7 @@ programma disegna.
 | `xdg_wm_base` | finestre (`xdg_toplevel`: titolo, dimensioni minime e massime, ridimensionamento dalla cornice, stato attivo, chiusura, la finestra a cui appartiene un dialogo) e popup (`xdg_popup`, posizionati con le regole del loro `xdg_positioner` dentro la finestra; un clic fuori chiude un menu) |
 | `wp_viewporter` | una parte del buffer, mostrata a una dimensione data (Wine disegna in buffer più grandi delle sue finestre) |
 | `wl_seat` | puntatore (movimento, pulsanti, rotellina) e tastiera, con una mappa XKB di justOS: i tasti arrivano già tradotti dal layout scelto, anche le lettere accentate |
-| `wl_data_device_manager` | gli appunti, condivisi con quelli di justOS: il testo copiato in un programma Linux (o Windows, con Wine) si incolla in justOS e viceversa; fra programmi passano anche immagini, testo formattato e file (chi incolla li chiede a chi ha copiato, finché resta aperto); niente trascinamento ancora |
+| `wl_data_device_manager` | gli appunti, condivisi con quelli di justOS: il testo copiato in un programma Linux (o Windows, con Wine) si incolla in justOS e viceversa; fra programmi passano anche immagini, testo formattato e file (chi incolla li chiede a chi ha copiato, finché resta aperto). I file portati da File su una finestra le arrivano come `text/uri-list`, sempre in copia; trascinare fuori da un programma ancora no |
 | `zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1` | un gioco blocca il puntatore (la freccia sparisce e il programma riceve solo i movimenti relativi), un programma CAD lo tiene dentro la finestra; vale solo per la finestra attiva e finché la freccia è sul suo contenuto |
 
 **Dialoghi.** Un programma dice a quale finestra appartiene un dialogo con
@@ -595,6 +595,9 @@ del kernel (vedi sopra), in uscita (WASAPI, `waveOut`) e in entrata (la
 cattura di WASAPI, dal microfono, con il suo permesso): lo prova
 `make test-wine-audio`. Gli appunti sono condivisi con justOS (il testo) e con i programmi Linux
 (anche immagini, testo formattato e file).
+I file trascinati da File si rilasciano sulle finestre dei programmi Windows
+(`WM_DROPFILES` o OLE: `gui-test` con `dropfiles`) e Linux; quelli su un altro
+volume (una chiavetta) no, perché i programmi vedono solo il sistema.
 Le icone dell'area di notifica stanno accanto allo stato del dock
 (`justos_tray_v1`), con i loro menu e avvisi; i menu escono dalla finestra e
 i programmi possono mettere e spostare le loro finestre (`justos_placement_v1`).

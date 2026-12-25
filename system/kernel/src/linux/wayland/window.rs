@@ -74,6 +74,20 @@ pub struct Win {
     /// they were the same: they become [`inset`](Self::inset) at
     /// [`MARGIN_FRAMES`].
     pub inset_seen: ((i32, i32, i32, i32), u32),
+    /// The files last carried over it ([`wb::DROP_GET`]).
+    pub carried: Vec<u8>,
+}
+
+/// Paths of justOS as a program gets them ([`wb::DROP_GET`]): programs see
+/// the system volume only. `None`: some are on another one.
+fn as_linux(paths: &[String]) -> Option<Vec<u8>> {
+    let mut list = Vec::new();
+    for p in paths {
+        let p = crate::fs::abs(p).ok().filter(|p| p.volume == "sys")?;
+        list.extend_from_slice(p.inner.as_bytes());
+        list.push(0);
+    }
+    Some(list)
 }
 
 /// Frames in a row with the same margins before the desktop takes them.
@@ -153,7 +167,7 @@ pub fn take_new() -> Vec<Box<dyn App>> {
         .map(|o| {
             let icon = o.win.lock().icon.take().unwrap_or(o.icon);
             let kind = crate::gui::window::intern(&icon);
-            Box::new(WlWindow { kind, icon, win: o.win, bridge: o.bridge, seen: u64::MAX, inside: false, button: 0, at: None })
+            Box::new(WlWindow { kind, icon, win: o.win, bridge: o.bridge, seen: u64::MAX, inside: false, button: 0, at: None, carried: None })
                 as Box<dyn App>
         })
         .collect()
@@ -179,6 +193,8 @@ struct WlWindow {
     button: u64,
     /// Where the program was last told its content is on the screen.
     at: Option<(i32, i32)>,
+    /// Where files are carried over it, if they are.
+    carried: Option<(i32, i32)>,
 }
 
 impl WlWindow {
@@ -193,6 +209,15 @@ impl WlWindow {
         let (l, t, _, _) = self.win.lock().inset;
         let (x, y) = (x + l, y + t);
         self.push(wb::EV_MOTION, x as i64 as u64, y as i64 as u64);
+    }
+
+    fn carry(&self, (x, y): (i32, i32), what: u64) {
+        let Some(bridge) = self.bridge.upgrade() else { return };
+        let (handle, (l, t, _, _)) = {
+            let w = self.win.lock();
+            (w.handle, w.inset)
+        };
+        bridge.push(Event { handle, kind: wb::EV_DROP, a: (x + l) as i64 as u64, b: (y + t) as i64 as u64, c: what });
     }
 }
 
@@ -304,6 +329,32 @@ impl App for WlWindow {
             None => {}
         }
         false
+    }
+
+    /// The program hears of the files as of any drag of its system.
+    fn drop_over(&mut self, at: Option<(i32, i32)>, paths: &[String], _area: Rect) -> bool {
+        if at == self.carried {
+            return false;
+        }
+        match at {
+            Some(place) => {
+                if self.carried.is_none() {
+                    let Some(list) = as_linux(paths) else { return false };
+                    self.win.lock().carried = list;
+                }
+                self.carry(place, wb::DROP_OVER);
+            }
+            None => self.carry((0, 0), wb::DROP_LEFT),
+        }
+        self.carried = at;
+        false
+    }
+
+    fn drop_files(&mut self, paths: &[String], x: i32, y: i32, area: Rect) -> Option<Action> {
+        self.drop_over(Some((x, y)), paths, area);
+        self.carried.take()?;
+        self.carry((x, y), wb::DROP_DONE);
+        Some(Action::None)
     }
 
     fn menu(&mut self, x: i32, y: i32, _area: Rect) -> Action {

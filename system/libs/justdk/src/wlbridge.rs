@@ -120,6 +120,10 @@ pub const RAISE: u64 = 0x4a57_0017;
 /// `[handle, pixels ptr, width, height]`: the icon a program gave its
 /// window (0xAARRGGBB), for one the desktop knows no better icon of.
 pub const ICON: u64 = 0x4a57_0018;
+/// `[handle, buf ptr, cap]` -> the length of the list of the files carried
+/// over the window ([`EV_DROP`]), of which the first `cap` bytes go to
+/// `buf`: their paths as Linux has them, each ended by a 0.
+pub const DROP_GET: u64 = 0x4a57_0019;
 pub const POINTER_FREE: u64 = 0;
 pub const POINTER_LOCKED: u64 = 1;
 pub const POINTER_CONFINED: u64 = 2;
@@ -184,6 +188,13 @@ pub const EV_MOVED: u64 = 13;
 /// A press beside the window, that it does not hear of, while a menu or
 /// another sheet of its is open: those go.
 pub const EV_CANCEL: u64 = 14;
+/// Files are carried over the window with the pointer, at (a, b) of its
+/// content (units, signed): c is [`DROP_OVER`], [`DROP_LEFT`] (they went
+/// elsewhere) or [`DROP_DONE`] (they were let go there).
+pub const EV_DROP: u64 = 15;
+pub const DROP_LEFT: u64 = 0;
+pub const DROP_OVER: u64 = 1;
+pub const DROP_DONE: u64 = 2;
 
 /// evdev button codes.
 pub const BTN_LEFT: u64 = 0x110;

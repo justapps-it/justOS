@@ -361,6 +361,20 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
                 None => -err::ENOENT,
             }
         }
+        wb::DROP_GET => match b.win(w[0]) {
+            Some(win) => {
+                let list = win.lock().carried.clone();
+                let n = list.len().min(w[2] as usize);
+                if n > 0 {
+                    match super::user_bytes_mut(w[1], n as u64) {
+                        Ok(out) => out.copy_from_slice(&list[..n]),
+                        Err(e) => return e,
+                    }
+                }
+                list.len() as i64
+            }
+            None => -err::ENOENT,
+        },
         wb::CLIP_GET => {
             let text = crate::gui::clipboard();
             let n = text.len().min(w[1] as usize);
@@ -458,6 +472,7 @@ fn create(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
         inset: (0, 0, 0, 0),
         inset_seen: ((0, 0, 0, 0), 0),
         constraint: wb::POINTER_FREE,
+        carried: Vec::new(),
     }));
     b.wins.lock().push(win.clone());
     window::open(win, Arc::downgrade(b), icon);

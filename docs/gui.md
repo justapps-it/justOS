@@ -266,7 +266,8 @@ Presa a modello da macOS:
   sempre. Rilasciati sul Cestino del dock ci finiscono dentro; sull'icona di
   un'app (Editor, Foto, Musica, File) si aprono lì; sul
   Terminale ne scrivono il percorso; nell'Editor si aprono. Le app del
-  Negozio che lo chiedono (Disegno) ricevono i file, solo in lettura.
+  Negozio che lo chiedono (Disegno) ricevono i file, solo in lettura. Anche
+  i programmi Windows e Linux li prendono, come nel loro sistema.
 - **Schermata**: il tasto **Stamp** (o *Schermata* nel menu del logo) salva
   lo schermo in `sys:/home/Immagini` come `Schermata <data> alle <ora>.qoi`,
   che Foto apre subito.
