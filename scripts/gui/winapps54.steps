@@ -21,11 +21,13 @@ shot epic
 wait 120
 shot epic2
 # It ends when it has updated itself: once more.
-serial ./wine64 "C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe" > /dev/null 2>&1 &
+serial export WINEDEBUG=err+all,fixme-all,trace+dxgi,trace+system,warn+d3d
+serial ./wine64 "C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe" > /home/epic.log 2>&1 &
 wait 200
 shot epic3
 wait 200
 shot epic4
+serial export WINEDEBUG=-all
 serial ./wine64 tasklist
 wait 10
 serial cd sys:/usr/bin
@@ -33,5 +35,8 @@ serial ./sh -c "echo diary; cat /home/.wine/drive_c/users/*/AppData/Local/EpicGa
 until 60 diary-end
 serial ./sh -c "ls -la /home/.wine/drive_c/users/*/AppData/Local/EpicGamesLauncher/Saved/Logs /home/.wine/drive_c/ProgramData/Epic/EpicGamesLauncher/Data"
 wait 5
+# Why the device was refused: what came before.
+serial ./sh -c "echo outputs; n=$(grep -a -n 'Failed to get output from window' /home/epic.log | head -n 1 | cut -d: -f1); head -n $((n+3)) /home/epic.log | grep -a ':dxgi:\|:system:\|:d3d:' | tail -n 160 | cut -c1-220; echo outputs-end"
+until 30 outputs-end
 serial shutdown
 wait 20
