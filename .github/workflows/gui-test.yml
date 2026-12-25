@@ -170,6 +170,8 @@ jobs:
                     url=$(curl -fsSL "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/$mp/$ver/$id.installer.yaml" | tr -d "'\"\r" | awk '/Architecture: *x64/ {x=1} /InstallerUrl:/ {u=$2; if (!f) f=u; if (x && !g) g=u; x=0} END {print (g ? g : f)}')
                     echo "winget $id $ver: $url"
                     [ -n "$url" ] && curl -fsSL --retry 3 -o "build/dl/$name" "$url" ;;
+              # A file of this repository as it is.
+              repo:*) cp "${src#repo:}" "build/dl/$name" ;;
               # A library for .NET, compiled with the SDK's C# compiler.
               cc:*.cs) command -v dotnet > /dev/null || sudo apt-get install -y dotnet-sdk-8.0 > /dev/null
                     sdk=$(ls -d "$(dirname "$(readlink -f "$(which dotnet)")")"/sdk/* | sort -V | tail -1)

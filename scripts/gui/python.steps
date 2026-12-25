@@ -1,0 +1,26 @@
+# Python for Windows: how fast it is (scripts/gui/src/speed.py), what its
+# start does, and IDLE, that gives its second process ten seconds to answer.
+# download python.exe https://www.python.org/ftp/python/3.13.1/python-3.13.1-amd64.exe
+# download speed.py repo:scripts/gui/src/speed.py
+serial export WINEDEBUG=-all
+serial cd sys:/usr/bin
+serial export M=ready
+serial ./sh -c "cd /usr/lib/wine; WAYLAND_DISPLAY= XDG_RUNTIME_DIR= ./wine64 wineboot --init; ./wine64 'Z:\home\python.exe' /quiet InstallAllUsers=1 PrependPath=1 Include_test=0; echo python-$M=$?"
+until 600 python-ready
+serial cd sys:/usr/lib/wine
+serial ./wine64 "C:\Program Files\Python313\python.exe" "Z:\home\speed.py"
+until 300 speed: done
+serial ./wine64 "C:\Program Files\Python313\python.exe" -X importtime -c "import idlelib.run" 2> /home/imp.txt
+wait 12
+serial cd sys:/usr/bin
+serial ./sh -c "echo slow-imports; sort -t'|' -k1.13 -rn /home/imp.txt | head -n 15"
+serial ./sh -c "cd /usr/lib/wine; WINEDEBUG=+timestamp,+server,+file ./wine64 'C:\Program Files\Python313\python.exe' -c pass 2>/home/tr.txt; ./wine64 'C:\Program Files\Python313\python.exe' 'Z:\home\speed.py' 'Z:\home\tr.txt'"
+until 200 speed: read
+wait 3
+serial cd sys:/usr/lib/wine
+serial ./wine64 "C:\Program Files\Python313\pythonw.exe" -m idlelib &
+until 60 IDLE Shell
+wait 15
+shot idle
+serial shutdown
+wait 20
