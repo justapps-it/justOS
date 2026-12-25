@@ -11,8 +11,18 @@ serial ./wine64 wineboot --init
 wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WC_BACKDROP=1
 serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,fixme+all,+dcomp,+dxgi,+d3d11,+d2d ./wine64 'Z:\home\winuicomp.exe' 'Z:\home\wsdk\runtimes-framework\win-x64\native' 2>/home/wc.log | cat" &
+# A brush of Windows behind it, then Mica in its plain colour.
+until 100 wc: backdrop
+wait 10
+shot backdrop
+find c06040
+until 60 wc: mica
+wait 10
+shot mica
+find 202020
 until 100 wc: commit
 wait 3
 shot winuicomp

@@ -1,0 +1,574 @@
+winui3-windows-zz-t-backdrop
+
+What is behind a WinUI 3 window: the Windows App SDK puts a visual of
+Windows.UI.Composition in one of its own windows by a shared handle. The
+interface has no description: a method takes the handle and gives a target,
+which takes the visual. Its size is that of the window that shows it.
+Windows.UI.Composition.CompositionCapabilities says that effects are not
+drawn, so that Mica and acrylic are their plain colour.
+
+diff --git a/dlls/dcomp/classes.idl b/dlls/dcomp/classes.idl
+index 12db0ff..984a9ef 100644
+--- a/dlls/dcomp/classes.idl
++++ b/dlls/dcomp/classes.idl
+@@ -25,6 +25,7 @@ import "windows.ui.composition.idl";
+ 
+ namespace Windows.UI.Composition {
+     runtimeclass Compositor;
++    runtimeclass CompositionCapabilities;
+ }
+ namespace Windows.UI.Composition.Core {
+     runtimeclass CompositorController;
+diff --git a/dlls/dcomp/compositor.c b/dlls/dcomp/compositor.c
+index 829669e..5d96367 100644
+--- a/dlls/dcomp/compositor.c
++++ b/dlls/dcomp/compositor.c
+@@ -117,6 +117,7 @@ struct compositor
+ {
+     struct object object;
+     ICompositor ICompositor_iface;
++    IUnknown handle_targets_iface;
+     ICompositorInterop ICompositorInterop_iface;
+     ICompositorDesktopInterop ICompositorDesktopInterop_iface;
+     ICompositor5 ICompositor5_iface;
+@@ -182,6 +183,7 @@ struct window_target
+     ICompositionTarget ICompositionTarget_iface;
+     IDesktopWindowTarget IDesktopWindowTarget_iface;
+     IDesktopWindowTargetInterop IDesktopWindowTargetInterop_iface;
++    IUnknown handle_target_iface;
+     IDCompositionTarget *target;
+     struct sprite *root;
+     struct list entry;
+@@ -831,7 +833,12 @@ void layout_window(HWND hwnd)
+     struct window_target *target;
+ 
+     LIST_FOR_EACH_ENTRY(target, &window_targets, struct window_target, entry)
+-        if (target->hwnd == hwnd && target->root) sprite_update(target->root);
++    {
++        if (!target->root) continue;
++        /* what goes in a shared visual is as large as the window that shows it */
++        if (!target->hwnd && shared_target_in_window(target->target, hwnd)) target->root->root = hwnd;
++        if (target->root->root == hwnd) sprite_update(target->root);
++    }
+ }
+ 
+ /* the children: an object of its own, that lives with the visual */
+@@ -1193,6 +1200,52 @@ static const IDesktopWindowTargetInteropVtbl target_interop_vtbl =
+     target_interop_get_Hwnd,
+ };
+ 
++/* What the target of a shared handle is asked for: nothing describes this one either. */
++
++static HRESULT STDMETHODCALLTYPE handle_target_QueryInterface(IUnknown *iface, REFIID iid, void **out)
++{
++    return object_query(&CONTAINING_RECORD(iface, struct window_target, handle_target_iface)->object, iid, out);
++}
++
++static ULONG STDMETHODCALLTYPE handle_target_AddRef(IUnknown *iface)
++{
++    return object_addref(&CONTAINING_RECORD(iface, struct window_target, handle_target_iface)->object);
++}
++
++static ULONG STDMETHODCALLTYPE handle_target_Release(IUnknown *iface)
++{
++    return object_release(&CONTAINING_RECORD(iface, struct window_target, handle_target_iface)->object);
++}
++
++static HRESULT STDMETHODCALLTYPE handle_target_get_Root(IUnknown *iface, IVisual **value)
++{
++    return target_get_Root(&CONTAINING_RECORD(iface, struct window_target, handle_target_iface)->ICompositionTarget_iface, value);
++}
++
++static HRESULT STDMETHODCALLTYPE handle_target_put_Root(IUnknown *iface, IVisual *value)
++{
++    return target_put_Root(&CONTAINING_RECORD(iface, struct window_target, handle_target_iface)->ICompositionTarget_iface, value);
++}
++
++static HRESULT STDMETHODCALLTYPE handle_target_unknown(IUnknown *iface, ULONG_PTR a, ULONG_PTR b)
++{
++    FIXME("(%#Ix, %#Ix).\n", a, b);
++    return E_NOTIMPL;
++}
++
++static const void *handle_target_vtbl[] =
++{
++    handle_target_QueryInterface,
++    handle_target_AddRef,
++    handle_target_Release,
++    handle_target_get_Root,
++    handle_target_put_Root,
++    handle_target_unknown,
++    handle_target_unknown,
++    handle_target_unknown,
++    handle_target_unknown,
++};
++
+ static void *target_query(struct object *object, REFIID iid)
+ {
+     struct window_target *target = (struct window_target *)object;
+@@ -1403,32 +1456,43 @@ static const ICompositorInteropVtbl interop_vtbl =
+ 
+ UNKNOWN_METHODS(desktop_interop, compositor, ICompositorDesktopInterop, ICompositorDesktopInterop_iface)
+ 
++static struct window_target *window_target_create(struct compositor *compositor, HWND hwnd, BOOL topmost,
++        IDCompositionTarget *drawn)
++{
++    struct window_target *target;
++
++    if (!(target = calloc(1, sizeof(*target)))) return NULL;
++    object_init(&target->object, &target_class, compositor);
++    target->ICompositionTarget_iface.lpVtbl = &window_target_vtbl;
++    target->IDesktopWindowTarget_iface.lpVtbl = &desktop_target_vtbl;
++    target->IDesktopWindowTargetInterop_iface.lpVtbl = &target_interop_vtbl;
++    target->target = drawn;
++    target->hwnd = hwnd;
++    target->topmost = topmost;
++    EnterCriticalSection(&dcomp_cs);
++    list_add_tail(&window_targets, &target->entry);
++    LeaveCriticalSection(&dcomp_cs);
++    return target;
++}
++
+ static HRESULT STDMETHODCALLTYPE desktop_interop_CreateDesktopWindowTarget(ICompositorDesktopInterop *iface, HWND hwnd,
+         BOOL topmost, IDesktopWindowTarget **result)
+ {
+     struct compositor *compositor = desktop_interop_from_iface(iface);
+     struct window_target *target;
++    IDCompositionTarget *drawn;
+     HRESULT hr;
+ 
+     TRACE("iface %p, hwnd %p, topmost %d, result %p.\n", iface, hwnd, topmost, result);
+ 
+     if (!result) return E_INVALIDARG;
+     *result = NULL;
+-    if (!(target = calloc(1, sizeof(*target)))) return E_OUTOFMEMORY;
+-    if (FAILED(hr = target_create((IUnknown *)&compositor->ICompositor_iface, hwnd, topmost, &target->target)))
++    if (FAILED(hr = target_create((IUnknown *)&compositor->ICompositor_iface, hwnd, topmost, &drawn))) return hr;
++    if (!(target = window_target_create(compositor, hwnd, topmost, drawn)))
+     {
+-        free(target);
+-        return hr;
++        IDCompositionTarget_Release(drawn);
++        return E_OUTOFMEMORY;
+     }
+-    object_init(&target->object, &target_class, compositor);
+-    target->ICompositionTarget_iface.lpVtbl = &window_target_vtbl;
+-    target->IDesktopWindowTarget_iface.lpVtbl = &desktop_target_vtbl;
+-    target->IDesktopWindowTargetInterop_iface.lpVtbl = &target_interop_vtbl;
+-    target->hwnd = hwnd;
+-    target->topmost = topmost;
+-    EnterCriticalSection(&dcomp_cs);
+-    list_add_tail(&window_targets, &target->entry);
+-    LeaveCriticalSection(&dcomp_cs);
+     *result = &target->IDesktopWindowTarget_iface;
+     return S_OK;
+ }
+@@ -1445,6 +1509,57 @@ static const ICompositorDesktopInteropVtbl desktop_interop_vtbl =
+     desktop_interop_EnsureOnThread,
+ };
+ 
++/* Nothing describes this one. The Windows App SDK asks it for the target that a
++ * shared handle stands for, where it puts the brush behind a WinUI window: a
++ * program's own (put_SystemBackdrop), or Mica's. */
++
++static const GUID IID_handle_targets = {0x4ba72ec1, 0x8968, 0x4103, {0x91, 0x11, 0x0d, 0x70, 0x57, 0x5a, 0xdd, 0x0f}};
++
++UNKNOWN_METHODS(handle_targets, compositor, IUnknown, handle_targets_iface)
++
++static HRESULT STDMETHODCALLTYPE handle_targets_create(IUnknown *iface, HANDLE handle, IUnknown **result)
++{
++    struct compositor *compositor = handle_targets_from_iface(iface);
++    struct window_target *target;
++    IDCompositionTarget *drawn;
++    WCHAR name[64];
++    HRESULT hr;
++
++    TRACE("iface %p, handle %p, result %p.\n", iface, handle, result);
++
++    if (!result) return E_INVALIDARG;
++    *result = NULL;
++    if (!shared_handle_name(handle, name)) return E_HANDLE;
++    if (FAILED(hr = shared_target_open((IUnknown *)&compositor->ICompositor_iface, name, &drawn))) return hr;
++    if (!(target = window_target_create(compositor, NULL, FALSE, drawn)))
++    {
++        IDCompositionTarget_Release(drawn);
++        return E_OUTOFMEMORY;
++    }
++    target->handle_target_iface.lpVtbl = (const IUnknownVtbl *)handle_target_vtbl;
++    *result = &target->handle_target_iface;
++    return S_OK;
++}
++
++#define METHOD(n) \
++static HRESULT STDMETHODCALLTYPE handle_targets_method_##n(IUnknown *iface, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c) \
++{ \
++    FIXME("method %u (%#Ix, %#Ix, %#Ix).\n", n, a, b, c); \
++    return E_NOTIMPL; \
++}
++METHOD(3) METHOD(4) METHOD(5) METHOD(6) METHOD(7) METHOD(9) METHOD(10) METHOD(11) METHOD(12) METHOD(13) METHOD(14) METHOD(15)
++#undef METHOD
++
++static const void *handle_targets_vtbl[] =
++{
++    UNKNOWN_ENTRIES(handle_targets),
++#define METHOD(n) handle_targets_method_##n,
++    METHOD(3) METHOD(4) METHOD(5) METHOD(6) METHOD(7)
++    handle_targets_create,
++    METHOD(9) METHOD(10) METHOD(11) METHOD(12) METHOD(13) METHOD(14) METHOD(15)
++#undef METHOD
++};
++
+ /* an action that is over: what is asked to be shown has been */
+ struct done_action
+ {
+@@ -1728,6 +1843,7 @@ static void *compositor_query(struct object *object, REFIID iid)
+ 
+     if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_ICompositor)) return &compositor->ICompositor_iface;
+     if (IsEqualGUID(iid, &IID_ICompositorInterop)) return &compositor->ICompositorInterop_iface;
++    if (IsEqualGUID(iid, &IID_handle_targets)) return &compositor->handle_targets_iface;
+     if (IsEqualGUID(iid, &IID_ICompositorDesktopInterop)) return &compositor->ICompositorDesktopInterop_iface;
+     if (IsEqualGUID(iid, &IID_ICompositor5)) return &compositor->ICompositor5_iface;
+     return NULL;
+@@ -1760,6 +1876,7 @@ static struct compositor *compositor_create(struct controller *controller)
+     object_init(&compositor->object, &compositor_class, NULL);
+     compositor->ICompositor_iface.lpVtbl = &compositor_vtbl;
+     compositor->ICompositorInterop_iface.lpVtbl = &interop_vtbl;
++    compositor->handle_targets_iface.lpVtbl = (const IUnknownVtbl *)handle_targets_vtbl;
+     compositor->ICompositorDesktopInterop_iface.lpVtbl = &desktop_interop_vtbl;
+     compositor->ICompositor5_iface.lpVtbl = &compositor5_vtbl;
+     compositor->rate = 1.0f;
+@@ -1955,6 +2072,153 @@ static const IActivationFactoryVtbl controller_factory_vtbl =
+ static IActivationFactory compositor_factory = {&compositor_factory_vtbl};
+ static IActivationFactory controller_factory = {&controller_factory_vtbl};
+ 
++/* What the compositor can do: brushes with effects are not drawn here, and
++ * who asks (WinUI's Mica and acrylic) then uses a plain colour. The answer
++ * never changes. */
++
++static HRESULT STDMETHODCALLTYPE capabilities_QueryInterface(ICompositionCapabilities *iface, REFIID iid, void **out)
++{
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable) || IsEqualGUID(iid, &IID_IAgileObject)
++            || IsEqualGUID(iid, &IID_ICompositionCapabilities))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    FIXME("%s not implemented.\n", debugstr_guid(iid));
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE capabilities_AddRef(ICompositionCapabilities *iface)
++{
++    return 2;
++}
++
++static ULONG STDMETHODCALLTYPE capabilities_Release(ICompositionCapabilities *iface)
++{
++    return 1;
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_GetIids(ICompositionCapabilities *iface, ULONG *count, IID **iids)
++{
++    return object_get_iids(count, iids);
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_GetRuntimeClassName(ICompositionCapabilities *iface, HSTRING *name)
++{
++    return WindowsCreateString(RuntimeClass_Windows_UI_Composition_CompositionCapabilities,
++            wcslen(RuntimeClass_Windows_UI_Composition_CompositionCapabilities), name);
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_GetTrustLevel(ICompositionCapabilities *iface, TrustLevel *level)
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_AreEffects(ICompositionCapabilities *iface, boolean *value)
++{
++    if (!value) return E_POINTER;
++    *value = FALSE;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_add_Changed(ICompositionCapabilities *iface,
++        ITypedEventHandler_CompositionCapabilities_IInspectable *handler, EventRegistrationToken *token)
++{
++    if (!handler || !token) return E_POINTER;
++    token->value = 1;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_remove_Changed(ICompositionCapabilities *iface, EventRegistrationToken token)
++{
++    return S_OK;
++}
++
++static const ICompositionCapabilitiesVtbl capabilities_vtbl =
++{
++    INSPECTABLE_ENTRIES(capabilities),
++    capabilities_AreEffects,
++    capabilities_AreEffects,
++    capabilities_add_Changed,
++    capabilities_remove_Changed,
++};
++static ICompositionCapabilities capabilities = {&capabilities_vtbl};
++
++static HRESULT STDMETHODCALLTYPE capabilities_statics_QueryInterface(ICompositionCapabilitiesStatics *iface, REFIID iid, void **out);
++
++static ULONG STDMETHODCALLTYPE capabilities_statics_AddRef(ICompositionCapabilitiesStatics *iface)
++{
++    return 2;
++}
++
++static ULONG STDMETHODCALLTYPE capabilities_statics_Release(ICompositionCapabilitiesStatics *iface)
++{
++    return 1;
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_statics_GetIids(ICompositionCapabilitiesStatics *iface, ULONG *count, IID **iids)
++{
++    return object_get_iids(count, iids);
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_statics_GetRuntimeClassName(ICompositionCapabilitiesStatics *iface, HSTRING *name)
++{
++    return capabilities_GetRuntimeClassName(&capabilities, name);
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_statics_GetTrustLevel(ICompositionCapabilitiesStatics *iface, TrustLevel *level)
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_statics_GetForCurrentView(ICompositionCapabilitiesStatics *iface,
++        ICompositionCapabilities **current)
++{
++    TRACE("iface %p, current %p.\n", iface, current);
++    if (!current) return E_POINTER;
++    *current = &capabilities;
++    return S_OK;
++}
++
++static const ICompositionCapabilitiesStaticsVtbl capabilities_statics_vtbl =
++{
++    INSPECTABLE_ENTRIES(capabilities_statics),
++    capabilities_statics_GetForCurrentView,
++};
++static ICompositionCapabilitiesStatics capabilities_statics = {&capabilities_statics_vtbl};
++
++static HRESULT STDMETHODCALLTYPE capabilities_factory_QueryInterface(IActivationFactory *iface, REFIID iid, void **out)
++{
++    if (!IsEqualGUID(iid, &IID_ICompositionCapabilitiesStatics)) return factory_QueryInterface(iface, iid, out);
++    *out = &capabilities_statics;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE capabilities_factory_ActivateInstance(IActivationFactory *iface, IInspectable **instance)
++{
++    return E_NOTIMPL;
++}
++
++static const IActivationFactoryVtbl capabilities_factory_vtbl =
++{
++    capabilities_factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    capabilities_factory_ActivateInstance,
++};
++static IActivationFactory capabilities_factory = {&capabilities_factory_vtbl};
++
++static HRESULT STDMETHODCALLTYPE capabilities_statics_QueryInterface(ICompositionCapabilitiesStatics *iface, REFIID iid, void **out)
++{
++    return capabilities_factory_QueryInterface(&capabilities_factory, iid, out);
++}
++
+ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **factory)
+ {
+     const WCHAR *name = WindowsGetStringRawBuffer(classid, NULL);
+@@ -1964,6 +2228,7 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+     *factory = NULL;
+     if (!wcscmp(name, RuntimeClass_Windows_UI_Composition_Compositor)) *factory = &compositor_factory;
+     else if (!wcscmp(name, RuntimeClass_Windows_UI_Composition_Core_CompositorController)) *factory = &controller_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_UI_Composition_CompositionCapabilities)) *factory = &capabilities_factory;
+     if (*factory) return S_OK;
+     FIXME("Class %s not implemented.\n", debugstr_hstring(classid));
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/dcomp/dcomp_private.h b/dlls/dcomp/dcomp_private.h
+index 5f201ca..4899db0 100644
+--- a/dlls/dcomp/dcomp_private.h
++++ b/dlls/dcomp/dcomp_private.h
+@@ -107,6 +107,8 @@ HRESULT shared_target_open(IUnknown *device, const WCHAR *name, IDCompositionTar
+ void shared_device_committed(IUnknown *device);
+ void shared_device_gone(IUnknown *device);
+ HRESULT shared_device_create(IUnknown *device, REFIID iid, void **out);
++BOOL shared_target_in_window(IDCompositionTarget *target, HWND hwnd);
++BOOL shared_handle_name(HANDLE handle, WCHAR name[64]);
+ void trace_argument(unsigned int index, ULONG_PTR arg);
+ 
+ static inline D2D_MATRIX_3X2_F make_matrix(float a, float b, float c, float d, float x, float y)
+diff --git a/dlls/dcomp/shared.c b/dlls/dcomp/shared.c
+index e4ac166..29cefd6 100644
+--- a/dlls/dcomp/shared.c
++++ b/dlls/dcomp/shared.c
+@@ -26,7 +26,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
+ /* WinUI draws with a compositor of its own (dwmcorei.dll), which gives what it
+  * drew to this one. Both sides know the visual between them by a handle. */
+ 
+-static BOOL shared_handle_name(HANDLE handle, WCHAR name[64])
++BOOL shared_handle_name(HANDLE handle, WCHAR name[64])
+ {
+     char buffer[sizeof(OBJECT_NAME_INFORMATION) + 256 * sizeof(WCHAR)];
+     OBJECT_NAME_INFORMATION *info = (OBJECT_NAME_INFORMATION *)buffer;
+diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
+index 4b15ca8..6016624 100644
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -498,6 +498,17 @@ static void draw_visual(struct visual *visual, struct window *window, const D2D_
+     if (mask) ID2D1Geometry_Release(mask);
+ }
+ 
++static void trace_visual(const struct visual *visual, unsigned int depth)
++{
++    const struct visual *child;
++
++    TRACE("%*s%p%s%s at %.8e,%.8e opacity %.8e fill %u content %p%s%s.\n", depth * 2, "", visual,
++            visual->shared ? " " : "", visual->shared ? debugstr_w(visual->shared->name) : "", visual->x, visual->y,
++            visual->opacity, visual->fill.kind, visual->content, visual->hidden ? ", hidden" : "",
++            visual->has_clip || visual->clip ? ", clipped" : "");
++    LIST_FOR_EACH_ENTRY(child, &visual->children, struct visual, entry) trace_visual(child, depth + 1);
++}
++
+ static void compose_window(struct window *window)
+ {
+     static const D2D_MATRIX_3X2_F identity = {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}}};
+@@ -524,6 +535,11 @@ static void compose_window(struct window *window)
+     if (!(device = mine || !found ? window->device : found)) return;
+ 
+     TRACE("Window %p, %s, device %p.\n", window->hwnd, wine_dbgstr_rect(&rect), device);
++    if (TRACE_ON(dcomp))
++    {
++        for (i = 0; i < ARRAY_SIZE(window->targets); ++i)
++            if (window->targets[i] && window->targets[i]->root) trace_visual(window->targets[i]->root, 1);
++    }
+ 
+     /* The program may be drawing with the same device on another thread. */
+     ID3D11Device_GetImmediateContext(device, &context);
+@@ -562,6 +578,27 @@ static BOOL contains(struct visual *visual, struct visual *wanted)
+     return FALSE;
+ }
+ 
++static inline struct target *impl_from_IDCompositionTarget(IDCompositionTarget *iface)
++{
++    return CONTAINING_RECORD(iface, struct target, IDCompositionTarget_iface);
++}
++
++/* Whether the shared visual that a target stands for is in a window. Called with dcomp_cs held. */
++BOOL shared_target_in_window(IDCompositionTarget *iface, HWND hwnd)
++{
++    struct target *target = impl_from_IDCompositionTarget(iface);
++    struct window *window;
++
++    if (!target->shared) return FALSE;
++    LIST_FOR_EACH_ENTRY(window, &windows, struct window, entry)
++    {
++        if (window->hwnd != hwnd) continue;
++        if (window->targets[0] && contains(window->targets[0]->root, target->shared)) return TRUE;
++        if (window->targets[1] && contains(window->targets[1]->root, target->shared)) return TRUE;
++    }
++    return FALSE;
++}
++
+ /* Whether what a device drew is in a window, itself or by a shared visual. */
+ static BOOL target_has_device(struct target *target, IUnknown *device)
+ {
+@@ -1044,11 +1081,6 @@ HRESULT visual_create(IDCompositionVisual3 **out)
+ 
+ /* IDCompositionTarget */
+ 
+-static inline struct target *impl_from_IDCompositionTarget(IDCompositionTarget *iface)
+-{
+-    return CONTAINING_RECORD(iface, struct target, IDCompositionTarget_iface);
+-}
+-
+ static HRESULT STDMETHODCALLTYPE target_QueryInterface(IDCompositionTarget *iface, REFIID iid, void **out)
+ {
+     if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IDCompositionTarget))
+diff --git a/include/windows.ui.composition.idl b/include/windows.ui.composition.idl
+index 9d625c9..f0ea41a 100644
+--- a/include/windows.ui.composition.idl
++++ b/include/windows.ui.composition.idl
+@@ -92,6 +92,8 @@ namespace Windows.UI.Composition {
+     interface ICompositor3;
+     interface ICompositor4;
+     interface ICompositor5;
++    interface ICompositionCapabilities;
++    interface ICompositionCapabilitiesStatics;
+     interface ICompositor6;
+     interface ICompositor7;
+     interface ICompositorStatics;
+@@ -138,6 +140,7 @@ namespace Windows.UI.Composition {
+     runtimeclass CompositionSurfaceBrush;
+     runtimeclass CompositionTarget;
+     runtimeclass Compositor;
++    runtimeclass CompositionCapabilities;
+     runtimeclass ContainerVisual;
+     runtimeclass CubicBezierEasingFunction;
+     runtimeclass ExpressionAnimation;
+@@ -162,6 +165,7 @@ namespace Windows.UI.Composition {
+         interface Windows.Foundation.Collections.IIterator<Windows.UI.Composition.CompositionAnimation *>;
+         interface Windows.Foundation.Collections.IIterator<Windows.UI.Composition.Visual *>;
+         interface Windows.Foundation.TypedEventHandler<IInspectable *, Windows.UI.Composition.CompositionBatchCompletedEventArgs *>;
++        interface Windows.Foundation.TypedEventHandler<Windows.UI.Composition.CompositionCapabilities *, IInspectable *>;
+         interface Windows.Foundation.TypedEventHandler<Windows.UI.Composition.CompositionGraphicsDevice *, Windows.UI.Composition.RenderingDeviceReplacedEventArgs *>;
+     }
+ 
+@@ -1280,6 +1284,43 @@ namespace Windows.UI.Composition {
+         [default] interface Windows.UI.Composition.IVisualCollection;
+         interface Windows.Foundation.Collections.IIterable<Windows.UI.Composition.Visual *>;
+     }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 4.0),
++        exclusiveto(Windows.UI.Composition.CompositionCapabilities),
++        uuid(8253353e-b517-48bc-b1e8-4b3561a2e181)
++    ]
++    interface ICompositionCapabilities : IInspectable
++    {
++        HRESULT AreEffectsSupported([out, retval] boolean *value);
++        HRESULT AreEffectsFast([out, retval] boolean *value);
++        [eventadd] HRESULT Changed(
++            [in] Windows.Foundation.TypedEventHandler<Windows.UI.Composition.CompositionCapabilities *, IInspectable *> *handler,
++            [out, retval] EventRegistrationToken *token
++        );
++        [eventremove] HRESULT Changed([in] EventRegistrationToken token);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 4.0),
++        exclusiveto(Windows.UI.Composition.CompositionCapabilities),
++        uuid(f7b7a86e-6416-49e5-8ddf-afe949e20562)
++    ]
++    interface ICompositionCapabilitiesStatics : IInspectable
++    {
++        HRESULT GetForCurrentView([out, retval] Windows.UI.Composition.CompositionCapabilities **current);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 4.0),
++        marshaling_behavior(agile),
++        static(Windows.UI.Composition.ICompositionCapabilitiesStatics, Windows.Foundation.UniversalApiContract, 4.0),
++        threading(both)
++    ]
++    runtimeclass CompositionCapabilities
++    {
++        [default] interface Windows.UI.Composition.ICompositionCapabilities;
++    }
+ }
+ 
+ namespace Windows.UI.Composition.Core {

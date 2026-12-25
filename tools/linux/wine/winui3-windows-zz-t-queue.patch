@@ -1,0 +1,43 @@
+winui3-windows-zz-t-queue
+
+coremessaging.dll: GetDispatcherQueueForCurrentThread, the queue of the
+thread that asks, or none. The Windows App SDK asks for it before it makes
+Mica; PowerToys' windows ended there.
+
+diff --git a/dlls/coremessaging/coremessaging.spec b/dlls/coremessaging/coremessaging.spec
+index 3bc2c0e..861aa40 100644
+--- a/dlls/coremessaging/coremessaging.spec
++++ b/dlls/coremessaging/coremessaging.spec
+@@ -20,7 +20,7 @@
+ @ stdcall -private DllCanUnloadNow()
+ @ stdcall -private DllGetActivationFactory(ptr ptr)
+ @ stub DllGetClassObject
+-@ stub GetDispatcherQueueForCurrentThread
++@ stdcall GetDispatcherQueueForCurrentThread(ptr)
+ @ stub MsgBlobCreateShared
+ @ stub MsgBlobCreateStack
+ @ stub MsgBufferShare
+diff --git a/dlls/coremessaging/main.c b/dlls/coremessaging/main.c
+index 4c356e9..f1f234c 100644
+--- a/dlls/coremessaging/main.c
++++ b/dlls/coremessaging/main.c
+@@ -795,6 +795,19 @@ HRESULT WINAPI CreateDispatcherQueueController( DispatcherQueueOptions options,
+     return create_controller( options.threadType, options.apartmentType, queue_controller );
+ }
+ 
++/* As GetForCurrentThread() of the class DispatcherQueue. */
++HRESULT WINAPI GetDispatcherQueueForCurrentThread( IDispatcherQueue **out )
++{
++    struct queue *queue;
++
++    TRACE( "out %p.\n", out );
++
++    if (!out) return E_POINTER;
++    queue = queue_for_thread( GetCurrentThreadId() );
++    *out = queue ? &queue->IDispatcherQueue_iface : NULL;
++    return S_OK;
++}
++
+ /* Activation factories, with the statics of each class. */
+ 
+ struct factory

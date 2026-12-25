@@ -30,7 +30,8 @@ typedef struct { INT32 x, y, width, height; } rect32;
     ((HRESULT (WINAPI *)())(*(void ***)(obj))[slot])( obj, ##__VA_ARGS__ )
 
 static const WCHAR *libraries[] = { L"CoreMessagingXP.dll", L"dcompi.dll", L"Microsoft.UI.dll", L"Microsoft.UI.Input.dll",
-                                    L"Microsoft.UI.Windowing.Core.dll", L"Microsoft.UI.Windowing.dll", L"dwmcorei.dll" };
+                                    L"Microsoft.UI.Windowing.Core.dll", L"Microsoft.UI.Windowing.dll", L"dwmcorei.dll",
+                                    L"wuceffectsi.dll" };
 static HMODULE modules[ARRAYSIZE(libraries)];
 static HRESULT (WINAPI *pRoInitialize)( RO_INIT_TYPE );
 static HRESULT (WINAPI *pWindowsCreateString)( const WCHAR *, UINT32, HSTRING * );
@@ -245,7 +246,7 @@ static int run_copy( const WCHAR *dir )
     if (!write_manifest( dir, manifest ) || !CopyFileW( self, copy, FALSE )) return 3;
     swprintf( cmdline, 2 * MAX_PATH, L"\"%ls\" \"%ls\" run", copy, dir );
     if (!CreateProcessW( copy, cmdline, NULL, NULL, TRUE, 0, NULL, dir, &si, &pi )) return 4;
-    if (WaitForSingleObject( pi.hProcess, 90000 )) TerminateProcess( pi.hProcess, 98 );
+    if (WaitForSingleObject( pi.hProcess, GetEnvironmentVariableW( L"WC_BACKDROP", self, MAX_PATH ) ? 300000 : 90000 )) TerminateProcess( pi.hProcess, 98 );
     GetExitCodeProcess( pi.hProcess, &code );
     /* The words the steps wait for, so that they do not wait for one that fell. */
     printf( "wc: ended with %lx%s\n", code, code > 1 ? ", no surface shown" : "" );
@@ -299,6 +300,56 @@ static void *surface_brush( void *compositor, vec2 size )
     if ((any = query( surface, L"{9ec612c3-a5d2-4f97-9df3-6b49ce736215}", "ICompositionSurface" )))
         said( "CreateSurfaceBrush", CALL( compositor, 24, any, &brush ) );
     return brush ? query( brush, L"{483924e7-99a5-5377-968b-dec6d40bbccd}", "its ICompositionBrush" ) : NULL;
+}
+
+/* What is behind an island: a brush of Windows' own compositor, as programs
+ * with a transparent window put (green here), then Mica. */
+static void backdrop( void *island, void *sprite )
+{
+    struct { DWORD size; int thread, apartment; } options = { sizeof(options), 2, 0 };
+    HRESULT (WINAPI *create)( const void *, void ** );
+    HRESULT (WINAPI *activate)( HSTRING, void ** );
+    HSTRING name;
+    void *target, *visual, *compositor, *brush = NULL, *brush_base, *mica, *inst = NULL, *controller = NULL;
+    vec2 size = { 250, 300 };
+    boolean done = FALSE;
+
+    create = (void *)GetProcAddress( LoadLibraryW( L"coremessaging.dll" ), "CreateDispatcherQueueController" );
+    said( "a queue of Windows", create( &options, &controller ) );
+    if ((visual = query( sprite, L"{c0eeab6c-c897-5ac6-a1c9-63abd5055b9b}", "IVisual" )))
+        said( "half the size", ((HRESULT (WINAPI *)( void *, vec2 ))(*(void ***)visual)[36])( visual, size ) );
+    if (!(target = query( island, L"{397dafe4-b6c2-5bb9-951d-f5707de8b7bc}", "ICompositionSupportsSystemBackdrop" ))) return;
+    activate = (void *)GetProcAddress( GetModuleHandleW( L"combase.dll" ), "RoActivateInstance" );
+    pWindowsCreateString( L"Windows.UI.Composition.Compositor", 33, &name );
+    said( "Windows' compositor", activate( name, &inst ) );
+    if ((compositor = query( inst, L"{b403ca50-7f8c-4e83-985f-cc45060036d8}", "its ICompositor" )))
+        said( "its CreateColorBrush", CALL( compositor, 8, 0x4060c0ffu, &brush ) );
+    if ((brush_base = query( brush, L"{ab0d7608-30c0-40e9-b568-b60a6bd1fb46}", "its brush" )))
+        said( "put_SystemBackdrop", CALL( target, 7, brush_base ) );
+    pump( 3000 );
+    printf( "wc: backdrop, %d bad\n", bad );
+    fflush( stdout );
+    pump( 20000 );
+    said( "no SystemBackdrop", CALL( target, 7, NULL ) );
+    if ((mica = factory( L"Microsoft.UI.Composition.SystemBackdrops.MicaController" )))
+    {
+        inst = NULL;
+        said( "new MicaController", CALL( mica, 6, &inst ) );
+        if ((mica = query( inst, L"{9c56fe7c-98eb-5f89-ad97-dad57fc30c8c}", "its targets" )))
+        {
+            void *config = NULL, *statics = factory( L"Microsoft.UI.Composition.SystemBackdrops.SystemBackdropConfiguration" );
+
+            if (statics) said( "its configuration", CALL( statics, 6, &config ) );
+            if ((config = query( config, L"{ebcce1b9-0e0c-5431-ab0e-00f3f0669962}", "ISystemBackdropConfiguration" )))
+                said( "SetSystemBackdropConfiguration", CALL( mica, 10, config ) );
+            said( "AddSystemBackdropTarget", CALL( mica, 7, target, &done ) );
+            printf( "wc: Mica %s\n", done ? "taken" : "refused" );
+        }
+    }
+    pump( 3000 );
+    printf( "wc: mica, %d bad\n", bad );
+    fflush( stdout );
+    pump( 20000 );
 }
 
 int main(void)
@@ -376,6 +427,7 @@ done:
     steps = -1;
     printf( "wc: %d bad\nwc: shown\n", bad );
     fflush( stdout );
+    if (GetEnvironmentVariableW( L"WC_BACKDROP", path, MAX_PATH ) && island && sprite) backdrop( island, sprite );
     pump( 28000 );
     /* What was made is drawn by itself; if it is not, is it when asked for? */
     if (compositor && (statics = query( compositor, L"{bb52d644-a030-5c19-b883-577ded739ae7}", "ICompositor5" )))

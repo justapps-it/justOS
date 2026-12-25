@@ -1,0 +1,473 @@
+winui3-windows-zz-t-system-power
+
+Windows.System.Power.PowerManager: the battery, the mains and the energy
+saver as GetSystemPowerStatus() says them, and who asks is told when they
+change. WinUI 3 asks it before it draws Mica and acrylic.
+
+diff --git a/dlls/twinapi.appcore/Makefile.in b/dlls/twinapi.appcore/Makefile.in
+index 9e42248..397d470 100644
+--- a/dlls/twinapi.appcore/Makefile.in
++++ b/dlls/twinapi.appcore/Makefile.in
+@@ -10,4 +10,5 @@ SOURCES = \
+ 	client_device_information.c \
+ 	core_application.c \
+ 	data_transfer.c \
+-	main.c
++	main.c \
++	power_manager.c
+diff --git a/dlls/twinapi.appcore/classes.idl b/dlls/twinapi.appcore/classes.idl
+index 48c0762..1e11564 100644
+--- a/dlls/twinapi.appcore/classes.idl
++++ b/dlls/twinapi.appcore/classes.idl
+@@ -28,6 +28,7 @@ import "windows.globalization.idl";
+ import "windows.storage.streams.idl";
+ import "windows.ui.windowmanagement.idl";
+ import "windows.security.exchangeactivesyncprovisioning.idl";
++import "windows.system.power.idl";
+ import "windows.system.profile.idl";
+ import "windows.system.userprofile.idl";
+ import "windows.ui.viewmanagement.idl";
+@@ -37,6 +38,9 @@ import "windows.applicationmodel.datatransfer.idl";
+ namespace Windows.Security.ExchangeActiveSyncProvisioning {
+     runtimeclass EasClientDeviceInformation;
+ }
++namespace Windows.System.Power {
++    runtimeclass PowerManager;
++}
+ namespace Windows.System.Profile {
+     runtimeclass AnalyticsInfo;
+ }
+diff --git a/dlls/twinapi.appcore/main.c b/dlls/twinapi.appcore/main.c
+index bc82361..42c35a8 100644
+--- a/dlls/twinapi.appcore/main.c
++++ b/dlls/twinapi.appcore/main.c
+@@ -81,6 +81,8 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+         IActivationFactory_QueryInterface( core_application_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataTransferManager ))
+         IActivationFactory_QueryInterface( data_transfer_manager_statics_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Windows_System_Power_PowerManager ))
++        IActivationFactory_QueryInterface( power_manager_factory, &IID_IActivationFactory, (void **)factory );
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/twinapi.appcore/power_manager.c b/dlls/twinapi.appcore/power_manager.c
+new file mode 100644
+index 0000000..10d3d7b
+--- /dev/null
++++ b/dlls/twinapi.appcore/power_manager.c
+@@ -0,0 +1,316 @@
++/* WinRT Windows.System.Power.PowerManager Implementation
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++
++#include "wine/list.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(twinapi);
++
++/* What the battery and the mains are like, as GetSystemPowerStatus() says it. */
++
++enum power_event
++{
++    EnergySaverStatus_event,
++    BatteryStatus_event,
++    PowerSupplyStatus_event,
++    RemainingChargePercent_event,
++    RemainingDischargeTime_event,
++    EVENT_COUNT,
++};
++
++struct power_state
++{
++    EnergySaverStatus EnergySaverStatus;
++    BatteryStatus BatteryStatus;
++    PowerSupplyStatus PowerSupplyStatus;
++    INT32 RemainingChargePercent;
++    TimeSpan RemainingDischargeTime;
++};
++
++struct handler
++{
++    struct list entry;
++    enum power_event event;
++    EventRegistrationToken token;
++    IEventHandler_IInspectable *handler;
++};
++
++static struct list handlers = LIST_INIT( handlers );
++static struct power_state last_state;
++static TP_TIMER *timer;
++
++static CRITICAL_SECTION handlers_cs;
++static CRITICAL_SECTION_DEBUG handlers_cs_debug =
++{
++    0, 0, &handlers_cs,
++    { &handlers_cs_debug.ProcessLocksList, &handlers_cs_debug.ProcessLocksList },
++      0, 0, { (DWORD_PTR)(__FILE__ ": handlers_cs") }
++};
++static CRITICAL_SECTION handlers_cs = { &handlers_cs_debug, -1, 0, 0, 0, 0 };
++
++static void get_power_state( struct power_state *state )
++{
++    SYSTEM_POWER_STATUS status = { .ACLineStatus = 1, .BatteryFlag = 128 };
++    BOOL battery;
++
++    GetSystemPowerStatus( &status );
++    battery = !(status.BatteryFlag & 128) || status.BatteryFlag == 255;
++    if (status.BatteryFlag == 255 && status.BatteryLifePercent > 100) battery = FALSE;
++
++    memset( state, 0, sizeof(*state) );
++    if (!battery) state->EnergySaverStatus = EnergySaverStatus_Disabled;
++    else if (status.SystemStatusFlag) state->EnergySaverStatus = EnergySaverStatus_On;
++    else state->EnergySaverStatus = EnergySaverStatus_Off;
++    if (!battery) state->BatteryStatus = BatteryStatus_NotPresent;
++    else if (status.ACLineStatus != 1) state->BatteryStatus = BatteryStatus_Discharging;
++    else if (status.BatteryFlag != 255 && (status.BatteryFlag & 8)) state->BatteryStatus = BatteryStatus_Charging;
++    else state->BatteryStatus = BatteryStatus_Idle;
++    state->PowerSupplyStatus = status.ACLineStatus ? PowerSupplyStatus_Adequate : PowerSupplyStatus_NotPresent;
++    state->RemainingChargePercent = battery && status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : 100;
++    if (battery && status.BatteryLifeTime != ~0u)
++        state->RemainingDischargeTime.Duration = status.BatteryLifeTime * (INT64)10000000;
++    else state->RemainingDischargeTime.Duration = MAXLONGLONG;
++}
++
++static BOOL has_changed( enum power_event event, const struct power_state *a, const struct power_state *b )
++{
++    switch (event)
++    {
++    case EnergySaverStatus_event: return a->EnergySaverStatus != b->EnergySaverStatus;
++    case BatteryStatus_event: return a->BatteryStatus != b->BatteryStatus;
++    case PowerSupplyStatus_event: return a->PowerSupplyStatus != b->PowerSupplyStatus;
++    case RemainingChargePercent_event: return a->RemainingChargePercent != b->RemainingChargePercent;
++    case RemainingDischargeTime_event: return a->RemainingDischargeTime.Duration != b->RemainingDischargeTime.Duration;
++    default: return FALSE;
++    }
++}
++
++/* The programs that asked are told of what changed; nothing says it here, so it is looked at. */
++static void CALLBACK look_at_power( TP_CALLBACK_INSTANCE *instance, void *context, TP_TIMER *timer )
++{
++    IEventHandler_IInspectable *called[32];
++    struct power_state state;
++    struct handler *handler;
++    unsigned int i, count = 0;
++
++    get_power_state( &state );
++    EnterCriticalSection( &handlers_cs );
++    LIST_FOR_EACH_ENTRY( handler, &handlers, struct handler, entry )
++    {
++        if (count == ARRAY_SIZE(called) || !has_changed( handler->event, &last_state, &state )) continue;
++        IEventHandler_IInspectable_AddRef( (called[count++] = handler->handler) );
++    }
++    last_state = state;
++    LeaveCriticalSection( &handlers_cs );
++
++    for (i = 0; i < count; i++)
++    {
++        IEventHandler_IInspectable_Invoke( called[i], NULL, NULL );
++        IEventHandler_IInspectable_Release( called[i] );
++    }
++}
++
++static HRESULT add_handler( enum power_event event, IEventHandler_IInspectable *callback, EventRegistrationToken *token )
++{
++    static INT64 next_token;
++    LARGE_INTEGER period = { .QuadPart = -10 * (INT64)10000000 };
++    struct handler *handler;
++
++    if (!callback || !token) return E_POINTER;
++    if (!(handler = calloc( 1, sizeof(*handler) ))) return E_OUTOFMEMORY;
++    handler->event = event;
++    IEventHandler_IInspectable_AddRef( (handler->handler = callback) );
++
++    EnterCriticalSection( &handlers_cs );
++    if (!timer && (timer = CreateThreadpoolTimer( look_at_power, NULL, NULL )))
++    {
++        get_power_state( &last_state );
++        SetThreadpoolTimer( timer, (FILETIME *)&period, 10000, 1000 );
++    }
++    *token = handler->token = (EventRegistrationToken){ ++next_token };
++    list_add_tail( &handlers, &handler->entry );
++    LeaveCriticalSection( &handlers_cs );
++    return S_OK;
++}
++
++static HRESULT remove_handler( enum power_event event, EventRegistrationToken token )
++{
++    struct handler *handler, *found = NULL;
++
++    EnterCriticalSection( &handlers_cs );
++    LIST_FOR_EACH_ENTRY( handler, &handlers, struct handler, entry )
++    {
++        if (handler->event != event || handler->token.value != token.value) continue;
++        found = handler;
++        list_remove( &found->entry );
++        break;
++    }
++    if (timer && list_empty( &handlers ))
++    {
++        SetThreadpoolTimer( timer, NULL, 0, 0 );
++        CloseThreadpoolTimer( timer );
++        timer = NULL;
++    }
++    LeaveCriticalSection( &handlers_cs );
++    if (!found) return S_OK;
++    IEventHandler_IInspectable_Release( found->handler );
++    free( found );
++    return S_OK;
++}
++
++struct power_manager
++{
++    IActivationFactory IActivationFactory_iface;
++    IPowerManagerStatics IPowerManagerStatics_iface;
++    LONG ref;
++};
++
++static inline struct power_manager *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct power_manager, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct power_manager *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IPowerManagerStatics ))
++        *out = &impl->IPowerManagerStatics_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IInspectable_AddRef( (IInspectable *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return InterlockedIncrement( &impl_from_IActivationFactory( iface )->ref );
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return InterlockedDecrement( &impl_from_IActivationFactory( iface )->ref );
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_System_Power_PowerManager,
++                                wcslen( RuntimeClass_Windows_System_Power_PowerManager ), class_name );
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( statics, IPowerManagerStatics, struct power_manager, IActivationFactory_iface )
++
++#define POWER_VALUE( name, type )                                                                  \
++    static HRESULT WINAPI statics_get_##name( IPowerManagerStatics *iface, type *value )           \
++    {                                                                                              \
++        struct power_state state;                                                                  \
++                                                                                                   \
++        TRACE( "iface %p, value %p.\n", iface, value );                                            \
++        if (!value) return E_POINTER;                                                              \
++        get_power_state( &state );                                                                 \
++        *value = state.name;                                                                       \
++        return S_OK;                                                                               \
++    }                                                                                              \
++    static HRESULT WINAPI statics_add_##name##Changed( IPowerManagerStatics *iface,                \
++            IEventHandler_IInspectable *handler, EventRegistrationToken *token )                   \
++    {                                                                                              \
++        TRACE( "iface %p, handler %p, token %p.\n", iface, handler, token );                       \
++        return add_handler( name##_event, handler, token );                                        \
++    }                                                                                              \
++    static HRESULT WINAPI statics_remove_##name##Changed( IPowerManagerStatics *iface,             \
++            EventRegistrationToken token )                                                         \
++    {                                                                                              \
++        return remove_handler( name##_event, token );                                              \
++    }
++
++POWER_VALUE( EnergySaverStatus, EnergySaverStatus )
++POWER_VALUE( BatteryStatus, BatteryStatus )
++POWER_VALUE( PowerSupplyStatus, PowerSupplyStatus )
++POWER_VALUE( RemainingChargePercent, INT32 )
++POWER_VALUE( RemainingDischargeTime, TimeSpan )
++
++static const struct IPowerManagerStaticsVtbl statics_vtbl =
++{
++    statics_QueryInterface,
++    statics_AddRef,
++    statics_Release,
++    statics_GetIids,
++    statics_GetRuntimeClassName,
++    statics_GetTrustLevel,
++    statics_get_EnergySaverStatus,
++    statics_add_EnergySaverStatusChanged,
++    statics_remove_EnergySaverStatusChanged,
++    statics_get_BatteryStatus,
++    statics_add_BatteryStatusChanged,
++    statics_remove_BatteryStatusChanged,
++    statics_get_PowerSupplyStatus,
++    statics_add_PowerSupplyStatusChanged,
++    statics_remove_PowerSupplyStatusChanged,
++    statics_get_RemainingChargePercent,
++    statics_add_RemainingChargePercentChanged,
++    statics_remove_RemainingChargePercentChanged,
++    statics_get_RemainingDischargeTime,
++    statics_add_RemainingDischargeTimeChanged,
++    statics_remove_RemainingDischargeTimeChanged,
++};
++
++static struct power_manager power_manager =
++{
++    { &factory_vtbl },
++    { &statics_vtbl },
++    1,
++};
++
++IActivationFactory *power_manager_factory = &power_manager.IActivationFactory_iface;
+diff --git a/dlls/twinapi.appcore/private.h b/dlls/twinapi.appcore/private.h
+index bcc1593..31caae9 100644
+--- a/dlls/twinapi.appcore/private.h
++++ b/dlls/twinapi.appcore/private.h
+@@ -33,6 +33,8 @@
+ #include "windows.foundation.h"
+ #define WIDL_using_Windows_Security_ExchangeActiveSyncProvisioning
+ #include "windows.security.exchangeactivesyncprovisioning.h"
++#define WIDL_using_Windows_System_Power
++#include "windows.system.power.h"
+ #define WIDL_using_Windows_System_Profile
+ #include "windows.system.profile.h"
+ #define WIDL_using_Windows_System_UserProfile
+@@ -51,6 +53,7 @@ extern IActivationFactory *client_device_information_factory;
+ extern IActivationFactory *analytics_info_factory;
+ extern IActivationFactory *advertising_manager_factory;
+ extern IActivationFactory *core_application_factory;
++extern IActivationFactory *power_manager_factory;
+ extern IActivationFactory *data_transfer_manager_statics_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+diff --git a/include/windows.system.power.idl b/include/windows.system.power.idl
+index 366042d..52b37b2 100644
+--- a/include/windows.system.power.idl
++++ b/include/windows.system.power.idl
+@@ -21,10 +21,18 @@
+ #endif
+ 
+ import "inspectable.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
+ import "windows.foundation.idl";
+ 
+ namespace Windows.System.Power {
+     typedef enum BatteryStatus BatteryStatus;
++    typedef enum EnergySaverStatus EnergySaverStatus;
++    typedef enum PowerSupplyStatus PowerSupplyStatus;
++
++    interface IPowerManagerStatics;
++
++    runtimeclass PowerManager;
+ 
+     [contract(Windows.Foundation.UniversalApiContract, 1.0)]
+     enum BatteryStatus
+@@ -34,4 +42,54 @@ namespace Windows.System.Power {
+         Idle = 2,
+         Charging = 3,
+     };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum EnergySaverStatus
++    {
++        Disabled = 0,
++        Off = 1,
++        On = 2,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum PowerSupplyStatus
++    {
++        NotPresent = 0,
++        Inadequate = 1,
++        Adequate = 2,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Power.PowerManager),
++        uuid(1394825d-62ce-4364-98d5-aa28c7fbd15b)
++    ]
++    interface IPowerManagerStatics : IInspectable
++    {
++        [propget] HRESULT EnergySaverStatus([out, retval] Windows.System.Power.EnergySaverStatus *value);
++        [eventadd] HRESULT EnergySaverStatusChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *token);
++        [eventremove] HRESULT EnergySaverStatusChanged([in] EventRegistrationToken token);
++        [propget] HRESULT BatteryStatus([out, retval] Windows.System.Power.BatteryStatus *value);
++        [eventadd] HRESULT BatteryStatusChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *token);
++        [eventremove] HRESULT BatteryStatusChanged([in] EventRegistrationToken token);
++        [propget] HRESULT PowerSupplyStatus([out, retval] Windows.System.Power.PowerSupplyStatus *value);
++        [eventadd] HRESULT PowerSupplyStatusChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *token);
++        [eventremove] HRESULT PowerSupplyStatusChanged([in] EventRegistrationToken token);
++        [propget] HRESULT RemainingChargePercent([out, retval] INT32 *value);
++        [eventadd] HRESULT RemainingChargePercentChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *token);
++        [eventremove] HRESULT RemainingChargePercentChanged([in] EventRegistrationToken token);
++        [propget] HRESULT RemainingDischargeTime([out, retval] Windows.Foundation.TimeSpan *value);
++        [eventadd] HRESULT RemainingDischargeTimeChanged([in] Windows.Foundation.EventHandler<IInspectable *> *handler, [out, retval] EventRegistrationToken *token);
++        [eventremove] HRESULT RemainingDischargeTimeChanged([in] EventRegistrationToken token);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.System.Power.IPowerManagerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass PowerManager
++    {
++    }
+ }
