@@ -1044,7 +1044,7 @@ nella barra) torna sul desktop.
 | Epic Games Launcher | si installa; senza rete verso i server di Epic resta sulla finestra iniziale |
 | Autodesk Fusion | con WebView2 installato prima (offline: l'installatore completo lancia quello di Edge, che fallisce con 0x80040c01) si installa; parte e mostra «Inizializzazione – Autodesk Fusion» con la barra. Usa la sua ICU (`icuuc.dll` con le funzioni C++: Wine ora preferisce quella del programma) e `bcp47langs.GetUserLanguages` (`bcp47langs-user-languages.patch`); poi la finestra si chiude durante l'inizializzazione |
 | Windows Terminal | esce subito: vuole XAML di WinRT |
-| PowerToys 0.103 | si installa, parte, mette le sue icone nel dock e apre la prima finestra (Accesso rapido), ancora nera; le impostazioni si chiudono da sole: in prova (`scripts/gui/winapps53.steps`) |
+| PowerToys 0.103 | si installa, parte, mette le sue icone nel dock e apre la prima finestra (Accesso rapido), ancora nera; le impostazioni cominciano ad aprirsi, poi tutto PowerToys si chiude da solo (il perché non si sa ancora): in prova (`scripts/gui/winapps53.steps`) |
 | Mica e sfondi trasparenti di WinUI 3 | la finestra ha il colore pieno di Mica (chiaro o scuro): il velo dello sfondo del desktop non c'è; lo sfondo che un programma mette da sé (`SystemBackdrop`) si vede (`winui3-windows-zz-t-backdrop.patch`, `scripts/gui/winuicomp.steps`) |
 | UniGetUI | si installa e apre la sua finestra; non trova sorgenti di pacchetti (niente winget), quindi l'elenco resta vuoto (`scripts/gui/winapps52.steps`) |
 | Rufus 4.16 | si apre; non vede chiavette (0 dispositivi), scriverne una non è provato |
