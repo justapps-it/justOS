@@ -1,0 +1,38 @@
+wintrust-zz-close-file-early
+
+The file that the verification of a signature opened is closed when it
+ends, not with the state: by then the caller's data may be gone, as the
+state is enough to close it. Office's setup verified its files so, wrote
+over a stale pointer and stopped at 0%.
+
+diff --git a/dlls/wintrust/wintrust_main.c b/dlls/wintrust/wintrust_main.c
+index a9b1587..fa030de 100644
+--- a/dlls/wintrust/wintrust_main.c
++++ b/dlls/wintrust/wintrust_main.c
+@@ -250,6 +250,18 @@ static DWORD WINTRUST_AddTrustStepsFromFunctions(struct wintrust_step *steps,
+     return numSteps;
+ }
+ 
++/* The file opened for the verification is closed when that ends: the caller's
++ * data may be gone when the state is closed, with other data that have only it. */
++static void WINTRUST_CloseOpenedFile(CRYPT_PROVIDER_DATA *data)
++{
++    WINTRUST_DATA *wintrust = data->pWintrustData;
++
++    if (!data->fOpenedFile || wintrust->dwUnionChoice != WTD_CHOICE_FILE || !wintrust->pFile) return;
++    CloseHandle(wintrust->pFile->hFile);
++    wintrust->pFile->hFile = INVALID_HANDLE_VALUE;
++    data->fOpenedFile = FALSE;
++}
++
+ static LONG WINTRUST_DefaultVerify(HWND hwnd, GUID *actionID,
+  WINTRUST_DATA *data)
+ {
+@@ -284,6 +296,7 @@ static LONG WINTRUST_DefaultVerify(HWND hwnd, GUID *actionID,
+     numSteps = WINTRUST_AddTrustStepsFromFunctions(verifySteps,
+      provData->psPfns);
+     err = WINTRUST_ExecuteSteps(verifySteps, numSteps, provData);
++    WINTRUST_CloseOpenedFile(provData);
+     goto done;
+ 
+ error:
