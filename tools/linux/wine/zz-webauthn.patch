@@ -1,0 +1,214 @@
+zz-webauthn
+
+webauthn: New library, without passkeys to offer.
+
+Programs that let their users in with a passkey import it, Apple Music among
+them, and do not start without it. It says that there is no version of the
+service and nothing to recognise the user with, so that they offer the other
+ways in.
+
+diff --git a/configure b/configure
+index 19ef6b2..bed3982 100755
+--- a/configure
++++ b/configure
+@@ -22908,6 +22908,7 @@ wine_fn_config_makefile dlls/wbemdisp/tests enable_tests
+ wine_fn_config_makefile dlls/wbemprox enable_wbemprox
+ wine_fn_config_makefile dlls/wbemprox/tests enable_tests
+ wine_fn_config_makefile dlls/wdscore enable_wdscore
++wine_fn_config_makefile dlls/webauthn enable_webauthn
+ wine_fn_config_makefile dlls/webservices enable_webservices
+ wine_fn_config_makefile dlls/webservices/tests enable_tests
+ wine_fn_config_makefile dlls/websocket enable_websocket
+diff --git a/configure.ac b/configure.ac
+index 96ca7b1..c54f9fb 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3258,6 +3258,7 @@ WINE_CONFIG_MAKEFILE(dlls/wbemdisp/tests)
+ WINE_CONFIG_MAKEFILE(dlls/wbemprox)
+ WINE_CONFIG_MAKEFILE(dlls/wbemprox/tests)
+ WINE_CONFIG_MAKEFILE(dlls/wdscore)
++WINE_CONFIG_MAKEFILE(dlls/webauthn)
+ WINE_CONFIG_MAKEFILE(dlls/webservices)
+ WINE_CONFIG_MAKEFILE(dlls/webservices/tests)
+ WINE_CONFIG_MAKEFILE(dlls/websocket)
+diff --git a/dlls/webauthn/Makefile.in b/dlls/webauthn/Makefile.in
+new file mode 100644
+index 0000000..a5cf330
+--- /dev/null
++++ b/dlls/webauthn/Makefile.in
+@@ -0,0 +1,6 @@
++MODULE    = webauthn.dll
++IMPORTLIB = webauthn
++IMPORTS   = advapi32
++
++SOURCES = \
++	main.c
+diff --git a/dlls/webauthn/main.c b/dlls/webauthn/main.c
+new file mode 100644
+index 0000000..ee2fb48
+--- /dev/null
++++ b/dlls/webauthn/main.c
+@@ -0,0 +1,144 @@
++/* Passkeys: none can be kept or read here
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdarg.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "winerror.h"
++#include "ntsecapi.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(webauthn);
++
++/* 0: programs that can do without look for security keys by themselves. */
++DWORD WINAPI WebAuthNGetApiVersionNumber(void)
++{
++    TRACE("\n");
++    return 0;
++}
++
++HRESULT WINAPI WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable(BOOL *available)
++{
++    TRACE("available %p.\n", available);
++
++    if (!available) return NTE_INVALID_PARAMETER;
++    *available = FALSE;
++    return S_OK;
++}
++
++HRESULT WINAPI WebAuthNAuthenticatorMakeCredential(HWND window, const void *rp, const void *user,
++        const void *params, const void *client_data, const void *options, void **attestation)
++{
++    FIXME("window %p, rp %p, user %p, params %p, client_data %p, options %p, attestation %p stub!\n",
++            window, rp, user, params, client_data, options, attestation);
++
++    if (!attestation) return NTE_INVALID_PARAMETER;
++    *attestation = NULL;
++    return NTE_NOT_SUPPORTED;
++}
++
++HRESULT WINAPI WebAuthNAuthenticatorGetAssertion(HWND window, const WCHAR *rp_id,
++        const void *client_data, const void *options, void **assertion)
++{
++    FIXME("window %p, rp_id %s, client_data %p, options %p, assertion %p stub!\n",
++            window, debugstr_w(rp_id), client_data, options, assertion);
++
++    if (!assertion) return NTE_INVALID_PARAMETER;
++    *assertion = NULL;
++    return NTE_NOT_SUPPORTED;
++}
++
++void WINAPI WebAuthNFreeCredentialAttestation(void *attestation)
++{
++    TRACE("attestation %p.\n", attestation);
++}
++
++void WINAPI WebAuthNFreeAssertion(void *assertion)
++{
++    TRACE("assertion %p.\n", assertion);
++}
++
++HRESULT WINAPI WebAuthNGetCancellationId(GUID *id)
++{
++    TRACE("id %p.\n", id);
++
++    if (!id) return NTE_INVALID_PARAMETER;
++    if (!RtlGenRandom(id, sizeof(*id))) return E_FAIL;
++    return S_OK;
++}
++
++HRESULT WINAPI WebAuthNCancelCurrentOperation(const GUID *id)
++{
++    TRACE("id %s.\n", debugstr_guid(id));
++
++    /* none is ever under way */
++    return id ? S_OK : NTE_INVALID_PARAMETER;
++}
++
++HRESULT WINAPI WebAuthNGetPlatformCredentialList(const void *options, void **list)
++{
++    TRACE("options %p, list %p.\n", options, list);
++
++    if (!list) return NTE_INVALID_PARAMETER;
++    *list = NULL;
++    return NTE_NOT_FOUND;
++}
++
++void WINAPI WebAuthNFreePlatformCredentialList(void *list)
++{
++    TRACE("list %p.\n", list);
++}
++
++HRESULT WINAPI WebAuthNDeletePlatformCredential(DWORD size, const BYTE *id)
++{
++    TRACE("size %lu, id %p.\n", size, id);
++    return NTE_NOT_FOUND;
++}
++
++const WCHAR * WINAPI WebAuthNGetErrorName(HRESULT hr)
++{
++    TRACE("hr %#lx.\n", hr);
++
++    switch (hr)
++    {
++    case S_OK:
++        return L"Success";
++    case NTE_EXISTS:
++        return L"InvalidStateError";
++    case __HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED):
++    case NTE_NOT_SUPPORTED:
++    case NTE_TOKEN_KEYSET_STORAGE_FULL:
++        return L"ConstraintError";
++    case NTE_INVALID_PARAMETER:
++        return L"NotSupportedError";
++    case NTE_DEVICE_NOT_FOUND:
++    case NTE_NOT_FOUND:
++    case __HRESULT_FROM_WIN32(ERROR_CANCELLED):
++    case NTE_USER_CANCELLED:
++    case __HRESULT_FROM_WIN32(ERROR_TIMEOUT):
++        return L"NotAllowedError";
++    default:
++        return L"UnknownError";
++    }
++}
++
++HRESULT WINAPI WebAuthNGetW3CExceptionDOMError(HRESULT hr)
++{
++    FIXME("hr %#lx stub!\n", hr);
++    return hr;
++}
+diff --git a/dlls/webauthn/webauthn.spec b/dlls/webauthn/webauthn.spec
+new file mode 100644
+index 0000000..4b7b216
+--- /dev/null
++++ b/dlls/webauthn/webauthn.spec
+@@ -0,0 +1,13 @@
++@ stdcall WebAuthNAuthenticatorGetAssertion(long wstr ptr ptr ptr)
++@ stdcall WebAuthNAuthenticatorMakeCredential(long ptr ptr ptr ptr ptr ptr)
++@ stdcall WebAuthNCancelCurrentOperation(ptr)
++@ stdcall WebAuthNDeletePlatformCredential(long ptr)
++@ stdcall WebAuthNFreeAssertion(ptr)
++@ stdcall WebAuthNFreeCredentialAttestation(ptr)
++@ stdcall WebAuthNFreePlatformCredentialList(ptr)
++@ stdcall WebAuthNGetApiVersionNumber()
++@ stdcall WebAuthNGetCancellationId(ptr)
++@ stdcall WebAuthNGetErrorName(long)
++@ stdcall WebAuthNGetPlatformCredentialList(ptr ptr)
++@ stdcall WebAuthNGetW3CExceptionDOMError(long)
++@ stdcall WebAuthNIsUserVerifyingPlatformAuthenticatorAvailable(ptr)
