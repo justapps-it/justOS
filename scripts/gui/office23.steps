@@ -10,9 +10,9 @@ serial ./wine64 wineboot --init
 wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
-serial export WINEDEBUG=err+all,fixme+all,warn+rpc,warn+seh
+serial export WINEDEBUG=err+all,fixme+all,warn+rpc,warn+seh,trace+msxml
 serial cd sys:/usr/bin
-serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\office.exe' 2>&1 | head -c 700000000 > /home/off.log" &
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\office.exe' 2>&1 | head -c 16000000000 > /home/all.log" &
 wait 300
 serial cd sys:/usr/bin
 serial ./sh -c "n=0; while [ ! -f '/home/.wine/drive_c/Program Files/Microsoft Office/root/Office16/WINWORD.EXE' ] && [ $n -lt 220 ]; do sleep 15; n=$((n+1)); done; echo office-files-$(echo ready)"
@@ -25,6 +25,10 @@ until 5500 office-settled
 wait 120
 shot office-installed
 serial cd sys:/usr/bin
+serial ./sh -c "echo xml; tail -c 60000000 /home/all.log | grep -a ':msxml:' | grep -a -v '_Release\|_AddRef\|_QueryInterface' | tail -n 260 | cut -c1-260"
+wait 40
+serial ./sh -c "grep -a -v ':msxml:' /home/all.log | head -c 700000000 > /home/off.log; ls -l /home/all.log; echo sifted-$(echo ok)"
+until 900 sifted-ok
 serial ./sh -c "echo logs; find /home/.wine/drive_c/windows/temp /home/.wine/drive_c/users /home/.wine/drive_c/ProgramData -name '*.log' -size +0 | while read f; do ls -l $f; done"
 wait 10
 serial ./sh -c "echo bad; find /home/.wine/drive_c/windows/temp /home/.wine/drive_c/users -name '*.log' -size +0 | while read f; do echo file-$f; tr -d '\000' < $f | grep -a -i -E 'error|fail|unexpected|exception|0x8|hresult' | cut -c1-700 | tail -n 70; done"
