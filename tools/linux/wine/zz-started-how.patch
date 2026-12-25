@@ -1,0 +1,567 @@
+zz-started-how
+
+windows.applicationmodel: AppInstance, and the arguments of a launch.
+
+The Windows App SDK asks AppInstance.GetActivatedEventArgs() of every packaged
+program how it was started, and Apple Music ends without it. The answer is a
+plain launch, with what follows the program's name in the command line and the
+application of the package. Keys of instances are not kept.
+
+diff --git a/dlls/windows.applicationmodel/Makefile.in b/dlls/windows.applicationmodel/Makefile.in
+index 476e2ab..3e9fb83 100644
+--- a/dlls/windows.applicationmodel/Makefile.in
++++ b/dlls/windows.applicationmodel/Makefile.in
+@@ -2,6 +2,7 @@ MODULE  = windows.applicationmodel.dll
+ IMPORTS = combase kernelbase advapi32
+ 
+ SOURCES = \
++	appinstance.c \
+ 	classes.idl \
+ 	designmode.c \
+ 	main.c \
+diff --git a/dlls/windows.applicationmodel/appinstance.c b/dlls/windows.applicationmodel/appinstance.c
+new file mode 100644
+index 0000000..5ff2fe0
+--- /dev/null
++++ b/dlls/windows.applicationmodel/appinstance.c
+@@ -0,0 +1,343 @@
++/* WinRT Windows.ApplicationModel.AppInstance
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "appmodel.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(model);
++
++/* A program started as programs are: neither a file nor an address opened it. */
++struct launch_args
++{
++    ILaunchActivatedEventArgs ILaunchActivatedEventArgs_iface;
++    IActivatedEventArgs IActivatedEventArgs_iface;
++    IPrelaunchActivatedEventArgs IPrelaunchActivatedEventArgs_iface;
++    LONG ref;
++};
++
++static inline struct launch_args *impl_from_ILaunchActivatedEventArgs( ILaunchActivatedEventArgs *iface )
++{
++    return CONTAINING_RECORD( iface, struct launch_args, ILaunchActivatedEventArgs_iface );
++}
++
++static HRESULT WINAPI launch_args_QueryInterface( ILaunchActivatedEventArgs *iface, REFIID iid, void **out )
++{
++    struct launch_args *impl = impl_from_ILaunchActivatedEventArgs( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILaunchActivatedEventArgs ))
++        *out = &impl->ILaunchActivatedEventArgs_iface;
++    else if (IsEqualGUID( iid, &IID_IActivatedEventArgs )) *out = &impl->IActivatedEventArgs_iface;
++    else if (IsEqualGUID( iid, &IID_IPrelaunchActivatedEventArgs )) *out = &impl->IPrelaunchActivatedEventArgs_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI launch_args_AddRef( ILaunchActivatedEventArgs *iface )
++{
++    return InterlockedIncrement( &impl_from_ILaunchActivatedEventArgs( iface )->ref );
++}
++
++static ULONG WINAPI launch_args_Release( ILaunchActivatedEventArgs *iface )
++{
++    struct launch_args *impl = impl_from_ILaunchActivatedEventArgs( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI launch_args_GetIids( ILaunchActivatedEventArgs *iface, ULONG *count, IID **iids )
++{
++    FIXME( "iface %p, count %p, iids %p stub!\n", iface, count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI launch_args_GetRuntimeClassName( ILaunchActivatedEventArgs *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.ApplicationModel.Activation.LaunchActivatedEventArgs";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI launch_args_GetTrustLevel( ILaunchActivatedEventArgs *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++/* What follows the name of the program in the command line. */
++static HRESULT WINAPI launch_args_get_Arguments( ILaunchActivatedEventArgs *iface, HSTRING *value )
++{
++    const WCHAR *line = GetCommandLineW();
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!value) return E_POINTER;
++    if (*line == '"')
++    {
++        for (line++; *line && *line != '"'; line++) ;
++        if (*line) line++;
++    }
++    else while (*line && *line != ' ' && *line != '\t') line++;
++    while (*line == ' ' || *line == '\t') line++;
++    return WindowsCreateString( line, wcslen( line ), value );
++}
++
++static HRESULT WINAPI launch_args_get_TileId( ILaunchActivatedEventArgs *iface, HSTRING *value )
++{
++    WCHAR id[APPLICATION_USER_MODEL_ID_MAX_LENGTH];
++    UINT32 len = ARRAY_SIZE(id);
++    const WCHAR *app = NULL;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!value) return E_POINTER;
++    if (!GetCurrentApplicationUserModelId( &len, id )) app = wcschr( id, '!' );
++    if (!app) return WindowsCreateString( NULL, 0, value );
++    return WindowsCreateString( app + 1, wcslen( app + 1 ), value );
++}
++
++static const struct ILaunchActivatedEventArgsVtbl launch_args_vtbl =
++{
++    launch_args_QueryInterface,
++    launch_args_AddRef,
++    launch_args_Release,
++    launch_args_GetIids,
++    launch_args_GetRuntimeClassName,
++    launch_args_GetTrustLevel,
++    launch_args_get_Arguments,
++    launch_args_get_TileId,
++};
++
++DEFINE_IINSPECTABLE( activated_args, IActivatedEventArgs, struct launch_args, ILaunchActivatedEventArgs_iface )
++
++static HRESULT WINAPI activated_args_get_Kind( IActivatedEventArgs *iface, ActivationKind *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = ActivationKind_Launch;
++    return S_OK;
++}
++
++static HRESULT WINAPI activated_args_get_PreviousExecutionState( IActivatedEventArgs *iface, ApplicationExecutionState *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = ApplicationExecutionState_NotRunning;
++    return S_OK;
++}
++
++static HRESULT WINAPI activated_args_get_SplashScreen( IActivatedEventArgs *iface, ISplashScreen **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    /* desktop programs have none */
++    *value = NULL;
++    return S_OK;
++}
++
++static const struct IActivatedEventArgsVtbl activated_args_vtbl =
++{
++    activated_args_QueryInterface,
++    activated_args_AddRef,
++    activated_args_Release,
++    activated_args_GetIids,
++    activated_args_GetRuntimeClassName,
++    activated_args_GetTrustLevel,
++    activated_args_get_Kind,
++    activated_args_get_PreviousExecutionState,
++    activated_args_get_SplashScreen,
++};
++
++DEFINE_IINSPECTABLE( prelaunch_args, IPrelaunchActivatedEventArgs, struct launch_args, ILaunchActivatedEventArgs_iface )
++
++static HRESULT WINAPI prelaunch_args_get_PrelaunchActivated( IPrelaunchActivatedEventArgs *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = FALSE;
++    return S_OK;
++}
++
++static const struct IPrelaunchActivatedEventArgsVtbl prelaunch_args_vtbl =
++{
++    prelaunch_args_QueryInterface,
++    prelaunch_args_AddRef,
++    prelaunch_args_Release,
++    prelaunch_args_GetIids,
++    prelaunch_args_GetRuntimeClassName,
++    prelaunch_args_GetTrustLevel,
++    prelaunch_args_get_PrelaunchActivated,
++};
++
++struct app_instance_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IAppInstanceStatics IAppInstanceStatics_iface;
++    LONG ref;
++};
++
++static inline struct app_instance_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct app_instance_statics, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct app_instance_statics *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IAppInstanceStatics )) *out = &impl->IAppInstanceStatics_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return InterlockedIncrement( &impl_from_IActivationFactory( iface )->ref );
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    struct app_instance_statics *impl = impl_from_IActivationFactory( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    return ref;
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )
++{
++    FIXME( "iface %p, count %p, iids %p stub!\n", iface, count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.IActivationFactory";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( statics, IAppInstanceStatics, struct app_instance_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI statics_get_RecommendedInstance( IAppInstanceStatics *iface, IAppInstance **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    /* the system prefers none */
++    *value = NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI statics_GetActivatedEventArgs( IAppInstanceStatics *iface, IActivatedEventArgs **result )
++{
++    struct launch_args *args;
++
++    TRACE( "iface %p, result %p.\n", iface, result );
++
++    *result = NULL;
++    if (!(args = calloc( 1, sizeof(*args) ))) return E_OUTOFMEMORY;
++    args->ILaunchActivatedEventArgs_iface.lpVtbl = &launch_args_vtbl;
++    args->IActivatedEventArgs_iface.lpVtbl = &activated_args_vtbl;
++    args->IPrelaunchActivatedEventArgs_iface.lpVtbl = &prelaunch_args_vtbl;
++    args->ref = 1;
++    *result = &args->IActivatedEventArgs_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI statics_FindOrRegisterInstanceForKey( IAppInstanceStatics *iface, HSTRING key, IAppInstance **result )
++{
++    FIXME( "iface %p, key %s, result %p stub!\n", iface, debugstr_hstring( key ), result );
++    *result = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI statics_Unregister( IAppInstanceStatics *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    /* no key was ever registered */
++    return S_OK;
++}
++
++static HRESULT WINAPI statics_GetInstances( IAppInstanceStatics *iface, IVector_AppInstance **result )
++{
++    FIXME( "iface %p, result %p stub!\n", iface, result );
++    *result = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IAppInstanceStaticsVtbl statics_vtbl =
++{
++    statics_QueryInterface,
++    statics_AddRef,
++    statics_Release,
++    statics_GetIids,
++    statics_GetRuntimeClassName,
++    statics_GetTrustLevel,
++    statics_get_RecommendedInstance,
++    statics_GetActivatedEventArgs,
++    statics_FindOrRegisterInstanceForKey,
++    statics_Unregister,
++    statics_GetInstances,
++};
++
++static struct app_instance_statics app_instance_statics =
++{
++    {&factory_vtbl},
++    {&statics_vtbl},
++    1,
++};
++
++IActivationFactory *app_instance_factory = &app_instance_statics.IActivationFactory_iface;
+diff --git a/dlls/windows.applicationmodel/classes.idl b/dlls/windows.applicationmodel/classes.idl
+index 0dfd980..4f729f9 100644
+--- a/dlls/windows.applicationmodel/classes.idl
++++ b/dlls/windows.applicationmodel/classes.idl
+@@ -27,6 +27,7 @@ import "windows.system.idl";
+ import "windows.applicationmodel.idl";
+ 
+ namespace Windows.ApplicationModel {
++    runtimeclass AppInstance;
+     runtimeclass Package;
+     runtimeclass DesignMode;
+ }
+diff --git a/dlls/windows.applicationmodel/main.c b/dlls/windows.applicationmodel/main.c
+index 5d1e4e2..19a3674 100644
+--- a/dlls/windows.applicationmodel/main.c
++++ b/dlls/windows.applicationmodel/main.c
+@@ -38,7 +38,9 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+ 
+     *factory = NULL;
+ 
+-    if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_Package ))
++    if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_AppInstance ))
++        IActivationFactory_QueryInterface( app_instance_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_Package ))
+         IActivationFactory_QueryInterface( package_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_DesignMode ))
+         IActivationFactory_QueryInterface( design_mode_factory, &IID_IActivationFactory, (void **)factory );
+diff --git a/dlls/windows.applicationmodel/private.h b/dlls/windows.applicationmodel/private.h
+index f363d1b..a70c1ba 100644
+--- a/dlls/windows.applicationmodel/private.h
++++ b/dlls/windows.applicationmodel/private.h
+@@ -35,8 +35,10 @@
+ #include "windows.foundation.h"
+ #define WIDL_using_Windows_ApplicationModel
+ #define WIDL_using_Windows_Storage
++#define WIDL_using_Windows_ApplicationModel_Activation
+ #include "windows.applicationmodel.h"
+ 
++extern IActivationFactory *app_instance_factory;
+ extern IActivationFactory *package_factory;
+ extern IActivationFactory *design_mode_factory;
+ 
+diff --git a/include/windows.applicationmodel.activation.idl b/include/windows.applicationmodel.activation.idl
+index 2ea83d8..d4ce660 100644
+--- a/include/windows.applicationmodel.activation.idl
++++ b/include/windows.applicationmodel.activation.idl
+@@ -46,9 +46,12 @@ namespace Windows.ApplicationModel.Activation {
+ 
+     interface IActivatedEventArgs;
+     interface IBackgroundActivatedEventArgs;
++    interface ILaunchActivatedEventArgs;
++    interface IPrelaunchActivatedEventArgs;
+     interface ISplashScreen;
+ 
+     runtimeclass BackgroundActivatedEventArgs;
++    runtimeclass LaunchActivatedEventArgs;
+     runtimeclass SplashScreen;
+ 
+     declare {
+@@ -165,6 +168,27 @@ namespace Windows.ApplicationModel.Activation {
+         [propget] HRESULT TaskInstance([out, retval] Windows.ApplicationModel.Background.IBackgroundTaskInstance **value);
+     }
+ 
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(fbc93e26-a14a-4b4f-82b0-33bed920af52)
++    ]
++    interface ILaunchActivatedEventArgs : IInspectable
++        requires Windows.ApplicationModel.Activation.IActivatedEventArgs
++    {
++        [propget] HRESULT Arguments([out, retval] HSTRING *value);
++        [propget] HRESULT TileId([out, retval] HSTRING *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(0c44717b-19f7-48d6-b046-cf22826eaa74)
++    ]
++    interface IPrelaunchActivatedEventArgs : IInspectable
++        requires Windows.ApplicationModel.Activation.IActivatedEventArgs
++    {
++        [propget] HRESULT PrelaunchActivated([out, retval] boolean *value);
++    }
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+         exclusiveto(Windows.ApplicationModel.Activation.SplashScreen),
+@@ -186,6 +210,17 @@ namespace Windows.ApplicationModel.Activation {
+         [default] interface Windows.ApplicationModel.Activation.IBackgroundActivatedEventArgs;
+     }
+ 
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass LaunchActivatedEventArgs
++    {
++        [default] interface Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs;
++        interface Windows.ApplicationModel.Activation.IActivatedEventArgs;
++        interface Windows.ApplicationModel.Activation.IPrelaunchActivatedEventArgs;
++    }
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0)
+     ]
+diff --git a/include/windows.applicationmodel.idl b/include/windows.applicationmodel.idl
+index fcbaff4..29b0f35 100644
+--- a/include/windows.applicationmodel.idl
++++ b/include/windows.applicationmodel.idl
+@@ -27,6 +27,10 @@ import "windows.system.idl";
+ import "windows.applicationmodel.activation.idl";
+ import "windows.applicationmodel.core.idl";
+ 
++namespace Windows.ApplicationModel.Activation {
++    interface IActivatedEventArgs;
++}
++
+ namespace Windows.ApplicationModel.Core {
+     runtimeclass AppListEntry;
+ }
+@@ -41,6 +45,8 @@ namespace Windows.ApplicationModel {
+     interface IAppInfo3;
+     interface IAppInfo4;
+     interface IAppInfoStatics;
++    interface IAppInstance;
++    interface IAppInstanceStatics;
+     interface IDesignModeStatics;
+     interface IDesignModeStatics2;
+     interface IEnteredBackgroundEventArgs;
+@@ -58,6 +64,7 @@ namespace Windows.ApplicationModel {
+ 
+     runtimeclass AppDisplayInfo;
+     runtimeclass AppInfo;
++    runtimeclass AppInstance;
+     runtimeclass DesignMode;
+     runtimeclass EnteredBackgroundEventArgs;
+     runtimeclass LeavingBackgroundEventArgs;
+@@ -70,12 +77,16 @@ namespace Windows.ApplicationModel {
+ 
+     declare {
+         interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.AppInfo *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.AppInstance *>;
+         interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Package *>;
+         interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.AppInfo *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.AppInstance *>;
+         interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.Package *>;
+         interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.AppInfo *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.AppInstance *>;
+         interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Package *>;
+         interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Core.AppListEntry *>;
++        interface Windows.Foundation.Collections.IVector<Windows.ApplicationModel.AppInstance *>;
+         interface Windows.Foundation.EventHandler<Windows.ApplicationModel.EnteredBackgroundEventArgs *>;
+         interface Windows.Foundation.EventHandler<Windows.ApplicationModel.LeavingBackgroundEventArgs *>;
+         interface Windows.Foundation.EventHandler<Windows.ApplicationModel.SuspendingEventArgs *>;
+@@ -106,6 +117,42 @@ namespace Windows.ApplicationModel {
+         UINT16 Revision;
+     };
+ 
++    [
++        contract(Windows.Foundation.UniversalApiContract, 5.0),
++        exclusiveto(Windows.ApplicationModel.AppInstance),
++        uuid(675f2b47-f25f-4532-9fd6-3633e0634d01)
++    ]
++    interface IAppInstance : IInspectable
++    {
++        [propget] HRESULT Key([out, retval] HSTRING *value);
++        [propget] HRESULT IsCurrentInstance([out, retval] boolean *value);
++        HRESULT RedirectActivationTo();
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 5.0),
++        exclusiveto(Windows.ApplicationModel.AppInstance),
++        uuid(9d11e77f-9ea6-47af-a6ec-46784c5ba254)
++    ]
++    interface IAppInstanceStatics : IInspectable
++    {
++        [propget] HRESULT RecommendedInstance([out, retval] Windows.ApplicationModel.AppInstance **value);
++        HRESULT GetActivatedEventArgs([out, retval] Windows.ApplicationModel.Activation.IActivatedEventArgs **result);
++        HRESULT FindOrRegisterInstanceForKey([in] HSTRING key, [out, retval] Windows.ApplicationModel.AppInstance **result);
++        HRESULT Unregister();
++        HRESULT GetInstances([out, retval] Windows.Foundation.Collections.IVector<Windows.ApplicationModel.AppInstance *> **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 5.0),
++        marshaling_behavior(agile),
++        static(Windows.ApplicationModel.IAppInstanceStatics, Windows.Foundation.UniversalApiContract, 5.0)
++    ]
++    runtimeclass AppInstance
++    {
++        [default] interface Windows.ApplicationModel.IAppInstance;
++    }
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+         exclusiveto(Windows.ApplicationModel.AppDisplayInfo),
