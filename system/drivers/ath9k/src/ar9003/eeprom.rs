@@ -93,7 +93,7 @@ fn eeprom_byte(io: &impl Io, address: u32) -> Res<u8> {
     Err(Fail("EEPROM read does not end", address))
 }
 
-fn otp_byte(io: &impl Io, address: u32) -> Res<u8> {
+pub(crate) fn otp_byte(io: &impl Io, address: u32) -> Res<u8> {
     let _ = io.read(a::AR9300_OTP_BASE + (address & !3));
     for _ in 0..100 {
         if io.read(a::AR9300_OTP_STATUS) & a::AR9300_OTP_STATUS_TYPE == a::AR9300_OTP_STATUS_VALID {

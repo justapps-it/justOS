@@ -1,6 +1,6 @@
 //! The AR9003 family, whose registers, descriptors and calibration data are
-//! laid out anew. Of its cards the AR9485 and the AR9565 are
-//! written, both with one radio chain at 2.4 GHz.
+//! laid out anew. Of its cards the AR9485 and the AR9565, with
+//! one radio chain, and the AR9462, with two, are written, at 2.4 GHz.
 
 pub mod board;
 pub mod calib;
@@ -20,6 +20,10 @@ mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {
     Ar9485,
+    /// `later`: revision 2.1 instead of 2.0.
+    Ar9462 {
+        later: bool,
+    },
     /// `later`: revision 1.1 instead of 1.0.
     Ar9565 {
         later: bool,
@@ -52,6 +56,7 @@ static LAYOUT_9485: Layout = Layout {
     rfsilent_gpio: a::EEP_RFSILENT_GPIO_SEL,
 };
 
+/// The AR9462 has it too.
 static LAYOUT_9565: Layout = Layout {
     xtal: a::AR_CH0_XTAL_9565,
     pmu1: a::AR_PHY_PMU1_9565,
@@ -64,13 +69,29 @@ static LAYOUT_9565: Layout = Layout {
     rfsilent_gpio: a::EEP_RFSILENT_GPIO_SEL_9565,
 };
 
+/// A baseband register of chain 0, for another chain.
+pub(crate) const fn of_chain(reg: u32, chain: usize) -> u32 {
+    reg + 0x1000 * chain as u32
+}
+
+/// The same for a register of the radio (`AR_PHY_65NM_CH0_…`).
+pub(crate) const fn of_radio(reg: u32, chain: usize) -> u32 {
+    reg + 0x400 * chain as u32
+}
+
+/// The chains of a mask.
+pub(crate) fn chains(mask: u8) -> impl Iterator<Item = usize> + Clone {
+    (0..2).filter(move |c| mask & 1 << c != 0)
+}
+
 impl Model {
     /// The name of the card with this PCI id, and the bytes of BAR 0 the
     /// driver reaches: the analog registers are above the first 64 KiB, those
-    /// the AR9565 shares with Bluetooth above the first 128.
+    /// the AR9462 and AR9565 share with Bluetooth above the first 128.
     pub fn from_pci(vendor: u16, device: u16) -> Option<(&'static str, usize)> {
         match (vendor, device) {
             (0x168c, 0x0032) => Some(("AR9485", 0x20000)),
+            (0x168c, 0x0034) => Some(("AR9462", 0x21000)),
             (0x168c, 0x0036) => Some(("AR9565", 0x21000)),
             _ => None,
         }
@@ -79,6 +100,7 @@ impl Model {
     pub fn name(self) -> &'static str {
         match self {
             Model::Ar9485 => "AR9485",
+            Model::Ar9462 { .. } => "AR9462",
             Model::Ar9565 { .. } => "AR9565",
         }
     }
@@ -86,11 +108,20 @@ impl Model {
     pub fn layout(self) -> &'static Layout {
         match self {
             Model::Ar9485 => &LAYOUT_9485,
-            Model::Ar9565 { .. } => &LAYOUT_9565,
+            Model::Ar9462 { .. } | Model::Ar9565 { .. } => &LAYOUT_9565,
         }
     }
 
     pub(crate) fn is_9565(self) -> bool {
+        matches!(self, Model::Ar9565 { .. })
+    }
+
+    pub(crate) fn is_9462(self) -> bool {
+        matches!(self, Model::Ar9462 { .. })
+    }
+
+    /// Whether the chip carries a Bluetooth radio beside the Wi-Fi one.
+    pub(crate) fn has_bluetooth(self) -> bool {
         self != Model::Ar9485
     }
 
@@ -98,7 +129,7 @@ impl Model {
     pub(crate) fn max_block(self) -> u32 {
         match self {
             Model::Ar9485 => 1088,
-            Model::Ar9565 { .. } => 1023,
+            Model::Ar9462 { .. } | Model::Ar9565 { .. } => 1023,
         }
     }
 
@@ -106,7 +137,7 @@ impl Model {
     pub fn descriptor_words(self) -> u32 {
         match self {
             Model::Ar9485 => 0x17,
-            Model::Ar9565 { .. } => 0x18,
+            Model::Ar9462 { .. } | Model::Ar9565 { .. } => 0x18,
         }
     }
 }

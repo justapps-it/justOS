@@ -1,4 +1,4 @@
-//! Register addresses and bits of the AR9485 and AR9565, written by `tools/gen9003.py`
+//! Register addresses and bits of the AR9485, AR9565 and AR9462, written by `tools/gen9003.py`
 //! from the ath9k headers of Linux v7.0. The notice of ar9003_phy.h, whose
 //! terms are those of the others:
 //!
@@ -155,6 +155,9 @@ pub const AR_PHY_ANT_DIV_LNADIV: u32 = 0x1000000;
 pub const AR_PHY_ANT_DIV_MAIN_GAINTB: u32 = 0x40000000;
 pub const AR_PHY_ANT_DIV_MAIN_LNACONF: u32 = 0x18000000;
 pub const AR_PHY_ANT_SW_RX_PROT_S: u32 = 0x17;
+pub const AR_PHY_BB_THERM_ADC_3: u32 = 0xa450;
+pub const AR_PHY_BB_THERM_ADC_3_THERM_ADC_OFFSET: u32 = 0xff;
+pub const AR_PHY_BB_THERM_ADC_3_THERM_ADC_SCALE_GAIN: u32 = 0x1ff00;
 pub const AR_PHY_CALIBRATED_GAINS_0: u32 = 0x3e;
 pub const AR_PHY_CALMODE: u32 = 0xa2c8;
 pub const AR_PHY_CALMODE_IQ: u32 = 0x0;
@@ -213,6 +216,11 @@ pub const AR_PHY_PMU2_PGM: u32 = 0x200000;
 pub const AR_PHY_PWRTX_MAX: u32 = 0xa3f0;
 pub const AR_PHY_RFBUS_GRANT: u32 = 0xa240;
 pub const AR_PHY_RFBUS_GRANT_EN: u32 = 0x1;
+pub const AR_PHY_RTT_CTRL: u32 = 0xa580;
+pub const AR_PHY_RTT_CTRL_RESTORE_MASK: u32 = 0x7e;
+pub const AR_PHY_RTT_SW_RTT_TABLE_ACCESS: u32 = 0x1;
+pub const AR_PHY_RTT_SW_RTT_TABLE_ADDR: u32 = 0x1c;
+pub const AR_PHY_RTT_SW_RTT_TABLE_WRITE: u32 = 0x2;
 pub const AR_PHY_RX_CHAINMASK: u32 = 0xa2a0;
 pub const AR_PHY_RX_DELAY: u32 = 0xa254;
 pub const AR_PHY_RX_DELAY_DELAY: u32 = 0x3fff;
@@ -302,8 +310,11 @@ pub const AR_RxFrameOK: u32 = 0x2;
 pub const AR_RxMore: u32 = 0x1000;
 pub const AR_RxRSSICombined: u32 = 0xff000000;
 pub const AR_SM_BASE: u32 = 0xa200;
+pub const AR_SREV_REVISION_9462_20: u32 = 0x2;
+pub const AR_SREV_REVISION_9462_21: u32 = 0x3;
 pub const AR_SREV_REVISION_9485_11: u32 = 0x1;
 pub const AR_SREV_REVISION_9565_11: u32 = 0x2;
+pub const AR_SREV_VERSION_9462: u32 = 0x280;
 pub const AR_SREV_VERSION_9485: u32 = 0x240;
 pub const AR_SREV_VERSION_9565: u32 = 0x2c0;
 pub const AR_SWITCH_TABLE_ALL: u32 = 0xfff;
@@ -349,5 +360,6 @@ pub const EEP_RFSILENT_GPIO_SEL: u32 = 0x1c;
 pub const EEP_RFSILENT_GPIO_SEL_9565: u32 = 0xfc;
 pub const EEP_RFSILENT_POLARITY: u32 = 0x2;
 pub const MAX_RATE_POWER: u32 = 0x3f;
+pub const MAX_RTT_TABLE_ENTRY: u32 = 0x6;
 pub const PER_MAX_LOG_COUNT: u32 = 0xa;
 pub const RTC_PLL_SETTLE_DELAY: u32 = 0x64;

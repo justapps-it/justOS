@@ -1,6 +1,6 @@
 [package]
 name = "ath9k"
-description = "justOS driver: Atheros 802.11n PCIe Wi-Fi cards (AR9285, AR9287, AR9485, AR9565)"
+description = "justOS driver: Atheros 802.11n PCIe Wi-Fi cards (AR9285, AR9287, AR9485, AR9462, AR9565)"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true

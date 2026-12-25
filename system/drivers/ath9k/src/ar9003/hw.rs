@@ -8,6 +8,9 @@ use crate::eeprom::REGULATORY_LIMIT;
 use crate::hw::{clear_keys, delta_slope, global_settings, init_qos, station_mode, write_addresses, write_table, MODES_2G20};
 use crate::{clr_bit, field, ms, r, revisions, rmw, set_bit, sm, wait, Fail, Io, Res};
 
+/// The latencies of PCIe's power saving, in the window on the configuration space.
+const ASPM_LATENCY: u32 = 0x570c;
+
 /// Ticks of the MAC clock in a microsecond.
 const CLOCKRATE: u32 = 44;
 /// A spur farther than this from the channel, in MHz, does no harm.
@@ -89,6 +92,17 @@ fn wake(io: &impl Io, wa: u32) -> Res<()> {
 
 /// `ath9k_hw_init_pll`, from the 40 MHz crystal all these cards have.
 fn init_pll(io: &impl Io, model: Model) {
+    // The AR9462 sets the baseband's PLL up from its tables.
+    if !model.is_9462() {
+        init_baseband_pll(io);
+    }
+    let more = if model.is_9565() { 0x40000 } else { 0 };
+    io.write(r::AR_RTC_PLL_CONTROL, sm(5, a::AR_RTC_9300_PLL_REFDIV) | sm(0x2c, a::AR_RTC_9300_PLL_DIV) | more);
+    io.delay_us(1000 + a::RTC_PLL_SETTLE_DELAY);
+    io.write(r::AR_RTC_SLEEP_CLK, r::AR_RTC_FORCE_DERIVED_CLK);
+}
+
+fn init_baseband_pll(io: &impl Io) {
     field(io, a::AR_CH0_BB_DPLL2, a::AR_CH0_BB_DPLL2_PLL_PWD, 1);
     field(io, a::AR_CH0_BB_DPLL2, a::AR_CH0_DPLL2_KD, 0x40);
     field(io, a::AR_CH0_BB_DPLL2, a::AR_CH0_DPLL2_KI, 4);
@@ -101,10 +115,6 @@ fn init_pll(io: &impl Io, model: Model) {
     field(io, a::AR_CH0_BB_DPLL3, a::AR_CH0_BB_DPLL3_PHASE_SHIFT, 6);
     field(io, a::AR_CH0_BB_DPLL2, a::AR_CH0_BB_DPLL2_PLL_PWD, 0);
     io.delay_us(1000);
-    let more = if model.is_9565() { 0x40000 } else { 0 };
-    io.write(r::AR_RTC_PLL_CONTROL, sm(5, a::AR_RTC_9300_PLL_REFDIV) | sm(0x2c, a::AR_RTC_9300_PLL_DIV) | more);
-    io.delay_us(1000 + a::RTC_PLL_SETTLE_DELAY);
-    io.write(r::AR_RTC_SLEEP_CLK, r::AR_RTC_FORCE_DERIVED_CLK);
 }
 
 /// The registers keep what is written (`ath9k_hw_chip_test`).
@@ -154,12 +164,13 @@ impl<I: Io> Ath<I> {
         let model = match revisions(srev) {
             _ if srev == u32::MAX => return Err(Fail("the card does not answer (AR_SREV)", srev)),
             (a::AR_SREV_VERSION_9485, rev) if rev >= a::AR_SREV_REVISION_9485_11 => Model::Ar9485,
+            (a::AR_SREV_VERSION_9462, rev) if rev >= a::AR_SREV_REVISION_9462_20 => Model::Ar9462 { later: rev >= a::AR_SREV_REVISION_9462_21 },
             (a::AR_SREV_VERSION_9565, rev) => Model::Ar9565 { later: rev >= a::AR_SREV_REVISION_9565_11 },
             _ => return Err(Fail("chip revision not supported (AR_SREV)", srev)),
         };
         let mut wa = io.read(a::AR_WA) | a::AR_WA_D3_L1_DISABLE | a::AR_WA_ASPM_TIMER_BASED_DISABLE;
         reset_power_on(&io, wa)?;
-        if model.is_9565() {
+        if model.has_bluetooth() {
             wa |= a::AR_WA_BIT22;
             io.write(a::AR_WA, wa);
         }
@@ -169,32 +180,42 @@ impl<I: Io> Ath<I> {
         set_bit(&io, a::AR_PCIE_PM_CTRL, a::AR_PCIE_PM_CTRL_ENA);
         io.write(a::AR_WA, wa);
         let serdes: &[[u32; 2]] = match model {
+            Model::Ar9462 { .. } => &tables::AR9462_2P0_PCIEPHY_CLKREQ_DISABLE_L1,
             Model::Ar9565 { .. } => &tables::AR9565_1P0_PCIEPHY_CLKREQ_DISABLE_L1,
             Model::Ar9485 if pll_powersave => &tables::AR9485_1_1_PLL_ON_CDR_ON_CLKREQ_DISABLE_L1,
             Model::Ar9485 => &tables::AR9485_1_1_PCIE_PHY_CLKREQ_DISABLE_L1,
         };
         write_table(&io, serdes, 1);
+        if model.is_9462() {
+            // Some boards enter the L1 state of PCIe too soon
+            // (`aspm_l1_fix` of Linux, which reads this word over PCI, at
+            // 0x70c of the configuration space).
+            let latency = io.read(ASPM_LATENCY);
+            if latency >> 24 == 0x17 {
+                io.write(ASPM_LATENCY, latency & 0x00ff_ffff | 0x2700_0000);
+            }
+        }
 
         let eep = Eeprom::read(&io, model.max_block())?;
         let mac = eep.mac();
         if mac == [0; 6] || mac[0] & 1 != 0 {
             return Err(Fail("no MAC address in the EEPROM", u32::from_be_bytes([mac[0], mac[1], mac[2], mac[3]])));
         }
-        let (tx, rx) = eep.chain_masks();
-        if tx & rx & 1 == 0 {
-            return Err(Fail("no radio chain in the EEPROM", ((tx as u32) << 8) | rx as u32));
+        let (tx_chainmask, rx_chainmask) = board::chain_masks(&eep, model);
+        if tx_chainmask == 0 || rx_chainmask == 0 {
+            return Err(Fail("no radio chain in the EEPROM", ((tx_chainmask as u32) << 8) | rx_chainmask as u32));
         }
         let silent = eep.u8(t::RF_SILENT) as u32;
         let rfkill = (silent & a::EEP_RFSILENT_ENABLED != 0).then(|| (ms(silent, model.layout().rfsilent_gpio), ms(silent, a::EEP_RFSILENT_POLARITY)));
         clear_keys(&io);
-        let wrapped = if model.is_9565() { a::ATH9K_RX_FILTER_CONTROL_WRAPPER } else { 0 };
+        let wrapped = if model.has_bluetooth() { a::ATH9K_RX_FILTER_CONTROL_WRAPPER } else { 0 };
         Ok(Ath {
             io,
             model,
             eep,
             mac,
-            tx_chainmask: 1,
-            rx_chainmask: 1,
+            tx_chainmask,
+            rx_chainmask,
             rfkill,
             freq: 0,
             nf: NfHistory::with(calib::nf_limits(model)),
@@ -284,11 +305,50 @@ impl<I: Io> Ath<I> {
         write_table(io, &tables::AR9565_1P0_MODES_FAST_CLOCK, 1);
     }
 
+    fn tables_9462(&self, later: bool) {
+        let io = &self.io;
+        let (soc, mac): (&[[u32; 2]], &[[u32; 2]]) = match later {
+            true => (&tables::AR9462_2P1_SOC_PREAMBLE, &tables::AR9462_2P1_MAC_CORE),
+            false => (&tables::AR9462_2P0_SOC_PREAMBLE, &tables::AR9462_2P0_MAC_CORE),
+        };
+        write_table(io, soc, 1);
+        write_table(io, mac, 1);
+        write_table(io, &tables::AR9462_2P0_BASEBAND_CORE, 1);
+        write_table(io, &tables::AR9462_2P0_RADIO_CORE, 1);
+        write_table(io, &tables::AR9462_2P0_SOC_POSTAMBLE, MODES_2G20);
+        write_table(io, &tables::AR9331_1P1_MAC_POSTAMBLE, MODES_2G20);
+        let baseband: &[[u32; 5]] = if later { &tables::AR9462_2P1_BASEBAND_POSTAMBLE } else { &tables::AR9462_2P0_BASEBAND_POSTAMBLE };
+        write_table(io, baseband, MODES_2G20);
+        write_table(io, &tables::AR9462_2P0_RADIO_POSTAMBLE, MODES_2G20);
+        write_table(io, &tables::AR9462_2P0_RADIO_POSTAMBLE_SYS2ANT, MODES_2G20);
+
+        let (tx, rx) = self.eep.gain_tables();
+        match rx {
+            1 => write_table(io, &tables::AR9300COMMON_WO_XLNA_RX_GAIN_TABLE_2P2, 1),
+            2 | 3 => write_table(io, &tables::AR9462_2P0_COMMON_MIXED_RX_GAIN, 1),
+            _ => write_table(io, &tables::AR9462_2P0_COMMON_RX_GAIN, 1),
+        }
+        if rx == 2 {
+            write_table(io, &tables::AR9462_2P0_BASEBAND_CORE_MIX_RXGAIN, 1);
+            write_table(io, &tables::AR9462_2P0_BASEBAND_POSTAMBLE_MIX_RXGAIN, MODES_2G20);
+        }
+        if rx == 2 || rx == 3 {
+            write_table(io, &tables::AR9462_2P0_BASEBAND_POSTAMBLE_5G_XLNA, MODES_2G20);
+        }
+        let gain: &[[u32; 5]] = match tx {
+            1 => &tables::AR9462_2P0_MODES_HIGH_OB_DB_TX_GAIN,
+            4 => &tables::AR9462_2P0_MODES_MIX_OB_DB_TX_GAIN,
+            _ => &tables::AR9462_2P0_MODES_LOW_OB_DB_TX_GAIN,
+        };
+        write_table(io, gain, MODES_2G20);
+    }
+
     /// The initialisation tables (`ar9003_hw_process_ini`).
     fn process_ini(&self) {
         let io = &self.io;
         match self.model {
             Model::Ar9485 => self.tables_9485(),
+            Model::Ar9462 { later } => self.tables_9462(later),
             Model::Ar9565 { later } => self.tables_9565(later),
         }
 
@@ -296,7 +356,7 @@ impl<I: Io> Ath<I> {
         set_bit(io, r::AR_DIAG_SW, r::AR_DIAG_RX_DIS | r::AR_DIAG_RX_ABORT);
         let wep = a::AR_AGG_WEP_ENABLE_FIX | a::AR_AGG_WEP_ENABLE | a::AR_PCU_MISC_MODE2_CFP_IGNORE;
         rmw(io, r::AR_PCU_MISC_MODE2, wep, a::AR_ADHOC_MCAST_KEYID_ENABLE);
-        if self.model.is_9565() {
+        if self.model.has_bluetooth() {
             io.write(a::AR_GLB_SWREG_DISCONT_MODE, a::AR_GLB_SWREG_DISCONT_EN_BT_WLAN);
         }
 
@@ -317,7 +377,7 @@ impl<I: Io> Ath<I> {
     }
 
     fn set_power(&self, freq: u32) {
-        board::set_power(&self.io, &self.eep, freq, REGULATORY_LIMIT);
+        board::set_power(&self.io, &self.eep, self.model, freq, REGULATORY_LIMIT);
     }
 
     fn set_delta_slope(&self, freq: u32) {
@@ -335,6 +395,11 @@ impl<I: Io> Ath<I> {
     /// `ar9003_hw_spur_mitigate`: the EEPROM lists the board's spurs.
     fn spur_mitigate(&self, freq: u32) {
         let io = &self.io;
+        if self.model.is_9462() {
+            // Its own spurs, the same on all boards.
+            let own = [2440, 2464].map(|s| s - freq as i32).into_iter().find(|d| d.abs() < 5);
+            self.cck_spur_mitigate(own);
+        }
         if self.eep.spurs().next().is_none() {
             return;
         }
@@ -344,7 +409,7 @@ impl<I: Io> Ath<I> {
         // The AR9565 also takes the one after it.
         let second = spurs.next().and_then(near).filter(|_| self.model.is_9565());
 
-        if !self.model.is_9565() {
+        if self.model == Model::Ar9485 {
             self.cck_spur_mitigate(spur);
         }
         // Everything off, then on for the spur.
@@ -428,7 +493,7 @@ impl<I: Io> Ath<I> {
     pub fn reset(&mut self, freq: u32) -> Res<()> {
         wake(&self.io, self.wa)?;
         if self.freq != 0 {
-            calib::read_nf(&self.io, &mut self.nf);
+            calib::read_nf(&self.io, &mut self.nf, self.rx_chainmask);
         }
         let io = &self.io;
         let antenna = io.read(r::AR_DEF_ANTENNA).max(1);
@@ -467,11 +532,11 @@ impl<I: Io> Ath<I> {
         field(io, r::AR_RIMT, r::AR_RIMT_LAST, 500);
         field(io, r::AR_RIMT, r::AR_RIMT_FIRST, 2000);
         self.init_bb();
-        calib::init_cal(io, self.model)?;
+        calib::init_cal(io, self.model, self.tx_chainmask, self.rx_chainmask)?;
         self.iq_running = true;
         let io = &self.io;
         io.write(r::AR_CFG_LED, led | r::AR_CFG_SCLK_32KHZ);
-        calib::load_nf(io, &self.nf)?;
+        calib::load_nf(io, &self.nf, self.rx_chainmask)?;
         calib::start_nf(io, true);
         Ok(())
     }
@@ -489,11 +554,11 @@ impl<I: Io> Ath<I> {
     /// The periodic calibration (`ar9003_hw_calibrate`), as
     /// [`crate::hw::Ath::periodic`].
     pub fn periodic(&mut self, long: bool, iq: bool) -> Res<()> {
-        if self.iq_running && calib::finish_iq(&self.io, self.model) {
+        if self.iq_running && calib::finish_iq(&self.io, self.model, self.rx_chainmask) {
             self.iq_running = false;
         }
-        if long && calib::read_nf(&self.io, &mut self.nf) {
-            calib::load_nf(&self.io, &self.nf)?;
+        if long && calib::read_nf(&self.io, &mut self.nf, self.rx_chainmask) {
+            calib::load_nf(&self.io, &self.nf, self.rx_chainmask)?;
             calib::start_nf(&self.io, false);
         }
         if iq && !self.iq_running {

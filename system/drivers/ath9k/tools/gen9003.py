@@ -6,7 +6,7 @@ usage: python3 -I gen9003.py <dir with the ath9k headers> <driver dir>
 
 Same rules as gen.py (whose functions it uses), with the names written
 `a::NAME` and the constants that depend on the chip resolved for the AR9485,
-or for the AR9565 if written `a::NAME_9565`.
+or for the AR9565 if written `a::NAME_9565` (the AR9462 has the same ones).
 """
 import os
 import re
@@ -56,6 +56,27 @@ TABLES = [
     "ar9565_1p0_modes_high_power_tx_gain_table",
     "ar9565_1p0_modes_fast_clock",
     "ar9565_1p0_pciephy_clkreq_disable_L1",
+    "ar9462_2p0_mac_core",
+    "ar9462_2p0_baseband_core",
+    "ar9462_2p0_baseband_postamble",
+    "ar9462_2p0_radio_core",
+    "ar9462_2p0_radio_postamble",
+    "ar9462_2p0_radio_postamble_sys2ant",
+    "ar9462_2p0_soc_preamble",
+    "ar9462_2p0_soc_postamble",
+    "ar9462_2p0_common_rx_gain",
+    "ar9462_2p0_common_mixed_rx_gain",
+    "ar9462_2p0_baseband_core_mix_rxgain",
+    "ar9462_2p0_baseband_postamble_mix_rxgain",
+    "ar9462_2p0_baseband_postamble_5g_xlna",
+    "ar9462_2p0_modes_low_ob_db_tx_gain",
+    "ar9462_2p0_modes_high_ob_db_tx_gain",
+    "ar9462_2p0_modes_mix_ob_db_tx_gain",
+    "ar9462_2p0_pciephy_clkreq_disable_L1",
+    "ar9462_2p1_mac_core",
+    "ar9462_2p1_baseband_postamble",
+    "ar9462_2p1_soc_preamble",
+    "ar9300Common_wo_xlna_rx_gain_table_2p2",
 ]
 
 
@@ -101,11 +122,11 @@ def tables(src, out):
     # The AR9485 borrows this one.
     other = gen.strip_comments(open(os.path.join(src, "ar9330_1p1_initvals.h")).read())
     text += re.search(r"static const u32 ar9331_1p1_mac_postamble.*?\n};\n", other, re.S).group(0)
-    for name in ("ar9565_1p0_initvals.h", "ar9565_1p1_initvals.h"):
+    for name in ("ar9565_1p0_initvals.h", "ar9565_1p1_initvals.h", "ar9462_2p0_initvals.h", "ar9462_2p1_initvals.h", "ar9003_2p2_initvals.h"):
         text += gen.strip_comments(open(os.path.join(src, name)).read())
     with open(out, "w") as f:
-        f.write("//! Register initialisation tables of the AR9485 1.1 and the AR9565, converted by\n")
-        f.write("//! `tools/gen9003.py` from ath9k's ar9485_initvals.h, ar9565_1p0_initvals.h,\n//! ar9565_1p1_initvals.h and, for one, ar9330_1p1_initvals.h (Linux v7.0).\n//! The notice of all:\n//!\n")
+        f.write("//! Register initialisation tables of the AR9485 1.1, AR9565 and AR9462, converted by\n")
+        f.write("//! `tools/gen9003.py` from ath9k's ar9485_initvals.h, ar9565_1p0_initvals.h,\n//! ar9565_1p1_initvals.h, ar9462_2p0_initvals.h, ar9462_2p1_initvals.h and, for one\n//! each, ar9330_1p1_initvals.h and ar9003_2p2_initvals.h (Linux v7.0).\n//! The notice of all:\n//!\n")
         note(f, path)
         for name in TABLES:
             m = re.search(r"static const u32 %s\[\]\[(\d+)\] = \{(.*?)\n\};" % name, text, re.S)
@@ -134,7 +155,7 @@ def regs(src, drv, out):
         if fn not in ("regs.rs", "tables.rs"):
             used |= set(re.findall(r"\ba::([A-Z0-9_a-z]+)", open(os.path.join(drv, "src", "ar9003", fn)).read()))
     with open(out, "w") as f:
-        f.write("//! Register addresses and bits of the AR9485 and AR9565, written by `tools/gen9003.py`\n")
+        f.write("//! Register addresses and bits of the AR9485, AR9565 and AR9462, written by `tools/gen9003.py`\n")
         f.write("//! from the ath9k headers of Linux v7.0. The notice of ar9003_phy.h, whose\n//! terms are those of the others:\n//!\n")
         note(f, os.path.join(src, "ar9003_phy.h"))
         f.write("\n// The names are those of the C headers.\n#![allow(non_upper_case_globals)]\n\n")

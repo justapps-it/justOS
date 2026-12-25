@@ -1,4 +1,4 @@
-//! Host tests of the AR9485 and AR9565. The sums come from the headers, the I/Q
+//! Host tests of the AR9485, AR9462 and AR9565. The sums come from the headers, the I/Q
 //! corrections from `ar9003_hw_calc_iq_corr` compiled and run on its own.
 
 use alloc::collections::BTreeMap;
@@ -28,6 +28,27 @@ fn tables_match_the_header() {
     check(&tables::AR9485MODES_HIGH_OB_DB_TX_GAIN_1_1, 90, 0xef1c_05f2);
     check(&tables::AR9331_1P1_MAC_POSTAMBLE, 8, 0x931a_1f20);
     check(&tables::AR9485_1_1_PLL_ON_CDR_ON_CLKREQ_DISABLE_L1, 3, 0x180d_d44e);
+    check(&tables::AR9462_2P0_MAC_CORE, 159, 0xbc07_2c7d);
+    check(&tables::AR9462_2P0_BASEBAND_CORE, 146, 0x73a2_62fc);
+    check(&tables::AR9462_2P0_BASEBAND_POSTAMBLE, 55, 0x1f44_bbb2);
+    check(&tables::AR9462_2P0_RADIO_CORE, 54, 0xb723_2f81);
+    check(&tables::AR9462_2P0_RADIO_POSTAMBLE, 4, 0x459b_19b4);
+    check(&tables::AR9462_2P0_RADIO_POSTAMBLE_SYS2ANT, 3, 0x1597_af8c);
+    check(&tables::AR9462_2P0_SOC_PREAMBLE, 4, 0x00a2_57bd);
+    check(&tables::AR9462_2P0_SOC_POSTAMBLE, 1, 0x0000_70dc);
+    check(&tables::AR9462_2P0_COMMON_RX_GAIN, 256, 0xebf2_23a7);
+    check(&tables::AR9462_2P0_COMMON_MIXED_RX_GAIN, 256, 0x401b_7cc0);
+    check(&tables::AR9462_2P0_BASEBAND_CORE_MIX_RXGAIN, 1, 0x0a2e_0b63);
+    check(&tables::AR9462_2P0_BASEBAND_POSTAMBLE_MIX_RXGAIN, 6, 0xbe24_0c66);
+    check(&tables::AR9462_2P0_BASEBAND_POSTAMBLE_5G_XLNA, 1, 0x3ed4_ec80);
+    check(&tables::AR9462_2P0_MODES_LOW_OB_DB_TX_GAIN, 65, 0x7ca8_bbaa);
+    check(&tables::AR9462_2P0_MODES_HIGH_OB_DB_TX_GAIN, 65, 0x1aeb_5268);
+    check(&tables::AR9462_2P0_MODES_MIX_OB_DB_TX_GAIN, 59, 0xf024_7008);
+    check(&tables::AR9462_2P0_PCIEPHY_CLKREQ_DISABLE_L1, 3, 0x1831_5cce);
+    check(&tables::AR9462_2P1_MAC_CORE, 159, 0xbc07_2c9d);
+    check(&tables::AR9462_2P1_BASEBAND_POSTAMBLE, 55, 0x1f44_bbb2);
+    check(&tables::AR9462_2P1_SOC_PREAMBLE, 4, 0x00a2_5fbd);
+    check(&tables::AR9300COMMON_WO_XLNA_RX_GAIN_TABLE_2P2, 256, 0x8568_ce06);
     check(&tables::AR9565_1P0_BASEBAND_CORE, 137, 0xb35d_c746);
     check(&tables::AR9565_1P0_BASEBAND_POSTAMBLE, 42, 0x327c_75fd);
     check(&tables::AR9565_1P0_RADIO_CORE, 40, 0x53fe_38c3);
@@ -242,6 +263,31 @@ fn chip_9565(revision: u32) -> Chip {
     let change = [&[t::MAC_ADDR as u8, 6][..], &MAC, &spurs].concat();
     let eeprom = block(3, t::TEMPLATES[0][t::TEMPLATE_VERSION], &change);
     Chip { regs: RefCell::default(), eeprom, stuck: false, srev: 0x2c0 << 12 | revision << 8, window: Model::from_pci(0x168c, 0x36).unwrap().1 }
+}
+
+#[test]
+fn attach_and_reset_of_the_ar9462() {
+    for revision in [2, 3] {
+        let mut chip = chip(false);
+        (chip.srev, chip.window) = (0x280 << 12 | revision << 8, Model::from_pci(0x168c, 0x34).unwrap().1);
+        let mut ath = Ath::attach(chip, true).unwrap();
+        assert_eq!(ath.model, Model::Ar9462 { later: revision == 3 });
+        assert_eq!((ath.tx_chainmask, ath.rx_chainmask), (3, 3));
+        ath.reset(2437).unwrap();
+        let io = &ath.io;
+        assert_eq!(io.read(a::AR_PHY_65NM_CH0_SYNTH7), channel_word(2437) << 2 | 3 << 30);
+        for mask in [a::AR_PHY_RX_CHAINMASK, a::AR_PHY_CAL_CHAINMASK, r::AR_SELFGEN_MASK] {
+            assert_eq!(io.read(mask), 3, "{mask:#x}");
+        }
+        // Its own spur at 2440 MHz, with no spur in the EEPROM.
+        assert_eq!(ms(io.read(a::AR_PHY_CCK_SPUR_MIT), a::AR_PHY_CCK_SPUR_MIT_USE_CCK_SPUR_MIT), 1);
+        assert_eq!(ms(io.read(a::AR_PHY_CCK_SPUR_MIT), a::AR_PHY_CCK_SPUR_MIT_CCK_SPUR_FREQ), (3 << 19) / 11);
+        // Nothing where the AR9485 has its baseband PLL.
+        assert!(!io.regs.borrow().contains_key(&a::AR_CH0_BB_DPLL3));
+        ath.change_channel(2412).unwrap();
+        assert_eq!(ms(ath.io.read(a::AR_PHY_CCK_SPUR_MIT), a::AR_PHY_CCK_SPUR_MIT_USE_CCK_SPUR_MIT), 0);
+        ath.periodic(true, true).unwrap();
+    }
 }
 
 #[test]
