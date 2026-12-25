@@ -1,0 +1,42 @@
+# Why Office's setup ends with "Si è verificato un problema": what it writes
+# in its own logs, and what Wine says of it meanwhile.
+#
+# download office.exe https://c2rsetup.officeapps.live.com/c2r/download.aspx?ProductreleaseID=O365ProPlusRetail&platform=x64&language=it-it&version=O16GA
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme+all,warn+rpc,warn+seh
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\office.exe' 2>&1 | head -c 700000000 > /home/off.log" &
+wait 300
+serial cd sys:/usr/bin
+serial ./sh -c "n=0; while [ ! -f '/home/.wine/drive_c/Program Files/Microsoft Office/root/Office16/WINWORD.EXE' ] && [ $n -lt 220 ]; do sleep 15; n=$((n+1)); done; echo office-files-$(echo ready)"
+serial cd sys:/usr/lib/wine
+until 3500 office-files-ready
+serial cd sys:/usr/bin
+serial ./sh -c "p=0; k=0; n=0; while [ $k -lt 4 ] && [ $n -lt 90 ]; do sleep 60; c=$(du -s '/home/.wine/drive_c/Program Files/Microsoft Office' | cut -f1); if [ $c = $p ]; then k=$((k+1)); else k=0; fi; p=$c; n=$((n+1)); done; echo office-$(echo settled) $c"
+serial cd sys:/usr/lib/wine
+until 5500 office-settled
+wait 120
+shot office-installed
+serial cd sys:/usr/bin
+serial ./sh -c "echo logs; find /home/.wine/drive_c/windows/temp /home/.wine/drive_c/users /home/.wine/drive_c/ProgramData -name '*.log' -size +0 | while read f; do ls -l $f; done"
+wait 10
+serial ./sh -c "echo bad; find /home/.wine/drive_c/windows/temp /home/.wine/drive_c/users -name '*.log' -size +0 | while read f; do echo file-$f; tr -d '\000' < $f | grep -a -i -E 'error|fail|unexpected|exception|0x8|hresult' | cut -c1-700 | tail -n 70; done"
+wait 30
+serial ./sh -c "echo ends; find /home/.wine/drive_c/windows/temp /home/.wine/drive_c/users -name '*.log' -size +0 | while read f; do echo file-$f; tr -d '\000' < $f | cut -c1-500 | tail -n 25; done"
+wait 30
+serial ./sh -c "echo wine; ls -l /home/off.log; grep -a -E 'err:|fixme:' /home/off.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 260"
+wait 30
+serial ./sh -c "echo raised; grep -a 'dispatch_exception\|warn:rpc' /home/off.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 60"
+wait 20
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial shutdown
+wait 30
