@@ -1,0 +1,231 @@
+combase-proxy-blanket
+
+CoSetProxyBlanket() failed on proxies of objects in other processes, and
+programs give up then: Microsoft Edge's updater, that installs WebView2, did.
+The settings are kept and given back.
+
+diff --git a/dlls/combase/marshal.c b/dlls/combase/marshal.c
+index 89e74c0..055eef4 100644
+--- a/dlls/combase/marshal.c
++++ b/dlls/combase/marshal.c
+@@ -42,9 +42,32 @@ HRESULT WINAPI RPC_CreateClientChannel(const OXID *oxid, const IPID *ipid,
+ /* private flag indicating that the object was marshaled as table-weak */
+ #define SORFP_TABLEWEAK SORF_OXRES1
+ 
++/* how the calls through an interface are to be made secure */
++struct blanket
++{
++    DWORD authn_service;
++    DWORD authz_service;
++    DWORD authn_level;
++    DWORD imp_level;
++    DWORD capabilities;
++    void *auth_info;         /* of the caller, who keeps it */
++    WCHAR *principal;
++};
++
++static void init_blanket(struct blanket *blanket)
++{
++    memset(blanket, 0, sizeof(*blanket));
++    blanket->authn_service = RPC_C_AUTHN_WINNT;
++    blanket->authz_service = RPC_C_AUTHZ_NONE;
++    /* calls that stay on the computer are always at this level */
++    blanket->authn_level = RPC_C_AUTHN_LEVEL_PKT_PRIVACY;
++    blanket->imp_level = RPC_C_IMP_LEVEL_IDENTIFY;
++}
++
+ /* imported interface proxy */
+ struct ifproxy
+ {
++    struct blanket blanket;  /* set by IClientSecurity (CS parent->cs) */
+     struct list entry;       /* entry in proxy_manager list (CS parent->cs) */
+     struct proxy_manager *parent; /* owning proxy_manager (RO) */
+     void *iface;             /* interface pointer (RO) */
+@@ -61,6 +84,7 @@ struct proxy_manager
+     IMultiQI IMultiQI_iface;
+     IMarshal IMarshal_iface;
+     IClientSecurity IClientSecurity_iface;
++    struct blanket blanket;   /* that of IUnknown (CS cs) */
+     struct apartment *parent; /* owning apartment (RO) */
+     struct list entry;        /* entry in apartment (CS parent->cs) */
+     OXID oxid;                /* object exported ID (RO) */
+@@ -1352,58 +1376,95 @@ static ULONG WINAPI ProxyCliSec_Release(IClientSecurity *iface)
+     return IMultiQI_Release(&This->IMultiQI_iface);
+ }
+ 
+-static HRESULT WINAPI ProxyCliSec_QueryBlanket(IClientSecurity *iface,
+-                                               IUnknown *pProxy,
+-                                               DWORD *pAuthnSvc,
+-                                               DWORD *pAuthzSvc,
+-                                               OLECHAR **ppServerPrincName,
+-                                               DWORD *pAuthnLevel,
+-                                               DWORD *pImpLevel,
+-                                               void **pAuthInfo,
+-                                               DWORD *pCapabilities)
+-{
+-    FIXME("(%p, %p, %p, %p, %p, %p, %p, %p): stub\n", pProxy, pAuthnSvc,
+-          pAuthzSvc, ppServerPrincName, pAuthnLevel, pImpLevel, pAuthInfo,
+-          pCapabilities);
+-
+-    if (pAuthnSvc)
+-        *pAuthnSvc = 0;
+-    if (pAuthzSvc)
+-        *pAuthzSvc = 0;
+-    if (ppServerPrincName)
+-        *ppServerPrincName = NULL;
+-    if (pAuthnLevel)
+-        *pAuthnLevel = RPC_C_AUTHN_LEVEL_DEFAULT;
+-    if (pImpLevel)
+-        *pImpLevel = RPC_C_IMP_LEVEL_DEFAULT;
+-    if (pAuthInfo)
+-        *pAuthInfo = NULL;
+-    if (pCapabilities)
+-        *pCapabilities = EOAC_NONE;
+-
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI ProxyCliSec_SetBlanket(IClientSecurity *iface,
+-                                             IUnknown *pProxy, DWORD AuthnSvc,
+-                                             DWORD AuthzSvc,
+-                                             OLECHAR *pServerPrincName,
+-                                             DWORD AuthnLevel, DWORD ImpLevel,
+-                                             void *pAuthInfo,
+-                                             DWORD Capabilities)
+-{
+-    FIXME("%p, %ld, %ld, %s, %ld, %ld, %p, %#lx: stub\n", pProxy, AuthnSvc, AuthzSvc,
+-          pServerPrincName == COLE_DEFAULT_PRINCIPAL ? "<default principal>" : debugstr_w(pServerPrincName),
+-          AuthnLevel, ImpLevel, pAuthInfo, Capabilities);
+-    return E_NOTIMPL;
+-}
+-
+-static HRESULT WINAPI ProxyCliSec_CopyProxy(IClientSecurity *iface,
+-                                            IUnknown *pProxy, IUnknown **ppCopy)
+-{
+-    FIXME("(%p, %p): stub\n", pProxy, ppCopy);
+-    *ppCopy = NULL;
+-    return E_NOTIMPL;
++/* The security of one interface of the object; the caller has This->cs. */
++static struct blanket *get_proxy_blanket(struct proxy_manager *This, IUnknown *proxy)
++{
++    struct ifproxy *ifproxy;
++
++    LIST_FOR_EACH_ENTRY(ifproxy, &This->interfaces, struct ifproxy, entry)
++        if (ifproxy->iface == proxy) return &ifproxy->blanket;
++    return &This->blanket;
++}
++
++static HRESULT WINAPI ProxyCliSec_QueryBlanket(IClientSecurity *iface, IUnknown *proxy, DWORD *authn_service,
++        DWORD *authz_service, OLECHAR **principal, DWORD *authn_level, DWORD *imp_level, void **auth_info,
++        DWORD *capabilities)
++{
++    struct proxy_manager *This = impl_from_IClientSecurity(iface);
++    struct blanket *blanket;
++    HRESULT hr = S_OK;
++
++    TRACE("%p, %p, %p, %p, %p, %p, %p, %p.\n", proxy, authn_service, authz_service, principal, authn_level,
++          imp_level, auth_info, capabilities);
++
++    if (!proxy) return E_INVALIDARG;
++
++    EnterCriticalSection(&This->cs);
++    blanket = get_proxy_blanket(This, proxy);
++    if (principal)
++    {
++        *principal = NULL;
++        if (blanket->principal)
++        {
++            size_t size = (wcslen(blanket->principal) + 1) * sizeof(WCHAR);
++
++            if ((*principal = CoTaskMemAlloc(size))) memcpy(*principal, blanket->principal, size);
++            else hr = E_OUTOFMEMORY;
++        }
++    }
++    if (authn_service) *authn_service = blanket->authn_service;
++    if (authz_service) *authz_service = blanket->authz_service;
++    if (authn_level) *authn_level = blanket->authn_level;
++    if (imp_level) *imp_level = blanket->imp_level;
++    if (auth_info) *auth_info = blanket->auth_info;
++    if (capabilities) *capabilities = blanket->capabilities;
++    LeaveCriticalSection(&This->cs);
++    return hr;
++}
++
++/* The settings are kept and given back: the calls themselves go to a process of
++ * the same user on the same computer, that nobody else hears. */
++static HRESULT WINAPI ProxyCliSec_SetBlanket(IClientSecurity *iface, IUnknown *proxy, DWORD authn_service,
++        DWORD authz_service, OLECHAR *principal, DWORD authn_level, DWORD imp_level, void *auth_info,
++        DWORD capabilities)
++{
++    struct proxy_manager *This = impl_from_IClientSecurity(iface);
++    struct blanket new_blanket, *blanket;
++
++    TRACE("%p, %ld, %ld, %s, %ld, %ld, %p, %#lx.\n", proxy, authn_service, authz_service,
++          principal == COLE_DEFAULT_PRINCIPAL ? "<default principal>" : debugstr_w(principal),
++          authn_level, imp_level, auth_info, capabilities);
++
++    if (!proxy || authn_level > RPC_C_AUTHN_LEVEL_PKT_PRIVACY || imp_level > RPC_C_IMP_LEVEL_DELEGATE)
++        return E_INVALIDARG;
++
++    init_blanket(&new_blanket);
++    if (authn_service != RPC_C_AUTHN_DEFAULT) new_blanket.authn_service = authn_service;
++    if (authz_service != RPC_C_AUTHZ_DEFAULT) new_blanket.authz_service = authz_service;
++    if (imp_level != RPC_C_IMP_LEVEL_DEFAULT) new_blanket.imp_level = imp_level;
++    if (auth_info != COLE_DEFAULT_AUTHINFO) new_blanket.auth_info = auth_info;
++    if (capabilities != EOAC_DEFAULT) new_blanket.capabilities = capabilities;
++    if (principal && principal != COLE_DEFAULT_PRINCIPAL && !(new_blanket.principal = wcsdup(principal)))
++        return E_OUTOFMEMORY;
++
++    EnterCriticalSection(&This->cs);
++    blanket = get_proxy_blanket(This, proxy);
++    free(blanket->principal);
++    *blanket = new_blanket;
++    LeaveCriticalSection(&This->cs);
++    return S_OK;
++}
++
++/* A copy is for settings of its own, that change nothing in how the calls are
++ * made: it is the proxy itself. */
++static HRESULT WINAPI ProxyCliSec_CopyProxy(IClientSecurity *iface, IUnknown *proxy, IUnknown **copy)
++{
++    TRACE("%p, %p.\n", proxy, copy);
++
++    if (!proxy || !copy) return E_INVALIDARG;
++    IUnknown_AddRef(proxy);
++    *copy = proxy;
++    return S_OK;
+ }
+ 
+ static const IClientSecurityVtbl ProxyCliSec_Vtbl =
+@@ -1525,6 +1586,7 @@ static void ifproxy_destroy(struct ifproxy * This)
+ 
+     if (This->proxy) IRpcProxyBuffer_Release(This->proxy);
+ 
++    free(This->blanket.principal);
+     free(This);
+ }
+ 
+@@ -1534,6 +1596,7 @@ static HRESULT proxy_manager_construct(
+ {
+     struct proxy_manager * This = malloc(sizeof(*This));
+     if (!This) return E_OUTOFMEMORY;
++    init_blanket(&This->blanket);
+ 
+     This->remoting_mutex = CreateMutexW(NULL, FALSE, NULL);
+     if (!This->remoting_mutex)
+@@ -1714,6 +1777,7 @@ static HRESULT proxy_manager_create_ifproxy(
+     IPSFactoryBuffer * psfb;
+     struct ifproxy * ifproxy = malloc(sizeof(*ifproxy));
+     if (!ifproxy) return E_OUTOFMEMORY;
++    init_blanket(&ifproxy->blanket);
+ 
+     list_init(&ifproxy->entry);
+ 
+@@ -1951,6 +2015,7 @@ static void proxy_manager_destroy(struct proxy_manager * This)
+ 
+     CloseHandle(This->remoting_mutex);
+ 
++    free(This->blanket.principal);
+     free(This);
+ }
+ 
