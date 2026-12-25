@@ -2,10 +2,10 @@
 
 <img src="docs/brand/justos-dolomites.jpg" alt="justOS Dolomites" width="100%">
 
-<h3>A desktop operating system for PCs, written from scratch in Rust.</h3>
+<h3>Windows programs on justOS: the <code>winapps</code> branch.</h3>
 
 [![Release](https://img.shields.io/github/v/release/justapps-it/justOS?style=flat-square&color=2f6fed)](https://github.com/justapps-it/justOS/releases/latest)
-[![Build](https://img.shields.io/github/actions/workflow/status/justapps-it/justOS/build.yml?branch=main&label=build&style=flat-square)](https://github.com/justapps-it/justOS/actions/workflows/build.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/justapps-it/justOS/build.yml?branch=winapps&label=build&style=flat-square)](https://github.com/justapps-it/justOS/actions/workflows/build.yml?query=branch%3Awinapps)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-171615?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/web-justos.dev-171615?style=flat-square)](https://justos.dev)
 
@@ -22,115 +22,128 @@
 >   drawn by us in Figma. No AI-generated graphics. The same components are
 >   free for anyone in [just UI](https://github.com/justapps-it/justUi).
 
-<div align="center">
-<img src="docs/screenshots/demo.gif" alt="justOS booting in QEMU: the setup, the desktop, the Terminal, the control center and Firefox" width="820">
-</div>
-
-## What it is
-
-You turn on the PC and justOS is the only thing that runs. The boot loader,
-the kernel, the file system, the drivers and every app are new code, with no
-code from Linux, BSD or Windows and no third-party libraries.
-
-It is meant for everyday use, so it also runs the programs you already know:
-
-- **Firefox**, preinstalled.
-- **Linux programs** such as LibreOffice, GIMP, Audacity and Blender, from the Store.
-- **Windows programs** through Wine: double-click an `.exe` or `.msi`.
-  Word and Excel from Microsoft 365 work; OBS Studio, Discord and iTunes open too.
-- **Debian packages**: double-click a `.deb` and justOS brings what it needs
-  from Debian's archive.
-- **In English, Italian and German**, chosen at the first start or in
-  Settings, with the matching keyboard.
-- **JustShare** built in, like AirDrop: files and text to the computers and
-  phones nearby, from Files' *Share* menu.
-- **Just Apps** written in [justScript](https://github.com/justapps-it/justScript), our own language.
-
-The interface works like a phone's: one bar at the bottom becomes the dock,
-the search, the control center, a notification or the music player.
+> [!WARNING]
+> **This is a work in progress, not a release.** It has not passed a full
+> build of the system since its last changes, and Word, which opens on `main`,
+> does not start here yet. To use justOS, take the
+> [latest release](https://github.com/justapps-it/justOS/releases/latest);
+> the system itself is described in the
+> [README of `main`](https://github.com/justapps-it/justOS/blob/main/README.md).
 
 <div align="center">
-<img src="docs/screenshots/readme/desktop.jpg" alt="The justOS desktop with widgets, the clock and the dock" width="100%">
+<img src="docs/screenshots/winapps/brave.jpg" alt="Brave for Windows in a justOS window, with its icon in the dock" width="100%">
 </div>
+
+## What this branch is
+
+justOS has its own kernel, drivers and desktop: there is no Windows underneath,
+and no Linux either. Windows programs run through
+[Wine](https://www.winehq.org). This branch moves justOS from Debian's Wine 10
+to **Wine 11.23, built whole from its sources with 137 patches of ours**, and
+teaches the kernel and the desktop what those programs expect.
+
+You double-click an `.exe`, an `.msi` or an `.msix`, and the program opens in a
+justOS window, with its own icon in the dock.
+
+## Programs
+
+The original Windows programs, each installed with its own installer or
+package and photographed on justOS:
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/readme/control-center.jpg" alt="The control center" width="100%"></td>
-<td width="50%"><img src="docs/screenshots/readme/store.jpg" alt="The Store" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/winapps/chrome.jpg" alt="Google Chrome, running on justOS" width="100%"><br><sub>Google Chrome</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/vscodium.jpg" alt="VSCodium, running on justOS" width="100%"><br><sub>VSCodium</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/readme/split-view.jpg" alt="Settings, with the language picker, and Files side by side" width="100%"></td>
-<td><img src="docs/screenshots/readme/app-firefox.jpg" alt="Firefox in a justOS window" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/winapps/gimp.jpg" alt="GIMP, running on justOS" width="100%"><br><sub>GIMP</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/paintnet.jpg" alt="Paint.NET, running on justOS" width="100%"><br><sub>Paint.NET</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/readme/app-windows.jpg" alt="OBS Studio, a Windows program, running through Wine and asking for the microphone" width="100%"></td>
-<td><img src="docs/screenshots/readme/deb-installer.jpg" alt="The installer of a .deb package, with the dependencies it needs from Debian" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/winapps/audacity.jpg" alt="Audacity 4, running on justOS" width="100%"><br><sub>Audacity 4</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/krita.jpg" alt="Krita, running on justOS" width="100%"><br><sub>Krita</sub></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/readme/setup-welcome.jpg" alt="The first start: the setup assistant with English, Italiano and Deutsch" width="100%"></td>
-<td><img src="docs/screenshots/readme/setup-keyboard.jpg" alt="The setup assistant: Italian, US English and German keyboards" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/winapps/telegram.jpg" alt="Telegram Desktop, running on justOS" width="100%"><br><sub>Telegram Desktop</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/zoom.jpg" alt="Zoom Workplace, running on justOS" width="100%"><br><sub>Zoom Workplace</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/winapps/thunderbird.jpg" alt="Thunderbird, running on justOS" width="100%"><br><sub>Thunderbird</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/sharex.jpg" alt="ShareX, running on justOS" width="100%"><br><sub>ShareX</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/winapps/notepad-plus-plus.jpg" alt="Notepad++, running on justOS" width="100%"><br><sub>Notepad++</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/keepassxc.jpg" alt="KeePassXC, running on justOS" width="100%"><br><sub>KeePassXC</sub></td>
 </tr>
 </table>
 
+Also opened in our tests: Firefox, 7-Zip, WinRAR, PuTTY, VLC, Git Bash,
+Everything, Chromium, PowerShell 7, Node.js and Java. Discord, Steam and OBS
+Studio start too: our pictures of them on this branch stop at the updater or at
+the first notice.
+
+"Opens" means that it installs and shows its window. We have not tried every
+function of every program.
+
+## What is new here
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/winapps/winui3.jpg" alt="A test program made with WinUI 3: buttons, text box, switch, drop-down and list, running on justOS" width="100%"><br><sub>A test program made with WinUI 3: buttons, text box, switch, drop-down and list</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/notification.jpg" alt="A Windows notification, shown by justOS, running on justOS" width="100%"><br><sub>A Windows notification, shown by justOS</sub></td>
+</tr>
+</table>
+
+- **WinUI 3 programs**, made with Windows' newest toolkit, open, draw
+  themselves and take the mouse, the keyboard and the wheel.
+- **Notifications** of Windows programs are justOS's own.
+- **Drag and drop:** files dragged from Files land in Windows programs.
+- **Clipboard:** pictures, formatted text and files are copied between
+  Windows and Linux programs.
+- **The pointer** takes the shape the program asks for, or its own picture.
+- **App packages** (`.msix`, `.appx`) install with a double click.
+- **Films and music** play in programs that use Windows' own player.
+- **Sharp screens:** programs draw at the pixels of the screen.
+- **Faster waiting:** `/dev/ntsync`, written in our kernel, lets programs wait
+  for each other without going through Wine's server.
+
+## What does not work yet
+
+| Program | Where it stops |
+| --- | --- |
+| Microsoft Word (Microsoft 365) | installs, does not start with the new Wine |
+| PowerToys | installs, then closes by itself after about half a minute |
+| Windows Terminal | does not open |
+| AutoCAD 2027 | the installer does not finish |
+| Autodesk Fusion | installs, does not open |
+| Programs from the Microsoft Store (UWP) | not supported |
+
+Everything is drawn by the CPU, so large games and heavy 3D programs are slow
+or do not work. The full list, in Italian, is in
+[docs/compat.md](docs/compat.md).
+
+## Where things are
+
+- `tools/linux/wine/`: our patches to Wine, applied in alphabetical order.
+- `tools/linux/winepatches.py`: opens, saves and checks them.
+- `system/linux/justwl/`: the bridge between programs' windows and the desktop.
+- `scripts/gui/`: the tests that install and open real programs in QEMU and
+  photograph them.
+
 ## Try it
 
-Download the [latest release](https://github.com/justapps-it/justOS/releases/latest).
-The fastest way is the live CD in [QEMU](https://www.qemu.org/download/):
+You need Rust (`rustup`), `nasm` and `qemu-system-x86_64`. Building the whole
+system with Wine takes over an hour; `.github/workflows/build.yml` has every
+step.
 
 ```sh
-curl -LO https://github.com/justapps-it/justOS/releases/latest/download/justos.iso
-qemu-system-x86_64 -m 2G -cdrom justos.iso
-```
-
-- **Full system** (with Firefox and Wine): unzip `justos-img.zip` and run
-  `qemu-system-x86_64 -m 2G -smp 2 -drive file=justos.img,format=raw`.
-- **On a real PC:** write `justos.img` to a USB stick of 8 GB or more
-  (balenaEtcher, Rufus in DD mode, or `dd`). From the stick you can install
-  justOS **alongside Windows** without erasing it. With Secure Boot on, see
-  [docs/avvio-sicuro.md](docs/avvio-sicuro.md).
-
-## Where it stands
-
-- **Works:** boot (BIOS, UEFI, Secure Boot), the desktop and system apps,
-  USB sticks and Windows disks, Firefox and Linux programs, A/B updates with
-  automatic rollback, installation.
-- **Partly:** Windows programs, Bluetooth, webcams, touchpads, touch screens,
-  multiple monitors,
-  Wi-Fi (WPA2/WPA3 and Enterprise work; drivers for Intel, Realtek PCIe cards
-  and USB dongles, MediaTek and Qualcomm Atheros are written but not yet tried
-  on real hardware).
-- **Not yet:** graphics acceleration (everything is drawn by the CPU; drivers
-  for Intel integrated graphics and AMD Radeon HD 7700 to RX 7000 cards start the
-  GPU but are not yet tried on real hardware).
-
-Most drivers are tested in QEMU and not yet on much real hardware. If you try
-justOS on a real PC, please tell us how it went in an
-[issue](https://github.com/justapps-it/justOS/issues); the checklists are
-[docs/hardware-test.md](docs/hardware-test.md) and, for Wi-Fi,
-[docs/wifi-hardware-test.md](docs/wifi-hardware-test.md). What comes next is in
-the [roadmap](docs/roadmap.md).
-
-## Build it
-
-You need Rust (`rustup`), `nasm` and `qemu-system-x86_64`.
-
-```sh
-git clone https://github.com/justapps-it/justOS.git
+git clone -b winapps https://github.com/justapps-it/justOS.git
 cd justOS
-make        # builds build/justos.img
-make run    # boots it in QEMU
 make check  # runs the tests of the libraries
 ```
 
-The technical documentation, in Italian, is in [`docs/`](docs): start from
-[architettura.md](docs/architettura.md).
-
-## Contributors
-
-Thanks to everyone who has helped make justOS better:
-
-- [Kristian Gjergji (@Rashica07)](https://github.com/Rashica07): JustFS recovers
-  safely after a power cut.
+If a Windows program does not work, tell us which one in an
+[issue](https://github.com/justapps-it/justOS/issues).
 
 ## License
 
