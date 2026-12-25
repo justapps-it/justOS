@@ -16,18 +16,21 @@ serial export WINEDEBUG=err+all,fixme+msi,fixme+wintrust,fixme+appxdeploymentcli
 serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\powertoys.exe' /quiet /norestart /log 'Z:\home\powertoys.txt' 2>/home/powertoys.log; echo inst-powertoys=$?; for f in /home/powertoys*.txt; do echo log $f; tr -d '\000' < $f | cut -c1-300 | tail -n 25; done; echo wine-says; grep -a -v -E 'winediag|init_peb' /home/powertoys.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 60; echo $M-powertoys"
 until 1500 done-powertoys
-wait 60
+# The setup's last part starts the program, that shows its welcome the first time.
+until 200 powertoys.awake.exe
+wait 120
 shot installed
-# The setup ends before its last part does, which starts the program: again, saying
-# which libraries and classes its modules do not find.
-serial cd sys:/usr/lib/wine
-serial ./wine64 taskkill /f /im PowerToys.exe
-wait 15
 serial cd sys:/usr/bin
-serial ./sh -c "ls -d /home/.wine/drive_c/Program*Files/PowerToys/PowerToys.*exe /home/.wine/drive_c/Program*Files/PowerToys/*FindMyMouse*"
-wait 3
-serial cd sys:/usr/lib/wine
-wait 20
+serial ./sh -c "echo first; grep -a -v -E 'winediag|init_peb|Etw|AppPolicy' /home/powertoys.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 150"
+wait 10
+serial ./sh -c "echo first-logs; find /home /root -path '*Local/Microsoft/PowerToys*' -path '*Settings*' -name '*.log' -exec tail -v -n 60 {} + 2>/dev/null | cut -c1-300"
+wait 5
+serial ./sh -c "echo first-runner; find /home /root -path '*PowerToys*' -name 'runner-log*' -exec tail -n 60 {} \; 2>/dev/null | grep -v UnRegister | cut -c1-240"
+wait 5
+# Again from its settings, saying which libraries and classes are not found.
+serial ./sh -c "cd /usr/lib/wine && ./wineserver -k; echo stopped-$M"
+until 60 stopped-done
+wait 5
 serial cd sys:/usr/bin
 serial export WINEDEBUG=err+all,fixme+all,warn+module
 serial ./sh -c "cd /usr/lib/wine && ./wine64 'C:\Program Files\PowerToys\PowerToys.exe' --open-settings 2>&1 | cat >> /home/ptrun.log; echo ptrun-ended" &
