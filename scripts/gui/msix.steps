@@ -13,11 +13,13 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 serial export WINEDEBUG=-all,err+all,+appinstaller
-serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\ps.msixbundle'; echo msix-exit=$?; ls '/home/.wine/drive_c/Program Files/WindowsApps'; ls /home/.local/share/applications/wine/Programs"
-until 300 msix-exit
+# The echoed command line must not have the marker already.
+serial export M=exit
+serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\ps.msixbundle'; echo msix-$M=$?; ls '/home/.wine/drive_c/Program Files/WindowsApps'; sleep 8; ls /home/.local/share/applications/wine/Programs"
+until 300 msix-exit=
 wait 10
-serial ./sh -c "cd /usr/lib/wine; ./wine64 '/home/.wine/drive_c/Program Files/WindowsApps/'Microsoft.PowerShell_*/pwsh.exe -NoLogo -NoProfile -Command '6*7; Get-Date -Format yyyy; $PSVersionTable.PSEdition'; echo pwsh-exit=$?"
-until 200 pwsh-exit
+serial ./sh -c "cd /usr/lib/wine; ./wine64 '/home/.wine/drive_c/Program Files/WindowsApps/'Microsoft.PowerShell_*/pwsh.exe -NoLogo -NoProfile -Command '6*7; Get-Date -Format yyyy; $PSVersionTable.PSEdition'; echo pwsh-$M=$?"
+until 200 pwsh-exit=
 serial ./sh -c "echo open /home/wt.msixbundle > /dev/justos/open"
 wait 25
 shot needs
@@ -26,8 +28,8 @@ wait 5
 shot installing
 wait 90
 shot installed
-serial ./sh -c "cd /usr/lib/wine; for p in '/home/.wine/drive_c/Program Files/WindowsApps/'Microsoft.PowerShell_*; do ./wine64 appinstaller /uninstall ${p##*/}; echo gone-exit=$?; done; ls '/home/.wine/drive_c/Program Files/WindowsApps' /home/.wine/drive_c/ProgramData/Microsoft/Windows/'Start Menu'/Programs"
-until 120 gone-exit
+serial ./sh -c "cd /usr/lib/wine; for p in '/home/.wine/drive_c/Program Files/WindowsApps/'Microsoft.PowerShell_*; do ./wine64 appinstaller /uninstall ${p##*/}; echo gone-$M=$?; done; ls '/home/.wine/drive_c/Program Files/WindowsApps' /home/.wine/drive_c/ProgramData/Microsoft/Windows/'Start Menu'/Programs"
+until 120 gone-exit=
 wait 10
 serial shutdown
 wait 30

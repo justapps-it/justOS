@@ -1448,7 +1448,7 @@ parte, la sua icona salta nel dock finché non arriva la finestra.
 |---|---|---|
 | `.exe` con finestre, con Wine (nell'immagine di disco di serie; non nel CD live né con `make WINE=0`) | parte con Wine, senza Terminale; la prima volta si apre la finestra «Programmi Windows» con la barra (circa 110 secondi nell'emulatore), poi il programma parte; altri programmi aperti nell'attesa vanno in coda | verificato con screenshot: barra 0-100%, nessuna finestra di Wine, poi il Blocco note a 64 bit; non verificati coda, annulla, tema chiaro, errore |
 | `.msi`, con Wine | `msiexec /i` in un thread; il programma installato compare nel launcher con una notifica, e parte con un clic | verificato con un MSI di prova costruito con wixl (`Prova MSI`): installato, notifica, avvio con la finestra del Blocco note; nessun installer di terze parti provato |
-| `.msix`, `.appx` e i loro bundle, con Wine | `appinstaller.exe` (nostro) in un thread; il programma compare nel launcher | da provare con pacchetti di terze parti |
+| `.msix`, `.appx` e i loro bundle, con Wine | `appinstaller.exe` (nostro) in un thread; il programma compare nel launcher | verificato con pacchetti fatti da noi (installazione, bundle, versione nuova, disinstallazione, rifiuti) |
 | `.msp` | una notifica dice che non sono supportati | non verificato |
 | `.exe` a 32 bit, `.bat`, con Wine | stessa strada (i `.bat` e i programmi da console girano nel Terminale) | non verificato con un doppio clic (a 32 bit funziona dalla shell) |
 | `.exe` senza Wine (CD live, `make WINE=0`) | il piccolo `winrun`, come prima; `.msi` e `.bat` dicono che serve Wine | non verificato con un doppio clic |

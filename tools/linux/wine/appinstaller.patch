@@ -1051,10 +1051,10 @@ index 0000000..f415129
 +}
 diff --git a/programs/appinstaller/zip.c b/programs/appinstaller/zip.c
 new file mode 100644
-index 0000000..11cc1a3
+index 0000000..5311d08
 --- /dev/null
 +++ b/programs/appinstaller/zip.c
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,287 @@
 +/*
 + * Reads the ZIP archives application packages are
 + *
@@ -1237,6 +1237,16 @@ index 0000000..11cc1a3
 +    return NULL;
 +}
 +
++static void *zalloc( void *opaque, unsigned int items, unsigned int size )
++{
++    return calloc( items, size );
++}
++
++static void zfree( void *opaque, void *ptr )
++{
++    free( ptr );
++}
++
 +/* Hands out the entry's contents piece by piece. */
 +static BOOL unpack( const struct zip_entry *entry, BOOL (*write)( void *, const BYTE *, UINT ), void *arg )
 +{
@@ -1244,7 +1254,7 @@ index 0000000..11cc1a3
 +    const BYTE *in = entry->data;
 +    uLong crc = crc32( 0, NULL, 0 );
 +    BYTE *buf;
-+    z_stream stream = {0};
++    z_stream stream = {.zalloc = zalloc, .zfree = zfree};
 +    int ret = Z_OK;
 +
 +    if (entry->method == 0)
