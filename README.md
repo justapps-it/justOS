@@ -39,7 +39,7 @@
 justOS has its own kernel, drivers and desktop: there is no Windows underneath,
 and no Linux either. Windows programs run through
 [Wine](https://www.winehq.org). This branch moves justOS from Debian's Wine 10
-to **Wine 11.23, built whole from its sources with 143 patches of ours**, and
+to **Wine 11.23, built whole from its sources with 145 patches of ours**, and
 teaches the kernel and the desktop what those programs expect.
 
 You double-click an `.exe`, an `.msi` or an `.msix`, and the program opens in a
@@ -83,6 +83,9 @@ package and photographed on justOS:
 <td width="50%"><img src="docs/screenshots/winapps/notepad-plus-plus.jpg" alt="Notepad++, running on justOS" width="100%"><br><sub>Notepad++</sub></td>
 <td width="50%"><img src="docs/screenshots/winapps/keepassxc.jpg" alt="KeePassXC, running on justOS" width="100%"><br><sub>KeePassXC</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/spotify.jpg" alt="Spotify, at its login page, running on justOS" width="100%"><br><sub>Spotify, at its login page</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Slack, Notion, Obsidian, Firefox, qBittorrent, WinMerge, UniGetUI, Rufus, 7-Zip, WinRAR, PuTTY, VLC, Git Bash,
@@ -123,7 +126,6 @@ function of every program.
 | Windows Terminal | does not open |
 | AutoCAD 2027 | the installer does not finish |
 | Autodesk Fusion | installs, does not open |
-| Spotify | installs, closes while opening; we are on it |
 | Apple Music | its package installs, closes while opening; we are on it |
 | Epic Games Launcher | opens and updates itself; we have not seen its shop yet |
 | Programs from the Microsoft Store (UWP) | not supported |
