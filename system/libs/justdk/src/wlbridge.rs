@@ -127,6 +127,16 @@ pub const ICON: u64 = 0x4a57_0018;
 /// over the window ([`EV_DROP`]), of which the first `cap` bytes go to
 /// `buf`: their paths as Linux has them, each ended by a 0.
 pub const DROP_GET: u64 = 0x4a57_0019;
+/// `[handle, shape, pixels ptr, width, height, hot x | y << 32, units wide |
+/// high << 32]`: what the pointer looks like over the window (or the
+/// sheet, when it has the pointer to itself): a `shape`, by its number in
+/// Wayland's cursor-shape-v1, or [`CURSOR_NONE`]; or, with pixels
+/// (0xAARRGGBB, straight alpha), the program's own picture, shown so many
+/// units big, whose point is at `hot`.
+pub const CURSOR: u64 = 0x4a57_001a;
+pub const CURSOR_NONE: u64 = 0;
+/// The largest picture of a pointer (pixels, and units).
+pub const CURSOR_MAX: u64 = 512;
 pub const POINTER_FREE: u64 = 0;
 pub const POINTER_LOCKED: u64 = 1;
 pub const POINTER_CONFINED: u64 = 2;

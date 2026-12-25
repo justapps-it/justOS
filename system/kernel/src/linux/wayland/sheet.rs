@@ -17,6 +17,7 @@ use crate::sync::Mutex;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
+use crate::gui::cursor::Look;
 use justdk::wlbridge::{self as wb, Event};
 
 /// The most sheets there are at once.
@@ -34,6 +35,8 @@ pub struct Sheet {
     pub frame: Canvas,
     /// It has had a frame.
     pub drawn: bool,
+    /// The pointer over it, when it has it to itself ([`wb::CURSOR`]).
+    pub look: Look,
     /// Changes with each frame.
     pub generation: u64,
     bridge: Weak<Bridge>,
@@ -105,7 +108,7 @@ pub(super) fn set(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
     }
     let handle = NEXT.fetch_add(1, Ordering::Relaxed);
     let frame = Canvas::new_layer(1, 1);
-    all.push(Arc::new(Mutex::new(Sheet { handle, parent, at, input, frame, drawn: false, generation: 0, bridge: Arc::downgrade(b) })));
+    all.push(Arc::new(Mutex::new(Sheet { handle, parent, at, input, frame, drawn: false, look: Look::numbered(1), generation: 0, bridge: Arc::downgrade(b) })));
     handle as i64
 }
 

@@ -293,6 +293,24 @@ pub fn set_own_title(h: u64, on: bool) {
     }
 }
 
+/// The pointer over window (or sheet) `h`: `shape`, numbered as
+/// cursor-shape-v1 does ([`wb::CURSOR_NONE`]: none).
+pub fn cursor(h: u64, shape: u64) {
+    if h != 0 {
+        call(wb::CURSOR, &mut [h, shape, 0, 0, 0, 0, 0, 0]);
+    }
+}
+
+/// The pointer over window (or sheet) `h`: a picture `pw` pixels wide,
+/// shown `size` units big, its point at `hot`.
+pub fn cursor_picture(h: u64, px: &[u32], pw: i32, hot: (i32, i32), size: (i32, i32)) {
+    let max = wb::CURSOR_MAX as usize;
+    let (w, rows) = (pw as usize, px.len() / pw.max(1) as usize);
+    if h != 0 && (1..=max).contains(&w) && (1..=max).contains(&rows) {
+        call(wb::CURSOR, &mut [h, 0, px.as_ptr() as u64, w as u64, rows as u64, place_word(Some(hot)), place_word(Some(size)), 0]);
+    }
+}
+
 /// How window `h` holds the pointer (`wb::POINTER_*`).
 pub fn constrain(h: u64, mode: u64) {
     if h != 0 {

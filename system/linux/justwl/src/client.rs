@@ -190,6 +190,8 @@ enum Iface {
     WindowIcon,
     XdgOutputs,
     XdgOutput,
+    CursorShapes,
+    CursorShape,
 }
 
 /// The globals, by name (index + 1), with the versions offered.
@@ -216,6 +218,8 @@ const GLOBALS: &[(&str, u32, Iface)] = &[
     ("xdg_toplevel_icon_manager_v1", 1, Iface::IconManager),
     // Where each monitor is in units (Wine goes by this, not by wl_output).
     ("zxdg_output_manager_v1", 3, Iface::XdgOutputs),
+    // The pointer by name: the desktop has a picture of its own for each.
+    ("wp_cursor_shape_manager_v1", 2, Iface::CursorShapes),
     // Only offered with a GPU's render node (render_node()).
     ("zwp_linux_dmabuf_v1", 4, Iface::Dmabuf),
 ];
@@ -483,7 +487,8 @@ enum Role {
     Top(Top),
     Popup(Pop),
     Sub(Sub),
-    Cursor,
+    /// The pointer's picture, and where its point is in it.
+    Cursor((i32, i32)),
 }
 
 struct Surface {
@@ -637,6 +642,8 @@ struct Client {
     keymap: keymap::Keymap,
     /// The surface under the pointer (and its window), and where.
     pointer: Option<(u32, u32)>,
+    /// The surface with the pointer's picture (0: none, or a named shape).
+    cursor: u32,
     /// The surface with the keyboard, and the modifiers it was last told.
     keyboard: Option<u32>,
     mods: u32,
@@ -776,6 +783,7 @@ fn client(sock: UnixStream, pid: u32, inbox: Arc<Inbox>, name: &str) -> Client {
         serial: 0,
         keymap: keymap::Keymap::default(),
         pointer: None,
+        cursor: 0,
         keyboard: None,
         mods: 0,
         held: 0,
@@ -1123,13 +1131,33 @@ impl Client {
                 self.destroyed(obj)
             }
             (Iface::Pointer, 0) => {
-                let (_serial, surf) = (a.uint(), a.uint());
-                if let Some(s) = self.surfs.get_mut(&surf) {
-                    if matches!(s.role, Role::None) {
-                        s.role = Role::Cursor;
+                let (_serial, surf, hot) = (a.uint(), a.uint(), (a.int(), a.int()));
+                self.cursor = surf;
+                match self.surfs.get_mut(&surf) {
+                    Some(s) if matches!(s.role, Role::None | Role::Cursor(_)) => {
+                        s.role = Role::Cursor(hot);
+                        self.show_cursor();
                     }
+                    Some(_) => {}
+                    None => bridge::cursor(self.pointed(), wb::CURSOR_NONE),
                 }
             }
+            // wp_cursor_shape_manager_v1: destroy, get_pointer,
+            // get_tablet_tool_v2; its device: destroy, set_shape.
+            (Iface::CursorShapes, 0) | (Iface::CursorShape, 0) => self.destroyed(obj),
+            (Iface::CursorShapes, 1 | 2) => {
+                let id = a.uint();
+                self.add(id, Iface::CursorShape, ver, Data::None);
+            }
+            (Iface::CursorShape, 1) => {
+                let (_serial, shape) = (a.uint(), a.uint());
+                if !(1..=if ver >= 2 { 36 } else { 34 }).contains(&shape) {
+                    return self.error(obj, 1, "no such shape");
+                }
+                self.cursor = 0;
+                bridge::cursor(self.pointed(), shape as u64);
+            }
+            (Iface::CursorShapes, _) | (Iface::CursorShape, _) => {}
             // The data device: the selection (the clipboard).
             (Iface::DataManager, 0) => {
                 let id = a.uint();
@@ -2117,6 +2145,7 @@ impl Client {
         match &s.role {
             Role::Top(_) => self.commit_toplevel(id, changed, dirty_units),
             Role::Popup(_) => self.commit_popup(id),
+            Role::Cursor(_) if self.cursor == id => self.show_cursor(),
             _ => {}
         }
         let root = self.root(id);
@@ -2826,6 +2855,27 @@ impl Client {
 
     /// Tells the desktop how surface `surf`'s window holds the pointer
     /// (`wb::POINTER_*`).
+    /// The desktop's handle of what the pointer is on: a window, or a sheet
+    /// that has it to itself (0: nothing of this client's).
+    fn pointed(&self) -> u64 {
+        let Some((_, t)) = self.pointer else { return 0 };
+        match self.surfs.get(&t).map(|s| &s.role) {
+            Some(Role::Top(Top { win: Some(w), .. })) => w.lock().handle,
+            _ => self.sheets.get(&t).map_or(0, |s| s.handle),
+        }
+    }
+
+    /// The pointer gets the picture its surface has now.
+    fn show_cursor(&self) {
+        let Some(s) = self.surfs.get(&self.cursor) else { return };
+        let Role::Cursor(hot) = s.role else { return };
+        if s.mapped && s.pw > 0 {
+            bridge::cursor_picture(self.pointed(), &s.px, s.pw, hot, s.size());
+        } else {
+            bridge::cursor(self.pointed(), wb::CURSOR_NONE);
+        }
+    }
+
     fn constrain(&mut self, surf: u32, mode: u64) {
         let Some(t) = self.root(surf) else { return };
         if let Some(Surface { role: Role::Top(Top { win: Some(w), .. }), .. }) = self.surfs.get(&t) {
@@ -3814,6 +3864,39 @@ mod tests {
         let moved: Vec<_> = calls.iter().filter(|c| c.0 == wb::PLACE).map(|c| (c.1[0], c.1[1], c.1[2])).collect();
         assert_eq!(moved, [(2, 1, 300 | 250 << 32)]);
         assert!(calls.iter().all(|c| c.0 != wb::PARENT), "still its owner's");
+    }
+
+    /// The pointer over a window: a name, a picture of the program's, none.
+    #[test]
+    fn the_pointer_looks_as_the_program_says() {
+        use justdk::wlbridge as wb;
+        bridge::open_test();
+        let mut c = client(UnixStream::pair().unwrap().0, 1, Inbox::new().unwrap(), "wine64");
+        c.bind(3, Iface::Compositor, 4);
+        c.bind(4, Iface::WmBase, 1);
+        c.bind(5, Iface::Seat, 7);
+        c.bind(6, Iface::CursorShapes, 1);
+        send(&mut c, 5, 0, &[7]);
+        send(&mut c, 6, 1, &[8, 7]);
+        toplevel(&mut c, 10);
+        show(&mut c, 10);
+        send(&mut c, 8, 1, &[0, 9]); // the pointer is not on it yet
+        c.input(10, Input::Motion(5, 5));
+        send(&mut c, 8, 1, &[0, 9]);
+        send(&mut c, 3, 0, &[30]);
+        send(&mut c, 7, 0, &[0, 30, 3, 4]); // nothing drawn on it yet
+        let s = c.surfs.get_mut(&30).unwrap();
+        (s.pw, s.ph, s.scale, s.mapped) = (32, 16, 2, true);
+        s.px = vec![0xffff_ffff; 32 * 16];
+        send(&mut c, 30, 6, &[]);
+        send(&mut c, 7, 0, &[0, 0, 0, 0]);
+        let told: Vec<_> = bridge::calls().iter().filter(|c| c.0 == wb::CURSOR).map(|c| c.1).collect();
+        assert_eq!(told.len(), 4);
+        let h = told[0][0];
+        assert_eq!(told[0], [h, 9, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(told[1], [h, wb::CURSOR_NONE, 0, 0, 0, 0, 0, 0]);
+        assert_eq!((told[2][0], told[2][3..].to_vec()), (h, vec![32, 16, 3 | 4 << 32, 16 | 8 << 32, 0]));
+        assert_eq!(told[3], [h, wb::CURSOR_NONE, 0, 0, 0, 0, 0, 0]);
     }
 
     /// Wine's windows at two pixels a unit, whose sizes in pixels may be

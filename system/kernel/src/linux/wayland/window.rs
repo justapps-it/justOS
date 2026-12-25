@@ -14,6 +14,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use justdk::syscall::{MOD_ALT, MOD_CTRL, MOD_SHIFT};
+use crate::gui::cursor::Look;
 use justdk::wlbridge::{self as wb, Event};
 
 /// A window's state, shared by the desktop and the bridge.
@@ -70,6 +71,8 @@ pub struct Win {
     pub inset: (i32, i32, i32, i32),
     /// How it holds the pointer (`wb::POINTER_*`): [`App::pointer_mode`].
     pub constraint: u64,
+    /// The pointer over it ([`wb::CURSOR`]).
+    pub look: Look,
     /// The margins of the last frames, and in how many frames in a row
     /// they were the same: they become [`inset`](Self::inset) at
     /// [`MARGIN_FRAMES`].
@@ -306,6 +309,10 @@ impl App for WlWindow {
             self.button = 0;
         }
         Action::None
+    }
+
+    fn pointer_look(&self) -> Look {
+        self.win.lock().look.clone()
     }
 
     fn pointer_mode(&self) -> u64 {

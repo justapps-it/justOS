@@ -17,7 +17,7 @@ use super::settings;
 use super::text::{self, Font};
 use super::ui::{self, Anim, Event, Looper, View};
 use super::wm::{self, Action, App, Hit, Window};
-use super::cursor::Shape;
+use super::cursor::{Look, Shape};
 use super::{Display, Notice};
 use crate::dev::input::{self, Key, KeyEvent};
 use crate::fs;
@@ -3442,7 +3442,8 @@ impl View for Desktop {
         let was = self.mouse;
         let pressed = matches!(ev, Event::Press { .. });
         let quit = self.handle(l, ev);
-        if crate::linux::wayland::take_wishes() {
+        let wished = crate::linux::wayland::take_wishes();
+        if wished {
             self.window_wishes(l);
         }
         self.sync_sheets(l);
@@ -3452,7 +3453,7 @@ impl View for Desktop {
                 _ => None,
             });
         }
-        if pointer {
+        if pointer || wished {
             self.pointer_shape(l, was);
         }
         // Into or out of full screen: the bar goes down or comes back.
@@ -3476,7 +3477,8 @@ impl View for Desktop {
 
 impl Desktop {
     /// What the pointer looks like: over a window's side or corner, that
-    /// edge; while resizing, the edge with the way it is being dragged.
+    /// edge; while resizing, the edge with the way it is being dragged; on
+    /// a window's content, what its program wants.
     fn pointer_shape(&mut self, l: &mut Looper, was: (i32, i32)) {
         let (x, y) = self.mouse;
         let shape = match self.drag {
@@ -3485,10 +3487,12 @@ impl Desktop {
                 // A still axis keeps the way it last went.
                 let last = match l.cursor.shape() {
                     Shape::Resize { dir, .. } => dir,
-                    Shape::Arrow => (0, 0),
+                    _ => (0, 0),
                 };
-                Shape::Resize { handle, dir: (sign(x - was.0, last.0), sign(y - was.1, last.1)) }
+                Look::Shape(Shape::Resize { handle, dir: (sign(x - was.0, last.0), sign(y - was.1, last.1)) })
             }
+            // Pressed on a content and dragged, out of it too.
+            Some(Drag::Body(id)) => self.look_of(id),
             None if self.overview.is_none()
                 && self.popup.is_none()
                 && self.snip.is_none()
@@ -3501,16 +3505,23 @@ impl Desktop {
                     .iter()
                     .rev()
                     .filter(|w| w.shown(self.space) && !self.moving(w.id))
-                    .find_map(|w| w.hit(x, y))
-                    .filter(|_| self.sheet_at(x, y).is_none());
-                match hit {
-                    Some(Hit::Edge(handle)) => Shape::Resize { handle, dir: (0, 0) },
-                    _ => Shape::Arrow,
+                    .find_map(|w| w.hit(x, y).map(|h| (w.id, h)));
+                match (self.sheet_at(x, y), hit) {
+                    (Some((_, Some(id))), _) => self.look_of(id),
+                    (Some((sheet, None)), _) => crate::linux::wayland::sheet_look(sheet),
+                    (None, Some((_, Hit::Edge(handle)))) => Look::Shape(Shape::Resize { handle, dir: (0, 0) }),
+                    (None, Some((id, Hit::Body(..)))) if !self.on_bar(x, y) => self.look_of(id),
+                    _ => Look::Shape(Shape::Arrow),
                 }
             }
-            _ => Shape::Arrow,
+            _ => Look::Shape(Shape::Arrow),
         };
-        l.cursor.set_shape(shape);
+        l.cursor.set_look(shape);
+    }
+
+    /// What the program of window `id` wants the pointer to look like.
+    fn look_of(&self, id: u32) -> Look {
+        self.windows.iter().find(|w| w.id == id).map_or(Look::Shape(Shape::Arrow), |w| w.app.pointer_look())
     }
 
     /// Locks the screen after the minutes chosen in the settings without

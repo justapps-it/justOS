@@ -31,7 +31,7 @@ pub mod text;
 
 mod apps;
 pub use apps::debinst;
-mod cursor;
+pub mod cursor;
 mod desktop;
 pub mod dnd;
 mod icons;

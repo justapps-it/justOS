@@ -158,6 +158,7 @@ programma disegna.
 | `wp_viewporter` | una parte del buffer, mostrata a una dimensione data (Wine disegna in buffer più grandi delle sue finestre) |
 | `wl_seat` | puntatore (movimento, pulsanti, rotellina) e tastiera, con una mappa XKB di justOS: i tasti arrivano già tradotti dal layout scelto, anche le lettere accentate |
 | `wl_data_device_manager` | gli appunti, condivisi con quelli di justOS: il testo copiato in un programma Linux (o Windows, con Wine) si incolla in justOS e viceversa; fra programmi passano anche immagini, testo formattato e file (chi incolla li chiede a chi ha copiato, finché resta aperto). I file portati da File su una finestra le arrivano come `text/uri-list`, sempre in copia; trascinare fuori da un programma ancora no |
+| `wl_pointer.set_cursor`, `wp_cursor_shape_manager_v1` | il puntatore è quello che vuole il programma: per nome (testo, mano, croce, sposta, divieto, attesa, lente, bordi) justOS usa disegni suoi, nello stile della freccia, che si trasformano uno nell'altro; un'immagine del programma (giochi, disegno) si vede com'è, e può anche non esserci (`scripts/gui/wincursor.steps`) |
 | `zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1` | un gioco blocca il puntatore (la freccia sparisce e il programma riceve solo i movimenti relativi), un programma CAD lo tiene dentro la finestra; vale solo per la finestra attiva e finché la freccia è sul suo contenuto |
 
 **Dialoghi.** Un programma dice a quale finestra appartiene un dialogo con

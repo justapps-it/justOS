@@ -1,0 +1,48 @@
+# The pointer over a program's window: each of Windows' own, one of the
+# program's and none.
+# download curs.exe cc:scripts/gui/src/curs.c
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=-all ./wine64 'Z:\home\curs.exe'" &
+until 150 window-shown
+wait 8
+move 571 235
+wait 3
+shot cursor-arrow
+move 721 235
+wait 3
+shot cursor-ibeam
+move 871 235
+wait 3
+shot cursor-hand
+move 1021 235
+wait 3
+shot cursor-cross
+move 571 385
+wait 3
+shot cursor-sizeall
+move 721 385
+wait 3
+shot cursor-no
+move 871 385
+wait 3
+shot cursor-wait
+move 1021 385
+wait 3
+shot cursor-sizewe
+move 571 535
+wait 3
+shot cursor-sizens
+move 721 535
+wait 3
+shot cursor-sizenwse
+move 871 535
+wait 3
+shot cursor-own
+move 1021 535
+wait 3
+shot cursor-none
+move 720 60
+wait 2
+shot cursor-off

@@ -19,8 +19,15 @@ mod window;
 
 pub use window::{take_new, take_wishes, wishes};
 
+/// What the program of sheet `handle` wants the pointer over it to look
+/// like.
+pub fn sheet_look(handle: u64) -> Look {
+    sheet::find(handle).map_or_else(|| Look::numbered(1), |s| s.lock().look.clone())
+}
+
 use super::err;
 use super::fd::{self, Desc};
+use crate::gui::cursor::{Look, Picture};
 use crate::gui::gfx::{Canvas, Rect, MAX_SCALE};
 use crate::sync::{IrqLock, Mutex};
 use crate::task::WaitQueue;
@@ -277,6 +284,21 @@ pub fn ioctl(b: &Arc<Bridge>, req: u64, arg: u64) -> i64 {
             }
             None => -err::ENOENT,
         },
+        wb::CURSOR => {
+            let look = match look(&w) {
+                Ok(l) => l,
+                Err(e) => return e,
+            };
+            if let Some(win) = b.win(w[0]) {
+                win.lock().look = look;
+            } else if let Some(s) = sheet::find(w[0]) {
+                s.lock().look = look;
+            } else {
+                return -err::ENOENT;
+            }
+            window::wish();
+            0
+        }
         wb::CONSTRAIN => match b.win(w[0]) {
             Some(win) if w[1] <= wb::POINTER_CONFINED => {
                 win.lock().constraint = w[1];
@@ -472,6 +494,7 @@ fn create(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
         inset: (0, 0, 0, 0),
         inset_seen: ((0, 0, 0, 0), 0),
         constraint: wb::POINTER_FREE,
+        look: Look::numbered(1),
         carried: Vec::new(),
     }));
     b.wins.lock().push(win.clone());
@@ -592,4 +615,24 @@ fn present(b: &Arc<Bridge>, w: &[u64; 8]) -> i64 {
     // The desktop shows it at its next frame, not at its next look.
     crate::dev::input::wake_gui_soon();
     0
+}
+
+/// What [`wb::CURSOR`] asks for.
+fn look(w: &[u64; 8]) -> Result<Look, i64> {
+    let (at, pw, ph) = (w[2], w[3], w[4]);
+    if at == 0 {
+        return Ok(Look::numbered(w[1]));
+    }
+    let (hot, size) = (unpack(w[5]), unpack(w[6]));
+    let fits = |v: u64| (1..=wb::CURSOR_MAX).contains(&v);
+    if !fits(pw) || !fits(ph) || !fits(size.0 as u64) || !fits(size.1 as u64) {
+        return Err(-err::EINVAL);
+    }
+    let px = super::user_bytes(at, pw * ph * 4)?;
+    let mut c = Canvas::new_layer(pw as i32, ph as i32);
+    for (to, from) in c.px.iter_mut().zip(px.as_chunks::<4>().0) {
+        *to = u32::from_le_bytes(*from);
+    }
+    let hot = (hot.0.clamp(0, size.0), hot.1.clamp(0, size.1));
+    Ok(Look::Picture(Arc::new(Picture::new(c, size, hot))))
 }

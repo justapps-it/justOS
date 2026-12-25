@@ -895,6 +895,11 @@ impl Desktop {
         items.get(i).map_or(self.bar_rest(), |d| self.dock_icon_of(&d.kind.clone()))
     }
 
+    /// Is (x, y) on the bar, over whatever is behind it?
+    pub(super) fn on_bar(&self, x: i32, y: i32) -> bool {
+        self.part_at(x, y).is_some() || (!self.bar_hidden() && self.bar_rest().contains(x, y))
+    }
+
     /// What the bar may paint now and where it goes: its damage.
     pub(super) fn dock_zone(&self) -> Rect {
         let b = &self.sh.bar;

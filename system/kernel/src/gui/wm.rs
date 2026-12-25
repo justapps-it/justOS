@@ -337,6 +337,10 @@ pub trait App {
         Action::None
     }
     /// The pointer moved over the content (`None`: it left).
+    /// What the pointer looks like over the content.
+    fn pointer_look(&self) -> super::cursor::Look {
+        super::cursor::Look::Shape(super::cursor::Shape::Arrow)
+    }
     /// How the content holds the pointer while focused
     /// (`wlbridge::POINTER_*`: a game locks it, a CAD program confines it).
     fn pointer_mode(&self) -> u64 {

@@ -7,7 +7,9 @@
 use super::gfx::{blend, Canvas, Rect};
 use super::Display;
 use crate::dev::input;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 use justshell::wm::Handle;
 
 const W: i32 = 23;
@@ -26,6 +28,78 @@ pub enum Shape {
     /// side, the rounded corner on a corner). While dragging, `dir` is
     /// the way it goes (the sign across and down) and a triangle shows it.
     Resize { handle: Handle, dir: (i8, i8) },
+    /// Over text, and over text written downwards.
+    Text,
+    TextDown,
+    /// Over a link or a button.
+    Hand,
+    /// Over what can be dragged about, and while it is.
+    Grab,
+    Grabbing,
+    Cross,
+    Move,
+    /// Not here.
+    No,
+    ZoomIn,
+    ZoomOut,
+    /// The program is busy: a ring that turns, at one of [`TURN`] places.
+    Wait(u8),
+    /// None: the program hides it (a film, a game).
+    Hidden,
+    /// A program's own [`Picture`], by its number.
+    Own(u64),
+}
+
+/// The picture a program gives the pointer over its window.
+pub struct Picture {
+    id: u64,
+    px: Canvas,
+    /// How big it is shown, and where the pointer is in it (units).
+    size: (i32, i32),
+    hot: (i32, i32),
+}
+
+impl Picture {
+    pub fn new(px: Canvas, size: (i32, i32), hot: (i32, i32)) -> Picture {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Picture { id: NEXT.fetch_add(1, Ordering::Relaxed), px, size, hot }
+    }
+}
+
+/// What a program wants the pointer to look like over its window.
+#[derive(Clone)]
+pub enum Look {
+    Shape(Shape),
+    Picture(Arc<Picture>),
+}
+
+impl Look {
+    /// The shape number `n` of Wayland's cursor-shape-v1; the arrow for one
+    /// it has no picture for (help, a menu, something copied).
+    pub fn numbered(n: u64) -> Look {
+        let edge = |handle| Shape::Resize { handle, dir: (0, 0) };
+        Look::Shape(match n {
+            0 => Shape::Hidden,
+            4 => Shape::Hand,
+            6 => Shape::Wait(0),
+            7 | 8 => Shape::Cross,
+            9 => Shape::Text,
+            10 => Shape::TextDown,
+            13 | 32 | 36 => Shape::Move,
+            14 | 15 => Shape::No,
+            16 => Shape::Grab,
+            17 => Shape::Grabbing,
+            18 | 25 | 26 | 30 => edge(Handle::E),
+            19 | 22 | 27 | 31 => edge(Handle::N),
+            20 | 28 => edge(Handle::NE),
+            21 => edge(Handle::NW),
+            23 | 29 => edge(Handle::SE),
+            24 => edge(Handle::SW),
+            33 => Shape::ZoomIn,
+            34 => Shape::ZoomOut,
+            _ => Shape::Arrow,
+        })
+    }
 }
 
 pub struct Cursor {
@@ -37,6 +111,8 @@ pub struct Cursor {
     size: (i32, i32),
     hot: (i32, i32),
     shape: Shape,
+    /// The program's picture, while it is one.
+    own: Option<Arc<Picture>>,
     /// Resize pictures drawn already, at the scale of the first.
     pics: Vec<(Shape, Canvas)>,
     /// The shape changed since the screen last had the pointer drawn.
@@ -198,6 +274,104 @@ fn stroke(handle: Handle, dir: (i8, i8)) -> (Vec<(i32, i32)>, Option<[(i32, i32)
         [at(BASE, -WIDE), at(TIP, 0), at(BASE, WIDE)]
     });
     (line, tri)
+}
+
+/// Places of the waiting ring, and how long it stays at each (ms).
+const TURN: u8 = 12;
+const TURN_MS: u64 = 70;
+
+/// A stroke with round ends: from, to and half its width (tenths of a unit
+/// round the pointer).
+type Stroke = ((i32, i32), (i32, i32), i32);
+
+/// What a shape that is not the arrow or a resize one is made of: strokes,
+/// and thin lines cut out of them (between the fingers of a hand).
+fn strokes(shape: Shape) -> (Vec<Stroke>, Vec<Stroke>) {
+    let mut s: Vec<Stroke> = Vec::new();
+    let mut cut: Vec<Stroke> = Vec::new();
+    // `n` of the 12 pieces of a ring of radius `r`, from piece `from`.
+    let ring = |s: &mut Vec<Stroke>, r: i32, half: i32, from: usize, n: usize| {
+        let at = |k: usize| {
+            let k = k % 24;
+            let (c, d) = (COS[(k % 6) * 3], COS[18 - (k % 6) * 3]);
+            let (x, y) = match k / 6 {
+                0 => (c, d),
+                1 => (-d, c),
+                2 => (-c, -d),
+                _ => (d, -c),
+            };
+            (x * r / 1000, y * r / 1000)
+        };
+        for k in from * 2..(from + n) * 2 {
+            s.push((at(k), at(k + 1), half));
+        }
+    };
+    match shape {
+        Shape::Text | Shape::TextDown => {
+            s.push(((0, -72), (0, 72), 11));
+            for v in [-1, 1] {
+                s.push(((-30, 84 * v), (0, 72 * v), 11));
+                s.push(((30, 84 * v), (0, 72 * v), 11));
+            }
+            if shape == Shape::TextDown {
+                for (a, b, _) in &mut s {
+                    (*a, *b) = ((a.1, a.0), (b.1, b.0));
+                }
+            }
+        }
+        Shape::Hand => {
+            s.push(((0, 14), (0, 100), 16)); // the finger that points
+            s.push(((31, 68), (31, 110), 16));
+            s.push(((61, 74), (61, 112), 15));
+            s.push(((89, 84), (89, 116), 14));
+            s.push(((-34, 92), (4, 134), 15)); // the thumb
+            s.push(((18, 124), (70, 124), 34));
+            s.push(((28, 142), (66, 142), 32));
+            for (x, y) in [(16, 74), (46, 76), (76, 84)] {
+                cut.push(((x, y), (x, 104), 5));
+            }
+        }
+        Shape::Grab | Shape::Grabbing => {
+            let up = if shape == Shape::Grab { 0 } else { 34 };
+            for (x, y) in [(-46, -46), (-16, -62), (14, -58), (43, -40)] {
+                s.push(((x, y + up), (x, 20), 15));
+            }
+            s.push(((-76 + up, 8 + up / 3), (-44, 44), 14)); // the thumb
+            s.push(((-26, 30), (24, 30), 34));
+            s.push(((-18, 48), (20, 48), 32));
+            for (x, y) in [(-31, -38), (-1, -50), (29, -40)] {
+                cut.push(((x, y + up), (x, 4), 5));
+            }
+        }
+        Shape::Cross => {
+            s.push(((-90, 0), (90, 0), 9));
+            s.push(((0, -90), (0, 90), 9));
+        }
+        Shape::Move => {
+            for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let tip = (x * 98, y * 98);
+                s.push(((0, 0), tip, 10));
+                for v in [-1, 1] {
+                    s.push((tip, (x * 70 + y * 28 * v, y * 70 + x * 28 * v), 10));
+                }
+            }
+        }
+        Shape::No => {
+            ring(&mut s, 72, 14, 0, 12);
+            s.push(((-51, -51), (51, 51), 14));
+        }
+        Shape::ZoomIn | Shape::ZoomOut => {
+            ring(&mut s, 60, 12, 0, 12);
+            s.push(((54, 54), (96, 96), 16));
+            s.push(((-26, 0), (26, 0), 8));
+            if shape == Shape::ZoomIn {
+                s.push(((0, -26), (0, 26), 8));
+            }
+        }
+        Shape::Wait(at) => ring(&mut s, 66, 15, at as usize, 9),
+        _ => {}
+    }
+    (s, cut)
 }
 
 /// A resize pointer's picture, the pointer in its middle.
@@ -362,6 +536,26 @@ fn poly_dist(poly: &[(i32, i32)], x: i64, y: i64) -> i64 {
 /// The field of `shape` at `scale` pixels per unit.
 fn field(shape: Shape, scale: i32) -> Field {
     let n = RS * scale;
+    if !matches!(shape, Shape::Arrow | Shape::Resize { .. }) {
+        let (white, cut) = strokes(shape);
+        let near = |of: &[Stroke], x: i64, y: i64| {
+            of.iter().map(|&(a, b, r)| isqrt(seg_d2(x, y, (a.0 * 10, a.1 * 10), (b.0 * 10, b.1 * 10))) - r as i64 * 10).min()
+        };
+        let mut d = Vec::with_capacity((n * n) as usize);
+        for py in 0..n {
+            for px in 0..n {
+                let x = ((2 * px + 1) * 50 / scale - RS * 50) as i64;
+                let y = ((2 * py + 1) * 50 / scale - RS * 50) as i64;
+                let mut v = near(&white, x, y).unwrap_or(100_000);
+                if let Some(c) = near(&cut, x, y) {
+                    v = v.max(-c);
+                }
+                d.push(v.clamp(-100_000, 100_000) as i32);
+            }
+        }
+        let mid = if shape == Shape::Hand { (250, 800) } else { (0, 0) };
+        return Field { d, n, mid };
+    }
     let hund = |pts: &[(i32, i32)]| -> Vec<(i32, i32)> { pts.iter().map(|&(x, y)| (x * 10, y * 10)).collect() };
     // The arrow's tip on the pointer; a resize pointer is round it already.
     let (poly, line, tri, mid) = match shape {
@@ -374,6 +568,7 @@ fn field(shape: Shape, scale: i32) -> Field {
             let (line, tri) = stroke(handle, dir);
             (Vec::new(), hund(&line), tri.map(|t| hund(&t)), (0, 0))
         }
+        _ => unreachable!("made of strokes, above"),
     };
     let mut d = alloc::vec![0i32; (n * n) as usize];
     for py in 0..n {
@@ -451,7 +646,7 @@ impl Cursor {
         // Movements from now on count: the first one is not taken for where
         // the device starts (a pointer that has not moved yet is at 0, 0).
         let p = input::pointer().unwrap_or_default();
-        Cursor { x: w / 2, y: h / 2, buttons: 0, img: arrow(scale), size: (W, H), hot: (HOT, HOT), shape: Shape::Arrow, pics: Vec::new(), changed: false, morph: None, fields: Vec::new(), drawn: None, raw: Some((p.x, p.y)), abs: None, wheel: Some(p.wheel), hwheel: Some(p.hwheel), scrolled: 0, hscrolled: 0, hidden: false }
+        Cursor { x: w / 2, y: h / 2, buttons: 0, img: arrow(scale), size: (W, H), hot: (HOT, HOT), shape: Shape::Arrow, own: None, pics: Vec::new(), changed: false, morph: None, fields: Vec::new(), drawn: None, raw: Some((p.x, p.y)), abs: None, wheel: Some(p.wheel), hwheel: Some(p.hwheel), scrolled: 0, hscrolled: 0, hidden: false }
     }
 
     /// The screen has another scale: the arrow is drawn for it and keeps
@@ -466,20 +661,38 @@ impl Cursor {
         self.pics.clear();
         self.fields.clear();
         self.morph = None;
-        self.img = Self::picture(self.shape, scale, &mut self.pics);
+        self.img = self.picture(self.shape, scale);
         self.drawn = None;
     }
 
-    /// The picture for `shape`, at `scale`: a resize one taken from those
-    /// kept, or drawn.
-    fn picture(shape: Shape, scale: i32, pics: &mut Vec<(Shape, Canvas)>) -> Canvas {
+    /// The picture for `shape`, at `scale`: one taken from those kept, or
+    /// drawn.
+    fn picture(&mut self, shape: Shape, scale: i32) -> Canvas {
+        self.pics.retain(|(_, c)| c.scale() == scale);
+        if let Some(i) = self.pics.iter().position(|(s, _)| *s == shape) {
+            return self.pics.swap_remove(i).1;
+        }
         match shape {
             Shape::Arrow => arrow(scale),
-            Shape::Resize { handle, dir } => {
-                pics.retain(|(_, c)| c.scale() == scale);
-                match pics.iter().position(|(s, _)| *s == shape) {
-                    Some(i) => pics.swap_remove(i).1,
-                    None => resize(handle, dir, scale),
+            Shape::Resize { handle, dir } => resize(handle, dir, scale),
+            Shape::Hidden => Canvas::new_at(1, 1, 0, scale),
+            Shape::Own(_) => match &self.own {
+                Some(p) => p.px.scaled_at(p.size.0, p.size.1, scale),
+                None => arrow(scale),
+            },
+            _ => paint(&self.field(shape, scale), scale),
+        }
+    }
+
+    /// Changes the pointer to what a program wants over its window.
+    pub fn set_look(&mut self, look: Look) {
+        match look {
+            Look::Shape(s) => self.set_shape(s),
+            Look::Picture(p) => {
+                let shape = Shape::Own(p.id);
+                if shape != self.shape {
+                    self.own = Some(p);
+                    self.set_shape(shape);
                 }
             }
         }
@@ -488,10 +701,27 @@ impl Cursor {
     /// Changes what the pointer looks like; drawn at the next move or
     /// [`take_changed`](Self::take_changed).
     pub fn set_shape(&mut self, shape: Shape) {
-        if shape == self.shape {
+        if shape == self.shape || matches!((shape, self.shape), (Shape::Wait(_), Shape::Wait(_))) {
             return;
         }
         let scale = self.img.scale();
+        // Nothing turns into a program's picture, or into none.
+        let drawn = |s| !matches!(s, Shape::Own(_) | Shape::Hidden);
+        if drawn(shape) && drawn(self.shape) {
+            self.turn(shape, scale);
+        } else {
+            self.morph = None;
+        }
+        let img = self.picture(shape, scale);
+        self.wear(shape, img);
+        if !matches!(shape, Shape::Own(_)) {
+            self.own = None;
+        }
+        self.changed = true;
+    }
+
+    /// Starts to turn into `shape`.
+    fn turn(&mut self, shape: Shape, scale: i32) {
         // It turns into the new shape from what it looks like now, even
         // halfway through turning into another.
         let from = match self.morph.take() {
@@ -500,17 +730,22 @@ impl Cursor {
         };
         let to = self.field(shape, scale);
         self.morph = Some(Morph { from, to, start: crate::time::uptime_ms() });
-        let old = core::mem::replace(&mut self.img, Self::picture(shape, scale, &mut self.pics));
-        // A resize picture is kept for next time.
-        if self.shape != Shape::Arrow {
+    }
+
+    /// `img` is the pointer's picture now, `shape`'s.
+    fn wear(&mut self, shape: Shape, img: Canvas) {
+        let old = core::mem::replace(&mut self.img, img);
+        // The old one is kept for next time.
+        if !matches!(self.shape, Shape::Own(_) | Shape::Hidden) {
             self.pics.push((self.shape, old));
         }
         self.shape = shape;
         (self.size, self.hot) = match shape {
             Shape::Arrow => ((W, H), (HOT, HOT)),
-            Shape::Resize { .. } => ((RS, RS), (RS / 2, RS / 2)),
+            Shape::Hidden => ((0, 0), (0, 0)),
+            Shape::Own(_) => self.own.as_ref().map_or(((W, H), (HOT, HOT)), |p| (p.size, p.hot)),
+            _ => ((RS, RS), (RS / 2, RS / 2)),
         };
-        self.changed = true;
     }
 
     /// The field of `shape`, kept for next time.
@@ -537,6 +772,14 @@ impl Cursor {
     /// Whether the shape changed since last asked, or is still turning:
     /// the pointer is to be drawn again.
     pub fn take_changed(&mut self) -> bool {
+        if let Shape::Wait(at) = self.shape {
+            let now = (crate::time::uptime_ms() / TURN_MS % TURN as u64) as u8;
+            if at != now && self.morph.is_none() {
+                let img = self.picture(Shape::Wait(now), self.img.scale());
+                self.wear(Shape::Wait(now), img);
+                self.changed = true;
+            }
+        }
         core::mem::take(&mut self.changed) || self.morph.is_some()
     }
 
@@ -621,7 +864,7 @@ impl Cursor {
         }
         let k = d.scene.scale();
         if k != self.img.scale() {
-            self.img = Self::picture(self.shape, k, &mut self.pics);
+            self.img = self.picture(self.shape, k);
             self.morph = None;
         }
         // Halfway through turning: that moment's picture.
