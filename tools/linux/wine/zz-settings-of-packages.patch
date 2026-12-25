@@ -1,0 +1,1632 @@
+zz-settings-of-packages
+
+windows.storage.applicationdata: the settings of a program that comes in a
+package, kept in the registry, with containers in containers and composite
+values; its local, roaming, temporary and cache folders under
+%LOCALAPPDATA%\Packages. A program that is in no package is told so.
+
+diff --git a/dlls/windows.storage.applicationdata/Makefile.in b/dlls/windows.storage.applicationdata/Makefile.in
+index fd0a07b..aedbfe7 100644
+--- a/dlls/windows.storage.applicationdata/Makefile.in
++++ b/dlls/windows.storage.applicationdata/Makefile.in
+@@ -1,9 +1,11 @@
+ MODULE  = windows.storage.applicationdata.dll
+-IMPORTS = combase
++IMPORTS = combase advapi32 ole32
+ 
+ SOURCES = \
+ 	applicationdata.c \
+ 	classes.idl \
+ 	datawriter.c \
++	folder.c \
+ 	main.c \
++	settings.c \
+ 	streams.idl
+diff --git a/dlls/windows.storage.applicationdata/applicationdata.c b/dlls/windows.storage.applicationdata/applicationdata.c
+index dbe42b3..0cef9d3 100644
+--- a/dlls/windows.storage.applicationdata/applicationdata.c
++++ b/dlls/windows.storage.applicationdata/applicationdata.c
+@@ -17,7 +17,10 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#include <stddef.h>
++
+ #include "private.h"
++#include "appmodel.h"
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(data);
+@@ -118,6 +121,7 @@ static const struct IActivationFactoryVtbl factory_vtbl =
+ struct application_data
+ {
+     IApplicationData IApplicationData_iface;
++    IApplicationData2 IApplicationData2_iface;
+     LONG ref;
+ };
+ 
+@@ -142,6 +146,13 @@ static HRESULT WINAPI application_data_QueryInterface( IApplicationData *iface,
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID( iid, &IID_IApplicationData2 ))
++    {
++        *out = &impl->IApplicationData2_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
+     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+     *out = NULL;
+     return E_NOINTERFACE;
+@@ -174,20 +185,20 @@ static HRESULT WINAPI application_data_GetIids( IApplicationData *iface, ULONG *
+ 
+ static HRESULT WINAPI application_data_GetRuntimeClassName( IApplicationData *iface, HSTRING *class_name )
+ {
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
++    static const WCHAR name[] = L"Windows.Storage.ApplicationData";
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
+ }
+ 
+ static HRESULT WINAPI application_data_GetTrustLevel( IApplicationData *iface, TrustLevel *trust_level )
+ {
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
++    *trust_level = BaseTrust;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI application_data_get_Version( IApplicationData *iface, UINT32 *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    *value = 0;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI application_data_SetVersionAsync( IApplicationData *iface, UINT32 version, IApplicationDataSetVersionHandler *handler,
+@@ -211,57 +222,80 @@ static HRESULT WINAPI application_data_ClearAsync( IApplicationData *iface, Appl
+ 
+ static HRESULT WINAPI application_data_get_LocalSettings( IApplicationData *iface, IApplicationDataContainer **value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return settings_open( ApplicationDataLocality_Local, value );
+ }
+ 
+ static HRESULT WINAPI application_data_get_RoamingSettings( IApplicationData *iface, IApplicationDataContainer **value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return settings_open( ApplicationDataLocality_Roaming, value );
++}
++
++/* %LOCALAPPDATA%\Packages\<family>\<name>, made if it is not there */
++static HRESULT app_folder( const WCHAR *name, IStorageFolder **value )
++{
++    WCHAR path[MAX_PATH + PACKAGE_FAMILY_NAME_MAX_LENGTH + 32];
++    UINT32 len = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
++    DWORD size;
++    LONG ret;
++
++    *value = NULL;
++    size = GetEnvironmentVariableW( L"LOCALAPPDATA", path, MAX_PATH );
++    if (!size || size >= MAX_PATH) return E_FAIL;
++    wcscat( path, L"\\Packages\\" );
++    if ((ret = GetCurrentPackageFamilyName( &len, path + wcslen( path ) ))) return HRESULT_FROM_WIN32( ret );
++    path[size + 9] = 0;
++    CreateDirectoryW( path, NULL );
++    path[size + 9] = '\\';
++    CreateDirectoryW( path, NULL );
++    wcscat( path, L"\\" );
++    wcscat( path, name );
++    if (!CreateDirectoryW( path, NULL ) && GetLastError() != ERROR_ALREADY_EXISTS) return HRESULT_FROM_WIN32( GetLastError() );
++    return storage_folder_create( path, value );
+ }
+ 
+ static HRESULT WINAPI application_data_get_LocalFolder( IApplicationData *iface, IStorageFolder **value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return app_folder( L"LocalState", value );
+ }
+ 
+ static HRESULT WINAPI application_data_get_RoamingFolder( IApplicationData *iface, IStorageFolder **value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return app_folder( L"RoamingState", value );
+ }
+ 
+ static HRESULT WINAPI application_data_get_TemporaryFolder( IApplicationData *iface, IStorageFolder **value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return app_folder( L"TempState", value );
+ }
+ 
+ static HRESULT WINAPI application_data_add_DataChanged( IApplicationData *iface, ITypedEventHandler_ApplicationData_IInspectable *handler,
+                                                         EventRegistrationToken *token )
+ {
+-    FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
+-    return E_NOTIMPL;
++    /* nothing comes from other computers */
++    TRACE( "iface %p, handler %p, token %p.\n", iface, handler, token );
++    token->value = 1;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI application_data_remove_DataChanged( IApplicationData *iface, EventRegistrationToken token )
+ {
+-    FIXME( "iface %p, token %#I64x stub!\n", iface, token.value );
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI application_data_SignalDataChanged( IApplicationData *iface )
+ {
+-    FIXME( "iface %p stub!\n", iface );
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI application_data_get_RoamingStorageQuota( IApplicationData *iface, UINT64 *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    *value = 0;
++    return S_OK;
+ }
+ 
+ static const struct IApplicationDataVtbl application_data_vtbl =
+@@ -289,6 +323,25 @@ static const struct IApplicationDataVtbl application_data_vtbl =
+     application_data_get_RoamingStorageQuota,
+ };
+ 
++DEFINE_IINSPECTABLE( application_data2, IApplicationData2, struct application_data, IApplicationData_iface )
++
++static HRESULT WINAPI application_data2_get_LocalCacheFolder( IApplicationData2 *iface, IStorageFolder **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return app_folder( L"LocalCache", value );
++}
++
++static const struct IApplicationData2Vtbl application_data2_vtbl =
++{
++    application_data2_QueryInterface,
++    application_data2_AddRef,
++    application_data2_Release,
++    application_data2_GetIids,
++    application_data2_GetRuntimeClassName,
++    application_data2_GetTrustLevel,
++    application_data2_get_LocalCacheFolder,
++};
++
+ DEFINE_IINSPECTABLE( application_data_statics, IApplicationDataStatics, struct application_data_statics, IActivationFactory_iface )
+ 
+ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStatics *iface, IApplicationData **value )
+@@ -301,6 +354,7 @@ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStat
+     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+ 
+     impl->IApplicationData_iface.lpVtbl = &application_data_vtbl;
++    impl->IApplicationData2_iface.lpVtbl = &application_data2_vtbl;
+     impl->ref = 1;
+ 
+     *value = &impl->IApplicationData_iface;
+diff --git a/dlls/windows.storage.applicationdata/classes.idl b/dlls/windows.storage.applicationdata/classes.idl
+index 6029ac1..958b08b 100644
+--- a/dlls/windows.storage.applicationdata/classes.idl
++++ b/dlls/windows.storage.applicationdata/classes.idl
+@@ -25,4 +25,5 @@ import "windows.storage.idl";
+ 
+ namespace Windows.Storage {
+     runtimeclass ApplicationData;
++    runtimeclass ApplicationDataCompositeValue;
+ }
+diff --git a/dlls/windows.storage.applicationdata/folder.c b/dlls/windows.storage.applicationdata/folder.c
+new file mode 100644
+index 0000000..af16798
+--- /dev/null
++++ b/dlls/windows.storage.applicationdata/folder.c
+@@ -0,0 +1,301 @@
++/* WinRT Windows.Storage.StorageFolder
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stddef.h>
++
++#include "private.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(data);
++
++struct storage_folder
++{
++    IStorageFolder IStorageFolder_iface;
++    IStorageItem IStorageItem_iface;
++    LONG ref;
++    WCHAR path[1];
++};
++
++static inline struct storage_folder *impl_from_IStorageFolder( IStorageFolder *iface )
++{
++    return CONTAINING_RECORD( iface, struct storage_folder, IStorageFolder_iface );
++}
++
++static HRESULT WINAPI storage_folder_QueryInterface( IStorageFolder *iface, REFIID iid, void **out )
++{
++    struct storage_folder *impl = impl_from_IStorageFolder( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IStorageFolder ))
++    {
++        *out = &impl->IStorageFolder_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
++    if (IsEqualGUID( iid, &IID_IStorageItem ))
++    {
++        *out = &impl->IStorageItem_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI storage_folder_AddRef( IStorageFolder *iface )
++{
++    struct storage_folder *impl = impl_from_IStorageFolder( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI storage_folder_Release( IStorageFolder *iface )
++{
++    struct storage_folder *impl = impl_from_IStorageFolder( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI storage_folder_GetIids( IStorageFolder *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_GetRuntimeClassName( IStorageFolder *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Storage.StorageFolder";
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI storage_folder_GetTrustLevel( IStorageFolder *iface, TrustLevel *trust_level )
++{
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI storage_folder_CreateFileAsyncOverloadDefaultOptions( IStorageFolder *iface, HSTRING name,
++                                                                            IAsyncOperation_StorageFile **operation )
++{
++    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_CreateFileAsync( IStorageFolder *iface, HSTRING name, CreationCollisionOption options,
++                                                      IAsyncOperation_StorageFile **operation )
++{
++    FIXME( "iface %p, name %s, options %d, operation %p stub!\n", iface, debugstr_hstring(name), options, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_CreateFolderAsyncOverloadDefaultOptions( IStorageFolder *iface, HSTRING name,
++                                                                              IAsyncOperation_StorageFolder **operation )
++{
++    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_CreateFolderAsync( IStorageFolder *iface, HSTRING name, CreationCollisionOption options,
++                                                        IAsyncOperation_StorageFolder **operation )
++{
++    FIXME( "iface %p, name %s, options %d, operation %p stub!\n", iface, debugstr_hstring(name), options, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_GetFileAsync( IStorageFolder *iface, HSTRING name, IAsyncOperation_StorageFile **operation )
++{
++    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_GetFolderAsync( IStorageFolder *iface, HSTRING name, IAsyncOperation_StorageFolder **operation )
++{
++    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_GetItemAsync( IStorageFolder *iface, HSTRING name, IAsyncOperation_IStorageItem **operation )
++{
++    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_GetFilesAsyncOverloadDefaultOptionsStartAndCount( IStorageFolder *iface,
++                                                                                       IAsyncOperation_IVectorView_StorageFile **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_GetFoldersAsyncOverloadDefaultOptionsStartAndCount( IStorageFolder *iface,
++                                                                                         IAsyncOperation_IVectorView_StorageFolder **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_folder_GetItemsAsyncOverloadDefaultStartAndCount( IStorageFolder *iface,
++                                                                                IAsyncOperation_IVectorView_IStorageItem **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    return E_NOTIMPL;
++}
++
++static const struct IStorageFolderVtbl storage_folder_vtbl =
++{
++    storage_folder_QueryInterface,
++    storage_folder_AddRef,
++    storage_folder_Release,
++    /* IInspectable methods */
++    storage_folder_GetIids,
++    storage_folder_GetRuntimeClassName,
++    storage_folder_GetTrustLevel,
++    /* IStorageFolder methods */
++    storage_folder_CreateFileAsyncOverloadDefaultOptions,
++    storage_folder_CreateFileAsync,
++    storage_folder_CreateFolderAsyncOverloadDefaultOptions,
++    storage_folder_CreateFolderAsync,
++    storage_folder_GetFileAsync,
++    storage_folder_GetFolderAsync,
++    storage_folder_GetItemAsync,
++    storage_folder_GetFilesAsyncOverloadDefaultOptionsStartAndCount,
++    storage_folder_GetFoldersAsyncOverloadDefaultOptionsStartAndCount,
++    storage_folder_GetItemsAsyncOverloadDefaultStartAndCount,
++};
++
++DEFINE_IINSPECTABLE( storage_item, IStorageItem, struct storage_folder, IStorageFolder_iface )
++
++static HRESULT WINAPI storage_item_RenameAsyncOverloadDefaultOptions( IStorageItem *iface, HSTRING name, IAsyncAction **operation )
++{
++    FIXME( "iface %p, name %s, operation %p stub!\n", iface, debugstr_hstring(name), operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_item_RenameAsync( IStorageItem *iface, HSTRING name, NameCollisionOption option, IAsyncAction **operation )
++{
++    FIXME( "iface %p, name %s, option %d, operation %p stub!\n", iface, debugstr_hstring(name), option, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_item_DeleteAsyncOverloadDefaultOptions( IStorageItem *iface, IAsyncAction **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_item_DeleteAsync( IStorageItem *iface, StorageDeleteOption option, IAsyncAction **operation )
++{
++    FIXME( "iface %p, option %d, operation %p stub!\n", iface, option, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_item_GetBasicPropertiesAsync( IStorageItem *iface, IAsyncOperation_BasicProperties **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI storage_item_get_Name( IStorageItem *iface, HSTRING *value )
++{
++    const WCHAR *path = impl_from_IStorageItem( iface )->path, *name = wcsrchr( path, '\\' );
++
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    name = name && name[1] ? name + 1 : path;
++    return WindowsCreateString( name, wcslen( name ), value );
++}
++
++static HRESULT WINAPI storage_item_get_Path( IStorageItem *iface, HSTRING *value )
++{
++    const WCHAR *path = impl_from_IStorageItem( iface )->path;
++
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    return WindowsCreateString( path, wcslen( path ), value );
++}
++
++static HRESULT WINAPI storage_item_get_Attributes( IStorageItem *iface, FileAttributes *value )
++{
++    DWORD attributes = GetFileAttributesW( impl_from_IStorageItem( iface )->path );
++
++    if (attributes == INVALID_FILE_ATTRIBUTES) return HRESULT_FROM_WIN32( GetLastError() );
++    *value = attributes & (FileAttributes_ReadOnly | FileAttributes_Directory | FileAttributes_Archive | FileAttributes_Temporary);
++    return S_OK;
++}
++
++static HRESULT WINAPI storage_item_get_DateCreated( IStorageItem *iface, DateTime *value )
++{
++    WIN32_FILE_ATTRIBUTE_DATA data;
++
++    if (!GetFileAttributesExW( impl_from_IStorageItem( iface )->path, GetFileExInfoStandard, &data )) return HRESULT_FROM_WIN32( GetLastError() );
++    value->UniversalTime = ((INT64)data.ftCreationTime.dwHighDateTime << 32) | data.ftCreationTime.dwLowDateTime;
++    return S_OK;
++}
++
++static HRESULT WINAPI storage_item_IsOfType( IStorageItem *iface, StorageItemTypes type, boolean *value )
++{
++    *value = !!(type & StorageItemTypes_Folder);
++    return S_OK;
++}
++
++static const struct IStorageItemVtbl storage_item_vtbl =
++{
++    storage_item_QueryInterface,
++    storage_item_AddRef,
++    storage_item_Release,
++    /* IInspectable methods */
++    storage_item_GetIids,
++    storage_item_GetRuntimeClassName,
++    storage_item_GetTrustLevel,
++    /* IStorageItem methods */
++    storage_item_RenameAsyncOverloadDefaultOptions,
++    storage_item_RenameAsync,
++    storage_item_DeleteAsyncOverloadDefaultOptions,
++    storage_item_DeleteAsync,
++    storage_item_GetBasicPropertiesAsync,
++    storage_item_get_Name,
++    storage_item_get_Path,
++    storage_item_get_Attributes,
++    storage_item_get_DateCreated,
++    storage_item_IsOfType,
++};
++
++HRESULT storage_folder_create( const WCHAR *path, IStorageFolder **out )
++{
++    struct storage_folder *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, offsetof( struct storage_folder, path[wcslen( path ) + 1] ) ))) return E_OUTOFMEMORY;
++    impl->IStorageFolder_iface.lpVtbl = &storage_folder_vtbl;
++    impl->IStorageItem_iface.lpVtbl = &storage_item_vtbl;
++    impl->ref = 1;
++    wcscpy( impl->path, path );
++    *out = &impl->IStorageFolder_iface;
++    return S_OK;
++}
+diff --git a/dlls/windows.storage.applicationdata/main.c b/dlls/windows.storage.applicationdata/main.c
+index 5e5eae3..099bfaa 100644
+--- a/dlls/windows.storage.applicationdata/main.c
++++ b/dlls/windows.storage.applicationdata/main.c
+@@ -40,6 +40,8 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+ 
+     if (!wcscmp( buffer, RuntimeClass_Windows_Storage_ApplicationData ))
+         IActivationFactory_QueryInterface( application_data_factory, &IID_IActivationFactory, (void **)factory );
++    if (!wcscmp( buffer, L"Windows.Storage.ApplicationDataCompositeValue" ))
++        IActivationFactory_QueryInterface( composite_value_factory, &IID_IActivationFactory, (void **)factory );
+     if (!wcscmp( buffer, RuntimeClass_Windows_Storage_Streams_DataWriter ))
+         IActivationFactory_QueryInterface( data_writer_factory, &IID_IActivationFactory, (void **)factory );
+ 
+diff --git a/dlls/windows.storage.applicationdata/private.h b/dlls/windows.storage.applicationdata/private.h
+index 45d8076..d034ade 100644
+--- a/dlls/windows.storage.applicationdata/private.h
++++ b/dlls/windows.storage.applicationdata/private.h
+@@ -38,6 +38,10 @@
+ 
+ extern IActivationFactory *application_data_factory;
+ extern IActivationFactory *data_writer_factory;
++extern IActivationFactory *composite_value_factory;
++
++extern HRESULT settings_open( ApplicationDataLocality locality, IApplicationDataContainer **out );
++extern HRESULT storage_folder_create( const WCHAR *path, IStorageFolder **out );
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/dlls/windows.storage.applicationdata/settings.c b/dlls/windows.storage.applicationdata/settings.c
+new file mode 100644
+index 0000000..1a43b54
+--- /dev/null
++++ b/dlls/windows.storage.applicationdata/settings.c
+@@ -0,0 +1,1017 @@
++/* WinRT Windows.Storage.ApplicationDataContainer
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stddef.h>
++#include <wchar.h>
++
++#include "private.h"
++#include "winreg.h"
++#include "appmodel.h"
++#include "roapi.h"
++#include "wine/debug.h"
++#include "wine/list.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(data);
++
++/* The settings are in the registry: a key for every container, in it a
++ * value for every setting, the number of its type and what it holds. */
++
++static CRITICAL_SECTION settings_cs;
++static CRITICAL_SECTION_DEBUG settings_cs_debug =
++{
++    0, 0, &settings_cs,
++    { &settings_cs_debug.ProcessLocksList, &settings_cs_debug.ProcessLocksList },
++    0, 0, { (DWORD_PTR)(__FILE__ ": settings_cs") }
++};
++static CRITICAL_SECTION settings_cs = { &settings_cs_debug, -1, 0, 0, 0, 0 };
++
++#define TYPE_COMPOSITE 0xffff
++
++struct blob
++{
++    BYTE *data;
++    UINT32 size, max;
++};
++
++static HRESULT blob_add( struct blob *blob, const void *data, UINT32 size )
++{
++    if (size > blob->max - blob->size)
++    {
++        UINT32 max = max( blob->max * 2, blob->size + size + 64 );
++        BYTE *tmp = realloc( blob->data, max );
++        if (!tmp) return E_OUTOFMEMORY;
++        blob->data = tmp;
++        blob->max = max;
++    }
++    if (size) memcpy( blob->data + blob->size, data, size );
++    blob->size += size;
++    return S_OK;
++}
++
++static HRESULT blob_add_string( struct blob *blob, HSTRING str )
++{
++    UINT32 len;
++    const WCHAR *buffer = WindowsGetStringRawBuffer( str, &len );
++    HRESULT hr;
++
++    if (FAILED(hr = blob_add( blob, &len, sizeof(len) ))) return hr;
++    return blob_add( blob, buffer, len * sizeof(WCHAR) );
++}
++
++static HRESULT blob_take( const BYTE **data, UINT32 *left, void *out, UINT32 size )
++{
++    if (size > *left) return E_INVALIDARG;
++    memcpy( out, *data, size );
++    *data += size;
++    *left -= size;
++    return S_OK;
++}
++
++static HRESULT blob_take_string( const BYTE **data, UINT32 *left, HSTRING *str )
++{
++    WCHAR *buffer;
++    HRESULT hr;
++    UINT32 len;
++
++    if (FAILED(hr = blob_take( data, left, &len, sizeof(len) ))) return hr;
++    if (len > *left / sizeof(WCHAR)) return E_INVALIDARG;
++    if (!(buffer = malloc( (len + 1) * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
++    blob_take( data, left, buffer, len * sizeof(WCHAR) );
++    hr = WindowsCreateString( buffer, len, str );
++    free( buffer );
++    return hr;
++}
++
++#define SCALARS \
++    X( UInt8, BYTE ) \
++    X( Int16, INT16 ) \
++    X( UInt16, UINT16 ) \
++    X( Int32, INT32 ) \
++    X( UInt32, UINT32 ) \
++    X( Int64, INT64 ) \
++    X( UInt64, UINT64 ) \
++    X( Single, FLOAT ) \
++    X( Double, DOUBLE ) \
++    X( Char16, WCHAR ) \
++    X( Boolean, boolean ) \
++    X( Guid, GUID ) \
++    X( DateTime, DateTime ) \
++    X( TimeSpan, TimeSpan ) \
++    X( Point, Point ) \
++    X( Size, Size ) \
++    X( Rect, Rect )
++
++static HRESULT value_to_blob( IInspectable *value, struct blob *blob );
++
++static HRESULT composite_to_blob( IPropertySet *set, struct blob *blob )
++{
++    IIterable_IKeyValuePair_HSTRING_IInspectable *iterable;
++    IIterator_IKeyValuePair_HSTRING_IInspectable *iterator;
++    UINT32 type = TYPE_COMPOSITE;
++    boolean valid = FALSE;
++    HRESULT hr;
++
++    if (FAILED(hr = blob_add( blob, &type, sizeof(type) ))) return hr;
++    if (FAILED(hr = IPropertySet_QueryInterface( set, &IID_IIterable_IKeyValuePair_HSTRING_IInspectable, (void **)&iterable ))) return hr;
++    hr = IIterable_IKeyValuePair_HSTRING_IInspectable_First( iterable, &iterator );
++    IIterable_IKeyValuePair_HSTRING_IInspectable_Release( iterable );
++    if (FAILED(hr)) return hr;
++
++    hr = IIterator_IKeyValuePair_HSTRING_IInspectable_get_HasCurrent( iterator, &valid );
++    while (SUCCEEDED(hr) && valid)
++    {
++        IKeyValuePair_HSTRING_IInspectable *pair;
++        IInspectable *value = NULL;
++        HSTRING key = NULL;
++
++        if (FAILED(hr = IIterator_IKeyValuePair_HSTRING_IInspectable_get_Current( iterator, &pair ))) break;
++        if (SUCCEEDED(hr = IKeyValuePair_HSTRING_IInspectable_get_Key( pair, &key )))
++            hr = IKeyValuePair_HSTRING_IInspectable_get_Value( pair, &value );
++        IKeyValuePair_HSTRING_IInspectable_Release( pair );
++        if (SUCCEEDED(hr) && value)
++        {
++            struct blob sub = {0};
++
++            if (SUCCEEDED(hr = value_to_blob( value, &sub )) && SUCCEEDED(hr = blob_add_string( blob, key ))
++                    && SUCCEEDED(hr = blob_add( blob, &sub.size, sizeof(sub.size) )))
++                hr = blob_add( blob, sub.data, sub.size );
++            free( sub.data );
++        }
++        if (value) IInspectable_Release( value );
++        WindowsDeleteString( key );
++        if (SUCCEEDED(hr)) hr = IIterator_IKeyValuePair_HSTRING_IInspectable_MoveNext( iterator, &valid );
++    }
++    IIterator_IKeyValuePair_HSTRING_IInspectable_Release( iterator );
++    return hr;
++}
++
++static HRESULT value_to_blob( IInspectable *value, struct blob *blob )
++{
++    IPropertyValue *prop;
++    IPropertySet *set;
++    PropertyType type;
++    UINT32 number;
++    HRESULT hr;
++
++    if (FAILED(IInspectable_QueryInterface( value, &IID_IPropertyValue, (void **)&prop )))
++    {
++        if (FAILED(hr = IInspectable_QueryInterface( value, &IID_IPropertySet, (void **)&set ))) return hr;
++        hr = composite_to_blob( set, blob );
++        IPropertySet_Release( set );
++        return hr;
++    }
++
++    if (SUCCEEDED(hr = IPropertyValue_get_Type( prop, &type )))
++    {
++        number = type;
++        hr = blob_add( blob, &number, sizeof(number) );
++    }
++    if (SUCCEEDED(hr)) switch (type)
++    {
++#define X( name, ctype ) \
++    case PropertyType_##name: \
++    { \
++        ctype v; \
++        if (SUCCEEDED(hr = IPropertyValue_Get##name( prop, &v ))) hr = blob_add( blob, &v, sizeof(v) ); \
++        break; \
++    }
++    SCALARS
++#undef X
++    case PropertyType_String:
++    {
++        HSTRING v;
++        if (FAILED(hr = IPropertyValue_GetString( prop, &v ))) break;
++        hr = blob_add_string( blob, v );
++        WindowsDeleteString( v );
++        break;
++    }
++    case PropertyType_UInt8Array:
++    {
++        UINT32 count = 0;
++        BYTE *v = NULL;
++        if (FAILED(hr = IPropertyValue_GetUInt8Array( prop, &count, &v ))) break;
++        hr = blob_add( blob, v, count );
++        CoTaskMemFree( v );
++        break;
++    }
++    default:
++        FIXME( "type %d is not written down.\n", type );
++        hr = E_NOTIMPL;
++        break;
++    }
++    IPropertyValue_Release( prop );
++    return hr;
++}
++
++static HRESULT activate( const WCHAR *name, const GUID *iid, void **out )
++{
++    IInspectable *instance;
++    HSTRING str;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsCreateString( name, wcslen( name ), &str ))) return hr;
++    hr = RoActivateInstance( str, &instance );
++    WindowsDeleteString( str );
++    if (FAILED(hr)) return hr;
++    hr = IInspectable_QueryInterface( instance, iid, out );
++    IInspectable_Release( instance );
++    return hr;
++}
++
++static HRESULT value_from_blob( const BYTE *data, UINT32 left, IInspectable **out );
++
++static HRESULT composite_from_blob( const BYTE *data, UINT32 left, IInspectable **out )
++{
++    IMap_HSTRING_IInspectable *map;
++    HRESULT hr;
++
++    if (FAILED(hr = activate( RuntimeClass_Windows_Foundation_Collections_PropertySet, &IID_IMap_HSTRING_IInspectable, (void **)&map ))) return hr;
++    while (left && SUCCEEDED(hr))
++    {
++        IInspectable *value;
++        boolean replaced;
++        HSTRING key;
++        UINT32 size;
++
++        if (FAILED(hr = blob_take_string( &data, &left, &key ))) break;
++        if (SUCCEEDED(hr = blob_take( &data, &left, &size, sizeof(size) )))
++        {
++            if (size > left) hr = E_INVALIDARG;
++            else if (SUCCEEDED(hr = value_from_blob( data, size, &value )))
++            {
++                hr = IMap_HSTRING_IInspectable_Insert( map, key, value, &replaced );
++                IInspectable_Release( value );
++                data += size;
++                left -= size;
++            }
++        }
++        WindowsDeleteString( key );
++    }
++    if (SUCCEEDED(hr)) hr = IMap_HSTRING_IInspectable_QueryInterface( map, &IID_IInspectable, (void **)out );
++    IMap_HSTRING_IInspectable_Release( map );
++    return hr;
++}
++
++static HRESULT value_from_blob( const BYTE *data, UINT32 left, IInspectable **out )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.PropertyValue";
++    IPropertyValueStatics *statics;
++    UINT32 type;
++    HSTRING str;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = blob_take( &data, &left, &type, sizeof(type) ))) return hr;
++    if (type == TYPE_COMPOSITE) return composite_from_blob( data, left, out );
++
++    if (FAILED(hr = WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, &str ))) return hr;
++    hr = RoGetActivationFactory( str, &IID_IPropertyValueStatics, (void **)&statics );
++    WindowsDeleteString( str );
++    if (FAILED(hr)) return hr;
++
++    switch (type)
++    {
++#define X( name, ctype ) \
++    case PropertyType_##name: \
++    { \
++        ctype v; \
++        if (SUCCEEDED(hr = blob_take( &data, &left, &v, sizeof(v) ))) hr = IPropertyValueStatics_Create##name( statics, v, out ); \
++        break; \
++    }
++    SCALARS
++#undef X
++    case PropertyType_String:
++        if (FAILED(hr = blob_take_string( &data, &left, &str ))) break;
++        hr = IPropertyValueStatics_CreateString( statics, str, out );
++        WindowsDeleteString( str );
++        break;
++    case PropertyType_UInt8Array:
++        hr = IPropertyValueStatics_CreateUInt8Array( statics, left, (BYTE *)data, out );
++        break;
++    default:
++        hr = E_INVALIDARG;
++        break;
++    }
++    IPropertyValueStatics_Release( statics );
++    return hr;
++}
++
++struct container
++{
++    IApplicationDataContainer IApplicationDataContainer_iface;
++    LONG ref;
++    struct list entry;
++    ApplicationDataLocality locality;
++    IPropertySet *values;
++    const WCHAR *name;
++    WCHAR path[1];
++};
++
++/* Every one there is, so that two who ask for the same get the same. */
++static struct list containers = LIST_INIT( containers );
++
++/* The settings of one container */
++struct values
++{
++    IPropertySet IPropertySet_iface;
++    IObservableMap_HSTRING_IInspectable IObservableMap_HSTRING_IInspectable_iface;
++    IMap_HSTRING_IInspectable IMap_HSTRING_IInspectable_iface;
++    IIterable_IKeyValuePair_HSTRING_IInspectable IIterable_IKeyValuePair_HSTRING_IInspectable_iface;
++    LONG ref;
++    IObservableMap_HSTRING_IInspectable *observable;
++    IMap_HSTRING_IInspectable *map;
++    IIterable_IKeyValuePair_HSTRING_IInspectable *iterable;
++    WCHAR path[1];
++};
++
++static inline struct values *impl_from_IPropertySet( IPropertySet *iface )
++{
++    return CONTAINING_RECORD( iface, struct values, IPropertySet_iface );
++}
++
++static HRESULT WINAPI values_QueryInterface( IPropertySet *iface, REFIID iid, void **out )
++{
++    struct values *impl = impl_from_IPropertySet( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IPropertySet ))
++        *out = &impl->IPropertySet_iface;
++    else if (IsEqualGUID( iid, &IID_IObservableMap_HSTRING_IInspectable ))
++        *out = &impl->IObservableMap_HSTRING_IInspectable_iface;
++    else if (IsEqualGUID( iid, &IID_IMap_HSTRING_IInspectable ))
++        *out = &impl->IMap_HSTRING_IInspectable_iface;
++    else if (IsEqualGUID( iid, &IID_IIterable_IKeyValuePair_HSTRING_IInspectable ))
++        *out = &impl->IIterable_IKeyValuePair_HSTRING_IInspectable_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IPropertySet_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI values_AddRef( IPropertySet *iface )
++{
++    return InterlockedIncrement( &impl_from_IPropertySet( iface )->ref );
++}
++
++static ULONG WINAPI values_Release( IPropertySet *iface )
++{
++    struct values *impl = impl_from_IPropertySet( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IObservableMap_HSTRING_IInspectable_Release( impl->observable );
++        IMap_HSTRING_IInspectable_Release( impl->map );
++        IIterable_IKeyValuePair_HSTRING_IInspectable_Release( impl->iterable );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI values_GetIids( IPropertySet *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI values_GetRuntimeClassName( IPropertySet *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Storage.ApplicationDataContainerSettings";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI values_GetTrustLevel( IPropertySet *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static const struct IPropertySetVtbl values_vtbl =
++{
++    values_QueryInterface,
++    values_AddRef,
++    values_Release,
++    values_GetIids,
++    values_GetRuntimeClassName,
++    values_GetTrustLevel,
++};
++
++DEFINE_IINSPECTABLE( observable, IObservableMap_HSTRING_IInspectable, struct values, IPropertySet_iface )
++
++static HRESULT WINAPI observable_add_MapChanged( IObservableMap_HSTRING_IInspectable *iface, IMapChangedEventHandler_HSTRING_IInspectable *handler,
++                                                 EventRegistrationToken *token )
++{
++    return IObservableMap_HSTRING_IInspectable_add_MapChanged( impl_from_IObservableMap_HSTRING_IInspectable( iface )->observable, handler, token );
++}
++
++static HRESULT WINAPI observable_remove_MapChanged( IObservableMap_HSTRING_IInspectable *iface, EventRegistrationToken token )
++{
++    return IObservableMap_HSTRING_IInspectable_remove_MapChanged( impl_from_IObservableMap_HSTRING_IInspectable( iface )->observable, token );
++}
++
++static const struct IObservableMap_HSTRING_IInspectableVtbl observable_vtbl =
++{
++    observable_QueryInterface,
++    observable_AddRef,
++    observable_Release,
++    observable_GetIids,
++    observable_GetRuntimeClassName,
++    observable_GetTrustLevel,
++    observable_add_MapChanged,
++    observable_remove_MapChanged,
++};
++
++DEFINE_IINSPECTABLE( iterable, IIterable_IKeyValuePair_HSTRING_IInspectable, struct values, IPropertySet_iface )
++
++static HRESULT WINAPI iterable_First( IIterable_IKeyValuePair_HSTRING_IInspectable *iface, IIterator_IKeyValuePair_HSTRING_IInspectable **value )
++{
++    return IIterable_IKeyValuePair_HSTRING_IInspectable_First( impl_from_IIterable_IKeyValuePair_HSTRING_IInspectable( iface )->iterable, value );
++}
++
++static const struct IIterable_IKeyValuePair_HSTRING_IInspectableVtbl iterable_vtbl =
++{
++    iterable_QueryInterface,
++    iterable_AddRef,
++    iterable_Release,
++    iterable_GetIids,
++    iterable_GetRuntimeClassName,
++    iterable_GetTrustLevel,
++    iterable_First,
++};
++
++DEFINE_IINSPECTABLE( map, IMap_HSTRING_IInspectable, struct values, IPropertySet_iface )
++
++static HRESULT WINAPI map_Lookup( IMap_HSTRING_IInspectable *iface, HSTRING key, IInspectable **value )
++{
++    return IMap_HSTRING_IInspectable_Lookup( impl_from_IMap_HSTRING_IInspectable( iface )->map, key, value );
++}
++
++static HRESULT WINAPI map_get_Size( IMap_HSTRING_IInspectable *iface, UINT32 *size )
++{
++    return IMap_HSTRING_IInspectable_get_Size( impl_from_IMap_HSTRING_IInspectable( iface )->map, size );
++}
++
++static HRESULT WINAPI map_HasKey( IMap_HSTRING_IInspectable *iface, HSTRING key, boolean *found )
++{
++    return IMap_HSTRING_IInspectable_HasKey( impl_from_IMap_HSTRING_IInspectable( iface )->map, key, found );
++}
++
++static HRESULT WINAPI map_GetView( IMap_HSTRING_IInspectable *iface, IMapView_HSTRING_IInspectable **view )
++{
++    return IMap_HSTRING_IInspectable_GetView( impl_from_IMap_HSTRING_IInspectable( iface )->map, view );
++}
++
++static HRESULT WINAPI map_Insert( IMap_HSTRING_IInspectable *iface, HSTRING key, IInspectable *value, boolean *replaced )
++{
++    struct values *impl = impl_from_IMap_HSTRING_IInspectable( iface );
++    const WCHAR *name = WindowsGetStringRawBuffer( key, NULL );
++    struct blob blob = {0};
++    HRESULT hr;
++    HKEY hkey;
++
++    TRACE( "iface %p, key %s, value %p.\n", iface, debugstr_hstring( key ), value );
++
++    if (!value)
++    {
++        /* nothing is the same as no setting */
++        IMap_HSTRING_IInspectable_HasKey( impl->map, key, replaced );
++        if (*replaced) IMap_HSTRING_IInspectable_Remove( iface, key );
++        return S_OK;
++    }
++    if (FAILED(hr = value_to_blob( value, &blob )))
++        WARN( "%s is not kept, hr %#lx.\n", debugstr_hstring( key ), hr );
++    else if (!RegCreateKeyExW( HKEY_CURRENT_USER, impl->path, 0, NULL, 0, KEY_SET_VALUE, NULL, &hkey, NULL ))
++    {
++        RegSetValueExW( hkey, name, 0, REG_BINARY, blob.data, blob.size );
++        RegCloseKey( hkey );
++    }
++    free( blob.data );
++    return IMap_HSTRING_IInspectable_Insert( impl->map, key, value, replaced );
++}
++
++static HRESULT WINAPI map_Remove( IMap_HSTRING_IInspectable *iface, HSTRING key )
++{
++    struct values *impl = impl_from_IMap_HSTRING_IInspectable( iface );
++
++    TRACE( "iface %p, key %s.\n", iface, debugstr_hstring( key ) );
++
++    RegDeleteKeyValueW( HKEY_CURRENT_USER, impl->path, WindowsGetStringRawBuffer( key, NULL ) );
++    return IMap_HSTRING_IInspectable_Remove( impl->map, key );
++}
++
++static void delete_values( const WCHAR *path )
++{
++    WCHAR name[16384];
++    DWORD len;
++    HKEY hkey;
++
++    if (RegOpenKeyExW( HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hkey )) return;
++    for (;;)
++    {
++        len = ARRAY_SIZE(name);
++        if (RegEnumValueW( hkey, 0, name, &len, NULL, NULL, NULL, NULL ) || RegDeleteValueW( hkey, name )) break;
++    }
++    RegCloseKey( hkey );
++}
++
++static HRESULT WINAPI map_Clear( IMap_HSTRING_IInspectable *iface )
++{
++    struct values *impl = impl_from_IMap_HSTRING_IInspectable( iface );
++
++    TRACE( "iface %p.\n", iface );
++
++    delete_values( impl->path );
++    return IMap_HSTRING_IInspectable_Clear( impl->map );
++}
++
++static const struct IMap_HSTRING_IInspectableVtbl map_vtbl =
++{
++    map_QueryInterface,
++    map_AddRef,
++    map_Release,
++    map_GetIids,
++    map_GetRuntimeClassName,
++    map_GetTrustLevel,
++    map_Lookup,
++    map_get_Size,
++    map_HasKey,
++    map_GetView,
++    map_Insert,
++    map_Remove,
++    map_Clear,
++};
++
++static void values_load( struct values *impl )
++{
++    DWORD i, len, size, max_size, type;
++    WCHAR *name;
++    BYTE *data;
++    HKEY hkey;
++
++    if (RegOpenKeyExW( HKEY_CURRENT_USER, impl->path, 0, KEY_QUERY_VALUE, &hkey )) return;
++    if (!RegQueryInfoKeyW( hkey, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &max_size, NULL, NULL ))
++    {
++        name = malloc( 16384 * sizeof(WCHAR) );
++        data = malloc( max_size + 1 );
++        for (i = 0; name && data; i++)
++        {
++            IInspectable *value;
++            boolean replaced;
++            HSTRING key;
++
++            len = 16384;
++            size = max_size;
++            if (RegEnumValueW( hkey, i, name, &len, NULL, &type, data, &size )) break;
++            if (type != REG_BINARY || FAILED(value_from_blob( data, size, &value ))) continue;
++            if (SUCCEEDED(WindowsCreateString( name, len, &key )))
++            {
++                IMap_HSTRING_IInspectable_Insert( impl->map, key, value, &replaced );
++                WindowsDeleteString( key );
++            }
++            IInspectable_Release( value );
++        }
++        free( name );
++        free( data );
++    }
++    RegCloseKey( hkey );
++}
++
++static HRESULT values_create( const WCHAR *path, IPropertySet **out )
++{
++    struct values *impl;
++    HRESULT hr;
++
++    if (!(impl = calloc( 1, offsetof( struct values, path[wcslen( path ) + 1] ) ))) return E_OUTOFMEMORY;
++    impl->IPropertySet_iface.lpVtbl = &values_vtbl;
++    impl->IObservableMap_HSTRING_IInspectable_iface.lpVtbl = &observable_vtbl;
++    impl->IMap_HSTRING_IInspectable_iface.lpVtbl = &map_vtbl;
++    impl->IIterable_IKeyValuePair_HSTRING_IInspectable_iface.lpVtbl = &iterable_vtbl;
++    impl->ref = 1;
++    wcscpy( impl->path, path );
++    if (FAILED(hr = activate( RuntimeClass_Windows_Foundation_Collections_PropertySet, &IID_IMap_HSTRING_IInspectable, (void **)&impl->map )))
++    {
++        free( impl );
++        return hr;
++    }
++    IMap_HSTRING_IInspectable_QueryInterface( impl->map, &IID_IObservableMap_HSTRING_IInspectable, (void **)&impl->observable );
++    IMap_HSTRING_IInspectable_QueryInterface( impl->map, &IID_IIterable_IKeyValuePair_HSTRING_IInspectable, (void **)&impl->iterable );
++    values_load( impl );
++    *out = &impl->IPropertySet_iface;
++    return S_OK;
++}
++
++static HRESULT container_open( ApplicationDataLocality locality, const WCHAR *path, const WCHAR *name, IApplicationDataContainer **out );
++
++static inline struct container *impl_from_IApplicationDataContainer( IApplicationDataContainer *iface )
++{
++    return CONTAINING_RECORD( iface, struct container, IApplicationDataContainer_iface );
++}
++
++static HRESULT WINAPI container_QueryInterface( IApplicationDataContainer *iface, REFIID iid, void **out )
++{
++    struct container *impl = impl_from_IApplicationDataContainer( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IApplicationDataContainer ))
++        *out = &impl->IApplicationDataContainer_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IApplicationDataContainer_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI container_AddRef( IApplicationDataContainer *iface )
++{
++    return InterlockedIncrement( &impl_from_IApplicationDataContainer( iface )->ref );
++}
++
++static ULONG WINAPI container_Release( IApplicationDataContainer *iface )
++{
++    struct container *impl = impl_from_IApplicationDataContainer( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IPropertySet_Release( impl->values );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI container_GetIids( IApplicationDataContainer *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI container_GetRuntimeClassName( IApplicationDataContainer *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Storage.ApplicationDataContainer";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI container_GetTrustLevel( IApplicationDataContainer *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static WCHAR *child_path( struct container *impl, HSTRING name )
++{
++    const WCHAR *str = WindowsGetStringRawBuffer( name, NULL );
++    WCHAR *path;
++
++    if (!str[0] || wcschr( str, '\\' )) return NULL;
++    if (!(path = malloc( (wcslen( impl->path ) + wcslen( str ) + 2) * sizeof(WCHAR) ))) return NULL;
++    wcscpy( path, impl->path );
++    wcscat( path, L"\\" );
++    wcscat( path, str );
++    return path;
++}
++
++static BOOL child_exists( struct container *impl, HSTRING name )
++{
++    WCHAR *path = child_path( impl, name );
++    HKEY hkey;
++    BOOL ret;
++
++    if (!path) return FALSE;
++    if ((ret = !RegOpenKeyExW( HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, &hkey ))) RegCloseKey( hkey );
++    free( path );
++    return ret;
++}
++
++static HRESULT child_open( struct container *impl, HSTRING name, IApplicationDataContainer **out )
++{
++    WCHAR *path = child_path( impl, name );
++    HRESULT hr;
++
++    *out = NULL;
++    if (!path) return E_INVALIDARG;
++    hr = container_open( impl->locality, path, WindowsGetStringRawBuffer( name, NULL ), out );
++    free( path );
++    return hr;
++}
++
++/* The containers in one, as they are when asked */
++struct children
++{
++    IMapView_HSTRING_ApplicationDataContainer IMapView_HSTRING_ApplicationDataContainer_iface;
++    LONG ref;
++    struct container *parent;
++};
++
++static inline struct children *impl_from_IMapView_HSTRING_ApplicationDataContainer( IMapView_HSTRING_ApplicationDataContainer *iface )
++{
++    return CONTAINING_RECORD( iface, struct children, IMapView_HSTRING_ApplicationDataContainer_iface );
++}
++
++static HRESULT WINAPI children_QueryInterface( IMapView_HSTRING_ApplicationDataContainer *iface, REFIID iid, void **out )
++{
++    struct children *impl = impl_from_IMapView_HSTRING_ApplicationDataContainer( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IMapView_HSTRING_ApplicationDataContainer ))
++        *out = &impl->IMapView_HSTRING_ApplicationDataContainer_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IMapView_HSTRING_ApplicationDataContainer_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI children_AddRef( IMapView_HSTRING_ApplicationDataContainer *iface )
++{
++    return InterlockedIncrement( &impl_from_IMapView_HSTRING_ApplicationDataContainer( iface )->ref );
++}
++
++static ULONG WINAPI children_Release( IMapView_HSTRING_ApplicationDataContainer *iface )
++{
++    struct children *impl = impl_from_IMapView_HSTRING_ApplicationDataContainer( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IApplicationDataContainer_Release( &impl->parent->IApplicationDataContainer_iface );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI children_GetIids( IMapView_HSTRING_ApplicationDataContainer *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI children_GetRuntimeClassName( IMapView_HSTRING_ApplicationDataContainer *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Collections.IMapView`2<String, Windows.Storage.ApplicationDataContainer>";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI children_GetTrustLevel( IMapView_HSTRING_ApplicationDataContainer *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI children_Lookup( IMapView_HSTRING_ApplicationDataContainer *iface, HSTRING key, IApplicationDataContainer **value )
++{
++    struct children *impl = impl_from_IMapView_HSTRING_ApplicationDataContainer( iface );
++
++    *value = NULL;
++    if (!child_exists( impl->parent, key )) return E_BOUNDS;
++    return child_open( impl->parent, key, value );
++}
++
++static HRESULT WINAPI children_get_Size( IMapView_HSTRING_ApplicationDataContainer *iface, UINT32 *size )
++{
++    struct children *impl = impl_from_IMapView_HSTRING_ApplicationDataContainer( iface );
++    DWORD count = 0;
++    HKEY hkey;
++
++    if (!RegOpenKeyExW( HKEY_CURRENT_USER, impl->parent->path, 0, KEY_QUERY_VALUE, &hkey ))
++    {
++        RegQueryInfoKeyW( hkey, NULL, NULL, NULL, &count, NULL, NULL, NULL, NULL, NULL, NULL, NULL );
++        RegCloseKey( hkey );
++    }
++    *size = count;
++    return S_OK;
++}
++
++static HRESULT WINAPI children_HasKey( IMapView_HSTRING_ApplicationDataContainer *iface, HSTRING key, boolean *found )
++{
++    *found = child_exists( impl_from_IMapView_HSTRING_ApplicationDataContainer( iface )->parent, key );
++    return S_OK;
++}
++
++static HRESULT WINAPI children_Split( IMapView_HSTRING_ApplicationDataContainer *iface, IMapView_HSTRING_ApplicationDataContainer **first,
++                                      IMapView_HSTRING_ApplicationDataContainer **second )
++{
++    *first = *second = NULL;
++    return S_OK;
++}
++
++static const struct IMapView_HSTRING_ApplicationDataContainerVtbl children_vtbl =
++{
++    children_QueryInterface,
++    children_AddRef,
++    children_Release,
++    children_GetIids,
++    children_GetRuntimeClassName,
++    children_GetTrustLevel,
++    children_Lookup,
++    children_get_Size,
++    children_HasKey,
++    children_Split,
++};
++
++static HRESULT WINAPI container_get_Name( IApplicationDataContainer *iface, HSTRING *value )
++{
++    const WCHAR *name = impl_from_IApplicationDataContainer( iface )->name;
++    return WindowsCreateString( name, wcslen( name ), value );
++}
++
++static HRESULT WINAPI container_get_Locality( IApplicationDataContainer *iface, ApplicationDataLocality *value )
++{
++    *value = impl_from_IApplicationDataContainer( iface )->locality;
++    return S_OK;
++}
++
++static HRESULT WINAPI container_get_Values( IApplicationDataContainer *iface, IPropertySet **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IPropertySet_AddRef( (*value = impl_from_IApplicationDataContainer( iface )->values) );
++    return S_OK;
++}
++
++static HRESULT WINAPI container_get_Containers( IApplicationDataContainer *iface, IMapView_HSTRING_ApplicationDataContainer **value )
++{
++    struct children *impl;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IMapView_HSTRING_ApplicationDataContainer_iface.lpVtbl = &children_vtbl;
++    impl->ref = 1;
++    impl->parent = impl_from_IApplicationDataContainer( iface );
++    IApplicationDataContainer_AddRef( iface );
++    *value = &impl->IMapView_HSTRING_ApplicationDataContainer_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI container_CreateContainer( IApplicationDataContainer *iface, HSTRING name, ApplicationDataCreateDisposition disposition,
++                                                 IApplicationDataContainer **container )
++{
++    struct container *impl = impl_from_IApplicationDataContainer( iface );
++
++    TRACE( "iface %p, name %s, disposition %d, container %p.\n", iface, debugstr_hstring( name ), disposition, container );
++
++    *container = NULL;
++    if (disposition == ApplicationDataCreateDisposition_Existing && !child_exists( impl, name ))
++        return HRESULT_FROM_WIN32( ERROR_OBJECT_NOT_FOUND );
++    return child_open( impl, name, container );
++}
++
++static HRESULT WINAPI container_DeleteContainer( IApplicationDataContainer *iface, HSTRING name )
++{
++    struct container *impl = impl_from_IApplicationDataContainer( iface ), *cur, *next;
++    WCHAR *path = child_path( impl, name );
++    SIZE_T len;
++
++    TRACE( "iface %p, name %s.\n", iface, debugstr_hstring( name ) );
++
++    if (!path) return E_INVALIDARG;
++    len = wcslen( path );
++    EnterCriticalSection( &settings_cs );
++    RegDeleteTreeW( HKEY_CURRENT_USER, path );
++    LIST_FOR_EACH_ENTRY_SAFE( cur, next, &containers, struct container, entry )
++    {
++        if (wcsnicmp( cur->path, path, len ) || (cur->path[len] && cur->path[len] != '\\')) continue;
++        list_remove( &cur->entry );
++        IApplicationDataContainer_Release( &cur->IApplicationDataContainer_iface );
++    }
++    LeaveCriticalSection( &settings_cs );
++    free( path );
++    return S_OK;
++}
++
++static const struct IApplicationDataContainerVtbl container_vtbl =
++{
++    container_QueryInterface,
++    container_AddRef,
++    container_Release,
++    container_GetIids,
++    container_GetRuntimeClassName,
++    container_GetTrustLevel,
++    container_get_Name,
++    container_get_Locality,
++    container_get_Values,
++    container_get_Containers,
++    container_CreateContainer,
++    container_DeleteContainer,
++};
++
++static HRESULT container_open( ApplicationDataLocality locality, const WCHAR *path, const WCHAR *name, IApplicationDataContainer **out )
++{
++    struct container *impl;
++    HRESULT hr = S_OK;
++    HKEY hkey;
++
++    *out = NULL;
++    EnterCriticalSection( &settings_cs );
++    LIST_FOR_EACH_ENTRY( impl, &containers, struct container, entry )
++        if (!wcsicmp( impl->path, path )) goto done;
++
++    if (!(impl = calloc( 1, offsetof( struct container, path[wcslen( path ) + 1] ) ))) hr = E_OUTOFMEMORY;
++    else
++    {
++        impl->IApplicationDataContainer_iface.lpVtbl = &container_vtbl;
++        impl->ref = 1;
++        impl->locality = locality;
++        wcscpy( impl->path, path );
++        impl->name = impl->path + wcslen( path ) - wcslen( name );
++        if (FAILED(hr = values_create( path, &impl->values ))) free( impl );
++        else
++        {
++            if (!RegCreateKeyExW( HKEY_CURRENT_USER, path, 0, NULL, 0, KEY_QUERY_VALUE, NULL, &hkey, NULL )) RegCloseKey( hkey );
++            list_add_tail( &containers, &impl->entry );
++        }
++    }
++done:
++    if (SUCCEEDED(hr)) IApplicationDataContainer_AddRef( (*out = &impl->IApplicationDataContainer_iface) );
++    LeaveCriticalSection( &settings_cs );
++    return hr;
++}
++
++HRESULT settings_open( ApplicationDataLocality locality, IApplicationDataContainer **out )
++{
++    static const WCHAR prefix[] = L"Software\\Wine\\ApplicationData\\";
++    WCHAR path[ARRAY_SIZE(prefix) + PACKAGE_FAMILY_NAME_MAX_LENGTH + 10];
++    UINT32 len = PACKAGE_FAMILY_NAME_MAX_LENGTH + 1;
++    LONG ret;
++
++    *out = NULL;
++    wcscpy( path, prefix );
++    if ((ret = GetCurrentPackageFamilyName( &len, path + ARRAY_SIZE(prefix) - 1 ))) return HRESULT_FROM_WIN32( ret );
++    wcscat( path, locality == ApplicationDataLocality_Roaming ? L"\\Roaming" : L"\\Local" );
++    /* the first one has no name */
++    return container_open( locality, path, L"", out );
++}
++
++/* A composite value is a set of values kept as one. */
++static HRESULT WINAPI composite_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI composite_AddRef( IActivationFactory *iface ) { return 2; }
++static ULONG WINAPI composite_Release( IActivationFactory *iface ) { return 1; }
++static HRESULT WINAPI composite_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids ) { return E_NOTIMPL; }
++static HRESULT WINAPI composite_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name ) { return E_NOTIMPL; }
++
++static HRESULT WINAPI composite_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI composite_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    return activate( RuntimeClass_Windows_Foundation_Collections_PropertySet, &IID_IInspectable, (void **)instance );
++}
++
++static const struct IActivationFactoryVtbl composite_vtbl =
++{
++    composite_QueryInterface,
++    composite_AddRef,
++    composite_Release,
++    composite_GetIids,
++    composite_GetRuntimeClassName,
++    composite_GetTrustLevel,
++    composite_ActivateInstance,
++};
++
++static IActivationFactory composite_statics = {&composite_vtbl};
++
++IActivationFactory *composite_value_factory = &composite_statics;
+diff --git a/include/windows.storage.idl b/include/windows.storage.idl
+index 6f4aa6d..7e9030c 100644
+--- a/include/windows.storage.idl
++++ b/include/windows.storage.idl
+@@ -73,6 +73,7 @@ namespace Windows.Storage {
+     interface IStorageItem;
+ 
+     runtimeclass ApplicationData;
++    runtimeclass ApplicationDataCompositeValue;
+     runtimeclass ApplicationDataContainer;
+     runtimeclass KnownFolders;
+     runtimeclass SetVersionDeferral;
+@@ -82,6 +83,10 @@ namespace Windows.Storage {
+     runtimeclass StorageStreamTransaction;
+ 
+     declare {
++        interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *> *>;
++        interface Windows.Foundation.Collections.IMap<HSTRING, IInspectable *>;
++        interface Windows.Foundation.Collections.IObservableMap<HSTRING, IInspectable *>;
+         interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Storage.ApplicationDataContainer *>;
+         interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Storage.ApplicationDataContainer *> *>;
+         interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Storage.ApplicationDataContainer *> *>;
+@@ -622,6 +627,19 @@ namespace Windows.Storage {
+         [contract(Windows.Foundation.UniversalApiContract, 12.0)] interface Windows.Foundation.IClosable;
+     }
+ 
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass ApplicationDataCompositeValue
++    {
++        [default] interface Windows.Foundation.Collections.IPropertySet;
++        interface Windows.Foundation.Collections.IObservableMap<HSTRING, IInspectable *>;
++        interface Windows.Foundation.Collections.IMap<HSTRING, IInspectable *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *> *>;
++    }
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+         marshaling_behavior(agile)
