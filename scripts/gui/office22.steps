@@ -1,0 +1,38 @@
+# Why Word does not start: Office (Click-to-Run) is installed, then Word is
+# started with a record of what its first libraries ask for, up to the one
+# that refuses to begin (AppVIsvSubsystems64.dll).
+#
+# download office.exe https://c2rsetup.officeapps.live.com/c2r/download.aspx?ProductreleaseID=O365ProPlusRetail&platform=x64&language=it-it&version=O16GA
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial ./wine64 Z:\home\office.exe &
+wait 300
+serial cd sys:/usr/bin
+serial ./sh -c "n=0; while [ ! -f '/home/.wine/drive_c/Program Files/Microsoft Office/root/Office16/WINWORD.EXE' ] && [ $n -lt 220 ]; do sleep 15; n=$((n+1)); done; echo office-files-$(echo ready)"
+serial cd sys:/usr/lib/wine
+until 3500 office-files-ready
+serial cd sys:/usr/bin
+serial ./sh -c "p=0; k=0; n=0; while [ $k -lt 4 ] && [ $n -lt 90 ]; do sleep 60; c=$(du -s '/home/.wine/drive_c/Program Files/Microsoft Office' | cut -f1); if [ $c = $p ]; then k=$((k+1)); else k=0; fi; p=$c; n=$((n+1)); done; echo office-$(echo settled) $c"
+serial cd sys:/usr/lib/wine
+until 5500 office-settled
+wait 120
+shot office-installed
+serial ./wine64 reg add "HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Configuration" /v SharedComputerLicensing /d 1 /f
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=+seh,+module,+loaddll,+reg,+file,+virtual,+ntdll,+advapi,+sync ./wine64 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE' >/home/w0.log 2>&1" &
+wait 240
+shot word0
+serial ./sh -c "ls -l /home/w0.log; n=$(grep -a -n 'failed to initialize, aborting' /home/w0.log | head -n 1 | cut -d: -f1); echo at-$n; head -n $((n+3)) /home/w0.log | grep -a -v -E 'info\[|r[a-z0-9]+=.* r[a-z0-9]+=|map_image_into_view|LdrGetDllHandleEx|RtlAcquire|RtlRb' | tail -n 400 | cut -c1-230"
+wait 60
+serial ./sh -c "echo exceptions; grep -a -n -E 'dispatch_exception code|failed to init|RtlUnwindEx code' /home/w0.log | cut -c1-200 | head -n 60"
+wait 20
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30

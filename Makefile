@@ -295,6 +295,7 @@ live-root: system tools justwl $(LIVE_KEYRING)
 	cp system/kernel/assets/fonts.bin $(LIVE_ROOT)/system/fonts.bin
 	mkdir -p $(LIVE_ROOT)/usr/share/fonts/truetype/justos
 	cp tools/assets/fonts/Allo.ttf tools/assets/fonts/Allo-OFL.txt $(LIVE_ROOT)/usr/share/fonts/truetype/justos/
+	cp tools/assets/fonts/justOS-Symbols.ttf tools/assets/fonts/LICENSE-Symbols.txt $(LIVE_ROOT)/usr/share/fonts/truetype/justos/
 	gzip -dc system/kernel/assets/fonts@2x.bin.gz > $(LIVE_ROOT)/system/fonts@2x.bin
 	mkdir -p $(LIVE_ROOT)/usr/libexec/justos
 	cp $(JUSTWL) $(LIVE_ROOT)/usr/libexec/justos/justwl

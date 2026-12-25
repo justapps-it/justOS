@@ -1,0 +1,113 @@
+winui3-windows-zz-y-wake
+
+NtUserScheduleDispatchNotification tells a window of CoreMessaging when its
+thread has no other message: 0x60 with 5 and 3. As long as nothing came,
+CoreMessaging asked again with a timer of 0 ms: each program with WinUI 3
+woke up a hundred times a second, on two threads, from its first piece of
+work with a low priority until its end.
+
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+index 0e68b67..aba36b0 100644
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -2974,12 +2974,12 @@ BOOL WINAPI NtUserRegisterTouchPadCapable( BOOL capable )
+  */
+ INT WINAPI NtUserScheduleDispatchNotification( HWND hwnd )
+ {
+-    FIXME("hwnd %p stub!\n", hwnd);
+-
+-    if (is_window(hwnd))
+-        return 2;
++    TRACE( "hwnd %p\n", hwnd );
+ 
+-    return 0;
++    if (!is_window( hwnd )) return 0;
++    if (is_current_thread_window( hwnd )) get_user_thread_info()->dispatch_notification = hwnd;
++    else NtUserPostMessage( hwnd, WM_DISPATCH_NOTIFICATION, DISPATCH_NOTIFICATION_WAKE, DISPATCH_NOTIFICATION_IDLE );
++    return 2;
+ }
+ 
+ void destroy_thread_pointers(void)
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+index c38cd88..0a57a99 100644
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -3668,6 +3668,35 @@ BOOL WINAPI NtUserWaitMessage(void)
+     return NtUserMsgWaitForMultipleObjectsEx( 0, NULL, INFINITE, QS_ALLINPUT, 0 ) != WAIT_FAILED;
+ }
+ 
++/* The message that comes once there is no other: CoreMessaging does then what
++ * has a low priority. Until it comes it asks again with a timer of 0 ms. */
++static int peek_dispatch_notification( MSG *msg, const struct peek_message_filter *filter )
++{
++    struct user_thread_info *thread_info = get_user_thread_info();
++    HWND hwnd = thread_info->dispatch_notification;
++
++    if (!hwnd) return 0;
++    if (!is_window( hwnd ))
++    {
++        thread_info->dispatch_notification = 0;
++        return 0;
++    }
++    if (filter->hwnd && filter->hwnd != hwnd && !is_child( filter->hwnd, hwnd )) return 0;
++    if ((filter->first || filter->last) &&
++        (filter->first > WM_DISPATCH_NOTIFICATION || filter->last < WM_DISPATCH_NOTIFICATION)) return 0;
++    if (HIWORD(filter->flags) && !(HIWORD(filter->flags) & QS_POSTMESSAGE)) return 0;
++
++    if (filter->flags & PM_REMOVE) thread_info->dispatch_notification = 0;
++    memset( msg, 0, sizeof(*msg) );
++    msg->hwnd    = hwnd;
++    msg->message = WM_DISPATCH_NOTIFICATION;
++    msg->wParam  = DISPATCH_NOTIFICATION_WAKE;
++    msg->lParam  = DISPATCH_NOTIFICATION_IDLE;
++    msg->time    = NtGetTickCount();
++    NtUserGetCursorPos( &msg->pt );
++    return 1;
++}
++
+ /***********************************************************************
+  *           NtUserPeekMessage  (win32u.@)
+  */
+@@ -3680,7 +3709,8 @@ BOOL WINAPI NtUserPeekMessage( MSG *msg_out, HWND hwnd, UINT first, UINT last, U
+     user_check_not_lock();
+     check_for_driver_events();
+ 
+-    if ((ret = peek_message( &msg, &filter )) <= 0)
++    if (!(ret = peek_message( &msg, &filter ))) ret = peek_dispatch_notification( &msg, &filter );
++    if (ret <= 0)
+     {
+         if (!ret)
+         {
+@@ -3743,7 +3773,7 @@ BOOL WINAPI NtUserGetMessage( MSG *msg, HWND hwnd, UINT first, UINT last )
+ 
+     filter.mask = mask;
+     filter.flags = PM_REMOVE | (mask << 16);
+-    while (!(ret = peek_message( msg, &filter )))
++    while (!(ret = peek_message( msg, &filter )) && !(ret = peek_dispatch_notification( msg, &filter )))
+     {
+         wait_objects( 1, &server_queue, INFINITE, mask & (QS_SENDMESSAGE | QS_SMRESULT), mask, 0 );
+     }
+diff --git a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+index 17ca4fc..5ac98a2 100644
+--- a/dlls/win32u/ntuser_private.h
++++ b/dlls/win32u/ntuser_private.h
+@@ -102,6 +102,11 @@ struct mouse_tracking_info
+ };
+ 
+ /* internal per-thread data */
++/* what the windows of CoreMessaging are told by NtUserScheduleDispatchNotification */
++#define WM_DISPATCH_NOTIFICATION   0x0060
++#define DISPATCH_NOTIFICATION_WAKE 5
++#define DISPATCH_NOTIFICATION_IDLE 3
++
+ struct user_thread_info
+ {
+     struct ntuser_thread_info    *client_info;            /* Data shared with client */
+@@ -136,6 +141,7 @@ struct user_thread_info
+     HWND                          input_sink;             /* the input sink that the mouse is over */
+     BOOL                          input_sink_thread;      /* has windows of input sinks */
+     BOOL                          input_sink_capture;     /* with a button down */
++    HWND                          dispatch_notification;  /* to be told when there is nothing else to do */
+ };
+ 
+ extern struct user_thread_info *get_user_thread_info(void);

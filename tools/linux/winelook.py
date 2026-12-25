@@ -88,9 +88,14 @@ COLORS = {
 # message boxes) is in MS Shell Dlg, which it has not. Arial and Courier New
 # are document typefaces: see METRIC.
 TYPEFACE = "Allo Variable Friendly"
-SUBSTITUTED = ["MS Shell Dlg", "MS Shell Dlg 2", "Segoe UI", "Microsoft Sans Serif"]
+SUBSTITUTED = ["MS Shell Dlg", "MS Shell Dlg 2", "Segoe UI", "Segoe UI Variable", "Segoe UI Variable Text",
+               "Segoe UI Variable Display", "Segoe UI Variable Small", "Microsoft Sans Serif"]
 MONO_TYPEFACE = "DejaVu Sans Mono"
 MONO_SUBSTITUTED = ["Lucida Console", "Consolas"]
+# Windows's icons, which its modern programs draw as letters (the cross that
+# empties a box, a gear, an arrow): a free set with the same numbers.
+SYMBOLS_TYPEFACE = "justOS Symbols"
+SYMBOLS_SUBSTITUTED = ["Segoe Fluent Icons", "Segoe MDL2 Assets"]
 # Windows's document typefaces, as free ones with the same measures (each
 # letter as wide), when the system has them (the Makefile's WINE_PKGS):
 # text laid out for Windows keeps its lines and pages, and programs that
@@ -124,6 +129,7 @@ def section(metric: bool = False, fonts: list[str] = (), names: dict[str, str] |
     subst = "Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes"
     lines += [f'HKLM,"{subst}","{face}",,"{TYPEFACE}"' for face in SUBSTITUTED]
     lines += [f'HKLM,"{subst}","{face}",,"{MONO_TYPEFACE}"' for face in MONO_SUBSTITUTED]
+    lines += [f'HKLM,"{subst}","{face}",,"{SYMBOLS_TYPEFACE}"' for face in SYMBOLS_SUBSTITUTED]
     if metric:
         lines += [f'HKLM,"{subst}","{face}",,"{free}"' for face, free in METRIC.items()]
     else:
@@ -137,6 +143,7 @@ def section(metric: bool = False, fonts: list[str] = (), names: dict[str, str] |
     repl = "Software\\Wine\\Fonts\\Replacements"
     lines += [f'HKCU,"{repl}","{face}",,"{TYPEFACE}"' for face in SUBSTITUTED]
     lines += [f'HKCU,"{repl}","{face}",,"{MONO_TYPEFACE}"' for face in MONO_SUBSTITUTED]
+    lines += [f'HKCU,"{repl}","{face}",,"{SYMBOLS_TYPEFACE}"' for face in SYMBOLS_SUBSTITUTED]
     if metric:
         lines += [f'HKCU,"{repl}","{face}",,"{free}"' for face, free in METRIC.items()]
     else:

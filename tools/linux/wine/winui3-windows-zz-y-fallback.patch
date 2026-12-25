@@ -1,0 +1,56 @@
+winui3-windows-zz-y-fallback
+
+IDWriteFontFallbackBuilder::AddMappings: the text boxes of WinUI 3 make
+their own list of fonts from the system's one and stopped drawing without
+it.
+
+diff --git a/dlls/dwrite/analyzer.c b/dlls/dwrite/analyzer.c
+index df0d7b7..69ce657 100644
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -2976,9 +2976,43 @@ failed:
+ 
+ static HRESULT WINAPI fontfallbackbuilder_AddMappings(IDWriteFontFallbackBuilder *iface, IDWriteFontFallback *fallback)
+ {
+-    FIXME("%p, %p stub.\n", iface, fallback);
++    const struct dwrite_fontfallback *object;
++    const struct fallback_locale *locale;
++    const struct fallback_data *data;
++    size_t i, j;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p.\n", iface, fallback);
++
++    if (!fallback) return E_INVALIDARG;
++    if (fallback->lpVtbl != (const IDWriteFontFallbackVtbl *)&fontfallbackvtbl
++            && fallback->lpVtbl != (const IDWriteFontFallbackVtbl *)&customfontfallbackvtbl)
++    {
++        FIXME("The fallback %p is not one of this library.\n", fallback);
++        return E_INVALIDARG;
++    }
++
++    /* ~0u is a marker for system fallback data */
++    object = impl_from_IDWriteFontFallback1((IDWriteFontFallback1 *)fallback);
++    data = object->data.count == ~0u ? &system_fallback : &object->data;
++
++    LIST_FOR_EACH_ENTRY(locale, &data->locales, struct fallback_locale, entry)
++    {
++        for (i = 0; i < locale->ranges.count; i += 2)
++        {
++            for (j = locale->ranges.data[i]; j <= locale->ranges.data[i + 1]; ++j)
++            {
++                const struct fallback_mapping *mapping = &data->mappings[j];
++
++                if (FAILED(hr = IDWriteFontFallbackBuilder_AddMapping(iface, mapping->ranges, mapping->ranges_count,
++                        (const WCHAR **)mapping->families, mapping->families_count, mapping->collection,
++                        locale->name, NULL, mapping->scale)))
++                    return hr;
++            }
++        }
++    }
++
++    return S_OK;
+ }
+ 
+ static HRESULT fallbackbuilder_init_fallback_data(const struct dwrite_fontfallback_builder *builder,

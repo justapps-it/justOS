@@ -1,4 +1,5 @@
-/* Windows.Globalization as a program sees it: numbers, dates and the calendar.
+/* Windows.Globalization as a program sees it: numbers, dates and the calendar;
+ * and the addresses of Windows.Foundation.
  * Prints what is wrong and "glob: N bad". */
 #define COBJMACROS
 #define INITGUID
@@ -6,6 +7,10 @@
 #include <roapi.h>
 #include <winstring.h>
 #include <stdio.h>
+
+DEFINE_GUID(I_UriFactory, 0x44a9796f, 0x723e, 0x4fdf, 0xa2, 0x18, 0x03, 0x3e, 0x75, 0xb0, 0xc0, 0x84);
+DEFINE_GUID(I_UriEscape, 0xc1d432ba, 0xc824, 0x4452, 0xa7, 0xfd, 0x51, 0x2b, 0xc3, 0xbb, 0xe9, 0xa1);
+DEFINE_GUID(I_UriCanonical, 0x758d9661, 0x221c, 0x480f, 0xa3, 0x39, 0x50, 0x65, 0x66, 0x73, 0xf4, 0x6f);
 
 static int bad, done;
 
@@ -260,6 +265,39 @@ int main(void)
             hr = CALL(c, 54, -1); same("before it", hr == E_INVALIDARG ? 0 : 1, 0, 0);
             hr = CALL(c, 8); same("most", hr, 0, 0);
             GET(30, "last year", 9999);
+        }
+    }
+    if ((p = factory(L"Windows.Foundation.Uri", &I_UriFactory)))
+    {
+        HSTRING out = NULL;
+        void *u = NULL, *u2 = NULL, *q;
+        boolean yes = 0;
+
+        hr = CALL(p, 6, str(L"ms-appx:///Assets/icon.png"), &u);
+        same("uri", hr, 0, 0);
+        if (u)
+        {
+            hr = CALL(u, 4, &out); say("class of a uri", hr, out, L"Windows.Foundation.Uri");
+            hr = CALL(u, 16, &out); say("raw uri", hr, out, L"ms-appx:///Assets/icon.png");
+            hr = CALL(u, 17, &out); say("scheme", hr, out, L"ms-appx");
+            hr = CALL(u, 13, &out); say("path", hr, out, L"/Assets/icon.png");
+            if ((q = query(u, &IID_IAgileObject))) IUnknown_Release((IUnknown *)q);
+            if ((q = query(u, &IID_IMarshal))) IUnknown_Release((IUnknown *)q);
+            if ((q = query(u, &I_UriCanonical)))
+            {
+                hr = CALL(q, 6, &out); say("canonical", hr, out, L"ms-appx:///Assets/icon.png");
+            }
+            hr = CALL(p, 6, str(L"ms-appx:///Assets/icon.png"), &u2);
+            if (!hr) { hr = CALL(u, 21, u2, &yes); same("equal", hr, yes, 1); }
+            hr = CALL(u, 22, str(L"/Other/a.png"), &u2); same("combine", hr, 0, 0);
+            if (!hr) { hr = CALL(u2, 13, &out); say("combined", hr, out, L"/Other/a.png"); }
+        }
+        hr = CALL(p, 7, str(L"https://just.example/a/b.html"), str(L"../c.html?x=1"), &u); same("relative", hr, 0, 0);
+        if (!hr) { hr = CALL(u, 6, &out); say("relative uri", hr, out, L"https://just.example/c.html?x=1"); }
+        if ((q = query(p, &I_UriEscape)))
+        {
+            hr = CALL(q, 7, str(L"a b/\u00e8"), &out); say("escape", hr, out, L"a%20b%2F%C3%A8");
+            hr = CALL(q, 6, str(L"a%20b%2F%C3%A8"), &out); say("unescape", hr, out, L"a b/\u00e8");
         }
     }
     printf("glob: %d bad of %d\n", bad, done);

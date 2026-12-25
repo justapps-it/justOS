@@ -230,3 +230,11 @@ I glifi persiani e arabi (le lettere e le cifre che Allo non ha), in
 sono rasterizzati da Noto Sans Arabic (https://fonts.google.com/noto/specimen/Noto+Sans+Arabic)
 — Copyright The Noto Project Authors. SIL Open Font License 1.1 (testo
 completo nella sezione Allo qui sopra).
+
+## justOS Symbols
+
+Non è in `fonts.bin`: è `tools/assets/fonts/justOS-Symbols.ttf`, le icone che i
+programmi Windows moderni disegnano come lettere. È Uno.Fonts.Fluent 2.10.1
+(https://github.com/unoplatform/uno.fonts), Copyright (C) 2015-2023 Uno Platform
+inc., licenza Apache 2.0 (testo in `tools/assets/fonts/LICENSE-Symbols.txt`), con
+il solo nome della famiglia cambiato.

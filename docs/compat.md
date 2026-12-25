@@ -999,6 +999,17 @@ texture è di un solo dispositivo, perciò il contenuto si copia dall'una
 all'altra ogni volta che il programma dice di avere finito di disegnare
 (`winui3-windows-zz-surfaces.patch`).
 
+Il mouse e la tastiera arrivano ai comandi: pulsanti, caselle, interruttori,
+cursori, elenchi che scorrono con la rotella o si aprono, caselle di testo
+(`winui3-windows-zz-x-input.patch`, `winui3-windows-zz-y-*.patch`). I gesti li
+riconosce `ninput`: tocchi, trascinamenti, rotella; niente inerzia. Le icone
+sono quelle di "justOS Symbols", con gli stessi numeri di Segoe Fluent Icons,
+che è di Microsoft e non si può portare. Un programma fermo non si sveglia
+più cento volte al secondo: il suo motore chiede a Windows di dirgli quando
+non c'è altro da fare, e ora gli è detto (`winui3-windows-zz-y-wake.patch`).
+L'elenco aperto di una casella ha attorno un bordo nero, dove su Windows c'è
+l'ombra. Prova: `scripts/gui/winuixaml.steps`.
+
 **Finestre minimizzate.** Il driver Wayland di Wine non chiede mai di
 minimizzare una finestra: una finestra minimizzata dal suo programma (il
 suo pulsante, `ShowWindow(SW_MINIMIZE)`, o `start /min`) restava sullo

@@ -1,0 +1,576 @@
+winui3-windows-zz-x-input
+
+The mouse and the keyboard in programs of WinUI 3. Their content is a picture
+with an input sink: what happens over it goes to a window that has only input,
+on a thread of its own, as WM_POINTER* messages. win32u keeps the sinks and
+their windows, dcomp says which sink is over which window, and the thread of
+that window hands its mouse messages over. msctf has TF_Notify, without which a
+press ends the program.
+
+diff --git a/dlls/dcomp/Makefile.in b/dlls/dcomp/Makefile.in
+index b1676be..a7257f4 100644
+--- a/dlls/dcomp/Makefile.in
++++ b/dlls/dcomp/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = dcomp.dll
+-IMPORTS   = d2d1 d3d11 combase dxguid uuid user32
++IMPORTS   = d2d1 d3d11 combase dxguid uuid user32 win32u
+ 
+ VER_PRODUCTVERSION = 10,0,14393,0
+ 
+diff --git a/dlls/dcomp/visual.c b/dlls/dcomp/visual.c
+index 6016624..51e196f 100644
+--- a/dlls/dcomp/visual.c
++++ b/dlls/dcomp/visual.c
+@@ -45,6 +45,7 @@ struct visual
+     ID2D1DeviceContext *bitmap_context;
+     D2D1_ALPHA_MODE bitmap_alpha;
+     struct shared *shared;
++    HWND input_sink;
+ };
+ 
+ /* A visual known by a handle, and what another compositor of the program puts in it. */
+@@ -66,6 +67,7 @@ struct window
+     ID2D1DeviceContext *context;
+     ID2D1Bitmap1 *back_buffer;
+     UINT width, height;
++    HWND input_sink;        /* where the input over it goes */
+ };
+ 
+ struct target
+@@ -101,6 +103,8 @@ struct visual_vtbl
+ };
+ static const struct visual_vtbl visual_vtbl;
+ 
++HWND WINAPI __wine_get_input_sink_window(HANDLE handle);
++
+ static inline struct visual *impl_from_IDCompositionVisual3(IDCompositionVisual3 *iface)
+ {
+     return CONTAINING_RECORD(iface, struct visual, IDCompositionVisual3_iface);
+@@ -441,6 +445,7 @@ static void draw_visual(struct visual *visual, struct window *window, const D2D_
+     D2D1_RECT_F rect;
+ 
+     if (visual->hidden) return;
++    if (visual->input_sink) window->input_sink = visual->input_sink;
+     if (visual->effects)
+     {
+         if (visual->effects->kind == PROP_EFFECTS) opacity *= visual->effects->v[0];
+@@ -517,6 +522,7 @@ static void compose_window(struct window *window)
+     ID3D11Multithread *multithread;
+     ID3D11DeviceContext *context;
+     BOOL mine = FALSE, color = FALSE;
++    HWND input_sink = window->input_sink;
+     unsigned int i;
+     RECT rect;
+     HRESULT hr;
+@@ -552,6 +558,7 @@ static void compose_window(struct window *window)
+         ID2D1DeviceContext_BeginDraw(window->context);
+         ID2D1DeviceContext_SetTransform(window->context, &identity);
+         ID2D1DeviceContext_Clear(window->context, &black);
++        window->input_sink = NULL;
+         for (i = 0; i < ARRAY_SIZE(window->targets); ++i)
+             if (window->targets[i] && window->targets[i]->root)
+                 draw_visual(window->targets[i]->root, window, &identity);
+@@ -559,6 +566,11 @@ static void compose_window(struct window *window)
+             WARN("Failed to draw window %p, hr %#lx.\n", window->hwnd, hr);
+         if (FAILED(hr = IDXGISwapChain1_Present(window->swapchain, 0, 0)))
+             WARN("Failed to present window %p, hr %#lx.\n", window->hwnd, hr);
++        /* win32u looks there */
++        if (window->input_sink && window->input_sink != input_sink)
++            SetPropW(window->hwnd, L"__wine_input_sink", window->input_sink);
++        else if (!window->input_sink && input_sink)
++            RemovePropW(window->hwnd, L"__wine_input_sink");
+     }
+ 
+     if (multithread)
+@@ -992,6 +1004,13 @@ static HRESULT STDMETHODCALLTYPE visual_SetVisible(IDCompositionVisual3 *iface,
+ /* Sizes and input, as far as their names tell: nothing here is needed to draw. */
+ static HRESULT visual_more(IDCompositionVisual3 *iface, unsigned int method, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
+ {
++    if (method == 35)
++    {
++        /* an input sink, from win32u, or none */
++        impl_from_IDCompositionVisual3(iface)->input_sink = a ? __wine_get_input_sink_window((HANDLE)a) : NULL;
++        TRACE("iface %p, input sink %#Ix of window %p.\n", iface, a, impl_from_IDCompositionVisual3(iface)->input_sink);
++        return S_OK;
++    }
+     FIXME("iface %p, method %u (%#Ix, %#Ix, %#Ix).\n", iface, method, a, b, c);
+     return S_OK;
+ }
+diff --git a/dlls/msctf/msctf.c b/dlls/msctf/msctf.c
+index e2dde83..02d9f0a 100644
+--- a/dlls/msctf/msctf.c
++++ b/dlls/msctf/msctf.c
+@@ -675,3 +675,16 @@ HRESULT WINAPI TF_InitMlngInfo(void)
+     FIXME("stub\n");
+     return S_OK;
+ }
++
++/***********************************************************************
++ *              TF_Notify (MSCTF.@)
++ *
++ * What a program that has its own input, the Windows App SDK for one, tells the
++ * text services: a press of the mouse, among others. They have nothing to do
++ * about it here.
++ */
++HRESULT WINAPI TF_Notify(UINT message, WPARAM wparam, LPARAM lparam)
++{
++    TRACE("message %#x, wparam %#Ix, lparam %#Ix.\n", message, wparam, lparam);
++    return S_OK;
++}
+diff --git a/dlls/msctf/msctf.spec b/dlls/msctf/msctf.spec
+index c3d909c..e1e01c3 100644
+--- a/dlls/msctf/msctf.spec
++++ b/dlls/msctf/msctf.spec
+@@ -31,4 +31,5 @@
+ @ stub TF_IsCtfmonRunning
+ @ stub TF_IsInMarshaling
+ @ stub TF_MlngInfoCount
++@ stdcall TF_Notify(long long ptr)
+ @ stub TF_RunInputCPL
+diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
+index 721fe5d..b66b076 100644
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -407,6 +407,7 @@ static const KBDTABLES kbdus_tables =
+ 
+ static LONG clipping_cursor; /* clipping thread counter */
+ static LONG enable_mouse_in_pointer = -1;
++static LONG input_sink_threads;     /* that take the input of parts of pictures */
+ static LONG last_frame = 0;
+ 
+ struct pointer
+@@ -2762,9 +2763,11 @@ BOOL WINAPI NtUserEnableMouseInPointer( BOOL enable )
+  */
+ BOOL WINAPI NtUserEnableMouseInPointerForThread( void )
+ {
+-    FIXME( "stub!\n" );
+-    RtlSetLastWin32Error( ERROR_CALL_NOT_IMPLEMENTED );
+-    return FALSE;
++    TRACE( "\n" );
++    /* The thread has no window that the mouse can be over: what it gets is
++     * from the input sinks, as WM_POINTER* already. */
++    InterlockedIncrement( &input_sink_threads );
++    return TRUE;
+ }
+ 
+ /**********************************************************************
+@@ -2777,6 +2780,27 @@ BOOL WINAPI NtUserIsMouseInPointerEnabled(void)
+     return ret;
+ }
+ 
++/* the window that takes the input over a point of a window, when it is a sink's */
++HWND find_input_sink( HWND hwnd, POINT pt )
++{
++    static const WCHAR prop[] = {'_','_','w','i','n','e','_','i','n','p','u','t','_','s','i','n','k',0};
++    HWND *list, sink = 0;
++    RECT rect;
++    int i;
++
++    if (!ReadNoFence( &input_sink_threads )) return 0;
++    if ((list = list_window_children( hwnd )))
++    {
++        for (i = 0; list[i] && !sink; i++)
++        {
++            if (!is_window_visible( list[i] ) || !get_window_rect( list[i], &rect, get_thread_dpi() )) continue;
++            if (PtInRect( &rect, pt )) sink = find_input_sink( list[i], pt );
++        }
++        free( list );
++    }
++    return sink ? sink : NtUserGetProp( hwnd, prop );
++}
++
+ BOOL is_mouse_in_pointer_enabled( HWND hwnd )
+ {
+     return ReadNoFence( &enable_mouse_in_pointer ) == 1;
+@@ -3012,9 +3036,19 @@ static POINTER_INFO pointer_info_from_msg( const MSG *msg )
+         .dwTime = msg->time,
+     };
+ 
++    if (NtUserGetAsyncKeyState( VK_SHIFT ) & 0x8000) info.dwKeyStates |= POINTER_MOD_SHIFT;
++    if (NtUserGetAsyncKeyState( VK_CONTROL ) & 0x8000) info.dwKeyStates |= POINTER_MOD_CTRL;
++
+     info.pointerFlags = HIWORD( msg->wParam );
+     switch (msg->message)
+     {
++    case WM_POINTERWHEEL:
++    case WM_POINTERHWHEEL:
++        /* how much is where the flags are in the others; the buttons are those of before */
++        info.InputData = (short)HIWORD( msg->wParam );
++        info.pointerFlags = POINTER_FLAG_INRANGE | POINTER_FLAG_PRIMARY | POINTER_FLAG_UPDATE
++                            | (msg->message == WM_POINTERWHEEL ? POINTER_FLAG_WHEEL : POINTER_FLAG_HWHEEL);
++        break;
+     case WM_POINTERUPDATE: info.pointerFlags |= POINTER_FLAG_UPDATE; break;
+     case WM_POINTERDOWN: info.pointerFlags |= POINTER_FLAG_DOWN; break;
+     case WM_POINTERUP: info.pointerFlags |= POINTER_FLAG_UP; break;
+@@ -3066,6 +3100,9 @@ void update_pointer_from_msg( POINTER_INPUT_TYPE type, const MSG *msg )
+ 
+     if (!(pointer = find_pointer( info.pointerId )) && !(pointer = pointer_create( info.pointerId, type ))) return;
+ 
++    if (info.pointerFlags & (POINTER_FLAG_WHEEL | POINTER_FLAG_HWHEEL))
++        info.pointerFlags |= pointer->info.pointerFlags & (POINTER_FLAG_INCONTACT | POINTER_FLAG_FIRSTBUTTON | POINTER_FLAG_SECONDBUTTON
++                                                           | POINTER_FLAG_THIRDBUTTON | POINTER_FLAG_FOURTHBUTTON | POINTER_FLAG_FIFTHBUTTON);
+     buttons = compare_button( &pointer->info, &info );
+     pointer->info = info;
+     pointer->info.pointerType = pointer->type;
+@@ -3170,6 +3207,7 @@ BOOL WINAPI NtUserGetPointerInfoList( UINT32 id, POINTER_INPUT_TYPE type, UINT_P
+ 
+     *entry_count = 1;
+     *pointer_count = 1;
++    if (!pointer_info) return TRUE;     /* only how many there are is asked */
+ 
+     memset( pointer_info, 0, size );
+     *(POINTER_INFO *)pointer_info = pointer->info;
+diff --git a/dlls/win32u/main.c b/dlls/win32u/main.c
+index f7ff63b..7460830 100644
+--- a/dlls/win32u/main.c
++++ b/dlls/win32u/main.c
+@@ -2603,31 +2603,93 @@ static BOOL is_out_handle( ULONG_PTR arg )
+  *           NtCreateCompositionInputSink   (win32u.@)
+  *
+  * What the input over a part of a picture goes to: the Windows App SDK makes
+- * one for each content it shows. The messages of the window have the same
+- * input, so there is only a handle here, which can be duplicated and closed.
++ * one for each content it shows, for a window of its own that has nothing but
++ * input, and gives it to the picture's visual. The description, as far as it is
++ * known, has its size, a kind and that window. The handle is an event, which
++ * can be duplicated and closed.
+  */
++struct input_sink_desc
++{
++    ULONG  size;
++    ULONG  unknown;
++    ULONG  kind;
++    ULONG  unknown2;
++    HWND   hwnd;
++};
++
++static struct
++{
++    HANDLE handle;
++    HWND   hwnd;
++} input_sinks[256];
++
+ NTSTATUS WINAPI NtCreateCompositionInputSink( void *a, void *b, void *c, void *d, void *e, void *f, void *g, void *h )
+ {
+     ULONG_PTR args[] = { (ULONG_PTR)a, (ULONG_PTR)b, (ULONG_PTR)c, (ULONG_PTR)d,
+                          (ULONG_PTR)e, (ULONG_PTR)f, (ULONG_PTR)g, (ULONG_PTR)h };
+-    unsigned int i;
++    const struct input_sink_desc *desc = a;
++    NTSTATUS status;
++    HANDLE handle;
++    unsigned int i, j;
+ 
+-    FIXME( "%p %p %p %p %p %p %p %p\n", a, b, c, d, e, f, g, h );
++    TRACE( "%p %p %p %p %p %p %p %p\n", a, b, c, d, e, f, g, h );
+     for (i = 0; i < ARRAY_SIZE(args); i++)
+     {
+         if (!is_out_handle( args[i] )) continue;
+-        FIXME( "the handle goes in argument %u\n", i );
+-        return NtCreateEvent( (HANDLE *)args[i], EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE );
++        TRACE( "the handle goes in argument %u\n", i );
++        if ((status = NtCreateEvent( (HANDLE *)args[i], EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE ))) return status;
++        if ((ULONG_PTR)a < 0x10000 || desc->size < sizeof(*desc) || desc->size > 0x1000 || !desc->hwnd)
++        {
++            FIXME( "no window in the description\n" );
++            return status;
++        }
++        /* one of its own: the program's may be closed while the visual has its copy */
++        if (!NtDuplicateObject( GetCurrentProcess(), *(HANDLE *)args[i], GetCurrentProcess(), &handle, 0, 0, DUPLICATE_SAME_ACCESS ))
++        {
++            for (j = 0; j < ARRAY_SIZE(input_sinks); j++)
++            {
++                if (InterlockedCompareExchangePointer( &input_sinks[j].handle, handle, NULL )) continue;
++                input_sinks[j].hwnd = desc->hwnd;
++                break;
++            }
++            if (j == ARRAY_SIZE(input_sinks)) NtClose( handle );
++        }
++        return status;
+     }
++    FIXME( "no place for the handle\n" );
+     return STATUS_INVALID_PARAMETER;
+ }
+ 
++/***********************************************************************
++ *           __wine_get_input_sink_window   (win32u.@)
++ *
++ * The window of the sink that a handle stands for, for dcomp.
++ */
++HWND WINAPI __wine_get_input_sink_window( HANDLE handle )
++{
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(input_sinks); i++)
++        if (input_sinks[i].handle && !NtCompareObjects( input_sinks[i].handle, handle )) return input_sinks[i].hwnd;
++    return 0;
++}
++
+ /***********************************************************************
+  *           NtCloseCompositionInputSink   (win32u.@)
+  */
+ NTSTATUS WINAPI NtCloseCompositionInputSink( HANDLE handle )
+ {
++    unsigned int i;
++    HANDLE own;
++
+     TRACE( "%p\n", handle );
++
++    for (i = 0; i < ARRAY_SIZE(input_sinks); i++)
++    {
++        if (!(own = input_sinks[i].handle) || NtCompareObjects( own, handle )) continue;
++        if (InterlockedCompareExchangePointer( &input_sinks[i].handle, NULL, own ) == own) NtClose( own );
++        break;
++    }
+     return NtClose( handle );
+ }
+ 
+diff --git a/dlls/win32u/message.c b/dlls/win32u/message.c
+index b6abebb..c6f8237 100644
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -2594,6 +2594,98 @@ static WORD pointer_buttons_from_mouse_buttons( WORD mouse_flags )
+     return pointer_flags;
+ }
+ 
++/* the WM_POINTER* message that a mouse message is, or 0 */
++static UINT pointer_message_from_mouse( const MSG *msg, WORD *ret_flags )
++{
++    WORD flags = POINTER_MESSAGE_FLAG_INRANGE, pointer_button_flags;
++    UINT message = 0;
++
++    pointer_button_flags = pointer_buttons_from_mouse_buttons( LOWORD( msg->wParam ));
++    if (pointer_button_flags) flags |= pointer_button_flags | POINTER_MESSAGE_FLAG_INCONTACT;
++
++    switch (msg->message)
++    {
++    case WM_MOUSEMOVE:
++        message = WM_POINTERUPDATE;
++        if (!pointer_button_flags) flags |= POINTER_MESSAGE_FLAG_PRIMARY;
++        break;
++    case WM_LBUTTONDOWN:
++    case WM_RBUTTONDOWN:
++    case WM_MBUTTONDOWN:
++    case WM_XBUTTONDOWN:
++        if (pointer_button_flags & (pointer_button_flags - 1))
++        {
++            /* More than one flag in pointer_button_flags, some buttons were already pressed.
++             * WM_POINTERDOWN is only sent on the first button press. */
++            message = WM_POINTERUPDATE;
++        }
++        else
++        {
++            message = WM_POINTERDOWN;
++            flags |= POINTER_MESSAGE_FLAG_PRIMARY;
++        }
++        break;
++    case WM_LBUTTONUP:
++    case WM_RBUTTONUP:
++    case WM_MBUTTONUP:
++    case WM_XBUTTONUP:
++        /* WM_POINTERUP is only sent once all the buttons are up. */
++        message = pointer_button_flags ? WM_POINTERUPDATE : WM_POINTERUP;
++        break;
++    case WM_MOUSEWHEEL:
++        message = WM_POINTERWHEEL;
++        flags = HIWORD( msg->wParam );
++        break;
++    case WM_MOUSEHWHEEL:
++        message = WM_POINTERHWHEEL;
++        flags = HIWORD( msg->wParam );
++        break;
++    }
++
++    *ret_flags = flags;
++    return message;
++}
++
++static void post_sink_message( HWND sink, UINT message, WORD flags, POINT pt )
++{
++    pt = map_dpi_point( pt, get_thread_dpi(), get_dpi_for_window( sink ) );
++    NtUserPostMessage( sink, message, MAKELONG( 1, flags ), MAKELONG( pt.x, pt.y ) );
++}
++
++/* The mouse is over an input sink, or no longer over any. */
++static void set_current_input_sink( HWND sink, POINT pt )
++{
++    struct user_thread_info *thread_info = get_user_thread_info();
++    HWND prev = thread_info->input_sink;
++
++    if (prev == sink) return;
++    thread_info->input_sink = sink;
++    TRACE( "%p -> %p\n", prev, sink );
++    if (prev) post_sink_message( prev, WM_POINTERLEAVE, POINTER_MESSAGE_FLAG_PRIMARY, pt );
++    if (sink) post_sink_message( sink, WM_POINTERENTER, POINTER_MESSAGE_FLAG_NEW | POINTER_MESSAGE_FLAG_INRANGE
++                                                        | POINTER_MESSAGE_FLAG_PRIMARY, pt );
++}
++
++/* Hands a mouse message over to the thread of an input sink. */
++static void send_to_input_sink( HWND sink, const MSG *msg )
++{
++    struct user_thread_info *thread_info = get_user_thread_info();
++    BOOL down;
++    WORD flags;
++    UINT message = pointer_message_from_mouse( msg, &flags );
++
++    if (!message) return;
++    if (message != WM_POINTERWHEEL && message != WM_POINTERHWHEEL) flags |= POINTER_MESSAGE_FLAG_PRIMARY | POINTER_MESSAGE_FLAG_CONFIDENCE;
++    post_sink_message( sink, message, flags, msg->pt );
++
++    /* what is pressed there is released there too, wherever the mouse is by then */
++    down = !!(LOWORD( msg->wParam ) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2));
++    if (down == thread_info->input_sink_capture) return;
++    thread_info->input_sink_capture = down;
++    if (down) NtUserSetCapture( msg->hwnd );
++    else NtUserReleaseCapture();
++}
++
+ /***********************************************************************
+  *          process_mouse_message
+  *
+@@ -2612,6 +2704,7 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
+     MOUSEHOOKSTRUCTEX hook;
+     BOOL eat_msg;
+     WPARAM wparam;
++    HWND sink = 0;
+ 
+     /* find the window to dispatch this mouse message to */
+ 
+@@ -2647,52 +2740,15 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
+     msg->pt = point_phys_to_win_dpi( msg->hwnd, msg->pt );
+     set_thread_dpi_awareness_context( get_window_dpi_awareness_context( msg->hwnd ));
+ 
+-    if ((extra_info & 0xffffff00) != 0xff515700 && is_mouse_in_pointer_enabled( msg->hwnd ))
+-    {
+-        WORD flags = POINTER_MESSAGE_FLAG_INRANGE, pointer_button_flags;
+-        DWORD message = 0;
+-
+-        pointer_button_flags = pointer_buttons_from_mouse_buttons( LOWORD( msg->wParam ));
+-        if (pointer_button_flags) flags |= pointer_button_flags | POINTER_MESSAGE_FLAG_INCONTACT;
++    /* a window that takes the capture itself has the mouse as always */
++    if (!info.hwndCapture) get_user_thread_info()->input_sink_capture = FALSE;
++    if (get_user_thread_info()->input_sink_capture) sink = get_user_thread_info()->input_sink;
++    else if (!info.hwndCapture && hittest == HTCLIENT) sink = find_input_sink( msg->hwnd, msg->pt );
+ 
+-        switch (msg->message)
+-        {
+-        case WM_MOUSEMOVE:
+-            message = WM_POINTERUPDATE;
+-            if (!pointer_button_flags) flags |= POINTER_MESSAGE_FLAG_PRIMARY;
+-            break;
+-        case WM_LBUTTONDOWN:
+-        case WM_RBUTTONDOWN:
+-        case WM_MBUTTONDOWN:
+-        case WM_XBUTTONDOWN:
+-            if (pointer_button_flags & (pointer_button_flags - 1))
+-            {
+-                /* More than one flag in pointer_button_flags, some buttons were already pressed.
+-                 * WM_POINTERDOWN is only sent on the first button press. */
+-                message = WM_POINTERUPDATE;
+-            }
+-            else
+-            {
+-                message = WM_POINTERDOWN;
+-                flags |= POINTER_MESSAGE_FLAG_PRIMARY;
+-            }
+-            break;
+-        case WM_LBUTTONUP:
+-        case WM_RBUTTONUP:
+-        case WM_MBUTTONUP:
+-        case WM_XBUTTONUP:
+-            /* WM_POINTERUP is only sent once all the buttons are up. */
+-            message = pointer_button_flags ? WM_POINTERUPDATE : WM_POINTERUP;
+-            break;
+-        case WM_MOUSEWHEEL:
+-            message = WM_POINTERWHEEL;
+-            flags = HIWORD( msg->wParam );
+-            break;
+-        case WM_MOUSEHWHEEL:
+-            message = WM_POINTERHWHEEL;
+-            flags = HIWORD( msg->wParam );
+-            break;
+-        }
++    if (!sink && (extra_info & 0xffffff00) != 0xff515700 && is_mouse_in_pointer_enabled( msg->hwnd ))
++    {
++        WORD flags;
++        UINT message = pointer_message_from_mouse( msg, &flags );
+ 
+         if (message)
+         {
+@@ -2812,6 +2868,16 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
+ 
+     if (remove) accept_hardware_message( hw_id );
+ 
++    if (remove)
++    {
++        set_current_input_sink( sink, msg->pt );
++        if (sink && info.hwndCapture)
++        {
++            send_to_input_sink( sink, msg );
++            return FALSE;
++        }
++    }
++
+     if (!remove || info.hwndCapture)
+     {
+         msg->message = message;
+@@ -2863,6 +2929,12 @@ static BOOL process_mouse_message( MSG *msg, UINT hw_id, ULONG_PTR extra_info, H
+         }
+     }
+ 
++    if (sink)
++    {
++        if (!eat_msg) send_to_input_sink( sink, msg );
++        return FALSE;
++    }
++
+     /* send the WM_SETCURSOR message */
+ 
+     /* Windows sends the normal mouse message as the message parameter
+@@ -3210,6 +3282,10 @@ static int peek_message( MSG *msg, const struct peek_message_filter *filter )
+                 }
+                 continue;
+             }
++            /* from the thread of the window that the mouse is over, see send_to_input_sink */
++            if (info.msg.message >= WM_POINTERUPDATE && info.msg.message <= WM_POINTERHWHEEL
++                && LOWORD(info.msg.wParam) == 1 && (flags & PM_REMOVE))
++                update_pointer_from_msg( PT_MOUSE, &info.msg );
+             if (info.msg.message >= WM_DDE_FIRST && info.msg.message <= WM_DDE_LAST)
+             {
+                 struct unpack_dde_message_result *result;
+diff --git a/dlls/win32u/ntuser_private.h b/dlls/win32u/ntuser_private.h
+index 3a9dfa2..2391593 100644
+--- a/dlls/win32u/ntuser_private.h
++++ b/dlls/win32u/ntuser_private.h
+@@ -133,6 +133,8 @@ struct user_thread_info
+     struct mouse_tracking_info   *mouse_tracking_info;    /* NtUserTrackMouseEvent handling */
+     struct opengl_thread_data    *opengl_data;            /* OpenGL private thread data */
+     struct list                   known_pointers;         /* list of known pointers */
++    HWND                          input_sink;             /* the input sink that the mouse is over */
++    BOOL                          input_sink_capture;     /* with a button down */
+ };
+ 
+ extern struct user_thread_info *get_user_thread_info(void);
+diff --git a/dlls/win32u/win32u.spec b/dlls/win32u/win32u.spec
+index 890c103..e0cf81e 100644
+--- a/dlls/win32u/win32u.spec
++++ b/dlls/win32u/win32u.spec
+@@ -1540,3 +1540,6 @@
+ @ stub -syscall NtValidateCompositionSurfaceHandle
+ @ stub -syscall NtVisualCaptureBits
+ # extern gDispatchTableValues
++
++# for dcomp
++@ stdcall __wine_get_input_sink_window(ptr)
+diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
+index f856024..c16fffb 100644
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -95,6 +95,7 @@ extern void unregister_imm_window( HWND hwnd );
+ extern BOOL grab_pointer;
+ extern BOOL grab_fullscreen;
+ extern BOOL is_mouse_in_pointer_enabled( HWND hwnd );
++extern HWND find_input_sink( HWND hwnd, POINT pt );
+ extern HWND get_active_window(void);
+ extern HWND get_capture(void);
+ extern HWND get_focus(void);

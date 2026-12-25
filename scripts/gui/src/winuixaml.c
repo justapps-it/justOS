@@ -1,5 +1,5 @@
 /* A window of WinUI 3 with XAML, as PowerToys' are: an Application, a Window
- * with a blue page, a text, a button and a box to write in; with WX_MICA, its
+ * with a blue page, a text, a button, a box to write in, and others; with WX_MICA, its
  * page is transparent on Mica; WX_NOBOX leaves the box out;
  * WX_CONTROLS tries the controls first. Each step says how it went.
  * winuixaml.exe <native folders of the SDK's packages: its compositor's, its
@@ -247,18 +247,112 @@ static void add_controls(void)
         said( "Append", CALL( list, 13, dictionary ) );
 }
 
+/* What the mouse and the keyboard do in the page. */
+static void *box;
+
+static HRESULT WINAPI saw_QueryInterface( void *iface, REFIID iid, void **out )
+{
+    static const GUID known[] =
+    {
+        { 0x94ea2b94, 0xe9cc, 0x49e0, { 0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90 } },    /* IAgileObject */
+        /* the handlers of a pointer, of what a control does and of a new text */
+        { 0x5d8ddcff, 0x45d8, 0x5e7c, { 0x9b, 0x8b, 0xc4, 0x1d, 0x28, 0x93, 0xc6, 0xa1 } },
+        { 0xa48a71e1, 0x8bb4, 0x5597, { 0x9e, 0x31, 0x90, 0x3a, 0x3f, 0x6a, 0x04, 0xfb } },
+        /* a tap, a double one, one of the second button */
+        { 0xb60074f3, 0x125b, 0x534e, { 0x8f, 0x9c, 0x97, 0x69, 0xbd, 0x3f, 0x0f, 0x64 } },
+        { 0xf7a501b9, 0xe277, 0x5611, { 0x87, 0xb0, 0x0e, 0x06, 0x07, 0x62, 0x21, 0x83 } },
+        { 0x5070e32f, 0x3dc7, 0x56cf, { 0x8f, 0xdd, 0xde, 0x1b, 0x40, 0xd0, 0xb4, 0x72 } },
+        { 0xdae23d85, 0x69ca, 0x5bdf, { 0x80, 0x5b, 0x61, 0x61, 0xa3, 0xa2, 0x15, 0xcc } },
+    };
+    int i;
+
+    *out = iface;
+    if (IsEqualGUID( iid, &IID_IUnknown )) return S_OK;
+    for (i = 0; i < ARRAYSIZE(known); i++) if (IsEqualGUID( iid, &known[i] )) return S_OK;
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static HRESULT WINAPI saw( void **iface, void *sender, void *args );
+static void *saw_vtbl[] = { saw_QueryInterface, fn_AddRef, fn_Release, saw };
+static struct { void **vtbl; const char *what; }
+    entered = { saw_vtbl, "pointer-over-the-button" }, clicked = { saw_vtbl, "button-clicked" },
+    tapped = { saw_vtbl, "tapped" }, tapped_twice = { saw_vtbl, "tapped-twice" }, right_tapped = { saw_vtbl, "right-tapped" },
+    moved = { saw_vtbl, "pointer-at" }, focused = { saw_vtbl, "box-focused" }, written = { saw_vtbl, "box-has" };
+
+static HRESULT WINAPI saw( void **iface, void *sender, void *args )
+{
+    const char *what = ((struct { void **vtbl; const char *what; } *)iface)->what;
+    HSTRING text = NULL;
+
+    if (iface == (void *)&moved)
+    {
+        static const GUID routed = { 0x66e78a9a, 0x1bec, 0x5f92, { 0xb1, 0xa1, 0xea, 0x63, 0x34, 0xee, 0x51, 0x1c } };
+        void *event, *point = NULL;
+        float at[2] = { -1, -1 };
+
+        if (!IUnknown_QueryInterface( (IUnknown *)args, &routed, &event )) CALL( event, 11, NULL, &point );
+        if (point) CALL( point, 10, at );
+        printf( "wx: %s=%d,%d\n", what, (int)at[0], (int)at[1] );
+        fflush( stdout );
+        return S_OK;
+    }
+    if (iface == (void *)&written) CALL( box, 6, &text );
+    printf( "wx: %s%s%ls\n", what, text ? "=" : "", text ? WindowsGetStringRawBuffer( text, NULL ) : L"" );
+    fflush( stdout );
+    return S_OK;
+}
+
+static void listen_to_page( void *content )
+{
+    void *page, *found, *element, *button;
+    INT64 token;
+
+    if (!(page = query( content, L"{fe08f13d-dc6a-5495-ad44-c2d8d21863b0}", "IFrameworkElement" ))) return;
+    if ((element = query( content, L"{c3c01020-320c-5cf6-9d24-d396bbfa4d8b}", "the page's IUIElement" )))
+    {
+        said( "PointerMoved", CALL( element, 154, &moved, &token ) );
+        said( "Tapped", CALL( element, 168, &tapped, &token ) );
+        said( "DoubleTapped", CALL( element, 170, &tapped_twice, &token ) );
+        said( "RightTapped", CALL( element, 178, &right_tapped, &token ) );
+    }
+    said( "the button", CALL( page, 77, str( L"go" ), &found ) );
+    if (found && (element = query( found, L"{c3c01020-320c-5cf6-9d24-d396bbfa4d8b}", "its IUIElement" )))
+        said( "PointerEntered", CALL( element, 158, &entered, &token ) );
+    if (found && (button = query( found, L"{65714269-2473-5327-a652-0ea6bce7f403}", "IButtonBase" )))
+        said( "Click", CALL( button, 14, &clicked, &token ) );
+    if (getenv( "WX_NOBOX" )) return;
+    said( "the box", CALL( page, 77, str( L"box" ), &found ) );
+    if (found && (element = query( found, L"{c3c01020-320c-5cf6-9d24-d396bbfa4d8b}", "its IUIElement" )))
+        said( "GotFocus", CALL( element, 134, &focused, &token ) );
+    if (found && (box = query( found, L"{873af7c2-ab89-5d76-8dbe-3d6325669df5}", "ITextBox" )))
+        said( "TextChanged", CALL( box, 58, &written, &token ) );
+}
+
 static HRESULT WINAPI open_window( void *iface )
 {
     static const WCHAR page[] =
-        L"<Grid xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Background='%ls'>"
+        L"<Grid xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
+        L"xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' Background='%ls'>"
         L"<StackPanel Margin='40' Spacing='20'>"
         L"<TextBlock Text='Ciao da WinUI 3' FontSize='32' Foreground='%ls'/>"
         L"<Border Background='#E0C020' Width='200' Height='60' HorizontalAlignment='Left'/>"
-        L"<Button Content='Premi'/>%ls"
+        L"<Button x:Name='go' Content='Premi'/>%ls"
+        L"</StackPanel>"
+        L"<StackPanel Margin='40' Spacing='12' Width='480' HorizontalAlignment='Right'>"
+        L"<CheckBox Content='Casella'/><ToggleSwitch Header='Interruttore'/><Slider Value='30'/>"
+        L"<ComboBox PlaceholderText='Scegli' Width='200'><x:String>Uno</x:String><x:String>Due</x:String></ComboBox>"
+        L"<ScrollViewer Height='200'><StackPanel>%ls</StackPanel></ScrollViewer>"
         L"</StackPanel></Grid>";
     void *factory_, *inner = NULL, *window = NULL, *window2, *content = NULL, *element, *mica = NULL, *backdrop;
     BOOL has_mica = !!getenv( "WX_MICA" );
-    WCHAR xaml[2048];
+    WCHAR xaml[8192], rows[4096], *row = rows;
+    int i;
+
+    /* more than what is seen at once, for the wheel */
+    for (i = 0; i < 20; i++)
+        row += swprintf( row, 200, L"<Border Height='50' Background='#%02X%02X40'><TextBlock Text='Riga %d'/></Border>",
+                         i * 12, 240 - i * 12, i + 1 );
 
     add_controls();
     if (!(factory_ = factory( L"Microsoft.UI.Xaml.Window", L"{f0441536-afef-5222-918f-324a9b2dec75}" ))) return S_OK;
@@ -274,12 +368,13 @@ static HRESULT WINAPI open_window( void *iface )
             said( "put_SystemBackdrop", CALL( window2, 7, backdrop ) );
     }
     swprintf( xaml, ARRAYSIZE(xaml), page, has_mica ? L"Transparent" : L"#2040A0", has_mica ? L"#40C0FF" : L"White",
-              getenv( "WX_NOBOX" ) ? L"" : L"<TextBox Text='scrivi qui' Width='300' HorizontalAlignment='Left'/>" );
+              getenv( "WX_NOBOX" ) ? L"" : L"<TextBox x:Name='box' Text='scrivi qui' Width='300' HorizontalAlignment='Left'/>", rows );
     if (!(factory_ = factory( L"Microsoft.UI.Xaml.Markup.XamlReader", L"{82a4cd9e-435e-5aeb-8c4f-300cece45cae}" ))) return S_OK;
     if (getenv( "WX_CONTROLS" )) try_controls( factory_ );
     said( "the page", CALL( factory_, 6, str( xaml ), &content ) );
     if ((element = query( content, L"{c3c01020-320c-5cf6-9d24-d396bbfa4d8b}", "IUIElement" )))
         said( "put_Content", CALL( window, 9, element ) );
+    if (content) listen_to_page( content );
     said( "Activate", CALL( window, 26 ) );
     printf( "wx: window-shown, %d-bad\n", bad );
     fflush( stdout );

@@ -28,6 +28,35 @@ shot winuixaml
 # The page and the box in it.
 find 2040a0
 find e0c020
+# The mouse and the keyboard. This machine draws with its processor, and what a
+# click does may be seen seconds later: the steps wait for the page to say it.
+move 420 330
+wait 3
+click 268 279
+until 60 button-clicked
+click 420 330
+until 60 box-focused
+type ciao
+until 60 quiciao
+shot winuixaml-typed
+# A box to tick, a switch, a list that scrolls, a slider.
+click 880 142
+wait 5
+click 892 211
+wait 5
+move 1100 400
+wait 2
+wheel down 4
+wait 10
+drag 1020 259 1200 259
+wait 10
+shot winuixaml-controls
+# A list that opens, in a window of its own, and its second line.
+click 970 302
+wait 25
+shot winuixaml-list
+key esc
+wait 5
 # What was refused, each kind once.
 serial ./sh -c "echo refused; grep -a -E ':(err|fixme):' /home/wx.log | sed 's/:fixme:/:fxm:/; s/^[0-9a-f]*://; s/0000[0-9A-Fa-f]\{8,12\}/P/g; s/0x[0-9a-f]\{8,16\}/P/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 80"
 wait 8

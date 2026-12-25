@@ -1,0 +1,454 @@
+winui3-windows-zz-y-uri
+
+Windows.Foundation.Uri says its class, is agile and can be marshalled, and
+does the rest of its interface: canonical forms, Equals, CombineUri,
+CreateWithRelativeUri, escaping. .NET's projection asks for the class name
+to make a System.Uri of it, as PowerToys' settings do for their pictures.
+
+diff --git a/dlls/iertutil/main.c b/dlls/iertutil/main.c
+index 0ad7e38..f30134d 100644
+--- a/dlls/iertutil/main.c
++++ b/dlls/iertutil/main.c
+@@ -17,6 +17,8 @@
+  */
+ 
+ #include "private.h"
++#define NO_SHLWAPI_REG
++#include "shlwapi.h"
+ #include "iertutil_classes.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(iertutil);
+@@ -24,10 +26,16 @@ WINE_DEFAULT_DEBUG_CHANNEL(iertutil);
+ struct uri
+ {
+     IUriRuntimeClass IUriRuntimeClass_iface;
++    IUriRuntimeClassWithAbsoluteCanonicalUri IUriRuntimeClassWithAbsoluteCanonicalUri_iface;
++    IStringable IStringable_iface;
++    IUnknown *marshal;
+     IUri *uri;
+     LONG ref;
+ };
+ 
++static HRESULT uri_create(IUri *uri, IUriRuntimeClass **instance);
++HRESULT WINAPI PrivateCoInternetCombineIUri(IUri *base, IUri *relative, DWORD flags, IUri **result, DWORD_PTR reserved);
++
+ static inline struct uri *impl_from_IUriRuntimeClass(IUriRuntimeClass *iface)
+ {
+     return CONTAINING_RECORD(iface, struct uri, IUriRuntimeClass_iface);
+@@ -35,20 +43,30 @@ static inline struct uri *impl_from_IUriRuntimeClass(IUriRuntimeClass *iface)
+ 
+ static HRESULT STDMETHODCALLTYPE uri_QueryInterface(IUriRuntimeClass *iface, REFIID iid, void **out)
+ {
+-    TRACE("iface %p, iid %s, out %p stub!\n", iface, debugstr_guid(iid), out);
++    struct uri *impl = impl_from_IUriRuntimeClass(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+ 
+     if (IsEqualGUID(iid, &IID_IUnknown)
+         || IsEqualGUID(iid, &IID_IInspectable)
++        || IsEqualGUID(iid, &IID_IAgileObject)
+         || IsEqualGUID(iid, &IID_IUriRuntimeClass))
+-    {
+-        IUnknown_AddRef(iface);
+         *out = iface;
+-        return S_OK;
++    else if (IsEqualGUID(iid, &IID_IUriRuntimeClassWithAbsoluteCanonicalUri))
++        *out = &impl->IUriRuntimeClassWithAbsoluteCanonicalUri_iface;
++    else if (IsEqualGUID(iid, &IID_IStringable))
++        *out = &impl->IStringable_iface;
++    else if (IsEqualGUID(iid, &IID_IMarshal))
++        return IUnknown_QueryInterface(impl->marshal, iid, out);
++    else
++    {
++        FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++        *out = NULL;
++        return E_NOINTERFACE;
+     }
+ 
+-    FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+-    *out = NULL;
+-    return E_NOINTERFACE;
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
+ }
+ 
+ static ULONG STDMETHODCALLTYPE uri_AddRef(IUriRuntimeClass *iface)
+@@ -68,6 +86,7 @@ static ULONG STDMETHODCALLTYPE uri_Release(IUriRuntimeClass *iface)
+ 
+     if (!ref)
+     {
++        IUnknown_Release(impl->marshal);
+         IUri_Release(impl->uri);
+         free(impl);
+     }
+@@ -78,21 +97,33 @@ static ULONG STDMETHODCALLTYPE uri_Release(IUriRuntimeClass *iface)
+ static HRESULT STDMETHODCALLTYPE uri_GetIids(IUriRuntimeClass *iface, ULONG *iid_count,
+         IID **iids)
+ {
+-    FIXME("iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids);
+-    return E_NOTIMPL;
++    TRACE("iface %p, iid_count %p, iids %p.\n", iface, iid_count, iids);
++
++    *iid_count = 0;
++    if (!(*iids = CoTaskMemAlloc(3 * sizeof(**iids)))) return E_OUTOFMEMORY;
++    (*iids)[0] = IID_IUriRuntimeClass;
++    (*iids)[1] = IID_IUriRuntimeClassWithAbsoluteCanonicalUri;
++    (*iids)[2] = IID_IStringable;
++    *iid_count = 3;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE uri_GetRuntimeClassName(IUriRuntimeClass *iface,
+                                                          HSTRING *class_name)
+ {
+-    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+-    return E_NOTIMPL;
++    static const WCHAR name[] = L"Windows.Foundation.Uri";
++
++    TRACE("iface %p, class_name %p.\n", iface, class_name);
++
++    return WindowsCreateString(name, ARRAY_SIZE(name) - 1, class_name);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE uri_GetTrustLevel(IUriRuntimeClass *iface, TrustLevel *trust_level)
+ {
+-    FIXME("iface %p, trust_level %p stub!\n", iface, trust_level);
+-    return E_NOTIMPL;
++    TRACE("iface %p, trust_level %p.\n", iface, trust_level);
++
++    *trust_level = BaseTrust;
++    return S_OK;
+ }
+ 
+ static HRESULT uri_prop_to_hstring(IUri *uri, Uri_PROPERTY prop, HSTRING *out)
+@@ -254,22 +285,64 @@ static HRESULT STDMETHODCALLTYPE uri_Port(IUriRuntimeClass *iface, INT32 *value)
+ 
+ static HRESULT STDMETHODCALLTYPE uri_Suspicious(IUriRuntimeClass *iface, boolean *value)
+ {
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE uri_Equals(IUriRuntimeClass *iface, IUriRuntimeClass *uri,
+                                             boolean *value)
+ {
+-    FIXME("iface %p, uri %p, value %p stub!\n", iface, uri, value);
+-    return E_NOTIMPL;
++    struct uri *impl = impl_from_IUriRuntimeClass(iface);
++    IUri *other = NULL;
++    BOOL equal = FALSE;
++    HSTRING raw;
++    HRESULT hr;
++
++    TRACE("iface %p, uri %p, value %p.\n", iface, uri, value);
++
++    *value = FALSE;
++    if (!uri) return E_POINTER;
++
++    if (FAILED(hr = IUriRuntimeClass_get_RawUri(uri, &raw))) return hr;
++    hr = CreateUri(WindowsGetStringRawBuffer(raw, NULL), Uri_CREATE_ALLOW_IMPLICIT_FILE_SCHEME
++                   | Uri_CREATE_NO_DECODE_EXTRA_INFO, 0, &other);
++    WindowsDeleteString(raw);
++    if (FAILED(hr)) return hr;
++
++    hr = IUri_IsEqual(impl->uri, other, &equal);
++    IUri_Release(other);
++    *value = !!equal;
++    return hr;
++}
++
++static HRESULT uri_combine(IUri *base, HSTRING relative_uri, IUriRuntimeClass **instance)
++{
++    IUri *relative, *result;
++    HRESULT hr;
++
++    *instance = NULL;
++
++    hr = CreateUri(WindowsGetStringRawBuffer(relative_uri, NULL), Uri_CREATE_ALLOW_RELATIVE
++                   | Uri_CREATE_ALLOW_IMPLICIT_FILE_SCHEME | Uri_CREATE_NO_DECODE_EXTRA_INFO, 0, &relative);
++    if (FAILED(hr)) return E_INVALIDARG;
++
++    hr = PrivateCoInternetCombineIUri(base, relative, URL_DONT_UNESCAPE_EXTRA_INFO, &result, 0);
++    IUri_Release(relative);
++    if (FAILED(hr)) return hr;
++
++    return uri_create(result, instance);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE uri_CombineUri(IUriRuntimeClass *iface, HSTRING relative_uri,
+                                                 IUriRuntimeClass **instance)
+ {
+-    FIXME("iface %p, relative_uri %s, instance %p stub!\n", iface, debugstr_hstring(relative_uri), instance);
+-    return E_NOTIMPL;
++    struct uri *impl = impl_from_IUriRuntimeClass(iface);
++
++    TRACE("iface %p, relative_uri %s, instance %p.\n", iface, debugstr_hstring(relative_uri), instance);
++
++    return uri_combine(impl->uri, relative_uri, instance);
+ }
+ 
+ static const struct IUriRuntimeClassVtbl uri_vtbl =
+@@ -301,10 +374,101 @@ static const struct IUriRuntimeClassVtbl uri_vtbl =
+     uri_CombineUri,
+ };
+ 
++DEFINE_IINSPECTABLE(uri_canonical, IUriRuntimeClassWithAbsoluteCanonicalUri, struct uri, IUriRuntimeClass_iface)
++
++static HRESULT STDMETHODCALLTYPE uri_canonical_AbsoluteCanonicalUri(IUriRuntimeClassWithAbsoluteCanonicalUri *iface,
++                                                                    HSTRING *value)
++{
++    struct uri *impl = impl_from_IUriRuntimeClassWithAbsoluteCanonicalUri(iface);
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    return uri_prop_to_hstring(impl->uri, Uri_PROPERTY_ABSOLUTE_URI, value);
++}
++
++static HRESULT STDMETHODCALLTYPE uri_canonical_DisplayIri(IUriRuntimeClassWithAbsoluteCanonicalUri *iface,
++                                                          HSTRING *value)
++{
++    struct uri *impl = impl_from_IUriRuntimeClassWithAbsoluteCanonicalUri(iface);
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    return uri_prop_to_hstring(impl->uri, Uri_PROPERTY_DISPLAY_URI, value);
++}
++
++static const struct IUriRuntimeClassWithAbsoluteCanonicalUriVtbl uri_canonical_vtbl =
++{
++    uri_canonical_QueryInterface,
++    uri_canonical_AddRef,
++    uri_canonical_Release,
++    /* IInspectable methods */
++    uri_canonical_GetIids,
++    uri_canonical_GetRuntimeClassName,
++    uri_canonical_GetTrustLevel,
++    /* IUriRuntimeClassWithAbsoluteCanonicalUri methods */
++    uri_canonical_AbsoluteCanonicalUri,
++    uri_canonical_DisplayIri,
++};
++
++DEFINE_IINSPECTABLE(uri_stringable, IStringable, struct uri, IUriRuntimeClass_iface)
++
++static HRESULT STDMETHODCALLTYPE uri_stringable_ToString(IStringable *iface, HSTRING *value)
++{
++    struct uri *impl = impl_from_IStringable(iface);
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    return uri_prop_to_hstring(impl->uri, Uri_PROPERTY_DISPLAY_URI, value);
++}
++
++static const struct IStringableVtbl uri_stringable_vtbl =
++{
++    uri_stringable_QueryInterface,
++    uri_stringable_AddRef,
++    uri_stringable_Release,
++    /* IInspectable methods */
++    uri_stringable_GetIids,
++    uri_stringable_GetRuntimeClassName,
++    uri_stringable_GetTrustLevel,
++    /* IStringable methods */
++    uri_stringable_ToString,
++};
++
++/* Takes over the reference to the IUri. */
++static HRESULT uri_create(IUri *uri, IUriRuntimeClass **instance)
++{
++    struct uri *impl;
++    HRESULT hr;
++
++    *instance = NULL;
++    if (!(impl = calloc(1, sizeof(*impl))))
++    {
++        IUri_Release(uri);
++        return E_OUTOFMEMORY;
++    }
++
++    impl->IUriRuntimeClass_iface.lpVtbl = &uri_vtbl;
++    impl->IUriRuntimeClassWithAbsoluteCanonicalUri_iface.lpVtbl = &uri_canonical_vtbl;
++    impl->IStringable_iface.lpVtbl = &uri_stringable_vtbl;
++    impl->uri = uri;
++    impl->ref = 1;
++
++    if (FAILED(hr = CoCreateFreeThreadedMarshaler((IUnknown *)&impl->IUriRuntimeClass_iface, &impl->marshal)))
++    {
++        IUri_Release(uri);
++        free(impl);
++        return hr;
++    }
++
++    *instance = &impl->IUriRuntimeClass_iface;
++    return S_OK;
++}
++
+ struct iertutil
+ {
+     IActivationFactory IActivationFactory_iface;
+     IUriRuntimeClassFactory IUriRuntimeClassFactory_iface;
++    IUriEscapeStatics IUriEscapeStatics_iface;
+     LONG ref;
+ };
+ 
+@@ -335,6 +499,12 @@ static HRESULT STDMETHODCALLTYPE iertutil_QueryInterface(IActivationFactory *ifa
+         *out = &impl->IUriRuntimeClassFactory_iface;
+         return S_OK;
+     }
++    else if (IsEqualGUID(iid, &IID_IUriEscapeStatics))
++    {
++        IUriEscapeStatics_AddRef(&impl->IUriEscapeStatics_iface);
++        *out = &impl->IUriEscapeStatics_iface;
++        return S_OK;
++    }
+ 
+     FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+     *out = NULL;
+@@ -405,7 +575,6 @@ static HRESULT STDMETHODCALLTYPE uri_factory_CreateUri(IUriRuntimeClassFactory *
+                                                        IUriRuntimeClass **instance)
+ {
+     const WCHAR *raw_buffer;
+-    struct uri *uri_impl;
+     HRESULT hr;
+     IUri *uri;
+ 
+@@ -422,19 +591,7 @@ static HRESULT STDMETHODCALLTYPE uri_factory_CreateUri(IUriRuntimeClassFactory *
+         return E_INVALIDARG;
+     }
+ 
+-    uri_impl = calloc(1, sizeof(*uri_impl));
+-    if (!uri_impl)
+-    {
+-        IUri_Release(uri);
+-        return E_OUTOFMEMORY;
+-    }
+-
+-    uri_impl->IUriRuntimeClass_iface.lpVtbl = &uri_vtbl;
+-    uri_impl->uri = uri;
+-    uri_impl->ref = 1;
+-
+-    *instance = &uri_impl->IUriRuntimeClass_iface;
+-    return S_OK;
++    return uri_create(uri, instance);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE uri_factory_CreateWithRelativeUri(IUriRuntimeClassFactory *iface,
+@@ -442,9 +599,22 @@ static HRESULT STDMETHODCALLTYPE uri_factory_CreateWithRelativeUri(IUriRuntimeCl
+                                                                    HSTRING relative_uri,
+                                                                    IUriRuntimeClass **instance)
+ {
+-    FIXME("iface %p, base_uri %s, relative_uri %s, instance %p stub!\n", iface,
++    HRESULT hr;
++    IUri *base;
++
++    TRACE("iface %p, base_uri %s, relative_uri %s, instance %p.\n", iface,
+           debugstr_hstring(base_uri), debugstr_hstring(relative_uri), instance);
+-    return E_NOTIMPL;
++
++    *instance = NULL;
++    if (!base_uri) return E_POINTER;
++
++    hr = CreateUri(WindowsGetStringRawBuffer(base_uri, NULL), Uri_CREATE_ALLOW_IMPLICIT_FILE_SCHEME
++                   | Uri_CREATE_NO_DECODE_EXTRA_INFO, 0, &base);
++    if (FAILED(hr)) return E_INVALIDARG;
++
++    hr = uri_combine(base, relative_uri, instance);
++    IUri_Release(base);
++    return hr;
+ }
+ 
+ static const struct IUriRuntimeClassFactoryVtbl uri_factory_vtbl =
+@@ -461,10 +631,90 @@ static const struct IUriRuntimeClassFactoryVtbl uri_factory_vtbl =
+     uri_factory_CreateWithRelativeUri,
+ };
+ 
++DEFINE_IINSPECTABLE(uri_escape, IUriEscapeStatics, struct iertutil, IActivationFactory_iface)
++
++static HRESULT STDMETHODCALLTYPE uri_escape_UnescapeComponent(IUriEscapeStatics *iface, HSTRING string, HSTRING *value)
++{
++    WCHAR *copy;
++    HRESULT hr;
++
++    TRACE("iface %p, string %s, value %p.\n", iface, debugstr_hstring(string), value);
++
++    *value = NULL;
++    if (!(copy = wcsdup(WindowsGetStringRawBuffer(string, NULL)))) return E_OUTOFMEMORY;
++    hr = UrlUnescapeW(copy, NULL, NULL, URL_UNESCAPE_INPLACE | URL_UNESCAPE_AS_UTF8);
++    if (SUCCEEDED(hr)) hr = WindowsCreateString(copy, wcslen(copy), value);
++    free(copy);
++    return hr;
++}
++
++static HRESULT STDMETHODCALLTYPE uri_escape_EscapeComponent(IUriEscapeStatics *iface, HSTRING string, HSTRING *value)
++{
++    static const WCHAR hex[] = L"0123456789ABCDEF";
++    const WCHAR *src;
++    char *utf8;
++    WCHAR *dst;
++    UINT32 len;
++    HRESULT hr;
++    int i, j, count;
++
++    TRACE("iface %p, string %s, value %p.\n", iface, debugstr_hstring(string), value);
++
++    *value = NULL;
++    src = WindowsGetStringRawBuffer(string, &len);
++    if (!len) return S_OK;
++
++    count = WideCharToMultiByte(CP_UTF8, 0, src, len, NULL, 0, NULL, NULL);
++    utf8 = malloc(count);
++    dst = malloc(count * 3 * sizeof(*dst));
++    if (!utf8 || !dst)
++    {
++        free(utf8);
++        free(dst);
++        return E_OUTOFMEMORY;
++    }
++    WideCharToMultiByte(CP_UTF8, 0, src, len, utf8, count, NULL, NULL);
++
++    for (i = j = 0; i < count; i++)
++    {
++        unsigned char c = utf8[i];
++
++        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
++            || c == '-' || c == '.' || c == '_' || c == '~')
++        {
++            dst[j++] = c;
++            continue;
++        }
++        dst[j++] = '%';
++        dst[j++] = hex[c >> 4];
++        dst[j++] = hex[c & 15];
++    }
++
++    hr = WindowsCreateString(dst, j, value);
++    free(utf8);
++    free(dst);
++    return hr;
++}
++
++static const struct IUriEscapeStaticsVtbl uri_escape_vtbl =
++{
++    uri_escape_QueryInterface,
++    uri_escape_AddRef,
++    uri_escape_Release,
++    /* IInspectable methods */
++    uri_escape_GetIids,
++    uri_escape_GetRuntimeClassName,
++    uri_escape_GetTrustLevel,
++    /* IUriEscapeStatics methods */
++    uri_escape_UnescapeComponent,
++    uri_escape_EscapeComponent,
++};
++
+ static struct iertutil iertutil =
+ {
+     {&activation_factory_vtbl},
+     {&uri_factory_vtbl},
++    {&uri_escape_vtbl},
+     1
+ };
+ 
