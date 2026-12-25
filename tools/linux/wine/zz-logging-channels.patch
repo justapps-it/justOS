@@ -1,0 +1,2072 @@
+zz-logging-channels
+
+wintypes: Windows.Foundation.Diagnostics' logging channels, activities,
+options and fields, as on a computer where nobody listens; Deferral and
+ValueSet. Apple Music makes a channel before anything else and ended
+without one.
+
+diff --git a/dlls/wintypes/Makefile.in b/dlls/wintypes/Makefile.in
+index f768bc4..ccb0792 100644
+--- a/dlls/wintypes/Makefile.in
++++ b/dlls/wintypes/Makefile.in
+@@ -5,6 +5,8 @@ IMPORTS   = combase kernelbase
+ SOURCES = \
+ 	buffer.c \
+ 	classes.idl \
++	deferral.c \
++	logging.c \
+ 	main.c \
+ 	map.c \
+ 	propertyset.c \
+diff --git a/dlls/wintypes/classes.idl b/dlls/wintypes/classes.idl
+index 139b25b..8454760 100644
+--- a/dlls/wintypes/classes.idl
++++ b/dlls/wintypes/classes.idl
+@@ -22,14 +22,24 @@
+ #pragma winrt ns_prefix
+ 
+ import "windows.foundation.idl";
++import "windows.foundation.diagnostics.idl";
+ import "windows.foundation.metadata.idl";
+ import "windows.storage.streams.idl";
+ 
+ namespace Windows.Foundation {
++    runtimeclass Deferral;
+     runtimeclass PropertyValue;
+ }
+ namespace Windows.Foundation.Collections {
+     runtimeclass PropertySet;
++    runtimeclass ValueSet;
++}
++namespace Windows.Foundation.Diagnostics {
++    runtimeclass LoggingChannel;
++    runtimeclass LoggingChannelOptions;
++    runtimeclass LoggingActivity;
++    runtimeclass LoggingOptions;
++    runtimeclass LoggingFields;
+ }
+ namespace Windows.Foundation.Metadata {
+     runtimeclass ApiInformation;
+diff --git a/dlls/wintypes/deferral.c b/dlls/wintypes/deferral.c
+new file mode 100644
+index 0000000..d33e9b3
+--- /dev/null
++++ b/dlls/wintypes/deferral.c
+@@ -0,0 +1,222 @@
++/* WinRT Windows.Foundation.Deferral
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdlib.h>
++
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
++
++struct deferral
++{
++    IDeferral IDeferral_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++    IDeferralCompletedHandler *handler;
++};
++
++static inline struct deferral *impl_from_IDeferral( IDeferral *iface )
++{
++    return CONTAINING_RECORD( iface, struct deferral, IDeferral_iface );
++}
++
++static HRESULT WINAPI deferral_QueryInterface( IDeferral *iface, REFIID iid, void **out )
++{
++    struct deferral *impl = impl_from_IDeferral( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDeferral ))
++        *out = &impl->IDeferral_iface;
++    else if (IsEqualGUID( iid, &IID_IClosable ))
++        *out = &impl->IClosable_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IDeferral_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI deferral_AddRef( IDeferral *iface )
++{
++    return InterlockedIncrement( &impl_from_IDeferral( iface )->ref );
++}
++
++static ULONG WINAPI deferral_Release( IDeferral *iface )
++{
++    struct deferral *impl = impl_from_IDeferral( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        if (impl->handler) IDeferralCompletedHandler_Release( impl->handler );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI deferral_GetIids( IDeferral *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI deferral_GetRuntimeClassName( IDeferral *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Deferral";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI deferral_GetTrustLevel( IDeferral *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI deferral_Complete( IDeferral *iface )
++{
++    struct deferral *impl = impl_from_IDeferral( iface );
++    IDeferralCompletedHandler *handler = InterlockedExchangePointer( (void **)&impl->handler, NULL );
++    HRESULT hr;
++
++    TRACE( "iface %p.\n", iface );
++
++    if (!handler) return S_OK;
++    hr = IDeferralCompletedHandler_Invoke( handler );
++    IDeferralCompletedHandler_Release( handler );
++    return hr;
++}
++
++static const struct IDeferralVtbl deferral_vtbl =
++{
++    deferral_QueryInterface,
++    deferral_AddRef,
++    deferral_Release,
++    deferral_GetIids,
++    deferral_GetRuntimeClassName,
++    deferral_GetTrustLevel,
++    deferral_Complete,
++};
++
++DEFINE_IINSPECTABLE( closable, IClosable, struct deferral, IDeferral_iface )
++
++static HRESULT WINAPI closable_Close( IClosable *iface )
++{
++    return deferral_Complete( &impl_from_IClosable( iface )->IDeferral_iface );
++}
++
++static const struct IClosableVtbl closable_vtbl =
++{
++    closable_QueryInterface,
++    closable_AddRef,
++    closable_Release,
++    closable_GetIids,
++    closable_GetRuntimeClassName,
++    closable_GetTrustLevel,
++    closable_Close,
++};
++
++struct deferral_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IDeferralFactory IDeferralFactory_iface;
++};
++
++static inline struct deferral_factory *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct deferral_factory, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct deferral_factory *impl = impl_from_IActivationFactory( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IDeferralFactory ))
++        *out = &impl->IDeferralFactory_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface ) { return 2; }
++static ULONG WINAPI factory_Release( IActivationFactory *iface ) { return 1; }
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids ) { return E_NOTIMPL; }
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name ) { return E_NOTIMPL; }
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance ) { return E_NOTIMPL; }
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( deferral_statics, IDeferralFactory, struct deferral_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI deferral_statics_Create( IDeferralFactory *iface, IDeferralCompletedHandler *handler, IDeferral **result )
++{
++    struct deferral *impl;
++
++    TRACE( "iface %p, handler %p, result %p.\n", iface, handler, result );
++
++    *result = NULL;
++    if (!handler) return E_POINTER;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IDeferral_iface.lpVtbl = &deferral_vtbl;
++    impl->IClosable_iface.lpVtbl = &closable_vtbl;
++    impl->ref = 1;
++    IDeferralCompletedHandler_AddRef( (impl->handler = handler) );
++    *result = &impl->IDeferral_iface;
++    return S_OK;
++}
++
++static const struct IDeferralFactoryVtbl deferral_statics_vtbl =
++{
++    deferral_statics_QueryInterface,
++    deferral_statics_AddRef,
++    deferral_statics_Release,
++    deferral_statics_GetIids,
++    deferral_statics_GetRuntimeClassName,
++    deferral_statics_GetTrustLevel,
++    deferral_statics_Create,
++};
++
++static struct deferral_factory factory = {{&factory_vtbl}, {&deferral_statics_vtbl}};
++
++IActivationFactory *deferral_factory = &factory.IActivationFactory_iface;
+diff --git a/dlls/wintypes/logging.c b/dlls/wintypes/logging.c
+new file mode 100644
+index 0000000..2998687
+--- /dev/null
++++ b/dlls/wintypes/logging.c
+@@ -0,0 +1,1290 @@
++/* WinRT Windows.Foundation.Diagnostics
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdlib.h>
++
++#include "private.h"
++#include "initguid.h"
++#define WIDL_using_Windows_Foundation_Diagnostics
++#include "windows.foundation.diagnostics.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
++
++/* Programs write their diary to channels that a tracing session may listen
++ * to. None ever does here: the channels are there, and are not enabled. */
++
++struct options
++{
++    ILoggingOptions ILoggingOptions_iface;
++    LONG ref;
++    INT64 keywords;
++    INT32 tags;
++    INT16 task;
++    LoggingOpcode opcode;
++    GUID activity_id;
++    GUID related_id;
++};
++
++static inline struct options *impl_from_ILoggingOptions( ILoggingOptions *iface )
++{
++    return CONTAINING_RECORD( iface, struct options, ILoggingOptions_iface );
++}
++
++static HRESULT WINAPI options_QueryInterface( ILoggingOptions *iface, REFIID iid, void **out )
++{
++    struct options *impl = impl_from_ILoggingOptions( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILoggingOptions ))
++        *out = &impl->ILoggingOptions_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    ILoggingOptions_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI options_AddRef( ILoggingOptions *iface )
++{
++    return InterlockedIncrement( &impl_from_ILoggingOptions( iface )->ref );
++}
++
++static ULONG WINAPI options_Release( ILoggingOptions *iface )
++{
++    struct options *impl = impl_from_ILoggingOptions( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI options_GetIids( ILoggingOptions *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI options_GetRuntimeClassName( ILoggingOptions *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Diagnostics.LoggingOptions";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI options_GetTrustLevel( ILoggingOptions *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_Keywords( ILoggingOptions *iface, INT64 *value )
++{
++    *value = impl_from_ILoggingOptions( iface )->keywords;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_Keywords( ILoggingOptions *iface, INT64 value )
++{
++    impl_from_ILoggingOptions( iface )->keywords = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_Tags( ILoggingOptions *iface, INT32 *value )
++{
++    *value = impl_from_ILoggingOptions( iface )->tags;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_Tags( ILoggingOptions *iface, INT32 value )
++{
++    impl_from_ILoggingOptions( iface )->tags = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_Task( ILoggingOptions *iface, INT16 *value )
++{
++    *value = impl_from_ILoggingOptions( iface )->task;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_Task( ILoggingOptions *iface, INT16 value )
++{
++    impl_from_ILoggingOptions( iface )->task = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_Opcode( ILoggingOptions *iface, LoggingOpcode *value )
++{
++    *value = impl_from_ILoggingOptions( iface )->opcode;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_Opcode( ILoggingOptions *iface, LoggingOpcode value )
++{
++    impl_from_ILoggingOptions( iface )->opcode = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_ActivityId( ILoggingOptions *iface, GUID *value )
++{
++    *value = impl_from_ILoggingOptions( iface )->activity_id;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_ActivityId( ILoggingOptions *iface, GUID value )
++{
++    impl_from_ILoggingOptions( iface )->activity_id = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_RelatedActivityId( ILoggingOptions *iface, GUID *value )
++{
++    *value = impl_from_ILoggingOptions( iface )->related_id;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_RelatedActivityId( ILoggingOptions *iface, GUID value )
++{
++    impl_from_ILoggingOptions( iface )->related_id = value;
++    return S_OK;
++}
++
++static const struct ILoggingOptionsVtbl options_vtbl =
++{
++    options_QueryInterface,
++    options_AddRef,
++    options_Release,
++    options_GetIids,
++    options_GetRuntimeClassName,
++    options_GetTrustLevel,
++    options_get_Keywords,
++    options_put_Keywords,
++    options_get_Tags,
++    options_put_Tags,
++    options_get_Task,
++    options_put_Task,
++    options_get_Opcode,
++    options_put_Opcode,
++    options_get_ActivityId,
++    options_put_ActivityId,
++    options_get_RelatedActivityId,
++    options_put_RelatedActivityId,
++};
++
++struct channel_options
++{
++    ILoggingChannelOptions ILoggingChannelOptions_iface;
++    LONG ref;
++    GUID group;
++};
++
++static inline struct channel_options *impl_from_ILoggingChannelOptions( ILoggingChannelOptions *iface )
++{
++    return CONTAINING_RECORD( iface, struct channel_options, ILoggingChannelOptions_iface );
++}
++
++static HRESULT WINAPI channel_options_QueryInterface( ILoggingChannelOptions *iface, REFIID iid, void **out )
++{
++    struct channel_options *impl = impl_from_ILoggingChannelOptions( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILoggingChannelOptions ))
++        *out = &impl->ILoggingChannelOptions_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    ILoggingChannelOptions_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI channel_options_AddRef( ILoggingChannelOptions *iface )
++{
++    return InterlockedIncrement( &impl_from_ILoggingChannelOptions( iface )->ref );
++}
++
++static ULONG WINAPI channel_options_Release( ILoggingChannelOptions *iface )
++{
++    struct channel_options *impl = impl_from_ILoggingChannelOptions( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI channel_options_GetIids( ILoggingChannelOptions *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI channel_options_GetRuntimeClassName( ILoggingChannelOptions *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Diagnostics.LoggingChannelOptions";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI channel_options_GetTrustLevel( ILoggingChannelOptions *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_options_get_Group( ILoggingChannelOptions *iface, GUID *value )
++{
++    *value = impl_from_ILoggingChannelOptions( iface )->group;
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_options_put_Group( ILoggingChannelOptions *iface, GUID value )
++{
++    impl_from_ILoggingChannelOptions( iface )->group = value;
++    return S_OK;
++}
++
++static const struct ILoggingChannelOptionsVtbl channel_options_vtbl =
++{
++    channel_options_QueryInterface,
++    channel_options_AddRef,
++    channel_options_Release,
++    channel_options_GetIids,
++    channel_options_GetRuntimeClassName,
++    channel_options_GetTrustLevel,
++    channel_options_get_Group,
++    channel_options_put_Group,
++};
++
++struct fields
++{
++    ILoggingFields ILoggingFields_iface;
++    LONG ref;
++};
++
++static inline struct fields *impl_from_ILoggingFields( ILoggingFields *iface )
++{
++    return CONTAINING_RECORD( iface, struct fields, ILoggingFields_iface );
++}
++
++static HRESULT WINAPI fields_QueryInterface( ILoggingFields *iface, REFIID iid, void **out )
++{
++    struct fields *impl = impl_from_ILoggingFields( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILoggingFields ))
++        *out = &impl->ILoggingFields_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    ILoggingFields_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI fields_AddRef( ILoggingFields *iface )
++{
++    return InterlockedIncrement( &impl_from_ILoggingFields( iface )->ref );
++}
++
++static ULONG WINAPI fields_Release( ILoggingFields *iface )
++{
++    struct fields *impl = impl_from_ILoggingFields( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI fields_GetIids( ILoggingFields *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI fields_GetRuntimeClassName( ILoggingFields *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Diagnostics.LoggingFields";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI fields_GetTrustLevel( ILoggingFields *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++/* What would be written is not kept. */
++static HRESULT WINAPI fields_Clear( ILoggingFields *iface ) { return S_OK; }
++static HRESULT WINAPI fields_BeginStruct( ILoggingFields *iface, HSTRING name ) { return S_OK; }
++static HRESULT WINAPI fields_BeginStructWithTags( ILoggingFields *iface, HSTRING name, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_EndStruct( ILoggingFields *iface ) { return S_OK; }
++static HRESULT WINAPI fields_AddEmpty( ILoggingFields *iface, HSTRING name ) { return S_OK; }
++static HRESULT WINAPI fields_AddEmptyWithFormat( ILoggingFields *iface, HSTRING name, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddEmptyWithFormatAndTags( ILoggingFields *iface, HSTRING name, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt8( ILoggingFields *iface, HSTRING name, BYTE value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt8WithFormat( ILoggingFields *iface, HSTRING name, BYTE value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt8WithFormatAndTags( ILoggingFields *iface, HSTRING name, BYTE value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt8Array( ILoggingFields *iface, HSTRING name, UINT32 count, BYTE *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt8ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, BYTE *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt8ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, BYTE *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt16( ILoggingFields *iface, HSTRING name, INT16 value ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt16WithFormat( ILoggingFields *iface, HSTRING name, INT16 value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt16WithFormatAndTags( ILoggingFields *iface, HSTRING name, INT16 value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt16Array( ILoggingFields *iface, HSTRING name, UINT32 count, INT16 *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt16ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, INT16 *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt16ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, INT16 *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt16( ILoggingFields *iface, HSTRING name, UINT16 value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt16WithFormat( ILoggingFields *iface, HSTRING name, UINT16 value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt16WithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT16 value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt16Array( ILoggingFields *iface, HSTRING name, UINT32 count, UINT16 *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt16ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, UINT16 *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt16ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, UINT16 *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt32( ILoggingFields *iface, HSTRING name, INT32 value ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt32WithFormat( ILoggingFields *iface, HSTRING name, INT32 value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt32WithFormatAndTags( ILoggingFields *iface, HSTRING name, INT32 value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt32Array( ILoggingFields *iface, HSTRING name, UINT32 count, INT32 *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt32ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, INT32 *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt32ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, INT32 *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt32( ILoggingFields *iface, HSTRING name, UINT32 value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt32WithFormat( ILoggingFields *iface, HSTRING name, UINT32 value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt32WithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt32Array( ILoggingFields *iface, HSTRING name, UINT32 count, UINT32 *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt32ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, UINT32 *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt32ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, UINT32 *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt64( ILoggingFields *iface, HSTRING name, INT64 value ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt64WithFormat( ILoggingFields *iface, HSTRING name, INT64 value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt64WithFormatAndTags( ILoggingFields *iface, HSTRING name, INT64 value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt64Array( ILoggingFields *iface, HSTRING name, UINT32 count, INT64 *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt64ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, INT64 *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddInt64ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, INT64 *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt64( ILoggingFields *iface, HSTRING name, UINT64 value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt64WithFormat( ILoggingFields *iface, HSTRING name, UINT64 value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt64WithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT64 value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt64Array( ILoggingFields *iface, HSTRING name, UINT32 count, UINT64 *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt64ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, UINT64 *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddUInt64ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, UINT64 *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddSingle( ILoggingFields *iface, HSTRING name, FLOAT value ) { return S_OK; }
++static HRESULT WINAPI fields_AddSingleWithFormat( ILoggingFields *iface, HSTRING name, FLOAT value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddSingleWithFormatAndTags( ILoggingFields *iface, HSTRING name, FLOAT value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddSingleArray( ILoggingFields *iface, HSTRING name, UINT32 count, FLOAT *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddSingleArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, FLOAT *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddSingleArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, FLOAT *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddDouble( ILoggingFields *iface, HSTRING name, DOUBLE value ) { return S_OK; }
++static HRESULT WINAPI fields_AddDoubleWithFormat( ILoggingFields *iface, HSTRING name, DOUBLE value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddDoubleWithFormatAndTags( ILoggingFields *iface, HSTRING name, DOUBLE value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddDoubleArray( ILoggingFields *iface, HSTRING name, UINT32 count, DOUBLE *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddDoubleArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, DOUBLE *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddDoubleArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, DOUBLE *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddChar16( ILoggingFields *iface, HSTRING name, WCHAR value ) { return S_OK; }
++static HRESULT WINAPI fields_AddChar16WithFormat( ILoggingFields *iface, HSTRING name, WCHAR value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddChar16WithFormatAndTags( ILoggingFields *iface, HSTRING name, WCHAR value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddChar16Array( ILoggingFields *iface, HSTRING name, UINT32 count, WCHAR *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddChar16ArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, WCHAR *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddChar16ArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, WCHAR *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddBoolean( ILoggingFields *iface, HSTRING name, boolean value ) { return S_OK; }
++static HRESULT WINAPI fields_AddBooleanWithFormat( ILoggingFields *iface, HSTRING name, boolean value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddBooleanWithFormatAndTags( ILoggingFields *iface, HSTRING name, boolean value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddBooleanArray( ILoggingFields *iface, HSTRING name, UINT32 count, boolean *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddBooleanArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, boolean *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddBooleanArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, boolean *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddString( ILoggingFields *iface, HSTRING name, HSTRING value ) { return S_OK; }
++static HRESULT WINAPI fields_AddStringWithFormat( ILoggingFields *iface, HSTRING name, HSTRING value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddStringWithFormatAndTags( ILoggingFields *iface, HSTRING name, HSTRING value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddStringArray( ILoggingFields *iface, HSTRING name, UINT32 count, HSTRING *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddStringArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, HSTRING *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddStringArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, HSTRING *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddGuid( ILoggingFields *iface, HSTRING name, GUID value ) { return S_OK; }
++static HRESULT WINAPI fields_AddGuidWithFormat( ILoggingFields *iface, HSTRING name, GUID value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddGuidWithFormatAndTags( ILoggingFields *iface, HSTRING name, GUID value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddGuidArray( ILoggingFields *iface, HSTRING name, UINT32 count, GUID *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddGuidArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, GUID *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddGuidArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, GUID *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddDateTime( ILoggingFields *iface, HSTRING name, DateTime value ) { return S_OK; }
++static HRESULT WINAPI fields_AddDateTimeWithFormat( ILoggingFields *iface, HSTRING name, DateTime value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddDateTimeWithFormatAndTags( ILoggingFields *iface, HSTRING name, DateTime value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddDateTimeArray( ILoggingFields *iface, HSTRING name, UINT32 count, DateTime *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddDateTimeArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, DateTime *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddDateTimeArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, DateTime *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddTimeSpan( ILoggingFields *iface, HSTRING name, TimeSpan value ) { return S_OK; }
++static HRESULT WINAPI fields_AddTimeSpanWithFormat( ILoggingFields *iface, HSTRING name, TimeSpan value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddTimeSpanWithFormatAndTags( ILoggingFields *iface, HSTRING name, TimeSpan value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddTimeSpanArray( ILoggingFields *iface, HSTRING name, UINT32 count, TimeSpan *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddTimeSpanArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, TimeSpan *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddTimeSpanArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, TimeSpan *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddPoint( ILoggingFields *iface, HSTRING name, Point value ) { return S_OK; }
++static HRESULT WINAPI fields_AddPointWithFormat( ILoggingFields *iface, HSTRING name, Point value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddPointWithFormatAndTags( ILoggingFields *iface, HSTRING name, Point value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddPointArray( ILoggingFields *iface, HSTRING name, UINT32 count, Point *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddPointArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, Point *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddPointArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, Point *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddSize( ILoggingFields *iface, HSTRING name, Size value ) { return S_OK; }
++static HRESULT WINAPI fields_AddSizeWithFormat( ILoggingFields *iface, HSTRING name, Size value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddSizeWithFormatAndTags( ILoggingFields *iface, HSTRING name, Size value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddSizeArray( ILoggingFields *iface, HSTRING name, UINT32 count, Size *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddSizeArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, Size *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddSizeArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, Size *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddRect( ILoggingFields *iface, HSTRING name, Rect value ) { return S_OK; }
++static HRESULT WINAPI fields_AddRectWithFormat( ILoggingFields *iface, HSTRING name, Rect value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddRectWithFormatAndTags( ILoggingFields *iface, HSTRING name, Rect value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++static HRESULT WINAPI fields_AddRectArray( ILoggingFields *iface, HSTRING name, UINT32 count, Rect *value ) { return S_OK; }
++static HRESULT WINAPI fields_AddRectArrayWithFormat( ILoggingFields *iface, HSTRING name, UINT32 count, Rect *value, LoggingFieldFormat format ) { return S_OK; }
++static HRESULT WINAPI fields_AddRectArrayWithFormatAndTags( ILoggingFields *iface, HSTRING name, UINT32 count, Rect *value, LoggingFieldFormat format, INT32 tags ) { return S_OK; }
++
++static const struct ILoggingFieldsVtbl fields_vtbl =
++{
++    fields_QueryInterface,
++    fields_AddRef,
++    fields_Release,
++    fields_GetIids,
++    fields_GetRuntimeClassName,
++    fields_GetTrustLevel,
++    fields_Clear,
++    fields_BeginStruct,
++    fields_BeginStructWithTags,
++    fields_EndStruct,
++    fields_AddEmpty,
++    fields_AddEmptyWithFormat,
++    fields_AddEmptyWithFormatAndTags,
++    fields_AddUInt8,
++    fields_AddUInt8WithFormat,
++    fields_AddUInt8WithFormatAndTags,
++    fields_AddUInt8Array,
++    fields_AddUInt8ArrayWithFormat,
++    fields_AddUInt8ArrayWithFormatAndTags,
++    fields_AddInt16,
++    fields_AddInt16WithFormat,
++    fields_AddInt16WithFormatAndTags,
++    fields_AddInt16Array,
++    fields_AddInt16ArrayWithFormat,
++    fields_AddInt16ArrayWithFormatAndTags,
++    fields_AddUInt16,
++    fields_AddUInt16WithFormat,
++    fields_AddUInt16WithFormatAndTags,
++    fields_AddUInt16Array,
++    fields_AddUInt16ArrayWithFormat,
++    fields_AddUInt16ArrayWithFormatAndTags,
++    fields_AddInt32,
++    fields_AddInt32WithFormat,
++    fields_AddInt32WithFormatAndTags,
++    fields_AddInt32Array,
++    fields_AddInt32ArrayWithFormat,
++    fields_AddInt32ArrayWithFormatAndTags,
++    fields_AddUInt32,
++    fields_AddUInt32WithFormat,
++    fields_AddUInt32WithFormatAndTags,
++    fields_AddUInt32Array,
++    fields_AddUInt32ArrayWithFormat,
++    fields_AddUInt32ArrayWithFormatAndTags,
++    fields_AddInt64,
++    fields_AddInt64WithFormat,
++    fields_AddInt64WithFormatAndTags,
++    fields_AddInt64Array,
++    fields_AddInt64ArrayWithFormat,
++    fields_AddInt64ArrayWithFormatAndTags,
++    fields_AddUInt64,
++    fields_AddUInt64WithFormat,
++    fields_AddUInt64WithFormatAndTags,
++    fields_AddUInt64Array,
++    fields_AddUInt64ArrayWithFormat,
++    fields_AddUInt64ArrayWithFormatAndTags,
++    fields_AddSingle,
++    fields_AddSingleWithFormat,
++    fields_AddSingleWithFormatAndTags,
++    fields_AddSingleArray,
++    fields_AddSingleArrayWithFormat,
++    fields_AddSingleArrayWithFormatAndTags,
++    fields_AddDouble,
++    fields_AddDoubleWithFormat,
++    fields_AddDoubleWithFormatAndTags,
++    fields_AddDoubleArray,
++    fields_AddDoubleArrayWithFormat,
++    fields_AddDoubleArrayWithFormatAndTags,
++    fields_AddChar16,
++    fields_AddChar16WithFormat,
++    fields_AddChar16WithFormatAndTags,
++    fields_AddChar16Array,
++    fields_AddChar16ArrayWithFormat,
++    fields_AddChar16ArrayWithFormatAndTags,
++    fields_AddBoolean,
++    fields_AddBooleanWithFormat,
++    fields_AddBooleanWithFormatAndTags,
++    fields_AddBooleanArray,
++    fields_AddBooleanArrayWithFormat,
++    fields_AddBooleanArrayWithFormatAndTags,
++    fields_AddString,
++    fields_AddStringWithFormat,
++    fields_AddStringWithFormatAndTags,
++    fields_AddStringArray,
++    fields_AddStringArrayWithFormat,
++    fields_AddStringArrayWithFormatAndTags,
++    fields_AddGuid,
++    fields_AddGuidWithFormat,
++    fields_AddGuidWithFormatAndTags,
++    fields_AddGuidArray,
++    fields_AddGuidArrayWithFormat,
++    fields_AddGuidArrayWithFormatAndTags,
++    fields_AddDateTime,
++    fields_AddDateTimeWithFormat,
++    fields_AddDateTimeWithFormatAndTags,
++    fields_AddDateTimeArray,
++    fields_AddDateTimeArrayWithFormat,
++    fields_AddDateTimeArrayWithFormatAndTags,
++    fields_AddTimeSpan,
++    fields_AddTimeSpanWithFormat,
++    fields_AddTimeSpanWithFormatAndTags,
++    fields_AddTimeSpanArray,
++    fields_AddTimeSpanArrayWithFormat,
++    fields_AddTimeSpanArrayWithFormatAndTags,
++    fields_AddPoint,
++    fields_AddPointWithFormat,
++    fields_AddPointWithFormatAndTags,
++    fields_AddPointArray,
++    fields_AddPointArrayWithFormat,
++    fields_AddPointArrayWithFormatAndTags,
++    fields_AddSize,
++    fields_AddSizeWithFormat,
++    fields_AddSizeWithFormatAndTags,
++    fields_AddSizeArray,
++    fields_AddSizeArrayWithFormat,
++    fields_AddSizeArrayWithFormatAndTags,
++    fields_AddRect,
++    fields_AddRectWithFormat,
++    fields_AddRectWithFormatAndTags,
++    fields_AddRectArray,
++    fields_AddRectArrayWithFormat,
++    fields_AddRectArrayWithFormatAndTags,
++};
++
++static HRESULT activity_create( HSTRING name, ILoggingChannel *channel, ILoggingActivity **out );
++
++/* A channel or an activity as what events are sent to */
++#define DEFINE_TARGET( pfx, impl_type, base_iface, channel_of ) \
++    DEFINE_IINSPECTABLE_( pfx, ILoggingTarget, impl_type, impl_from_ILoggingTarget_##pfx, ILoggingTarget_iface, &impl->base_iface ) \
++    static HRESULT WINAPI pfx##_IsEnabled( ILoggingTarget *iface, boolean *value ) { *value = FALSE; return S_OK; } \
++    static HRESULT WINAPI pfx##_IsEnabledWithLevel( ILoggingTarget *iface, LoggingLevel level, boolean *value ) { *value = FALSE; return S_OK; } \
++    static HRESULT WINAPI pfx##_IsEnabledWithLevelAndKeywords( ILoggingTarget *iface, LoggingLevel level, INT64 keywords, boolean *value ) { *value = FALSE; return S_OK; } \
++    static HRESULT WINAPI pfx##_LogEvent( ILoggingTarget *iface, HSTRING name ) \
++    { \
++        TRACE( "iface %p, name %s.\n", iface, debugstr_hstring( name ) ); \
++        return S_OK; \
++    } \
++    static HRESULT WINAPI pfx##_LogEventWithFields( ILoggingTarget *iface, HSTRING name, ILoggingFields *fields ) { return pfx##_LogEvent( iface, name ); } \
++    static HRESULT WINAPI pfx##_LogEventWithFieldsAndLevel( ILoggingTarget *iface, HSTRING name, ILoggingFields *fields, LoggingLevel level ) { return pfx##_LogEvent( iface, name ); } \
++    static HRESULT WINAPI pfx##_LogEventWithFieldsAndOptions( ILoggingTarget *iface, HSTRING name, ILoggingFields *fields, LoggingLevel level, ILoggingOptions *options ) { return pfx##_LogEvent( iface, name ); } \
++    static HRESULT WINAPI pfx##_StartActivity( ILoggingTarget *iface, HSTRING name, ILoggingActivity **value ) \
++    { \
++        impl_type *impl = impl_from_ILoggingTarget_##pfx( iface ); \
++        return activity_create( name, channel_of, value ); \
++    } \
++    static HRESULT WINAPI pfx##_StartActivityWithFields( ILoggingTarget *iface, HSTRING name, ILoggingFields *fields, ILoggingActivity **value ) { return pfx##_StartActivity( iface, name, value ); } \
++    static HRESULT WINAPI pfx##_StartActivityWithFieldsAndLevel( ILoggingTarget *iface, HSTRING name, ILoggingFields *fields, LoggingLevel level, ILoggingActivity **value ) { return pfx##_StartActivity( iface, name, value ); } \
++    static HRESULT WINAPI pfx##_StartActivityWithFieldsAndOptions( ILoggingTarget *iface, HSTRING name, ILoggingFields *fields, LoggingLevel level, ILoggingOptions *options, ILoggingActivity **value ) { return pfx##_StartActivity( iface, name, value ); } \
++    static const struct ILoggingTargetVtbl pfx##_vtbl = \
++    { \
++        pfx##_QueryInterface, \
++        pfx##_AddRef, \
++        pfx##_Release, \
++        pfx##_GetIids, \
++        pfx##_GetRuntimeClassName, \
++        pfx##_GetTrustLevel, \
++        pfx##_IsEnabled, \
++        pfx##_IsEnabledWithLevel, \
++        pfx##_IsEnabledWithLevelAndKeywords, \
++        pfx##_LogEvent, \
++        pfx##_LogEventWithFields, \
++        pfx##_LogEventWithFieldsAndLevel, \
++        pfx##_LogEventWithFieldsAndOptions, \
++        pfx##_StartActivity, \
++        pfx##_StartActivityWithFields, \
++        pfx##_StartActivityWithFieldsAndLevel, \
++        pfx##_StartActivityWithFieldsAndOptions, \
++    };
++
++struct channel
++{
++    ILoggingChannel ILoggingChannel_iface;
++    ILoggingChannel2 ILoggingChannel2_iface;
++    ILoggingTarget ILoggingTarget_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++    HSTRING name;
++    GUID id;
++};
++
++static inline struct channel *impl_from_ILoggingChannel( ILoggingChannel *iface )
++{
++    return CONTAINING_RECORD( iface, struct channel, ILoggingChannel_iface );
++}
++
++static HRESULT WINAPI channel_QueryInterface( ILoggingChannel *iface, REFIID iid, void **out )
++{
++    struct channel *impl = impl_from_ILoggingChannel( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILoggingChannel ))
++        *out = &impl->ILoggingChannel_iface;
++    else if (IsEqualGUID( iid, &IID_ILoggingChannel2 ))
++        *out = &impl->ILoggingChannel2_iface;
++    else if (IsEqualGUID( iid, &IID_ILoggingTarget ))
++        *out = &impl->ILoggingTarget_iface;
++    else if (IsEqualGUID( iid, &IID_IClosable ))
++        *out = &impl->IClosable_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    ILoggingChannel_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI channel_AddRef( ILoggingChannel *iface )
++{
++    return InterlockedIncrement( &impl_from_ILoggingChannel( iface )->ref );
++}
++
++static ULONG WINAPI channel_Release( ILoggingChannel *iface )
++{
++    struct channel *impl = impl_from_ILoggingChannel( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        WindowsDeleteString( impl->name );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI channel_GetIids( ILoggingChannel *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI channel_GetRuntimeClassName( ILoggingChannel *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Diagnostics.LoggingChannel";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI channel_GetTrustLevel( ILoggingChannel *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_get_Name( ILoggingChannel *iface, HSTRING *value )
++{
++    return WindowsDuplicateString( impl_from_ILoggingChannel( iface )->name, value );
++}
++
++static HRESULT WINAPI channel_get_Enabled( ILoggingChannel *iface, boolean *value )
++{
++    *value = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_get_Level( ILoggingChannel *iface, LoggingLevel *value )
++{
++    *value = LoggingLevel_Verbose;
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_LogMessage( ILoggingChannel *iface, HSTRING message )
++{
++    TRACE( "iface %p, message %s.\n", iface, debugstr_hstring( message ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_LogMessageWithLevel( ILoggingChannel *iface, HSTRING message, LoggingLevel level )
++{
++    return channel_LogMessage( iface, message );
++}
++
++static HRESULT WINAPI channel_LogValuePair( ILoggingChannel *iface, HSTRING name, INT32 number )
++{
++    TRACE( "iface %p, name %s, number %d.\n", iface, debugstr_hstring( name ), number );
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_LogValuePairWithLevel( ILoggingChannel *iface, HSTRING name, INT32 number, LoggingLevel level )
++{
++    return channel_LogValuePair( iface, name, number );
++}
++
++static HRESULT WINAPI channel_add_LoggingEnabled( ILoggingChannel *iface, ITypedEventHandler_ILoggingChannel_IInspectable *handler,
++                                                  EventRegistrationToken *token )
++{
++    /* it never happens */
++    if (!handler) return E_INVALIDARG;
++    token->value = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI channel_remove_LoggingEnabled( ILoggingChannel *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static const struct ILoggingChannelVtbl channel_vtbl =
++{
++    channel_QueryInterface,
++    channel_AddRef,
++    channel_Release,
++    channel_GetIids,
++    channel_GetRuntimeClassName,
++    channel_GetTrustLevel,
++    channel_get_Name,
++    channel_get_Enabled,
++    channel_get_Level,
++    channel_LogMessage,
++    channel_LogMessageWithLevel,
++    channel_LogValuePair,
++    channel_LogValuePairWithLevel,
++    channel_add_LoggingEnabled,
++    channel_remove_LoggingEnabled,
++};
++
++DEFINE_IINSPECTABLE( channel2, ILoggingChannel2, struct channel, ILoggingChannel_iface )
++
++static HRESULT WINAPI channel2_get_Id( ILoggingChannel2 *iface, GUID *value )
++{
++    *value = impl_from_ILoggingChannel2( iface )->id;
++    return S_OK;
++}
++
++static const struct ILoggingChannel2Vtbl channel2_vtbl =
++{
++    channel2_QueryInterface,
++    channel2_AddRef,
++    channel2_Release,
++    channel2_GetIids,
++    channel2_GetRuntimeClassName,
++    channel2_GetTrustLevel,
++    channel2_get_Id,
++};
++
++DEFINE_IINSPECTABLE_( channel_closable, IClosable, struct channel, impl_from_IClosable_channel, IClosable_iface, &impl->ILoggingChannel_iface )
++
++static HRESULT WINAPI channel_closable_Close( IClosable *iface )
++{
++    return S_OK;
++}
++
++static const struct IClosableVtbl channel_closable_vtbl =
++{
++    channel_closable_QueryInterface,
++    channel_closable_AddRef,
++    channel_closable_Release,
++    channel_closable_GetIids,
++    channel_closable_GetRuntimeClassName,
++    channel_closable_GetTrustLevel,
++    channel_closable_Close,
++};
++
++DEFINE_TARGET( channel_target, struct channel, ILoggingChannel_iface, &impl->ILoggingChannel_iface )
++
++static HRESULT channel_create( HSTRING name, const GUID *id, ILoggingChannel **out )
++{
++    struct channel *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (WindowsIsStringEmpty( name )) return E_INVALIDARG;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ILoggingChannel_iface.lpVtbl = &channel_vtbl;
++    impl->ILoggingChannel2_iface.lpVtbl = &channel2_vtbl;
++    impl->ILoggingTarget_iface.lpVtbl = &channel_target_vtbl;
++    impl->IClosable_iface.lpVtbl = &channel_closable_vtbl;
++    impl->ref = 1;
++    if (id) impl->id = *id;
++    else CoCreateGuid( &impl->id );
++    if (FAILED(hr = WindowsDuplicateString( name, &impl->name )))
++    {
++        free( impl );
++        return hr;
++    }
++    *out = &impl->ILoggingChannel_iface;
++    return S_OK;
++}
++
++struct activity
++{
++    ILoggingActivity ILoggingActivity_iface;
++    ILoggingActivity2 ILoggingActivity2_iface;
++    ILoggingTarget ILoggingTarget_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++    HSTRING name;
++    GUID id;
++    ILoggingChannel *channel;
++};
++
++static inline struct activity *impl_from_ILoggingActivity( ILoggingActivity *iface )
++{
++    return CONTAINING_RECORD( iface, struct activity, ILoggingActivity_iface );
++}
++
++static HRESULT WINAPI activity_QueryInterface( ILoggingActivity *iface, REFIID iid, void **out )
++{
++    struct activity *impl = impl_from_ILoggingActivity( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILoggingActivity ))
++        *out = &impl->ILoggingActivity_iface;
++    else if (IsEqualGUID( iid, &IID_ILoggingActivity2 ))
++        *out = &impl->ILoggingActivity2_iface;
++    else if (IsEqualGUID( iid, &IID_ILoggingTarget ))
++        *out = &impl->ILoggingTarget_iface;
++    else if (IsEqualGUID( iid, &IID_IClosable ))
++        *out = &impl->IClosable_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    ILoggingActivity_AddRef( iface );
++    return S_OK;
++}
++
++static ULONG WINAPI activity_AddRef( ILoggingActivity *iface )
++{
++    return InterlockedIncrement( &impl_from_ILoggingActivity( iface )->ref );
++}
++
++static ULONG WINAPI activity_Release( ILoggingActivity *iface )
++{
++    struct activity *impl = impl_from_ILoggingActivity( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        ILoggingChannel_Release( impl->channel );
++        WindowsDeleteString( impl->name );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI activity_GetIids( ILoggingActivity *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI activity_GetRuntimeClassName( ILoggingActivity *iface, HSTRING *name )
++{
++    static const WCHAR class_name[] = L"Windows.Foundation.Diagnostics.LoggingActivity";
++    return WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, name );
++}
++
++static HRESULT WINAPI activity_GetTrustLevel( ILoggingActivity *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI activity_get_Name( ILoggingActivity *iface, HSTRING *value )
++{
++    return WindowsDuplicateString( impl_from_ILoggingActivity( iface )->name, value );
++}
++
++static HRESULT WINAPI activity_get_Id( ILoggingActivity *iface, GUID *value )
++{
++    *value = impl_from_ILoggingActivity( iface )->id;
++    return S_OK;
++}
++
++static const struct ILoggingActivityVtbl activity_vtbl =
++{
++    activity_QueryInterface,
++    activity_AddRef,
++    activity_Release,
++    activity_GetIids,
++    activity_GetRuntimeClassName,
++    activity_GetTrustLevel,
++    activity_get_Name,
++    activity_get_Id,
++};
++
++DEFINE_IINSPECTABLE( activity2, ILoggingActivity2, struct activity, ILoggingActivity_iface )
++
++static HRESULT WINAPI activity2_get_Channel( ILoggingActivity2 *iface, ILoggingChannel **value )
++{
++    ILoggingChannel_AddRef( (*value = impl_from_ILoggingActivity2( iface )->channel) );
++    return S_OK;
++}
++
++static HRESULT WINAPI activity2_StopActivity( ILoggingActivity2 *iface, HSTRING name )
++{
++    TRACE( "iface %p, name %s.\n", iface, debugstr_hstring( name ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI activity2_StopActivityWithFields( ILoggingActivity2 *iface, HSTRING name, ILoggingFields *fields )
++{
++    return activity2_StopActivity( iface, name );
++}
++
++static HRESULT WINAPI activity2_StopActivityWithFieldsAndOptions( ILoggingActivity2 *iface, HSTRING name, ILoggingFields *fields,
++                                                                  ILoggingOptions *options )
++{
++    return activity2_StopActivity( iface, name );
++}
++
++static const struct ILoggingActivity2Vtbl activity2_vtbl =
++{
++    activity2_QueryInterface,
++    activity2_AddRef,
++    activity2_Release,
++    activity2_GetIids,
++    activity2_GetRuntimeClassName,
++    activity2_GetTrustLevel,
++    activity2_get_Channel,
++    activity2_StopActivity,
++    activity2_StopActivityWithFields,
++    activity2_StopActivityWithFieldsAndOptions,
++};
++
++DEFINE_IINSPECTABLE_( activity_closable, IClosable, struct activity, impl_from_IClosable_activity, IClosable_iface, &impl->ILoggingActivity_iface )
++
++static HRESULT WINAPI activity_closable_Close( IClosable *iface )
++{
++    return S_OK;
++}
++
++static const struct IClosableVtbl activity_closable_vtbl =
++{
++    activity_closable_QueryInterface,
++    activity_closable_AddRef,
++    activity_closable_Release,
++    activity_closable_GetIids,
++    activity_closable_GetRuntimeClassName,
++    activity_closable_GetTrustLevel,
++    activity_closable_Close,
++};
++
++DEFINE_TARGET( activity_target, struct activity, ILoggingActivity_iface, impl->channel )
++
++static HRESULT activity_create( HSTRING name, ILoggingChannel *channel, ILoggingActivity **out )
++{
++    struct activity *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (WindowsIsStringEmpty( name ) || !channel) return E_INVALIDARG;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ILoggingActivity_iface.lpVtbl = &activity_vtbl;
++    impl->ILoggingActivity2_iface.lpVtbl = &activity2_vtbl;
++    impl->ILoggingTarget_iface.lpVtbl = &activity_target_vtbl;
++    impl->IClosable_iface.lpVtbl = &activity_closable_vtbl;
++    impl->ref = 1;
++    CoCreateGuid( &impl->id );
++    if (FAILED(hr = WindowsDuplicateString( name, &impl->name )))
++    {
++        free( impl );
++        return hr;
++    }
++    ILoggingChannel_AddRef( (impl->channel = channel) );
++    *out = &impl->ILoggingActivity_iface;
++    return S_OK;
++}
++
++static HRESULT options_create( INT64 keywords, ILoggingOptions **out )
++{
++    struct options *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ILoggingOptions_iface.lpVtbl = &options_vtbl;
++    impl->ref = 1;
++    impl->keywords = keywords;
++    *out = &impl->ILoggingOptions_iface;
++    return S_OK;
++}
++
++static HRESULT channel_options_create( const GUID *group, ILoggingChannelOptions **out )
++{
++    struct channel_options *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ILoggingChannelOptions_iface.lpVtbl = &channel_options_vtbl;
++    impl->ref = 1;
++    impl->group = *group;
++    *out = &impl->ILoggingChannelOptions_iface;
++    return S_OK;
++}
++
++static HRESULT fields_create( ILoggingFields **out )
++{
++    struct fields *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ILoggingFields_iface.lpVtbl = &fields_vtbl;
++    impl->ref = 1;
++    *out = &impl->ILoggingFields_iface;
++    return S_OK;
++}
++
++enum factory_kind { FACTORY_CHANNEL, FACTORY_CHANNEL_OPTIONS, FACTORY_ACTIVITY, FACTORY_OPTIONS, FACTORY_FIELDS };
++
++struct logging_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    ILoggingChannelFactory ILoggingChannelFactory_iface;
++    ILoggingChannelFactory2 ILoggingChannelFactory2_iface;
++    ILoggingChannelOptionsFactory ILoggingChannelOptionsFactory_iface;
++    ILoggingActivityFactory ILoggingActivityFactory_iface;
++    ILoggingOptionsFactory ILoggingOptionsFactory_iface;
++    const WCHAR *class_name;
++};
++
++static inline struct logging_factory *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct logging_factory, IActivationFactory_iface );
++}
++
++static struct logging_factory factories[5];
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct logging_factory *impl = impl_from_IActivationFactory( iface );
++    enum factory_kind kind = impl - factories;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (kind == FACTORY_CHANNEL && IsEqualGUID( iid, &IID_ILoggingChannelFactory ))
++        *out = &impl->ILoggingChannelFactory_iface;
++    else if (kind == FACTORY_CHANNEL && IsEqualGUID( iid, &IID_ILoggingChannelFactory2 ))
++        *out = &impl->ILoggingChannelFactory2_iface;
++    else if (kind == FACTORY_CHANNEL_OPTIONS && IsEqualGUID( iid, &IID_ILoggingChannelOptionsFactory ))
++        *out = &impl->ILoggingChannelOptionsFactory_iface;
++    else if (kind == FACTORY_ACTIVITY && IsEqualGUID( iid, &IID_ILoggingActivityFactory ))
++        *out = &impl->ILoggingActivityFactory_iface;
++    else if (kind == FACTORY_OPTIONS && IsEqualGUID( iid, &IID_ILoggingOptionsFactory ))
++        *out = &impl->ILoggingOptionsFactory_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface ) { return 2; }
++static ULONG WINAPI factory_Release( IActivationFactory *iface ) { return 1; }
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    const WCHAR *class_name = impl_from_IActivationFactory( iface )->class_name;
++    return WindowsCreateString( class_name, wcslen( class_name ), name );
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    static const GUID no_group;
++
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    switch (impl_from_IActivationFactory( iface ) - factories)
++    {
++    case FACTORY_CHANNEL_OPTIONS: return channel_options_create( &no_group, (ILoggingChannelOptions **)instance );
++    case FACTORY_OPTIONS: return options_create( 0, (ILoggingOptions **)instance );
++    case FACTORY_FIELDS: return fields_create( (ILoggingFields **)instance );
++    }
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( channel_factory, ILoggingChannelFactory, struct logging_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI channel_factory_Create( ILoggingChannelFactory *iface, HSTRING name, ILoggingChannel **value )
++{
++    return channel_create( name, NULL, value );
++}
++
++static const struct ILoggingChannelFactoryVtbl channel_factory_vtbl =
++{
++    channel_factory_QueryInterface,
++    channel_factory_AddRef,
++    channel_factory_Release,
++    channel_factory_GetIids,
++    channel_factory_GetRuntimeClassName,
++    channel_factory_GetTrustLevel,
++    channel_factory_Create,
++};
++
++DEFINE_IINSPECTABLE( channel_factory2, ILoggingChannelFactory2, struct logging_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI channel_factory2_CreateWithOptions( ILoggingChannelFactory2 *iface, HSTRING name, ILoggingChannelOptions *options, ILoggingChannel **value )
++{
++    return channel_create( name, NULL, value );
++}
++
++static HRESULT WINAPI channel_factory2_CreateWithOptionsAndId( ILoggingChannelFactory2 *iface, HSTRING name, ILoggingChannelOptions *options, GUID id, ILoggingChannel **value )
++{
++    return channel_create( name, &id, value );
++}
++
++static const struct ILoggingChannelFactory2Vtbl channel_factory2_vtbl =
++{
++    channel_factory2_QueryInterface,
++    channel_factory2_AddRef,
++    channel_factory2_Release,
++    channel_factory2_GetIids,
++    channel_factory2_GetRuntimeClassName,
++    channel_factory2_GetTrustLevel,
++    channel_factory2_CreateWithOptions,
++    channel_factory2_CreateWithOptionsAndId,
++};
++
++DEFINE_IINSPECTABLE( channel_options_factory, ILoggingChannelOptionsFactory, struct logging_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI channel_options_factory_Create( ILoggingChannelOptionsFactory *iface, GUID group, ILoggingChannelOptions **value )
++{
++    return channel_options_create( &group, value );
++}
++
++static const struct ILoggingChannelOptionsFactoryVtbl channel_options_factory_vtbl =
++{
++    channel_options_factory_QueryInterface,
++    channel_options_factory_AddRef,
++    channel_options_factory_Release,
++    channel_options_factory_GetIids,
++    channel_options_factory_GetRuntimeClassName,
++    channel_options_factory_GetTrustLevel,
++    channel_options_factory_Create,
++};
++
++DEFINE_IINSPECTABLE( activity_factory, ILoggingActivityFactory, struct logging_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI activity_factory_CreateLoggingActivity( ILoggingActivityFactory *iface, HSTRING name, ILoggingChannel *channel, ILoggingActivity **value )
++{
++    return activity_create( name, channel, value );
++}
++
++static HRESULT WINAPI activity_factory_CreateLoggingActivityWithLevel( ILoggingActivityFactory *iface, HSTRING name, ILoggingChannel *channel, LoggingLevel level, ILoggingActivity **value )
++{
++    return activity_create( name, channel, value );
++}
++
++static const struct ILoggingActivityFactoryVtbl activity_factory_vtbl =
++{
++    activity_factory_QueryInterface,
++    activity_factory_AddRef,
++    activity_factory_Release,
++    activity_factory_GetIids,
++    activity_factory_GetRuntimeClassName,
++    activity_factory_GetTrustLevel,
++    activity_factory_CreateLoggingActivity,
++    activity_factory_CreateLoggingActivityWithLevel,
++};
++
++DEFINE_IINSPECTABLE( options_factory, ILoggingOptionsFactory, struct logging_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI options_factory_CreateWithKeywords( ILoggingOptionsFactory *iface, INT64 keywords, ILoggingOptions **value )
++{
++    return options_create( keywords, value );
++}
++
++static const struct ILoggingOptionsFactoryVtbl options_factory_vtbl =
++{
++    options_factory_QueryInterface,
++    options_factory_AddRef,
++    options_factory_Release,
++    options_factory_GetIids,
++    options_factory_GetRuntimeClassName,
++    options_factory_GetTrustLevel,
++    options_factory_CreateWithKeywords,
++};
++
++static struct logging_factory factories[] =
++{
++#define FACTORY( name ) {{&factory_vtbl}, {&channel_factory_vtbl}, {&channel_factory2_vtbl}, {&channel_options_factory_vtbl}, \
++                         {&activity_factory_vtbl}, {&options_factory_vtbl}, L"Windows.Foundation.Diagnostics." name}
++    FACTORY( L"LoggingChannel" ),
++    FACTORY( L"LoggingChannelOptions" ),
++    FACTORY( L"LoggingActivity" ),
++    FACTORY( L"LoggingOptions" ),
++    FACTORY( L"LoggingFields" ),
++#undef FACTORY
++};
++
++IActivationFactory *logging_factory_of( const WCHAR *class_name )
++{
++    UINT i;
++
++    for (i = 0; i < ARRAY_SIZE(factories); i++)
++        if (!wcscmp( factories[i].class_name, class_name )) return &factories[i].IActivationFactory_iface;
++    return NULL;
++}
+diff --git a/dlls/wintypes/main.c b/dlls/wintypes/main.c
+index 515ac2c..3bed8d0 100644
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -1865,12 +1865,17 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+         IActivationFactory_AddRef((*factory = &api_information_statics.IActivationFactory_iface));
+     if (!wcscmp(buffer, L"Windows.Foundation.PropertyValue"))
+         IActivationFactory_AddRef((*factory = &property_value_statics.IActivationFactory_iface));
+-    if (!wcscmp(buffer, L"Windows.Foundation.Collections.PropertySet"))
++    if (!wcscmp(buffer, L"Windows.Foundation.Deferral"))
++        IActivationFactory_AddRef((*factory = deferral_factory));
++    /* a ValueSet only refuses what cannot be written down */
++    if (!wcscmp(buffer, L"Windows.Foundation.Collections.PropertySet") || !wcscmp(buffer, L"Windows.Foundation.Collections.ValueSet"))
+         IActivationFactory_AddRef((*factory = property_set_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.Buffer"))
+         IActivationFactory_AddRef((*factory = buffer_activation_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.DataWriter"))
+         IActivationFactory_AddRef((*factory = data_writer_activation_factory));
++    if (!*factory && (*factory = logging_factory_of(buffer)))
++        IActivationFactory_AddRef(*factory);
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/wintypes/private.h b/dlls/wintypes/private.h
+index 901b651..d0ad786 100644
+--- a/dlls/wintypes/private.h
++++ b/dlls/wintypes/private.h
+@@ -53,6 +53,9 @@ extern HRESULT multi_threaded_map_create( const struct map_iids *iids, IInspecta
+ extern IActivationFactory *data_writer_activation_factory;
+ extern IActivationFactory *buffer_activation_factory;
+ extern IActivationFactory *property_set_factory;
++extern IActivationFactory *logging_factory_of( const WCHAR *class_name );
++extern IActivationFactory *deferral_factory;
++extern IActivationFactory *logging_factory_of( const WCHAR *class_name );
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 227102f..d06dc08 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1041,6 +1041,7 @@ SOURCES = \
+ 	windows.devices.radios.idl \
+ 	windows.devices.usb.idl \
+ 	windows.foundation.collections.idl \
++	windows.foundation.diagnostics.idl \
+ 	windows.foundation.idl \
+ 	windows.foundation.metadata.idl \
+ 	windows.foundation.numerics.idl \
+diff --git a/include/windows.foundation.diagnostics.idl b/include/windows.foundation.diagnostics.idl
+new file mode 100644
+index 0000000..917fd64
+--- /dev/null
++++ b/include/windows.foundation.diagnostics.idl
+@@ -0,0 +1,444 @@
++/*
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows {
++    namespace Foundation {
++        namespace Diagnostics {
++            typedef enum LoggingLevel LoggingLevel;
++            typedef enum LoggingOpcode LoggingOpcode;
++            typedef enum LoggingFieldFormat LoggingFieldFormat;
++            interface ILoggingTarget;
++            interface ILoggingChannel;
++            interface ILoggingChannel2;
++            interface ILoggingChannelFactory;
++            interface ILoggingChannelFactory2;
++            interface ILoggingChannelOptions;
++            interface ILoggingChannelOptionsFactory;
++            interface ILoggingActivity;
++            interface ILoggingActivity2;
++            interface ILoggingActivityFactory;
++            interface ILoggingOptions;
++            interface ILoggingOptionsFactory;
++            interface ILoggingFields;
++            runtimeclass LoggingChannel;
++            runtimeclass LoggingChannelOptions;
++            runtimeclass LoggingActivity;
++            runtimeclass LoggingOptions;
++            runtimeclass LoggingFields;
++        }
++    }
++}
++
++namespace Windows.Foundation.Diagnostics {
++    declare {
++        interface Windows.Foundation.TypedEventHandler<Windows.Foundation.Diagnostics.ILoggingChannel *, IInspectable *>;
++    }
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum LoggingLevel
++    {
++        Verbose         = 0,
++        Information     = 1,
++        Warning         = 2,
++        Error           = 3,
++        Critical        = 4
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum LoggingOpcode
++    {
++        Info            = 0,
++        Start           = 1,
++        Stop            = 2,
++        Reply           = 6,
++        Resume          = 7,
++        Suspend         = 8,
++        Send            = 9
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum LoggingFieldFormat
++    {
++        Default         = 0,
++        Hidden          = 1,
++        String          = 2,
++        Boolean         = 3,
++        Hexadecimal     = 4,
++        ProcessId       = 5,
++        ThreadId        = 6,
++        Port            = 7,
++        Ipv4Address     = 8,
++        Ipv6Address     = 9,
++        SocketAddress   = 10,
++        Xml             = 11,
++        Json            = 12,
++        Win32Error      = 13,
++        NTStatus        = 14,
++        HResult         = 15,
++        FileTime        = 16,
++        Signed          = 17,
++        Unsigned        = 18
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(65f16c35-e388-4e26-b17a-f51cd3a83916)
++    ]
++    interface ILoggingTarget : IInspectable
++    {
++        [overload("IsEnabled")] HRESULT IsEnabled([out, retval] boolean *value);
++        [overload("IsEnabled")] HRESULT IsEnabledWithLevel([in] Windows.Foundation.Diagnostics.LoggingLevel level, [out, retval] boolean *value);
++        [overload("IsEnabled")] HRESULT IsEnabledWithLevelAndKeywords([in] Windows.Foundation.Diagnostics.LoggingLevel level, [in] INT64 keywords, [out, retval] boolean *value);
++        [overload("LogEvent")] HRESULT LogEvent([in] HSTRING name);
++        [overload("LogEvent")] HRESULT LogEventWithFields([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields);
++        [overload("LogEvent")] HRESULT LogEventWithFieldsAndLevel([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields, [in] Windows.Foundation.Diagnostics.LoggingLevel level);
++        [overload("LogEvent")] HRESULT LogEventWithFieldsAndOptions([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields, [in] Windows.Foundation.Diagnostics.LoggingLevel level, [in] Windows.Foundation.Diagnostics.LoggingOptions *options);
++        [overload("StartActivity")] HRESULT StartActivity([in] HSTRING name, [out, retval] Windows.Foundation.Diagnostics.LoggingActivity **value);
++        [overload("StartActivity")] HRESULT StartActivityWithFields([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields, [out, retval] Windows.Foundation.Diagnostics.LoggingActivity **value);
++        [overload("StartActivity")] HRESULT StartActivityWithFieldsAndLevel([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields, [in] Windows.Foundation.Diagnostics.LoggingLevel level, [out, retval] Windows.Foundation.Diagnostics.LoggingActivity **value);
++        [overload("StartActivity")] HRESULT StartActivityWithFieldsAndOptions([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields, [in] Windows.Foundation.Diagnostics.LoggingLevel level, [in] Windows.Foundation.Diagnostics.LoggingOptions *options, [out, retval] Windows.Foundation.Diagnostics.LoggingActivity **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(e9a50343-11d7-4f01-b5ca-cf495278c0a8)
++    ]
++    interface ILoggingChannel : IInspectable
++        requires
++            Windows.Foundation.IClosable
++    {
++        [propget] HRESULT Name([out, retval] HSTRING *value);
++        [propget] HRESULT Enabled([out, retval] boolean *value);
++        [propget] HRESULT Level([out, retval] Windows.Foundation.Diagnostics.LoggingLevel *value);
++        [overload("LogMessage")] HRESULT LogMessage([in] HSTRING message);
++        [overload("LogMessage")] HRESULT LogMessageWithLevel([in] HSTRING message, [in] Windows.Foundation.Diagnostics.LoggingLevel level);
++        [overload("LogValuePair")] HRESULT LogValuePair([in] HSTRING name, [in] INT32 number);
++        [overload("LogValuePair")] HRESULT LogValuePairWithLevel([in] HSTRING name, [in] INT32 number, [in] Windows.Foundation.Diagnostics.LoggingLevel level);
++        [eventadd] HRESULT LoggingEnabled([in] Windows.Foundation.TypedEventHandler<Windows.Foundation.Diagnostics.ILoggingChannel *, IInspectable *> *handler, [out, retval] EventRegistrationToken *token);
++        [eventremove] HRESULT LoggingEnabled([in] EventRegistrationToken token);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingChannel),
++        uuid(9f4c3cf3-0bac-45a5-9e33-baf3f3a246a5)
++    ]
++    interface ILoggingChannel2 : IInspectable
++    {
++        [propget] HRESULT Id([out, retval] GUID *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingChannel),
++        uuid(4edc5b9c-af80-4a9b-b0dc-398f9ae5207b)
++    ]
++    interface ILoggingChannelFactory : IInspectable
++    {
++        HRESULT Create([in] HSTRING name, [out, retval] Windows.Foundation.Diagnostics.LoggingChannel **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingChannel),
++        uuid(4c6ef5dd-3b27-4dc9-99f0-299c6e4603a1)
++    ]
++    interface ILoggingChannelFactory2 : IInspectable
++    {
++        HRESULT CreateWithOptions([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingChannelOptions *options, [out, retval] Windows.Foundation.Diagnostics.LoggingChannel **value);
++        HRESULT CreateWithOptionsAndId([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingChannelOptions *options, [in] GUID id, [out, retval] Windows.Foundation.Diagnostics.LoggingChannel **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingChannelOptions),
++        uuid(c3e847ff-0ebb-4a53-8c54-dec24926cb2c)
++    ]
++    interface ILoggingChannelOptions : IInspectable
++    {
++        [propget] HRESULT Group([out, retval] GUID *value);
++        [propput] HRESULT Group([in] GUID value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingChannelOptions),
++        uuid(a93151da-7faf-4191-8755-5e86dc65d896)
++    ]
++    interface ILoggingChannelOptionsFactory : IInspectable
++    {
++        HRESULT Create([in] GUID group, [out, retval] Windows.Foundation.Diagnostics.LoggingChannelOptions **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingActivity),
++        uuid(bc032941-b766-4cb5-9848-97ac6ba6d60c)
++    ]
++    interface ILoggingActivity : IInspectable
++    {
++        [propget] HRESULT Name([out, retval] HSTRING *value);
++        [propget] HRESULT Id([out, retval] GUID *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingActivity),
++        uuid(26c29808-6322-456a-af82-80c8642f178b)
++    ]
++    interface ILoggingActivity2 : IInspectable
++    {
++        [propget] HRESULT Channel([out, retval] Windows.Foundation.Diagnostics.LoggingChannel **value);
++        [overload("StopActivity")] HRESULT StopActivity([in] HSTRING name);
++        [overload("StopActivity")] HRESULT StopActivityWithFields([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields);
++        [overload("StopActivity")] HRESULT StopActivityWithFieldsAndOptions([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFields *fields, [in] Windows.Foundation.Diagnostics.LoggingOptions *options);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingActivity),
++        uuid(6b33b483-e10a-4c58-97d5-10fb451074fb)
++    ]
++    interface ILoggingActivityFactory : IInspectable
++    {
++        HRESULT CreateLoggingActivity([in] HSTRING name, [in] Windows.Foundation.Diagnostics.ILoggingChannel *channel, [out, retval] Windows.Foundation.Diagnostics.LoggingActivity **value);
++        HRESULT CreateLoggingActivityWithLevel([in] HSTRING name, [in] Windows.Foundation.Diagnostics.ILoggingChannel *channel, [in] Windows.Foundation.Diagnostics.LoggingLevel level, [out, retval] Windows.Foundation.Diagnostics.LoggingActivity **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingOptions),
++        uuid(90bc7850-0192-4f5d-ac26-006adaca12d8)
++    ]
++    interface ILoggingOptions : IInspectable
++    {
++        [propget] HRESULT Keywords([out, retval] INT64 *value);
++        [propput] HRESULT Keywords([in] INT64 value);
++        [propget] HRESULT Tags([out, retval] INT32 *value);
++        [propput] HRESULT Tags([in] INT32 value);
++        [propget] HRESULT Task([out, retval] INT16 *value);
++        [propput] HRESULT Task([in] INT16 value);
++        [propget] HRESULT Opcode([out, retval] Windows.Foundation.Diagnostics.LoggingOpcode *value);
++        [propput] HRESULT Opcode([in] Windows.Foundation.Diagnostics.LoggingOpcode value);
++        [propget] HRESULT ActivityId([out, retval] GUID *value);
++        [propput] HRESULT ActivityId([in] GUID value);
++        [propget] HRESULT RelatedActivityId([out, retval] GUID *value);
++        [propput] HRESULT RelatedActivityId([in] GUID value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingOptions),
++        uuid(d713c6cb-98ab-464b-9f22-a3268478368a)
++    ]
++    interface ILoggingOptionsFactory : IInspectable
++    {
++        HRESULT CreateWithKeywords([in] INT64 keywords, [out, retval] Windows.Foundation.Diagnostics.LoggingOptions **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Foundation.Diagnostics.LoggingFields),
++        uuid(d7f6b7af-762d-4579-83bd-52c23bc333bc)
++    ]
++    interface ILoggingFields : IInspectable
++    {
++        HRESULT Clear();
++        [overload("BeginStruct")] HRESULT BeginStruct([in] HSTRING name);
++        [overload("BeginStruct")] HRESULT BeginStructWithTags([in] HSTRING name, [in] INT32 tags);
++        HRESULT EndStruct();
++        [overload("AddEmpty")] HRESULT AddEmpty([in] HSTRING name);
++        [overload("AddEmpty")] HRESULT AddEmptyWithFormat([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddEmpty")] HRESULT AddEmptyWithFormatAndTags([in] HSTRING name, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt8")] HRESULT AddUInt8([in] HSTRING name, [in] BYTE value);
++        [overload("AddUInt8")] HRESULT AddUInt8WithFormat([in] HSTRING name, [in] BYTE value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt8")] HRESULT AddUInt8WithFormatAndTags([in] HSTRING name, [in] BYTE value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt8Array")] HRESULT AddUInt8Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] BYTE *value);
++        [overload("AddUInt8Array")] HRESULT AddUInt8ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] BYTE *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt8Array")] HRESULT AddUInt8ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] BYTE *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddInt16")] HRESULT AddInt16([in] HSTRING name, [in] INT16 value);
++        [overload("AddInt16")] HRESULT AddInt16WithFormat([in] HSTRING name, [in] INT16 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddInt16")] HRESULT AddInt16WithFormatAndTags([in] HSTRING name, [in] INT16 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddInt16Array")] HRESULT AddInt16Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT16 *value);
++        [overload("AddInt16Array")] HRESULT AddInt16ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT16 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddInt16Array")] HRESULT AddInt16ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT16 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt16")] HRESULT AddUInt16([in] HSTRING name, [in] UINT16 value);
++        [overload("AddUInt16")] HRESULT AddUInt16WithFormat([in] HSTRING name, [in] UINT16 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt16")] HRESULT AddUInt16WithFormatAndTags([in] HSTRING name, [in] UINT16 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt16Array")] HRESULT AddUInt16Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT16 *value);
++        [overload("AddUInt16Array")] HRESULT AddUInt16ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT16 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt16Array")] HRESULT AddUInt16ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT16 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddInt32")] HRESULT AddInt32([in] HSTRING name, [in] INT32 value);
++        [overload("AddInt32")] HRESULT AddInt32WithFormat([in] HSTRING name, [in] INT32 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddInt32")] HRESULT AddInt32WithFormatAndTags([in] HSTRING name, [in] INT32 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddInt32Array")] HRESULT AddInt32Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT32 *value);
++        [overload("AddInt32Array")] HRESULT AddInt32ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT32 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddInt32Array")] HRESULT AddInt32ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT32 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt32")] HRESULT AddUInt32([in] HSTRING name, [in] UINT32 value);
++        [overload("AddUInt32")] HRESULT AddUInt32WithFormat([in] HSTRING name, [in] UINT32 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt32")] HRESULT AddUInt32WithFormatAndTags([in] HSTRING name, [in] UINT32 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt32Array")] HRESULT AddUInt32Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT32 *value);
++        [overload("AddUInt32Array")] HRESULT AddUInt32ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT32 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt32Array")] HRESULT AddUInt32ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT32 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddInt64")] HRESULT AddInt64([in] HSTRING name, [in] INT64 value);
++        [overload("AddInt64")] HRESULT AddInt64WithFormat([in] HSTRING name, [in] INT64 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddInt64")] HRESULT AddInt64WithFormatAndTags([in] HSTRING name, [in] INT64 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddInt64Array")] HRESULT AddInt64Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT64 *value);
++        [overload("AddInt64Array")] HRESULT AddInt64ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT64 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddInt64Array")] HRESULT AddInt64ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] INT64 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt64")] HRESULT AddUInt64([in] HSTRING name, [in] UINT64 value);
++        [overload("AddUInt64")] HRESULT AddUInt64WithFormat([in] HSTRING name, [in] UINT64 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt64")] HRESULT AddUInt64WithFormatAndTags([in] HSTRING name, [in] UINT64 value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddUInt64Array")] HRESULT AddUInt64Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT64 *value);
++        [overload("AddUInt64Array")] HRESULT AddUInt64ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT64 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddUInt64Array")] HRESULT AddUInt64ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] UINT64 *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddSingle")] HRESULT AddSingle([in] HSTRING name, [in] FLOAT value);
++        [overload("AddSingle")] HRESULT AddSingleWithFormat([in] HSTRING name, [in] FLOAT value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddSingle")] HRESULT AddSingleWithFormatAndTags([in] HSTRING name, [in] FLOAT value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddSingleArray")] HRESULT AddSingleArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] FLOAT *value);
++        [overload("AddSingleArray")] HRESULT AddSingleArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] FLOAT *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddSingleArray")] HRESULT AddSingleArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] FLOAT *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddDouble")] HRESULT AddDouble([in] HSTRING name, [in] DOUBLE value);
++        [overload("AddDouble")] HRESULT AddDoubleWithFormat([in] HSTRING name, [in] DOUBLE value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddDouble")] HRESULT AddDoubleWithFormatAndTags([in] HSTRING name, [in] DOUBLE value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddDoubleArray")] HRESULT AddDoubleArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] DOUBLE *value);
++        [overload("AddDoubleArray")] HRESULT AddDoubleArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] DOUBLE *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddDoubleArray")] HRESULT AddDoubleArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] DOUBLE *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddChar16")] HRESULT AddChar16([in] HSTRING name, [in] WCHAR value);
++        [overload("AddChar16")] HRESULT AddChar16WithFormat([in] HSTRING name, [in] WCHAR value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddChar16")] HRESULT AddChar16WithFormatAndTags([in] HSTRING name, [in] WCHAR value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddChar16Array")] HRESULT AddChar16Array([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] WCHAR *value);
++        [overload("AddChar16Array")] HRESULT AddChar16ArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] WCHAR *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddChar16Array")] HRESULT AddChar16ArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] WCHAR *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddBoolean")] HRESULT AddBoolean([in] HSTRING name, [in] boolean value);
++        [overload("AddBoolean")] HRESULT AddBooleanWithFormat([in] HSTRING name, [in] boolean value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddBoolean")] HRESULT AddBooleanWithFormatAndTags([in] HSTRING name, [in] boolean value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddBooleanArray")] HRESULT AddBooleanArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] boolean *value);
++        [overload("AddBooleanArray")] HRESULT AddBooleanArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] boolean *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddBooleanArray")] HRESULT AddBooleanArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] boolean *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddString")] HRESULT AddString([in] HSTRING name, [in] HSTRING value);
++        [overload("AddString")] HRESULT AddStringWithFormat([in] HSTRING name, [in] HSTRING value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddString")] HRESULT AddStringWithFormatAndTags([in] HSTRING name, [in] HSTRING value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddStringArray")] HRESULT AddStringArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] HSTRING *value);
++        [overload("AddStringArray")] HRESULT AddStringArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] HSTRING *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddStringArray")] HRESULT AddStringArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] HSTRING *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddGuid")] HRESULT AddGuid([in] HSTRING name, [in] GUID value);
++        [overload("AddGuid")] HRESULT AddGuidWithFormat([in] HSTRING name, [in] GUID value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddGuid")] HRESULT AddGuidWithFormatAndTags([in] HSTRING name, [in] GUID value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddGuidArray")] HRESULT AddGuidArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] GUID *value);
++        [overload("AddGuidArray")] HRESULT AddGuidArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] GUID *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddGuidArray")] HRESULT AddGuidArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] GUID *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddDateTime")] HRESULT AddDateTime([in] HSTRING name, [in] Windows.Foundation.DateTime value);
++        [overload("AddDateTime")] HRESULT AddDateTimeWithFormat([in] HSTRING name, [in] Windows.Foundation.DateTime value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddDateTime")] HRESULT AddDateTimeWithFormatAndTags([in] HSTRING name, [in] Windows.Foundation.DateTime value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddDateTimeArray")] HRESULT AddDateTimeArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.DateTime *value);
++        [overload("AddDateTimeArray")] HRESULT AddDateTimeArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.DateTime *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddDateTimeArray")] HRESULT AddDateTimeArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.DateTime *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddTimeSpan")] HRESULT AddTimeSpan([in] HSTRING name, [in] Windows.Foundation.TimeSpan value);
++        [overload("AddTimeSpan")] HRESULT AddTimeSpanWithFormat([in] HSTRING name, [in] Windows.Foundation.TimeSpan value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddTimeSpan")] HRESULT AddTimeSpanWithFormatAndTags([in] HSTRING name, [in] Windows.Foundation.TimeSpan value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddTimeSpanArray")] HRESULT AddTimeSpanArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.TimeSpan *value);
++        [overload("AddTimeSpanArray")] HRESULT AddTimeSpanArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.TimeSpan *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddTimeSpanArray")] HRESULT AddTimeSpanArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.TimeSpan *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddPoint")] HRESULT AddPoint([in] HSTRING name, [in] Windows.Foundation.Point value);
++        [overload("AddPoint")] HRESULT AddPointWithFormat([in] HSTRING name, [in] Windows.Foundation.Point value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddPoint")] HRESULT AddPointWithFormatAndTags([in] HSTRING name, [in] Windows.Foundation.Point value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddPointArray")] HRESULT AddPointArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Point *value);
++        [overload("AddPointArray")] HRESULT AddPointArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Point *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddPointArray")] HRESULT AddPointArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Point *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddSize")] HRESULT AddSize([in] HSTRING name, [in] Windows.Foundation.Size value);
++        [overload("AddSize")] HRESULT AddSizeWithFormat([in] HSTRING name, [in] Windows.Foundation.Size value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddSize")] HRESULT AddSizeWithFormatAndTags([in] HSTRING name, [in] Windows.Foundation.Size value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddSizeArray")] HRESULT AddSizeArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Size *value);
++        [overload("AddSizeArray")] HRESULT AddSizeArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Size *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddSizeArray")] HRESULT AddSizeArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Size *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddRect")] HRESULT AddRect([in] HSTRING name, [in] Windows.Foundation.Rect value);
++        [overload("AddRect")] HRESULT AddRectWithFormat([in] HSTRING name, [in] Windows.Foundation.Rect value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddRect")] HRESULT AddRectWithFormatAndTags([in] HSTRING name, [in] Windows.Foundation.Rect value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++        [overload("AddRectArray")] HRESULT AddRectArray([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Rect *value);
++        [overload("AddRectArray")] HRESULT AddRectArrayWithFormat([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Rect *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format);
++        [overload("AddRectArray")] HRESULT AddRectArrayWithFormatAndTags([in] HSTRING name, [in] UINT32 count, [in, size_is(count)] Windows.Foundation.Rect *value, [in] Windows.Foundation.Diagnostics.LoggingFieldFormat format, [in] INT32 tags);
++    }
++
++    [
++        activatable(Windows.Foundation.Diagnostics.ILoggingChannelFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        activatable(Windows.Foundation.Diagnostics.ILoggingChannelFactory2, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass LoggingChannel
++    {
++        [default] interface Windows.Foundation.Diagnostics.ILoggingChannel;
++        interface Windows.Foundation.Diagnostics.ILoggingChannel2;
++        interface Windows.Foundation.Diagnostics.ILoggingTarget;
++        interface Windows.Foundation.IClosable;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        activatable(Windows.Foundation.Diagnostics.ILoggingChannelOptionsFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass LoggingChannelOptions
++    {
++        [default] interface Windows.Foundation.Diagnostics.ILoggingChannelOptions;
++    }
++
++    [
++        activatable(Windows.Foundation.Diagnostics.ILoggingActivityFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass LoggingActivity
++    {
++        [default] interface Windows.Foundation.Diagnostics.ILoggingActivity;
++        interface Windows.Foundation.Diagnostics.ILoggingActivity2;
++        interface Windows.Foundation.Diagnostics.ILoggingTarget;
++        interface Windows.Foundation.IClosable;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        activatable(Windows.Foundation.Diagnostics.ILoggingOptionsFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass LoggingOptions
++    {
++        [default] interface Windows.Foundation.Diagnostics.ILoggingOptions;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass LoggingFields
++    {
++        [default] interface Windows.Foundation.Diagnostics.ILoggingFields;
++    }
++}
