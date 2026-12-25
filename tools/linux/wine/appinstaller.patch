@@ -1,0 +1,1334 @@
+appinstaller
+
+A program of our own that installs application packages: .msix, .appx and
+their bundles. It puts them in "Program Files\WindowsApps", in the Start menu
+and in the list of installed programs, and takes them away again. Windows
+does it with a service and gives the programs an identity; here they run
+without one, as any other program. justOS starts it for a package the user
+opens (gui/apps/mod.rs) and tells what its exit code means.
+
+diff --git a/configure b/configure
+index 08bfbf6..19ef6b2 100755
+--- a/configure
++++ b/configure
+@@ -23176,6 +23176,7 @@ wine_fn_config_makefile libs/zlib enable_zlib
+ wine_fn_config_makefile loader enable_loader
+ wine_fn_config_makefile nls enable_nls
+ wine_fn_config_makefile po enable_po
++wine_fn_config_makefile programs/appinstaller enable_appinstaller
+ wine_fn_config_makefile programs/arp enable_arp
+ wine_fn_config_makefile programs/aspnet_regiis enable_aspnet_regiis
+ wine_fn_config_makefile programs/attrib enable_attrib
+diff --git a/configure.ac b/configure.ac
+index 365bd05..96ca7b1 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3526,6 +3526,7 @@ WINE_CONFIG_MAKEFILE(libs/zlib)
+ WINE_CONFIG_MAKEFILE(loader)
+ WINE_CONFIG_MAKEFILE(nls)
+ WINE_CONFIG_MAKEFILE(po)
++WINE_CONFIG_MAKEFILE(programs/appinstaller)
+ WINE_CONFIG_MAKEFILE(programs/arp)
+ WINE_CONFIG_MAKEFILE(programs/aspnet_regiis)
+ WINE_CONFIG_MAKEFILE(programs/attrib)
+diff --git a/programs/appinstaller/Makefile.in b/programs/appinstaller/Makefile.in
+new file mode 100644
+index 0000000..4c3a41f
+--- /dev/null
++++ b/programs/appinstaller/Makefile.in
+@@ -0,0 +1,10 @@
++MODULE    = appinstaller.exe
++IMPORTS   = $(ZLIB_PE_LIBS) uuid xmllite shell32 shlwapi ole32 user32 advapi32 bcrypt version
++EXTRAINCL = $(ZLIB_PE_CFLAGS)
++ENABLE_ARCHS = $(HOST_ARCH)
++
++EXTRADLLFLAGS = -mwindows -municode
++
++SOURCES = \
++	main.c \
++	zip.c
+diff --git a/programs/appinstaller/appinstaller.h b/programs/appinstaller/appinstaller.h
+new file mode 100644
+index 0000000..9ef2601
+--- /dev/null
++++ b/programs/appinstaller/appinstaller.h
+@@ -0,0 +1,48 @@
++/*
++ * Installer of application packages (.msix, .appx and their bundles)
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __APPINSTALLER_H
++#define __APPINSTALLER_H
++
++#include <stdarg.h>
++#include "windef.h"
++#include "winbase.h"
++
++struct zip_entry
++{
++    WCHAR *name;         /* with backslashes, without its percent escapes */
++    const BYTE *data;    /* what the archive holds of it */
++    UINT64 packed, size;
++    DWORD crc;
++    WORD method;
++};
++
++struct zip
++{
++    struct zip_entry *entries;
++    UINT64 count;
++};
++
++extern BOOL zip_open( struct zip *zip, const BYTE *data, UINT64 size );
++extern void zip_close( struct zip *zip );
++extern const struct zip_entry *zip_find( const struct zip *zip, const WCHAR *name );
++extern BYTE *zip_read( const struct zip_entry *entry, UINT64 limit );
++extern BOOL zip_extract( const struct zip_entry *entry, const WCHAR *path );
++extern BOOL safe_name( const WCHAR *name );
++
++#endif
+diff --git a/programs/appinstaller/main.c b/programs/appinstaller/main.c
+new file mode 100644
+index 0000000..f415129
+--- /dev/null
++++ b/programs/appinstaller/main.c
+@@ -0,0 +1,942 @@
++/*
++ * Installs application packages: .msix, .appx and their bundles
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++
++/* appinstaller FILE            installs a package, or a newer version of one
++ * appinstaller /uninstall NAME removes the package of that full name
++ *
++ * A package goes to "Program Files\WindowsApps\<full name>", as on Windows,
++ * its programs to the Start menu and to the list of what can be removed. It
++ * runs without the identity a package has on Windows. Its signature is not
++ * checked. The exit code says what went wrong (enum result). */
++
++#define COBJMACROS
++#include <stdlib.h>
++#include <string.h>
++
++#include "appinstaller.h"
++#include "initguid.h"
++#include "objbase.h"
++#include "xmllite.h"
++#include "shellapi.h"
++#include "shlobj.h"
++#include "shlwapi.h"
++#include "bcrypt.h"
++#include "winver.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(appinstaller);
++
++enum result
++{
++    DONE = 0,
++    FAILED = 1,
++    NOT_A_PACKAGE = 10,
++    STORE_APP = 11,          /* no Windows program in it, only a UWP app */
++    OTHER_PROCESSOR = 12,
++    NEEDS_ANOTHER = 13,      /* another package that is not there */
++};
++
++#define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
++#define APP_PATHS_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths"
++#define CLASSES_KEY   L"Software\\Microsoft\\WindowsRuntime\\ActivatableClassId"
++
++struct list_of
++{
++    WCHAR **items;
++    UINT count;
++};
++
++struct application
++{
++    WCHAR *id, *exe, *arguments, *entry, *name, *logo;
++    struct list_of aliases, protocols;
++};
++
++/* A class of the Windows Runtime and the library that has it. */
++struct class
++{
++    WCHAR *name, *dll;
++};
++
++struct manifest
++{
++    WCHAR *name, *publisher, *version, *arch, *resource;
++    WCHAR *display_name, *publisher_name;
++    BOOL framework;
++    struct application *apps;
++    UINT app_count;
++    struct class *classes;
++    UINT class_count;
++    struct list_of dependencies;
++    /* of a bundle: the package for this processor */
++    WCHAR *file, *file_arch;
++    BOOL bundle, has_apps;
++};
++
++static WCHAR *format( const WCHAR *fmt, ... )
++{
++    va_list args;
++    WCHAR *ret;
++    int len;
++
++    va_start( args, fmt );
++    len = _vscwprintf( fmt, args );
++    va_end( args );
++    if (!(ret = malloc( (len + 1) * sizeof(WCHAR) ))) exit( FAILED );
++    va_start( args, fmt );
++    vswprintf( ret, len + 1, fmt, args );
++    va_end( args );
++    return ret;
++}
++
++static void *grow( void *array, UINT count, SIZE_T size )
++{
++    void *ret = realloc( array, (count + 1) * size );
++
++    if (!ret) exit( FAILED );
++    memset( (char *)ret + count * size, 0, size );
++    return ret;
++}
++
++static void add( struct list_of *list, WCHAR *item )
++{
++    if (!item) return;
++    list->items = grow( list->items, list->count, sizeof(*list->items) );
++    list->items[list->count++] = item;
++}
++
++static const WCHAR *file_part( const WCHAR *path )
++{
++    const WCHAR *p = wcsrchr( path, '\\' );
++    return p ? p + 1 : path;
++}
++
++/* Whether a string can be a part of a full name, and so of a path. */
++static BOOL plain( const WCHAR *str )
++{
++    if (!str || !*str) return FALSE;
++    for (; *str; str++)
++        if (!(*str >= '0' && *str <= '9') && !((*str | 0x20) >= 'a' && (*str | 0x20) <= 'z') && *str != '.' && *str != '-') return FALSE;
++    return TRUE;
++}
++
++static WCHAR *attribute( IXmlReader *reader, const WCHAR *name )
++{
++    const WCHAR *local, *value;
++    WCHAR *ret = NULL;
++    HRESULT hr;
++
++    for (hr = IXmlReader_MoveToFirstAttribute( reader ); hr == S_OK; hr = IXmlReader_MoveToNextAttribute( reader ))
++    {
++        /* Whatever its namespace is: they add up with every Windows. */
++        if (FAILED(IXmlReader_GetLocalName( reader, &local, NULL )) || wcscmp( local, name )) continue;
++        if (SUCCEEDED(IXmlReader_GetValue( reader, &value, NULL ))) ret = wcsdup( value );
++        break;
++    }
++    IXmlReader_MoveToElement( reader );
++    return ret;
++}
++
++static WCHAR *path_attribute( IXmlReader *reader, const WCHAR *name )
++{
++    WCHAR *ret = attribute( reader, name ), *p;
++
++    for (p = ret; p && *p; p++) if (*p == '/') *p = '\\';
++    if (ret && !safe_name( ret ))
++    {
++        WARN( "bad path %s\n", debugstr_w(ret) );
++        free( ret );
++        ret = NULL;
++    }
++    return ret;
++}
++
++static void read_bundled( IXmlReader *reader, struct manifest *m )
++{
++    WCHAR *type = attribute( reader, L"Type" ), *arch = attribute( reader, L"Architecture" );
++    WCHAR *file = path_attribute( reader, L"FileName" );
++
++    if (type && !wcsicmp( type, L"application" ) && file)
++    {
++        static const WCHAR *const best[] = {L"x64", L"neutral", L"x86"};
++        UINT i, had = ARRAY_SIZE(best), have = ARRAY_SIZE(best);
++
++        m->has_apps = TRUE;
++        for (i = 0; i < ARRAY_SIZE(best); i++)
++        {
++            if (m->file_arch && !wcsicmp( m->file_arch, best[i] )) had = i;
++            if (!wcsicmp( arch ? arch : L"neutral", best[i] )) have = i;
++        }
++        if (have < had)
++        {
++            free( m->file );
++            free( m->file_arch );
++            m->file = file;
++            m->file_arch = arch ? arch : wcsdup( L"neutral" );
++            file = arch = NULL;
++        }
++    }
++    free( type );
++    free( arch );
++    free( file );
++}
++
++static BOOL read_manifest( const BYTE *data, UINT size, struct manifest *m )
++{
++    struct application *app = NULL;
++    WCHAR *library = NULL, **text = NULL;
++    BOOL in_app = FALSE, in_server = FALSE, properties = FALSE;
++    const WCHAR *name, *value;
++    IXmlReader *reader;
++    XmlNodeType type;
++    IStream *stream;
++    HRESULT hr;
++
++    memset( m, 0, sizeof(*m) );
++    if (!(stream = SHCreateMemStream( data, size ))) return FALSE;
++    if (FAILED(CreateXmlReader( &IID_IXmlReader, (void **)&reader, NULL )))
++    {
++        IStream_Release( stream );
++        return FALSE;
++    }
++    IXmlReader_SetProperty( reader, XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit );
++    IXmlReader_SetInput( reader, (IUnknown *)stream );
++
++    while ((hr = IXmlReader_Read( reader, &type )) == S_OK)
++    {
++        if (type == XmlNodeType_Text && text)
++        {
++            if (!*text && SUCCEEDED(IXmlReader_GetValue( reader, &value, NULL ))) *text = wcsdup( value );
++            continue;
++        }
++        if (type != XmlNodeType_Element && type != XmlNodeType_EndElement) continue;
++        if (FAILED(hr = IXmlReader_GetLocalName( reader, &name, NULL ))) break;
++        text = NULL;
++        if (type == XmlNodeType_EndElement)
++        {
++            if (!wcscmp( name, L"Application" )) in_app = FALSE;
++            if (!wcscmp( name, L"Properties" )) properties = FALSE;
++            if (!wcscmp( name, L"InProcessServer" ))
++            {
++                /* The classes that came before the library's name too. */
++                UINT i;
++                for (i = 0; i < m->class_count; i++)
++                    if (!m->classes[i].dll && library) m->classes[i].dll = wcsdup( library );
++                free( library );
++                library = NULL;
++                in_server = FALSE;
++            }
++            continue;
++        }
++
++        if (!wcscmp( name, L"Bundle" )) m->bundle = TRUE;
++        else if (m->bundle)
++        {
++            if (!wcscmp( name, L"Package" )) read_bundled( reader, m );
++        }
++        else if (!wcscmp( name, L"Identity" ) && !m->name)
++        {
++            m->name = attribute( reader, L"Name" );
++            m->publisher = attribute( reader, L"Publisher" );
++            m->version = attribute( reader, L"Version" );
++            m->arch = attribute( reader, L"ProcessorArchitecture" );
++            m->resource = attribute( reader, L"ResourceId" );
++        }
++        else if (!wcscmp( name, L"Properties" )) properties = !IXmlReader_IsEmptyElement( reader );
++        else if (properties && !wcscmp( name, L"DisplayName" )) text = &m->display_name;
++        else if (properties && !wcscmp( name, L"PublisherDisplayName" )) text = &m->publisher_name;
++        else if (properties && !wcscmp( name, L"Framework" ))
++        {
++            /* "true": read here, for it is the only flag. */
++            if (IXmlReader_Read( reader, &type ) == S_OK && type == XmlNodeType_Text &&
++                SUCCEEDED(IXmlReader_GetValue( reader, &value, NULL )))
++                m->framework = !wcsicmp( value, L"true" ) || !wcscmp( value, L"1" );
++        }
++        else if (!wcscmp( name, L"PackageDependency" )) add( &m->dependencies, attribute( reader, L"Name" ) );
++        else if (!wcscmp( name, L"Application" ))
++        {
++            in_app = !IXmlReader_IsEmptyElement( reader );
++            m->apps = grow( m->apps, m->app_count, sizeof(*m->apps) );
++            app = &m->apps[m->app_count++];
++            app->id = attribute( reader, L"Id" );
++            app->exe = path_attribute( reader, L"Executable" );
++            app->entry = attribute( reader, L"EntryPoint" );
++            app->arguments = attribute( reader, L"Parameters" );
++            if (!app->entry)
++            {
++                /* The newer way to say the same. */
++                WCHAR *level = attribute( reader, L"TrustLevel" ), *behaviour = attribute( reader, L"RuntimeBehavior" );
++                if ((level && !wcsicmp( level, L"mediumIL" )) || (behaviour && !wcsicmp( behaviour, L"win32App" )) ||
++                    (behaviour && !wcsicmp( behaviour, L"packagedClassicApp" )))
++                    app->entry = wcsdup( L"Windows.FullTrustApplication" );
++                free( level );
++                free( behaviour );
++            }
++        }
++        else if (in_app && !wcscmp( name, L"VisualElements" ))
++        {
++            app->name = attribute( reader, L"DisplayName" );
++            if (!(app->logo = path_attribute( reader, L"Square150x150Logo" )))
++                app->logo = path_attribute( reader, L"Square44x44Logo" );
++        }
++        else if (in_app && !wcscmp( name, L"ExecutionAlias" )) add( &app->aliases, path_attribute( reader, L"Alias" ) );
++        else if (in_app && !wcscmp( name, L"Protocol" )) add( &app->protocols, attribute( reader, L"Name" ) );
++        else if (!wcscmp( name, L"InProcessServer" ))
++        {
++            free( library );
++            library = NULL;
++            in_server = TRUE;
++        }
++        else if (in_server && !wcscmp( name, L"Path" )) text = &library;
++        else if (in_server && !wcscmp( name, L"ActivatableClass" ))
++        {
++            WCHAR *class = attribute( reader, L"ActivatableClassId" );
++
++            if (class)
++            {
++                m->classes = grow( m->classes, m->class_count, sizeof(*m->classes) );
++                m->classes[m->class_count++].name = class;
++            }
++        }
++    }
++    IXmlReader_Release( reader );
++    IStream_Release( stream );
++    free( library );
++    if (FAILED(hr)) WARN( "broken manifest, hr %#lx\n", hr );
++    return SUCCEEDED(hr);
++}
++
++/* The thirteen letters a family name ends with, made from the publisher. */
++static BOOL publisher_id( const WCHAR *publisher, WCHAR id[14] )
++{
++    static const WCHAR letters[] = L"0123456789abcdefghjkmnpqrstvwxyz";
++    BCRYPT_ALG_HANDLE alg;
++    BYTE hash[32];
++    UINT i, j;
++
++    if (BCryptOpenAlgorithmProvider( &alg, BCRYPT_SHA256_ALGORITHM, NULL, 0 )) return FALSE;
++    i = BCryptHash( alg, NULL, 0, (BYTE *)publisher, wcslen( publisher ) * sizeof(WCHAR), hash, sizeof(hash) );
++    BCryptCloseAlgorithmProvider( alg, 0 );
++    if (i) return FALSE;
++
++    /* 64 bits and a zero, five at a time. */
++    for (i = 0; i < 13; i++)
++    {
++        UINT value = 0;
++        for (j = i * 5; j < i * 5 + 5; j++) value = value << 1 | (j < 64 ? hash[j / 8] >> (7 - j % 8) & 1 : 0);
++        id[i] = letters[value];
++    }
++    id[13] = 0;
++    return TRUE;
++}
++
++static const WCHAR *packages_dir(void)
++{
++    static WCHAR *dir;
++    WCHAR path[MAX_PATH];
++
++    if (dir) return dir;
++    if (FAILED(SHGetFolderPathW( NULL, CSIDL_PROGRAM_FILES, NULL, 0, path ))) exit( FAILED );
++    return dir = format( L"%s\\WindowsApps", path );
++}
++
++/* Makes the folders `path` is in, after the first `from` characters. */
++static BOOL make_folders( WCHAR *path, SIZE_T from )
++{
++    WCHAR *p = path + from;
++
++    while ((p = wcschr( p, '\\' )))
++    {
++        BOOL ok;
++        *p = 0;
++        ok = CreateDirectoryW( path, NULL ) || GetLastError() == ERROR_ALREADY_EXISTS;
++        *p++ = '\\';
++        if (!ok) return FALSE;
++    }
++    return TRUE;
++}
++
++static void remove_folder( const WCHAR *path )
++{
++    WCHAR *from = calloc( wcslen( path ) + 2, sizeof(WCHAR) );
++    SHFILEOPSTRUCTW op = {.wFunc = FO_DELETE, .fFlags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT};
++
++    if (!from) return;
++    wcscpy( from, path );  /* a list, that ends with two zeroes */
++    op.pFrom = from;
++    SHFileOperationW( &op );
++    free( from );
++}
++
++static void set_value( HKEY key, const WCHAR *name, const WCHAR *value )
++{
++    if (value) RegSetValueExW( key, name, 0, REG_SZ, (const BYTE *)value, (wcslen( value ) + 1) * sizeof(WCHAR) );
++}
++
++static WCHAR *get_value( HKEY root, const WCHAR *path, const WCHAR *name )
++{
++    DWORD size = 0;
++    WCHAR *ret;
++
++    if (RegGetValueW( root, path, name, RRF_RT_REG_SZ, NULL, NULL, &size )) return NULL;
++    if (!(ret = malloc( size ))) return NULL;
++    if (!RegGetValueW( root, path, name, RRF_RT_REG_SZ, NULL, ret, &size )) return ret;
++    free( ret );
++    return NULL;
++}
++
++/* The key where what a package put outside its folder is written down: each
++ * value is one thing, named by its kind and a number. */
++#define KEEP_SHORTCUT 's'
++#define KEEP_ALIAS    'a'
++#define KEEP_PROTOCOL 'p'
++#define KEEP_CLASS    'c'
++
++static void keep( HKEY key, WCHAR kind, const WCHAR *what )
++{
++    static UINT count;
++    WCHAR name[16];
++
++    swprintf( name, ARRAY_SIZE(name), L"%c%u", kind, count++ );
++    set_value( key, name, what );
++}
++
++static BOOL starts_with( const WCHAR *str, const WCHAR *with )
++{
++    return str && !wcsnicmp( str, with, wcslen( with ) );
++}
++
++static int uninstall( const WCHAR *full )
++{
++    WCHAR *key_path, *kept_path, *dir, name[32], what[2 * MAX_PATH];
++    DWORD i, len, size;
++    HKEY key;
++
++    if (!safe_name( full ) || wcschr( full, '\\' )) return FAILED;
++    key_path = format( L"%s\\%s", UNINSTALL_KEY, full );
++    kept_path = format( L"%s\\Kept", key_path );
++    dir = format( L"%s\\%s\\", packages_dir(), full );
++
++    if (!RegOpenKeyExW( HKEY_LOCAL_MACHINE, kept_path, 0, KEY_READ, &key ))
++    {
++        for (i = 0;; i++)
++        {
++            WCHAR *path, *value;
++
++            len = ARRAY_SIZE(name);
++            size = sizeof(what) - sizeof(WCHAR);
++            memset( what, 0, sizeof(what) );
++            if (RegEnumValueW( key, i, name, &len, NULL, NULL, (BYTE *)what, &size )) break;
++            /* What another package has taken over since stays. */
++            switch (name[0])
++            {
++            case KEEP_SHORTCUT:
++                DeleteFileW( what );
++                break;
++            case KEEP_ALIAS:
++                path = format( L"%s\\%s", APP_PATHS_KEY, what );
++                if (starts_with( value = get_value( HKEY_LOCAL_MACHINE, path, NULL ), dir ))
++                    RegDeleteTreeW( HKEY_LOCAL_MACHINE, path );
++                break;
++            case KEEP_PROTOCOL:
++                path = format( L"Software\\Classes\\%s\\shell\\open\\command", what );
++                value = get_value( HKEY_LOCAL_MACHINE, path, NULL );
++                if (value && starts_with( value + 1, dir ))
++                {
++                    path = format( L"Software\\Classes\\%s", what );
++                    RegDeleteTreeW( HKEY_LOCAL_MACHINE, path );
++                }
++                break;
++            case KEEP_CLASS:
++                path = format( L"%s\\%s", CLASSES_KEY, what );
++                if (starts_with( value = get_value( HKEY_LOCAL_MACHINE, path, L"DllPath" ), dir ))
++                    RegDeleteTreeW( HKEY_LOCAL_MACHINE, path );
++                break;
++            }
++        }
++        RegCloseKey( key );
++    }
++    dir[wcslen( dir ) - 1] = 0;
++    remove_folder( dir );
++    RegDeleteTreeW( HKEY_LOCAL_MACHINE, key_path );
++    return GetFileAttributesW( dir ) == INVALID_FILE_ATTRIBUTES ? DONE : FAILED;
++}
++
++/* The folder of the newest installed package called `name`. */
++static WCHAR *find_package( const WCHAR *name )
++{
++    WCHAR *pattern = format( L"%s\\%s_*", packages_dir(), name ), *best = NULL;
++    UINT64 best_version = 0;
++    WIN32_FIND_DATAW data;
++    HANDLE find;
++
++    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return NULL;
++    do
++    {
++        UINT v[4] = {0};
++        UINT64 version;
++
++        swscanf( data.cFileName + wcslen( name ) + 1, L"%u.%u.%u.%u", &v[0], &v[1], &v[2], &v[3] );
++        version = (UINT64)(WORD)v[0] << 48 | (UINT64)(WORD)v[1] << 32 | (UINT64)(WORD)v[2] << 16 | (WORD)v[3];
++        if (best && version < best_version) continue;
++        free( best );
++        best = format( L"%s\\%s", packages_dir(), data.cFileName );
++        best_version = version;
++    } while (FindNextFileW( find, &data ));
++    FindClose( find );
++    return best;
++}
++
++/* What Wine has itself of the packages others are made on. */
++static BOOL built_in( const WCHAR *name )
++{
++    return starts_with( name, L"Microsoft.VCLibs." ) || starts_with( name, L"Microsoft.UniversalCRT." );
++}
++
++/* Puts the libraries of a package at `from` next to the program that needs
++ * them, where they are looked for. */
++static void lend_libraries( const WCHAR *from, const WCHAR *to )
++{
++    WCHAR *pattern = format( L"%s\\*", from );
++    WIN32_FIND_DATAW data;
++    HANDLE find;
++
++    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return;
++    do
++    {
++        const WCHAR *ext = wcsrchr( data.cFileName, '.' );
++        WCHAR *src, *dst;
++
++        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
++        if (!ext || (wcsicmp( ext, L".dll" ) && wcsicmp( ext, L".pri" ) && wcsicmp( ext, L".winmd" ))) continue;
++        if (!wcsicmp( data.cFileName, L"resources.pri" )) continue;
++        src = format( L"%s\\%s", from, data.cFileName );
++        dst = format( L"%s\\%s", to, data.cFileName );
++        if (!CreateHardLinkW( dst, src, NULL )) CopyFileW( src, dst, TRUE );
++        free( src );
++        free( dst );
++    } while (FindNextFileW( find, &data ));
++    FindClose( find );
++}
++
++static BOOL readable( const WCHAR *name )
++{
++    /* One that starts so is the key of a text in the package's resources. */
++    return name && *name && !starts_with( name, L"ms-resource:" );
++}
++
++/* What the program calls itself. */
++static WCHAR *described( const WCHAR *exe )
++{
++    DWORD size = GetFileVersionInfoSizeW( exe, NULL );
++    struct { WORD language, codepage; } *lang;
++    WCHAR *ret = NULL, *value;
++    static const WCHAR *const names[] = {L"ProductName", L"FileDescription"};
++    void *info;
++    UINT len, i;
++
++    if (!size || !(info = malloc( size ))) return NULL;
++    if (GetFileVersionInfoW( exe, 0, size, info ) &&
++        VerQueryValueW( info, L"\\VarFileInfo\\Translation", (void **)&lang, &len ) && len >= sizeof(*lang))
++    {
++        for (i = 0; i < ARRAY_SIZE(names) && !ret; i++)
++        {
++            WCHAR *path = format( L"\\StringFileInfo\\%04x%04x\\%s", lang->language, lang->codepage, names[i] );
++            if (VerQueryValueW( info, path, (void **)&value, &len ) && len && *value) ret = wcsdup( value );
++            free( path );
++        }
++    }
++    free( info );
++    return ret;
++}
++
++/* The width of a PNG picture, 0 for anything else. */
++static UINT png_width( const WCHAR *path )
++{
++    static const BYTE magic[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
++    HANDLE file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++    BYTE head[24];
++    DWORD len = 0;
++
++    if (file == INVALID_HANDLE_VALUE) return 0;
++    if (!ReadFile( file, head, sizeof(head), &len, NULL )) len = 0;
++    CloseHandle( file );
++    if (len != sizeof(head) || memcmp( head, magic, 8 )) return 0;
++    return head[16] << 24 | head[17] << 16 | head[18] << 8 | head[19];
++}
++
++/* Makes an icon file of the logo a manifest names: the package has it in
++ * several sizes, "Logo.png" as "Logo.scale-200.png" and so on. */
++static WCHAR *make_icon( const WCHAR *dir, const WCHAR *logo, const WCHAR *id )
++{
++    WCHAR *stem, *dot, *pattern, *folder, *best = NULL, *icon;
++    UINT best_width = 0;
++    WIN32_FIND_DATAW data;
++    HANDLE find, file, out;
++    BYTE head[22] = {0, 0, 1, 0, 1, 0};
++    DWORD size, len;
++    BYTE *png;
++
++    if (!logo) return NULL;
++    stem = format( L"%s\\%s", dir, logo );
++    if ((dot = wcsrchr( file_part( stem ), '.' ))) *dot = 0;
++    pattern = format( L"%s*.png", stem );
++    folder = wcsdup( pattern );
++    *(WCHAR *)file_part( folder ) = 0;
++    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return NULL;
++    do
++    {
++        WCHAR *path = format( L"%s%s", folder, data.cFileName );
++        UINT width = png_width( path );
++
++        /* The ones for high contrast are black or white. */
++        if (width > best_width && width <= 1024 && !wcsstr( data.cFileName, L"contrast-" ))
++        {
++            free( best );
++            best = path;
++            best_width = width;
++        }
++        else free( path );
++    } while (FindNextFileW( find, &data ));
++    FindClose( find );
++    if (!best) return NULL;
++
++    file = CreateFileW( best, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++    if (file == INVALID_HANDLE_VALUE) return NULL;
++    size = GetFileSize( file, NULL );
++    if (size > 16 << 20 || !(png = malloc( size )) || !ReadFile( file, png, size, &len, NULL ) || len != size)
++    {
++        CloseHandle( file );
++        return NULL;
++    }
++    CloseHandle( file );
++
++    /* One picture, as it is. A width of 0 is 256 or more. */
++    head[6] = head[7] = best_width < 256 ? best_width : 0;
++    head[10] = 1;
++    head[12] = 32;
++    memcpy( head + 14, &size, 4 );
++    head[18] = sizeof(head);
++    icon = format( L"%s\\%s.ico", dir, id );
++    out = CreateFileW( icon, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL );
++    if (out == INVALID_HANDLE_VALUE) return NULL;
++    WriteFile( out, head, sizeof(head), &len, NULL );
++    WriteFile( out, png, size, &len, NULL );
++    CloseHandle( out );
++    free( png );
++    return icon;
++}
++
++static WCHAR *make_shortcut( const WCHAR *name, const WCHAR *exe, const WCHAR *arguments, const WCHAR *icon )
++{
++    WCHAR programs[MAX_PATH], *file, *path, *dir, *p;
++    IPersistFile *persist;
++    IShellLinkW *link;
++    HRESULT hr;
++
++    if (FAILED(SHGetFolderPathW( NULL, CSIDL_COMMON_PROGRAMS | CSIDL_FLAG_CREATE, NULL, 0, programs ))) return NULL;
++    file = wcsdup( name );
++    for (p = file; *p; p++) if (*p < ' ' || wcschr( L"\\/:*?\"<>|", *p )) *p = '-';
++    while (p > file && (p[-1] == '.' || p[-1] == ' ')) *--p = 0;
++    path = format( L"%s\\%s.lnk", programs, file );
++    dir = wcsdup( exe );
++    if ((p = wcsrchr( dir, '\\' ))) *p = 0;
++
++    if (FAILED(hr = CoCreateInstance( &CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link )))
++        return NULL;
++    IShellLinkW_SetPath( link, exe );
++    IShellLinkW_SetWorkingDirectory( link, dir );
++    if (arguments) IShellLinkW_SetArguments( link, arguments );
++    IShellLinkW_SetIconLocation( link, icon ? icon : exe, 0 );
++    if (SUCCEEDED(hr = IShellLinkW_QueryInterface( link, &IID_IPersistFile, (void **)&persist )))
++    {
++        hr = IPersistFile_Save( persist, path, TRUE );
++        IPersistFile_Release( persist );
++    }
++    IShellLinkW_Release( link );
++    if (SUCCEEDED(hr)) return path;
++    ERR( "cannot save %s, hr %#lx\n", debugstr_w(path), hr );
++    return NULL;
++}
++
++/* A program to run: what Windows starts for the user. Those that only an
++ * app of the Store's kind can start have another entry point. */
++static BOOL runs_here( const struct application *app )
++{
++    const WCHAR *ext;
++
++    if (!app->exe || !(ext = wcsrchr( app->exe, '.' )) || wcsicmp( ext, L".exe" )) return FALSE;
++    return app->entry && !wcsicmp( app->entry, L"Windows.FullTrustApplication" );
++}
++
++static HKEY create_key( const WCHAR *path )
++{
++    HKEY key = NULL;
++
++    if (RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL )) return NULL;
++    return key;
++}
++
++static void register_application( const struct manifest *m, const struct application *app, const WCHAR *dir, HKEY kept )
++{
++    WCHAR *exe = format( L"%s\\%s", dir, app->exe ), *name = NULL, *icon = NULL, *path;
++    HKEY key;
++    UINT i;
++
++    if (readable( app->name )) name = app->name;
++    else if (m->app_count == 1 && readable( m->display_name )) name = m->display_name;
++    else if (!(name = described( exe )))
++    {
++        /* "Publisher.Program" */
++        const WCHAR *dot = wcsrchr( m->name, '.' );
++        name = wcsdup( dot && dot[1] ? dot + 1 : m->name );
++    }
++    if (!ExtractIconExW( exe, -1, NULL, NULL, 0 )) icon = make_icon( dir, app->logo, app->id );
++    if ((path = make_shortcut( name, exe, app->arguments, icon ))) keep( kept, KEEP_SHORTCUT, path );
++
++    for (i = 0; i < app->aliases.count; i++)
++    {
++        const WCHAR *alias = app->aliases.items[i];
++
++        if (wcschr( alias, '\\' )) continue;
++        path = format( L"%s\\%s", APP_PATHS_KEY, alias );
++        if (!(key = create_key( path ))) continue;
++        set_value( key, NULL, exe );
++        RegCloseKey( key );
++        keep( kept, KEEP_ALIAS, alias );
++    }
++    for (i = 0; i < app->protocols.count; i++)
++    {
++        const WCHAR *protocol = app->protocols.items[i];
++        WCHAR *command;
++
++        /* Not the ones a system cannot do without. */
++        if (!plain( protocol ) || !wcsicmp( protocol, L"http" ) || !wcsicmp( protocol, L"https" ) || !wcsicmp( protocol, L"file" )) continue;
++        path = format( L"Software\\Classes\\%s", protocol );
++        if (!(key = create_key( path ))) continue;
++        set_value( key, L"URL Protocol", L"" );
++        RegCloseKey( key );
++        path = format( L"Software\\Classes\\%s\\shell\\open\\command", protocol );
++        if (!(key = create_key( path ))) continue;
++        command = format( L"\"%s\" \"%%1\"", exe );
++        set_value( key, NULL, command );
++        RegCloseKey( key );
++        keep( kept, KEEP_PROTOCOL, protocol );
++    }
++}
++
++/* Older versions of the package go once the new one is there. */
++static void remove_others( const WCHAR *name, const WCHAR *publisher, const WCHAR *full )
++{
++    WCHAR *pattern = format( L"%s\\%s_*__%s", packages_dir(), name, publisher );
++    struct list_of found = {0};
++    WIN32_FIND_DATAW data;
++    HANDLE find;
++    UINT i;
++
++    if ((find = FindFirstFileW( pattern, &data )) == INVALID_HANDLE_VALUE) return;
++    do if (wcsicmp( data.cFileName, full )) add( &found, wcsdup( data.cFileName ) );
++    while (FindNextFileW( find, &data ));
++    FindClose( find );
++    for (i = 0; i < found.count; i++) uninstall( found.items[i] );
++}
++
++static int install_package( const struct zip *zip )
++{
++    const struct zip_entry *entry = zip_find( zip, L"AppxManifest.xml" );
++    WCHAR id[14], *full, *dir, *key_path, *kept_path, *value;
++    struct manifest m;
++    UINT64 i, size = 0;
++    BOOL runs = FALSE;
++    HKEY key, kept;
++    BYTE *data;
++    UINT j;
++
++    if (!entry || !(data = zip_read( entry, 16 << 20 ))) return NOT_A_PACKAGE;
++    if (!read_manifest( data, entry->size, &m )) return NOT_A_PACKAGE;
++    if (!m.arch) m.arch = wcsdup( L"neutral" );
++    if (!plain( m.name ) || !plain( m.version ) || !plain( m.arch ) || (m.resource && !plain( m.resource )) || !m.publisher)
++        return NOT_A_PACKAGE;
++    if (wcsicmp( m.arch, L"x64" ) && wcsicmp( m.arch, L"x86" ) && wcsicmp( m.arch, L"neutral" )) return OTHER_PROCESSOR;
++    for (j = 0; j < m.app_count; j++) if (runs_here( &m.apps[j] )) runs = TRUE;
++    if (!runs && !m.framework) return STORE_APP;
++    for (j = 0; j < m.dependencies.count; j++)
++    {
++        const WCHAR *name = m.dependencies.items[j];
++
++        if (!plain( name ) || built_in( name ) || find_package( name )) continue;
++        ERR( "package %s is missing\n", debugstr_w(name) );
++        return NEEDS_ANOTHER;
++    }
++
++    if (!publisher_id( m.publisher, id )) return FAILED;
++    full = format( L"%s_%s_%s_%s_%s", m.name, m.version, m.arch, m.resource ? m.resource : L"", id );
++    dir = format( L"%s\\%s", packages_dir(), full );
++    TRACE( "installing %s\n", debugstr_w(full) );
++    if (GetFileAttributesW( dir ) != INVALID_FILE_ATTRIBUTES) uninstall( full );
++
++    CreateDirectoryW( packages_dir(), NULL );
++    if (!CreateDirectoryW( dir, NULL )) return FAILED;
++    for (i = 0; i < zip->count; i++)
++    {
++        WCHAR *path;
++        BOOL ok;
++
++        if (!safe_name( zip->entries[i].name ))
++        {
++            WARN( "left out %s\n", debugstr_w(zip->entries[i].name) );
++            continue;
++        }
++        path = format( L"%s\\%s", dir, zip->entries[i].name );
++        ok = make_folders( path, wcslen( dir ) + 1 ) && zip_extract( &zip->entries[i], path );
++        free( path );
++        if (!ok)
++        {
++            remove_folder( dir );
++            return FAILED;
++        }
++        size += zip->entries[i].size;
++    }
++
++    key_path = format( L"%s\\%s", UNINSTALL_KEY, full );
++    kept_path = format( L"%s\\Kept", key_path );
++    if (!(key = create_key( key_path )) || !(kept = create_key( kept_path )))
++    {
++        remove_folder( dir );
++        return FAILED;
++    }
++    for (j = 0; j < m.class_count; j++)
++    {
++        WCHAR *path, *dll;
++        HKEY class;
++
++        if (!m.classes[j].dll || !safe_name( m.classes[j].dll ) || wcschr( m.classes[j].name, '\\' )) continue;
++        path = format( L"%s\\%s", CLASSES_KEY, m.classes[j].name );
++        if (!(class = create_key( path ))) continue;
++        dll = format( L"%s\\%s", dir, m.classes[j].dll );
++        set_value( class, L"DllPath", dll );
++        RegCloseKey( class );
++        keep( kept, KEEP_CLASS, m.classes[j].name );
++        free( path );
++        free( dll );
++    }
++    for (j = 0; j < m.app_count; j++)
++    {
++        WCHAR *folder;
++        UINT k;
++
++        if (!runs_here( &m.apps[j] )) continue;
++        folder = format( L"%s\\%s", dir, m.apps[j].exe );
++        *((WCHAR *)file_part( folder ) - 1) = 0;
++        for (k = 0; k < m.dependencies.count; k++)
++        {
++            WCHAR *from = find_package( m.dependencies.items[k] );
++            if (from) lend_libraries( from, folder );
++            free( from );
++        }
++        register_application( &m, &m.apps[j], dir, kept );
++    }
++    RegCloseKey( kept );
++
++    set_value( key, L"DisplayName", readable( m.display_name ) ? m.display_name : m.name );
++    set_value( key, L"DisplayVersion", m.version );
++    set_value( key, L"Publisher", readable( m.publisher_name ) ? m.publisher_name : m.publisher );
++    set_value( key, L"InstallLocation", dir );
++    value = format( L"appinstaller.exe /uninstall \"%s\"", full );
++    set_value( key, L"UninstallString", value );
++    set_value( key, L"QuietUninstallString", value );
++    j = min( size >> 10, 0xffffffff );
++    RegSetValueExW( key, L"EstimatedSize", 0, REG_DWORD, (BYTE *)&j, sizeof(j) );
++    j = 1;
++    RegSetValueExW( key, L"NoModify", 0, REG_DWORD, (BYTE *)&j, sizeof(j) );
++    RegCloseKey( key );
++
++    /* Several versions of what others are made on can be there at once. */
++    if (!m.framework) remove_others( m.name, id, full );
++    return DONE;
++}
++
++static int install_archive( const BYTE *data, UINT64 size )
++{
++    const struct zip_entry *entry;
++    struct manifest m;
++    struct zip zip;
++    BYTE *xml, *inner;
++    int ret;
++
++    if (!zip_open( &zip, data, size )) return NOT_A_PACKAGE;
++    if (!(entry = zip_find( &zip, L"AppxMetadata\\AppxBundleManifest.xml" ))) ret = install_package( &zip );
++    else if (!(xml = zip_read( entry, 16 << 20 )) || !read_manifest( xml, entry->size, &m ) || !m.bundle) ret = NOT_A_PACKAGE;
++    else if (!m.file) ret = m.has_apps ? OTHER_PROCESSOR : NOT_A_PACKAGE;
++    else if (!(entry = zip_find( &zip, m.file ))) ret = NOT_A_PACKAGE;
++    else
++    {
++        struct zip package;
++
++        TRACE( "%s of the bundle\n", debugstr_w(m.file) );
++        /* As a rule it is stored as it is: no need for a copy. */
++        inner = entry->method ? zip_read( entry, (UINT64)4 << 30 ) : NULL;
++        if (entry->method && !inner) ret = FAILED;
++        else if (!zip_open( &package, inner ? inner : entry->data, entry->size )) ret = NOT_A_PACKAGE;
++        else
++        {
++            ret = install_package( &package );
++            zip_close( &package );
++        }
++        free( inner );
++    }
++    zip_close( &zip );
++    return ret;
++}
++
++static int install( const WCHAR *path )
++{
++    HANDLE file, mapping = NULL;
++    const BYTE *data = NULL;
++    LARGE_INTEGER size;
++    int ret;
++
++    file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
++    if (file == INVALID_HANDLE_VALUE)
++    {
++        ERR( "cannot open %s, error %lu\n", debugstr_w(path), GetLastError() );
++        return FAILED;
++    }
++    if (GetFileSizeEx( file, &size ) && size.QuadPart &&
++        (mapping = CreateFileMappingW( file, NULL, PAGE_READONLY, 0, 0, NULL )))
++        data = MapViewOfFile( mapping, FILE_MAP_READ, 0, 0, 0 );
++    ret = data ? install_archive( data, size.QuadPart ) : NOT_A_PACKAGE;
++    if (data) UnmapViewOfFile( data );
++    if (mapping) CloseHandle( mapping );
++    CloseHandle( file );
++    return ret;
++}
++
++int __cdecl wmain( int argc, WCHAR *argv[] )
++{
++    int ret;
++
++    if (FAILED(CoInitializeEx( NULL, COINIT_APARTMENTTHREADED ))) return FAILED;
++    if (argc == 3 && !wcsicmp( argv[1], L"/uninstall" )) ret = uninstall( argv[2] );
++    else if (argc == 2) ret = install( argv[1] );
++    else ret = FAILED;
++    CoUninitialize();
++    TRACE( "gives %d\n", ret );
++    return ret;
++}
+diff --git a/programs/appinstaller/zip.c b/programs/appinstaller/zip.c
+new file mode 100644
+index 0000000..11cc1a3
+--- /dev/null
++++ b/programs/appinstaller/zip.c
+@@ -0,0 +1,277 @@
++/*
++ * Reads the ZIP archives application packages are
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include <stdlib.h>
++#include <string.h>
++#include <zlib.h>
++
++#include "appinstaller.h"
++#include "winnls.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(appinstaller);
++
++static WORD get16( const BYTE *p ) { return p[0] | p[1] << 8; }
++static DWORD get32( const BYTE *p ) { return get16( p ) | (DWORD)get16( p + 2 ) << 16; }
++static UINT64 get64( const BYTE *p ) { return get32( p ) | (UINT64)get32( p + 4 ) << 32; }
++
++static int hex( char c )
++{
++    if (c >= '0' && c <= '9') return c - '0';
++    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
++    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
++    return -1;
++}
++
++/* A name of the archive: UTF-8, its odd characters as %XX. */
++static WCHAR *convert_name( const char *name, UINT len )
++{
++    char *buf;
++    WCHAR *ret;
++    UINT i, n = 0;
++    int count;
++
++    if (!(buf = malloc( len + 1 ))) return NULL;
++    for (i = 0; i < len; i++)
++    {
++        if (name[i] == '%' && i + 2 < len && hex( name[i + 1] ) >= 0 && hex( name[i + 2] ) >= 0)
++        {
++            buf[n++] = hex( name[i + 1] ) << 4 | hex( name[i + 2] );
++            i += 2;
++        }
++        else buf[n++] = name[i] == '/' ? '\\' : name[i];
++    }
++    count = MultiByteToWideChar( CP_UTF8, 0, buf, n, NULL, 0 );
++    if ((ret = calloc( count + 1, sizeof(WCHAR) ))) MultiByteToWideChar( CP_UTF8, 0, buf, n, ret, count );
++    free( buf );
++    return ret;
++}
++
++/* Whether a file of this name stays in the folder it is put in. */
++BOOL safe_name( const WCHAR *name )
++{
++    const WCHAR *p = name;
++
++    if (!*p || wcspbrk( p, L":*?\"<>|/" )) return FALSE;
++    for (;;)
++    {
++        const WCHAR *end = wcschr( p, '\\' );
++        SIZE_T len = end ? end - p : wcslen( p );
++
++        /* No empty part, and none that is only dots or ends in a dot or a
++         * space: Windows would take it for another one. */
++        if (!len || p[len - 1] == '.' || p[len - 1] == ' ') return FALSE;
++        if (!end) return TRUE;
++        p = end + 1;
++    }
++}
++
++BOOL zip_open( struct zip *zip, const BYTE *data, UINT64 size )
++{
++    UINT64 at, count, dir, i;
++    const BYTE *p, *end;
++
++    memset( zip, 0, sizeof(*zip) );
++    if (size < 22) return FALSE;
++
++    /* The end of the central directory, before a comment of up to 64 KiB. */
++    for (at = size - 22;; at--)
++    {
++        if (get32( data + at ) == 0x06054b50) break;
++        if (!at || size - at > 22 + 0xffff) return FALSE;
++    }
++    count = get16( data + at + 10 );
++    dir = get32( data + at + 16 );
++    if (at >= 20 && get32( data + at - 20 ) == 0x07064b50)
++    {
++        UINT64 end64 = get64( data + at - 20 + 8 );
++
++        if (size < 56 || end64 > size - 56 || get32( data + end64 ) != 0x06064b50) return FALSE;
++        count = get64( data + end64 + 32 );
++        dir = get64( data + end64 + 48 );
++    }
++    if (dir > size || count > (size - dir) / 46) return FALSE;
++    if (!(zip->entries = calloc( count + 1, sizeof(*zip->entries) ))) return FALSE;
++
++    p = data + dir;
++    end = data + size;
++    for (i = 0; i < count; i++)
++    {
++        struct zip_entry *entry = &zip->entries[zip->count];
++        UINT name_len, extra_len;
++        const BYTE *extra, *extra_end;
++        UINT64 offset;
++
++        if (end - p < 46 || get32( p ) != 0x02014b50) goto failed;
++        name_len = get16( p + 28 );
++        extra_len = get16( p + 30 );
++        if (end - p - 46 < name_len + extra_len + get16( p + 32 )) goto failed;
++        entry->method = get16( p + 10 );
++        entry->crc = get32( p + 16 );
++        entry->packed = get32( p + 20 );
++        entry->size = get32( p + 24 );
++        offset = get32( p + 42 );
++
++        extra = p + 46 + name_len;
++        extra_end = extra + extra_len;
++        while (extra_end - extra >= 4)
++        {
++            UINT id = get16( extra ), len = get16( extra + 2 );
++            const BYTE *v = extra + 4;
++
++            if (extra_end - v < len) break;
++            extra = v + len;
++            if (id != 1) continue;
++            if (entry->size == 0xffffffff && extra - v >= 8) { entry->size = get64( v ); v += 8; }
++            if (entry->packed == 0xffffffff && extra - v >= 8) { entry->packed = get64( v ); v += 8; }
++            if (offset == 0xffffffff && extra - v >= 8) offset = get64( v );
++        }
++
++        if (get16( p + 8 ) & 1) goto failed;  /* encrypted */
++        if (offset > size - 30 || get32( data + offset ) != 0x04034b50) goto failed;
++        offset += 30 + get16( data + offset + 26 ) + get16( data + offset + 28 );
++        if (offset > size || entry->packed > size - offset) goto failed;
++        entry->data = data + offset;
++
++        if (name_len && p[46 + name_len - 1] != '/')  /* not a folder */
++        {
++            if (!(entry->name = convert_name( (const char *)p + 46, name_len ))) goto failed;
++            zip->count++;
++        }
++        p += 46 + name_len + extra_len + get16( p + 32 );
++    }
++    return TRUE;
++
++failed:
++    WARN( "broken archive, entry %s\n", wine_dbgstr_longlong(i) );
++    zip_close( zip );
++    return FALSE;
++}
++
++void zip_close( struct zip *zip )
++{
++    UINT64 i;
++
++    for (i = 0; i < zip->count; i++) free( zip->entries[i].name );
++    free( zip->entries );
++    memset( zip, 0, sizeof(*zip) );
++}
++
++const struct zip_entry *zip_find( const struct zip *zip, const WCHAR *name )
++{
++    UINT64 i;
++
++    for (i = 0; i < zip->count; i++) if (!wcsicmp( zip->entries[i].name, name )) return &zip->entries[i];
++    return NULL;
++}
++
++/* Hands out the entry's contents piece by piece. */
++static BOOL unpack( const struct zip_entry *entry, BOOL (*write)( void *, const BYTE *, UINT ), void *arg )
++{
++    UINT64 left = entry->packed, done = 0;
++    const BYTE *in = entry->data;
++    uLong crc = crc32( 0, NULL, 0 );
++    BYTE *buf;
++    z_stream stream = {0};
++    int ret = Z_OK;
++
++    if (entry->method == 0)
++    {
++        while (left)
++        {
++            UINT n = min( left, 1 << 20 );
++            crc = crc32( crc, in, n );
++            if (!write( arg, in, n )) return FALSE;
++            in += n;
++            done += n;
++            left -= n;
++        }
++        return done == entry->size && crc == entry->crc;
++    }
++    if (entry->method != 8 || !(buf = malloc( 1 << 18 ))) return FALSE;
++    if (inflateInit2( &stream, -MAX_WBITS ) != Z_OK)
++    {
++        free( buf );
++        return FALSE;
++    }
++    while (ret == Z_OK)
++    {
++        UINT n;
++
++        if (!stream.avail_in && left)
++        {
++            stream.next_in = (BYTE *)in;
++            stream.avail_in = min( left, 1 << 20 );
++            in += stream.avail_in;
++            left -= stream.avail_in;
++        }
++        stream.next_out = buf;
++        stream.avail_out = 1 << 18;
++        ret = inflate( &stream, Z_NO_FLUSH );
++        n = (1 << 18) - stream.avail_out;
++        crc = crc32( crc, buf, n );
++        done += n;
++        if (done > entry->size || (n && !write( arg, buf, n ))) ret = Z_DATA_ERROR;
++    }
++    inflateEnd( &stream );
++    free( buf );
++    return ret == Z_STREAM_END && done == entry->size && crc == entry->crc;
++}
++
++static BOOL write_memory( void *arg, const BYTE *data, UINT len )
++{
++    BYTE **p = arg;
++
++    memcpy( *p, data, len );
++    *p += len;
++    return TRUE;
++}
++
++static BOOL write_file( void *arg, const BYTE *data, UINT len )
++{
++    DWORD written;
++
++    return WriteFile( arg, data, len, &written, NULL ) && written == len;
++}
++
++BYTE *zip_read( const struct zip_entry *entry, UINT64 limit )
++{
++    BYTE *ret, *p;
++
++    if (entry->size > limit || !(ret = malloc( entry->size + 1 ))) return NULL;
++    p = ret;
++    if (unpack( entry, write_memory, &p )) return ret;
++    free( ret );
++    return NULL;
++}
++
++BOOL zip_extract( const struct zip_entry *entry, const WCHAR *path )
++{
++    HANDLE file = CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++    BOOL ret;
++
++    if (file == INVALID_HANDLE_VALUE)
++    {
++        ERR( "cannot create %s, error %lu\n", debugstr_w(path), GetLastError() );
++        return FALSE;
++    }
++    ret = unpack( entry, write_file, file );
++    CloseHandle( file );
++    if (!ret) ERR( "cannot unpack %s\n", debugstr_w(entry->name) );
++    return ret;
++}

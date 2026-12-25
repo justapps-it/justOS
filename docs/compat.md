@@ -527,6 +527,21 @@ preparazione il programma parte da solo. Dettagli
   (cambia `wine.inf`) la finestra compare, con un testo più breve.
 - Il dock non mostra la percentuale (servirebbe una variante in `bar.rs`).
 
+**Installare un pacchetto `.msix`, `.appx` o un loro bundle.** Il doppio clic
+lancia `appinstaller.exe`, un programma nostro dentro Wine
+(`programs/appinstaller`, patch `appinstaller.patch`): apre l'archivio (anche
+Zip64), nei bundle sceglie il pacchetto x64, poi neutro, poi x86, legge
+`AppxManifest.xml` e copia tutto in `C:\Program Files\WindowsApps\<nome
+completo>`, come Windows. Crea il collegamento nel menu Start (quindi la voce
+nel launcher), con l'icona del programma o quella del pacchetto, gli alias dei
+comandi, gli indirizzi propri (`nome:`), le classi di Windows Runtime delle
+sue librerie e la voce per disinstallarlo (`appinstaller /uninstall <nome
+completo>`); una versione nuova toglie la vecchia. Limiti: il programma gira
+senza l'identità di pacchetto che ha su Windows (`GetCurrentPackageFullName`
+dice che non c'è), la firma non è controllata, le app fatte solo per il Store
+(UWP) non partono e una notifica lo dice, e se serve un altro pacchetto
+(per esempio Windows App Runtime) va installato prima.
+
 **Installare con un `.msi`.** Il doppio clic su un `.msi` (sul disco di
 sistema: Wine vede solo `sys:`) lancia `msiexec /i` in un thread e mostra
 «Installo ...». Finita l'installazione, i collegamenti che Wine scrive in
@@ -534,8 +549,7 @@ sistema: Wine vede solo `sys:`) lancia `msiexec /i` in un thread e mostra
 launcher con il loro nome e la loro icona
 (`system/kernel/src/gui/apps/winapps.rs`), e una notifica dice
 ««Nome» è installato». Un programma installato si avvia dal launcher e può
-essere fissato nel dock. I `.msp` e i `.msix`/`.appx` non sono supportati e
-lo dicono. Provati in QEMU: l'MSI di 7-Zip a 64 bit e quello di PuTTY
+essere fissato nel dock. I `.msp` non sono supportati e lo dicono. Provati in QEMU: l'MSI di 7-Zip a 64 bit e quello di PuTTY
 (`msiexec /i ... /qn`), l'installatore a 32 bit di 7-Zip e quello di
 Notepad++ (programmi con un installatore proprio, NSIS, con `/S`: girano
 nel modo WoW64), e il collegamento `.lnk` che Notepad++ mette nel menu
@@ -1434,7 +1448,8 @@ parte, la sua icona salta nel dock finché non arriva la finestra.
 |---|---|---|
 | `.exe` con finestre, con Wine (nell'immagine di disco di serie; non nel CD live né con `make WINE=0`) | parte con Wine, senza Terminale; la prima volta si apre la finestra «Programmi Windows» con la barra (circa 110 secondi nell'emulatore), poi il programma parte; altri programmi aperti nell'attesa vanno in coda | verificato con screenshot: barra 0-100%, nessuna finestra di Wine, poi il Blocco note a 64 bit; non verificati coda, annulla, tema chiaro, errore |
 | `.msi`, con Wine | `msiexec /i` in un thread; il programma installato compare nel launcher con una notifica, e parte con un clic | verificato con un MSI di prova costruito con wixl (`Prova MSI`): installato, notifica, avvio con la finestra del Blocco note; nessun installer di terze parti provato |
-| `.msp`, `.msix`, `.appx` | una notifica dice che non sono supportati | non verificato |
+| `.msix`, `.appx` e i loro bundle, con Wine | `appinstaller.exe` (nostro) in un thread; il programma compare nel launcher | da provare con pacchetti di terze parti |
+| `.msp` | una notifica dice che non sono supportati | non verificato |
 | `.exe` a 32 bit, `.bat`, con Wine | stessa strada (i `.bat` e i programmi da console girano nel Terminale) | non verificato con un doppio clic (a 32 bit funziona dalla shell) |
 | `.exe` senza Wine (CD live, `make WINE=0`) | il piccolo `winrun`, come prima; `.msi` e `.bat` dicono che serve Wine | non verificato con un doppio clic |
 | programma Linux con finestra (collegato a GTK, Qt, SDL, Wayland o X11) | parte senza Terminale | verificato |

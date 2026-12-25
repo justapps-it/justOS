@@ -740,9 +740,9 @@ pub fn wine_theme(turned: bool) {
     }
 }
 
-/// A Windows file (`ext`: exe, msi, bat, cmd, lnk) run by Wine: the
+/// A Windows file (`ext`: exe, msi, msix, bat, cmd, lnk) run by Wine: the
 /// program as Wine's loader takes it (its Linux path), installers through
-/// `msiexec /i` and scripts through `cmd /c` (with its Windows path: Wine's
+/// `msiexec /i`, application packages through our `appinstaller` and scripts through `cmd /c` (with its Windows path: Wine's
 /// Z: drive is the Linux "/"), shortcuts through `start`. It starts in its
 /// own folder; Wine picks 64 or 32 bits by itself (WoW64). A console
 /// program, or a script, runs in the terminal, where its text shows. None
@@ -772,8 +772,8 @@ fn wine(path: &str, ext: &str) -> Option<Opener> {
         winprep::request(path);
         return Some(Opener::Prep);
     }
-    if ext == "msi" {
-        return Some(install_msi(path, &dos, p.parent().to_string(), file));
+    if ext == "msi" || PACKAGES.contains(&ext) {
+        return Some(install(ext, &dos, p.parent().to_string(), file));
     }
     let note = if terminal { None } else { Some("Si avvia con Wine…") };
     wine_theme(false);
@@ -802,20 +802,36 @@ fn wine(path: &str, ext: &str) -> Option<Opener> {
     Some(Opener::Start(start))
 }
 
-/// Set while an `.msi` installs (one at a time: the installer service is
-/// one).
+/// Application packages, those of the Microsoft Store and their bundles.
+const PACKAGES: [&str; 4] = ["msix", "appx", "msixbundle", "appxbundle"];
+
+/// Set while an `.msi` or a package installs (one at a time: the installer
+/// service is one).
 static MSI_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// An `.msi` package: `msiexec /i` runs in a thread of its own that says
-/// when it is done, and what appeared in the launcher.
-fn install_msi(path: &str, dos: &str, cwd: String, file: &str) -> Opener {
+/// What went wrong with an application package: the exit codes of Wine's
+/// `appinstaller` (`tools/linux/wine/appinstaller.patch`).
+fn package_error(code: i64) -> Option<&'static str> {
+    Some(match code {
+        10 => "Il pacchetto è rovinato o non è un pacchetto di Windows.",
+        11 => "È un'app fatta solo per il Microsoft Store: non funziona su justOS.",
+        12 => "Il pacchetto è per un altro tipo di processore.",
+        13 => "Serve prima un altro pacchetto, da cui questo dipende (di solito è sullo stesso sito).",
+        _ => return None,
+    })
+}
+
+/// An `.msi`, or an application package (`ext`): `msiexec /i` or
+/// `appinstaller` runs in a thread of its own that says when it is done, and
+/// what appeared in the launcher.
+fn install(ext: &str, dos: &str, cwd: String, file: &str) -> Opener {
     use core::sync::atomic::Ordering;
     let icon = String::from("file-exe");
     if MSI_BUSY.swap(true, Ordering::SeqCst) {
         return Opener::Tell(String::from(file), String::from("Un'altra installazione è ancora in corso."), icon);
     }
-    let (args, file_name) = (alloc::format!("msiexec /i {}", quote(dos)), String::from(file));
-    let _ = path;
+    let package = ext != "msi";
+    let (args, file_name) = (alloc::format!("{} {}", if package { "appinstaller" } else { "msiexec /i" }, quote(dos)), String::from(file));
     let spawned = crate::task::spawn("msi", move || {
         winapps::announce();
         let code = fs::abs(WINE).ok().zip(fs::abs(&cwd).ok()).and_then(|(w, c)| crate::user::spawn_env(&w, &args, c, wine_env()).ok()).and_then(crate::user::wait);
@@ -831,6 +847,7 @@ fn install_msi(path: &str, dos: &str, cwd: String, file: &str) -> Opener {
             // 3010: done, a restart is wanted (nothing to restart here).
             Some(0) | Some(3010) if fresh.is_empty() => crate::gui::notify(&file_name, "Installazione finita.", "file-exe"),
             Some(0) | Some(3010) => {}
+            Some(c) if package && package_error(c).is_some() => crate::gui::notify(&file_name, package_error(c).unwrap_or_default(), "file-exe"),
             Some(c) => crate::gui::notify(&file_name, &alloc::format!("L'installazione non è riuscita (codice {c})."), "file-exe"),
             None => crate::gui::notify(&file_name, "L'installazione non è partita.", "file-exe"),
         }
@@ -1197,10 +1214,9 @@ pub fn for_file(path: &str) -> Opener {
         // Windows programs, installers, scripts and shortcuts: Wine when
         // the system has it; else a program with a window of its own needs
         // no terminal.
-        "exe" | "msi" | "bat" | "cmd" | "lnk" => windows(path, ext),
-        // Windows patches and the packages of the Microsoft Store.
+        "exe" | "msi" | "bat" | "cmd" | "lnk" | "msix" | "appx" | "msixbundle" | "appxbundle" => windows(path, ext),
+        // Windows patches.
         "msp" => tell(path, "Le patch .msp non funzionano su justOS: serve il programma da aggiornare, con il suo installatore.", "file-exe"),
-        "msix" | "appx" | "msixbundle" | "appxbundle" => tell(path, "I pacchetti .msix non funzionano su justOS.", "file-exe"),
         // Android apps get a window; Java programs (DEX) a terminal.
         "apk" => Opener::Spawn(String::from(path)),
         // justScript programs: justscript runs them, with a window.

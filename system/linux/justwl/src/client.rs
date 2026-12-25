@@ -1592,8 +1592,11 @@ impl Client {
                     s.role = Role::Xdg(xdg);
                 }
                 self.orphan(surf, up);
-                if self.keyboard == Some(surf) {
-                    self.keyboard = None;
+                // The surface may stay (a window its program hid): the
+                // client hears that it has no keys, a little later as when
+                // the user leaves it, for another window often gets them.
+                if self.has_keys(surf) {
+                    self.unfocus = Some((crate::sys::uptime_ms() + UNFOCUS_MS, surf));
                 }
                 if self.pointer.is_some_and(|p| p.1 == surf) {
                     self.pointer = None;
@@ -3833,6 +3836,30 @@ mod tests {
         c.unfocus.as_mut().unwrap().0 = 0;
         c.fire_timers();
         assert_eq!(keys(&mut c), [(2, 20)]);
+    }
+
+    #[test]
+    fn a_hidden_window_has_no_keys() {
+        let mut c = wine();
+        let keys = |c: &mut Client| events(c).into_iter().filter(|e| e.0 == 8 && e.1 < 3).map(|e| (e.1, e.2[1] as u32)).collect::<Vec<_>>();
+        // Its surface stays, or goes too.
+        for (id, gone) in [(10, false), (20, true)] {
+            toplevel(&mut c, id);
+            show(&mut c, id);
+            c.input(id, Input::Focus(true, 0));
+            assert_eq!(keys(&mut c), [(1, id)]);
+            send(&mut c, id + 2, 0, &[]);
+            send(&mut c, id + 1, 0, &[]);
+            if gone {
+                send(&mut c, id, 0, &[]);
+            }
+            if let Some(u) = c.unfocus.as_mut() {
+                u.0 = 0;
+            }
+            c.fire_timers();
+            assert_eq!(keys(&mut c), if gone { vec![] } else { vec![(2, id)] });
+            assert_eq!(c.keyboard, None);
+        }
     }
 
     #[test]

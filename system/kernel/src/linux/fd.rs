@@ -1608,7 +1608,9 @@ pub fn sys_faccessat(dirfd: i32, path_ptr: u64, mode: u64) -> i64 {
 }
 
 /// What a double click opens as a program, by its name (as on Windows).
-const PROGRAM_EXTENSIONS: &[&str] = &["exe", "msi", "bat", "cmd", "com", "lnk", "apk", "jar", "dex", "appimage", "desktop"];
+const PROGRAM_EXTENSIONS: &[&str] = &[
+    "exe", "msi", "msix", "appx", "msixbundle", "appxbundle", "bat", "cmd", "com", "lnk", "apk", "jar", "dex", "appimage", "desktop",
+];
 
 /// Whether `p` may be run: a folder, a file with an execute bit (as stat
 /// shows it), or one justOS runs when it is opened (a Windows program or
