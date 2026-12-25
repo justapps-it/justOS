@@ -58,7 +58,7 @@ wait 120
 shot obsidian
 serial ./wine64 taskkill /f /im Obsidian.exe
 wait 10
-serial ./wine64 "C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe" &
+serial ./wine64 "C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe" &
 wait 180
 shot epic
 serial ./wine64 taskkill /f /im EpicGamesLauncher.exe
