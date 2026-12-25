@@ -212,7 +212,7 @@ fi
     [ $V = 1 ] && echo 'av: done ok'
 } > expect.txt
 
-STEP_WAIT=${STEP_WAIT:-2} "$HERE/test.sh" justos.img session.txt > out.txt 2>&1
+QEMU_TIMEOUT=${QEMU_TIMEOUT:-240} STEP_WAIT=${STEP_WAIT:-2} "$HERE/test.sh" justos.img session.txt > out.txt 2>&1
 STATUS=$?
 FAILED=0
 while IFS= read -r pattern; do
