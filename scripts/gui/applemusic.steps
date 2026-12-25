@@ -21,7 +21,7 @@ until 120 wanted-exit
 # The libraries its own files name, and that neither it nor Wine has.
 serial ./sh -c "cd '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*; export LC_ALL=C; cat *.dll *.exe | grep -a -o -i -E '[a-z0-9_.-]{2,60}[.]dll' | tr A-Z a-z | sort -u > /home/libs.txt; { ls; ls /home/.wine/drive_c/windows/system32; } | tr A-Z a-z | sort -u > /home/have.txt; comm -23 /home/libs.txt /home/have.txt | grep -v api-ms-win | tr '\n' ' '; echo; echo libs-$M"
 until 120 libs-exit
-serial export WINEDEBUG=err+all,fixme+all,trace+loaddll,warn+module,warn+combase,trace+process,trace+seh
+serial export WINEDEBUG=err+all,fixme+all,trace+loaddll,warn+module,warn+combase,trace+process,trace+seh,trace+unwind,trace+twinapi
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am.log 2>&1; echo am-$M=$?" &
 wait 90
 shot music-early
@@ -33,6 +33,8 @@ serial ./sh -c "echo started; grep -a 'trace:process:CreateProcessInternalW' /ho
 wait 5
 serial ./sh -c "echo faults; grep -a -E 'dispatch_exception code|unhandled|FailFast' /home/am.log | grep -v 406d1388 | cut -c1-200 | tail -n 60"
 wait 5
+serial ./sh -c "echo frames; grep -a -E 'unwind:.* type .* rva|dispatch_exception code|:twinapi:|combase:originate|RoGetActivationFactory \(' /home/am.log | sed 's/^\([0-9a-f]*\):trace:unwind:/\1 /; s/^\([0-9a-f]*\):fixme:/\1 fxm:/' | cut -c1-190 | tail -n 330; echo; grep -a 'build_module Loaded' /home/am.log | grep '^0024' | sed 's/.*Loaded L.//; s/.*[\\]//' | tr '\n' ' ' | fold -w 300"
+wait 10
 serial ./sh -c "echo loaded; grep -a 'trace:loaddll' /home/am.log | grep -v -i system32 | cut -c1-200 | tail -n 60"
 wait 5
 serial ./sh -c "echo rest; grep -a -v -E 'winediag|init_peb|warn:module|trace:|compositor_log|Etw' /home/am.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 300"
