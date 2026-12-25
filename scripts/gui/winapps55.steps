@@ -1,0 +1,30 @@
+# Spotify, which with Wine 11 ends as it opens: what it asked for and where it
+# faults.
+# download spotify.exe https://download.scdn.co/SpotifySetup.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export M=inst
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\spotify.exe /silent & echo !M!-spotify=!errorlevel!" &
+until 900 inst-spotify=
+wait 60
+serial ./wine64 taskkill /f /im Spotify.exe
+wait 10
+serial cd sys:/usr/bin
+serial export WINEDEBUG=err+all,fixme+all,trace+seh,warn+combase,trace+loaddll
+serial ./sh -c "cd /usr/lib/wine; ./wine64 'C:\users\root\AppData\Roaming\Spotify\Spotify.exe' > /home/sp.log 2>&1; echo spotify-ended=$?" &
+wait 90
+shot spotify
+serial ./sh -c "ls -l /home/sp.log; echo faults; grep -a -n -E 'dispatch_exception code=c0000|RaiseException|unhandled' /home/sp.log | grep -v -e 'code=406d1388' | cut -c1-200 | tail -n 40"
+wait 8
+serial ./sh -c "n=$(grep -a -n 'code=c0000005' /home/sp.log | tail -n 1 | cut -d: -f1); echo before; head -n $((n+45)) /home/sp.log | tail -n 190 | sed 's/fixme/fxm/' | cut -c1-230"
+wait 15
+serial ./sh -c "echo missing; grep -a -E 'err:|fixme:|warn:combase' /home/sp.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 150"
+wait 15
+serial shutdown
+wait 20
