@@ -1,0 +1,95 @@
+combase-local-server-sooner
+
+A program that started another for its COM class looked for the class once a
+second, so it lost most of a second each time, with a processor busy all along
+if the server was a service. It looks every 20 ms now, less often after two
+seconds, and as long as Windows does, two minutes: a server that is large, or
+that starts on a slow disk, needs more than the thirty seconds it had.
+
+diff --git a/dlls/combase/rpc.c b/dlls/combase/rpc.c
+index e6debbd..65b2110 100644
+--- a/dlls/combase/rpc.c
++++ b/dlls/combase/rpc.c
+@@ -629,44 +629,65 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
+     IStream *stream = NULL;
+     ULARGE_INTEGER newpos;
+     LARGE_INTEGER seekto;
+-    int tries = 0;
+-    ULONG length;
++    ULONG start, length;
++    HANDLE process = 0, never = 0;
++    BOOL started = FALSE;
+     HRESULT hr;
+-    static const int MAXTRIES = 30; /* 30 seconds */
++    /* Windows gives a server two minutes to register the class. */
++    static const ULONG TIMEOUT = 120000;
+ 
+     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
+ 
+-    while (tries++ < MAXTRIES)
++    start = GetTickCount();
++    while (FAILED(hr = rpcss_get_class_object(rclsid, &objref)))
+     {
+-        DWORD index, start_ticks;
+-        HANDLE process = 0;
++        ULONG wait, now, elapsed;
++        DWORD index;
+ 
+-        if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, &objref)))
+-            break;
+-
+-        if (tries == 1)
++        if (!started)
+         {
+             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
+                 (hr = create_surrogate_server(rclsid, &process)) )
+                 return hr;
++            started = TRUE;
++            start = GetTickCount();
++            /* A service has no process to wait on, and CoWaitForMultipleHandles()
++             * does not wait without a handle. */
++            never = CreateEventW(NULL, TRUE, FALSE, NULL);
+         }
+ 
+-        /* Wait for one second, even if messages arrive. */
+-        start_ticks = GetTickCount();
++        elapsed = GetTickCount() - start;
++        if (elapsed >= TIMEOUT)
++        {
++            WARN("Server for %s did not register it.\n", debugstr_guid(rclsid));
++            break;
++        }
++        /* A process that ends after its first second may have started another
++         * that is the server. */
++        if (process && elapsed >= 1000)
++        {
++            CloseHandle(process);
++            process = 0;
++        }
++
++        /* Wait for a while, even if messages arrive. */
++        wait = elapsed < 2000 ? 20 : 200;
++        now = GetTickCount();
+         do
+         {
+-            if (SUCCEEDED(CoWaitForMultipleHandles(0, 1000, (process != 0), &process, &index)) && process && !index)
++            if (SUCCEEDED(CoWaitForMultipleHandles(0, wait, 1, process ? &process : &never, &index)) && process && !index)
+             {
+                 WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
+                 CloseHandle(process);
++                CloseHandle(never);
+                 return E_NOINTERFACE;
+             }
+-        } while (GetTickCount() - start_ticks < 1000);
+-
+-        if (process) CloseHandle(process);
++        } while (GetTickCount() - now < wait);
+     }
++    if (process) CloseHandle(process);
++    if (never) CloseHandle(never);
+ 
+-    if (!objref || tries >= MAXTRIES)
++    if (FAILED(hr) || !objref)
+         return E_NOINTERFACE;
+ 
+     if (SUCCEEDED(hr = CreateStreamOnHGlobal(0, TRUE, &stream)))

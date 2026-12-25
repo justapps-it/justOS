@@ -1013,6 +1013,7 @@ nella barra) torna sul desktop.
 | 7-Zip, Notepad++, WinSCP, PuTTY | si installano e si aprono, bordi giusti |
 | ShareX, Flow Launcher, ScreenToGif (WPF, .NET 8) | si aprono; ScreenToGif e Flow Launcher disegnano la propria barra del titolo (`OWN_TITLE`) |
 | PowerShell 7 | la console funziona |
+| Google Chrome (`.msi`, 160) | si installa e si apre. L'installatore usa l'aggiornatore di Google, un servizio che i programmi chiamano con COM: Wine lo avvia anche con un nome lungo e con i suoi argomenti (`combase-local-service-*.patch`), gli passa i testi semplici (`rpcrt4-typelib-strings.patch`) e gli lascia cambiare i permessi delle chiavi (`advapi32-setsecurityinfo-key.patch`) |
 | Paint.NET 5.2 | chiede Windows 10 21H2 (Wine dice 22H2); disegna la sua interfaccia con gli effetti di Direct2D e le animazioni di Windows (`uianimation-animate.patch`), e la tela con Windows.UI.Composition (`winui3-windows-ui-composition.patch`): si apre, con la tela e le finestre degli strumenti, ognuna al suo posto sopra la principale (`scripts/gui/paintnet.steps`) |
 | WinMerge 2.16 | si apre, con titolo e menu disegnati da sé |
 | Rainmeter | si installa e mostra il benvenuto e le skin |
