@@ -5,7 +5,7 @@ languages, whether there is a keyboard (twinapi.appcore,
 windows.globalization, windows.ui).
 
 diff --git a/dlls/twinapi.appcore/core_application.c b/dlls/twinapi.appcore/core_application.c
-index c332558..e09c049 100644
+index c332558..f86cf81 100644
 --- a/dlls/twinapi.appcore/core_application.c
 +++ b/dlls/twinapi.appcore/core_application.c
 @@ -1,6 +1,4 @@
@@ -15,13 +15,18 @@ index c332558..e09c049 100644
   *
   * This library is free software; you can redistribute it and/or
   * modify it under the terms of the GNU Lesser General Public
-@@ -21,95 +19,388 @@
+@@ -18,98 +16,381 @@
+  */
+ 
+ #include "private.h"
++#include "roapi.h"
  
  WINE_DEFAULT_DEBUG_CHANNEL(twinapi);
  
 +/* What the Windows App SDK registers its last handler of errors with; in no
-+ * public header. The program's errors are its own here: no event comes. Of its
-+ * other methods only the places are known: one that is called says which. */
++ * public header. The program's errors are its own here: no event comes. Method 7
++ * gives the properties of the application, as Apple Music uses them; of the
++ * others only the places are known: one that is called says which. */
 +static const GUID IID_ICoreApplicationFinalUnhandledError =
 +    {0x17b0e613, 0x942a, 0x422d, {0x90, 0x4c, 0xf9, 0x0d, 0xc7, 0x1a, 0x7d, 0xae}};
 +
@@ -37,7 +42,9 @@ index c332558..e09c049 100644
 +    HRESULT (WINAPI *GetIids)( ICoreApplicationFinalUnhandledError *iface, ULONG *iid_count, IID **iids );
 +    HRESULT (WINAPI *GetRuntimeClassName)( ICoreApplicationFinalUnhandledError *iface, HSTRING *class_name );
 +    HRESULT (WINAPI *GetTrustLevel)( ICoreApplicationFinalUnhandledError *iface, TrustLevel *trust_level );
-+    void *unknown_6[5];
++    void *unknown_6;
++    HRESULT (WINAPI *get_Properties)( ICoreApplicationFinalUnhandledError *iface, IPropertySet **value );
++    void *unknown_8[3];
 +    HRESULT (WINAPI *add_FinalUnhandledErrorDetected)( ICoreApplicationFinalUnhandledError *iface, IUnknown *handler,
 +                                                       EventRegistrationToken *token );
 +    HRESULT (WINAPI *remove_FinalUnhandledErrorDetected)( ICoreApplicationFinalUnhandledError *iface,
@@ -68,6 +75,33 @@ index c332558..e09c049 100644
 +    TRACE( "%s: handler %p, token %p.\n", event, handler, token );
 +    if (!handler || !token) return E_POINTER;
 +    token->value = InterlockedIncrement( &last );
++    return S_OK;
++}
++
++/* The program's own values, the same set for whoever asks. */
++static HRESULT get_properties( IPropertySet **value )
++{
++    static const WCHAR *class_name = RuntimeClass_Windows_Foundation_Collections_PropertySet;
++    static IPropertySet *properties;
++    IInspectable *inspectable;
++    IPropertySet *set;
++    HSTRING str;
++    HRESULT hr;
++
++    if (!value) return E_POINTER;
++    *value = NULL;
++    if (!properties)
++    {
++        if (FAILED(hr = WindowsCreateString( class_name, wcslen( class_name ), &str ))) return hr;
++        hr = RoActivateInstance( str, &inspectable );
++        WindowsDeleteString( str );
++        if (FAILED(hr)) return hr;
++        hr = IInspectable_QueryInterface( inspectable, &IID_IPropertySet, (void **)&set );
++        IInspectable_Release( inspectable );
++        if (FAILED(hr)) return hr;
++        if (InterlockedCompareExchangePointer( (void **)&properties, set, NULL )) IPropertySet_Release( set );
++    }
++    IPropertySet_AddRef( (*value = properties) );
 +    return S_OK;
 +}
 +
@@ -221,8 +255,8 @@ index c332558..e09c049 100644
 +
 +static HRESULT WINAPI application_get_Properties( ICoreApplication *iface, IPropertySet **value )
 +{
-+    FIXME( "iface %p, value %p stub!\n", iface, value );
-+    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_properties( value );
 +}
 +
 +static HRESULT WINAPI application_GetCurrentView( ICoreApplication *iface, ICoreApplicationView **value )
@@ -328,6 +362,12 @@ index c332558..e09c049 100644
 +
 +DEFINE_IINSPECTABLE( final_error, ICoreApplicationFinalUnhandledError, struct factory, IActivationFactory_iface )
 +
++static HRESULT WINAPI final_error_get_Properties( ICoreApplicationFinalUnhandledError *iface, IPropertySet **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_properties( value );
++}
++
 +static HRESULT WINAPI final_error_add_FinalUnhandledErrorDetected( ICoreApplicationFinalUnhandledError *iface, IUnknown *handler, EventRegistrationToken *token )
 +{
 +    return add_handler( "FinalUnhandledErrorDetected", handler, token );
@@ -356,55 +396,6 @@ index c332558..e09c049 100644
 +UNKNOWN(62) UNKNOWN(63)
 +#undef UNKNOWN
 +
-+/* Method 7 gives something back that no public text describes: an object that
-+ * says what is asked of it. */
-+static HRESULT WINAPI unknown_object_QueryInterface( IUnknown *iface, REFIID iid, void **out )
-+{
-+    FIXME( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
-+    *out = iface;
-+    return S_OK;
-+}
-+
-+static ULONG WINAPI unknown_object_AddRef( IUnknown *iface )
-+{
-+    return 2;
-+}
-+
-+static ULONG WINAPI unknown_object_Release( IUnknown *iface )
-+{
-+    return 1;
-+}
-+
-+#define METHOD(n) \
-+static HRESULT WINAPI unknown_object_##n( IUnknown *iface, void *a, void *b, void *c ) \
-+{ \
-+    FIXME( "method %d of the object: iface %p, %p, %p, %p stub!\n", n, iface, a, b, c ); \
-+    return E_NOTIMPL; \
-+}
-+METHOD(3) METHOD(4) METHOD(5) METHOD(6) METHOD(7) METHOD(8) METHOD(9) METHOD(10)
-+METHOD(11) METHOD(12) METHOD(13) METHOD(14) METHOD(15) METHOD(16) METHOD(17) METHOD(18)
-+METHOD(19) METHOD(20) METHOD(21) METHOD(22) METHOD(23) METHOD(24) METHOD(25) METHOD(26)
-+#undef METHOD
-+
-+static const void *unknown_object_vtbl[] =
-+{
-+    unknown_object_QueryInterface, unknown_object_AddRef, unknown_object_Release,
-+    unknown_object_3, unknown_object_4, unknown_object_5, unknown_object_6, unknown_object_7,
-+    unknown_object_8, unknown_object_9, unknown_object_10, unknown_object_11, unknown_object_12,
-+    unknown_object_13, unknown_object_14, unknown_object_15, unknown_object_16, unknown_object_17,
-+    unknown_object_18, unknown_object_19, unknown_object_20, unknown_object_21, unknown_object_22,
-+    unknown_object_23, unknown_object_24, unknown_object_25, unknown_object_26,
-+};
-+
-+static HRESULT WINAPI unknown_7( ICoreApplicationFinalUnhandledError *iface, void **out, void *b, void *c )
-+{
-+    static const void *object = unknown_object_vtbl;
-+
-+    FIXME( "iface %p, out %p, %p, %p semi-stub!\n", iface, out, b, c );
-+    *out = &object;
-+    return S_OK;
-+}
-+
 +static const struct ICoreApplicationFinalUnhandledErrorVtbl final_error_vtbl =
 +{
 +    final_error_QueryInterface,
@@ -415,8 +406,10 @@ index c332558..e09c049 100644
 +    final_error_GetRuntimeClassName,
 +    final_error_GetTrustLevel,
 +    /* ICoreApplicationFinalUnhandledError methods */
++    unknown_6,
++    final_error_get_Properties,
 +    {
-+        unknown_6, unknown_7, unknown_8, unknown_9, unknown_10,
++        unknown_8, unknown_9, unknown_10,
 +    },
 +    final_error_add_FinalUnhandledErrorDetected,
 +    final_error_remove_FinalUnhandledErrorDetected,
