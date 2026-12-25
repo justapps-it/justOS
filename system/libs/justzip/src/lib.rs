@@ -14,7 +14,7 @@ mod pdf;
 mod write;
 mod xz;
 pub use pdf::pdf_text;
-pub use write::{deflate_raw, zip, NewEntry};
+pub use write::{deflate_raw, deflate_zlib, zip, NewEntry};
 pub use xz::unxz;
 
 use alloc::string::String;
