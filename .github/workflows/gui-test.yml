@@ -69,9 +69,11 @@ jobs:
         run: |
           # The runner's Microsoft repo sometimes answers 403 and fails the update.
           sudo rm -f /etc/apt/sources.list.d/microsoft*
-          sudo apt-get update
+          # apt sometimes stops halfway for good: then it is started again.
+          apt() { for i in 1 2 3; do sudo timeout -k 10 400 apt-get "$@" && return; sudo dpkg --configure -a; done; return 1; }
+          apt update
           # winebuild.sh --packages: what Wine is built with (MinGW too).
-          sudo apt-get install -y nasm qemu-system-x86 musl-tools ovmf ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev $(sh tools/linux/winebuild.sh --packages)
+          apt install -y nasm qemu-system-x86 musl-tools ovmf ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev $(sh tools/linux/winebuild.sh --packages)
           rustup show
 
       # A steps script with the line "# gpu: venus" runs with a GPU that

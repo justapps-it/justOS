@@ -10,7 +10,7 @@
 # download obs.exe gh:obsproject/obs-studio:OBS-Studio-[0-9.]+-Windows(-x64)?-Installer\.exe
 # download krita.exe https://download.kde.org/stable/krita/5.2.9/krita-x64-5.2.9-setup.exe
 # download discord.exe https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64
-# download brave.exe gh:brave/brave-browser:BraveBrowserStandaloneSetup\.exe
+# download brave.exe gh:brave/brave-browser:BraveBrowserStandaloneSilentSetup\.exe
 # download temurin.msi gh:adoptium/temurin21-binaries:OpenJDK21U-jdk_x64_windows_hotspot_[0-9_.]+\.msi
 # download node.msi https://nodejs.org/dist/v22.12.0/node-v22.12.0-x64.msi
 # download everything.exe https://www.voidtools.com/Everything-1.4.1.1026.x64-Setup.exe
@@ -79,11 +79,12 @@ wait 60
 shot everything
 serial ./wine64 taskkill /f /im Everything.exe
 wait 10
-# Brave last: when it fails, its installer waits for a click.
-serial ./wine64 cmd /v:on /c "start /wait Z:\home\brave.exe --system-level --do-not-launch-chrome & echo !M!-brave=!errorlevel!" &
+# Brave: its silent installer puts it in one of two places.
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\brave.exe & echo !M!-brave=!errorlevel!" &
 until 300 inst-brave=
 shot inst-brave
 serial ./wine64 cmd /c "for /r "C:\Program Files\BraveSoftware" %f in (brave.exe) do if exist "%f" start "" "%f" --no-first-run about:version"
+serial ./wine64 cmd /c "for /r "C:\users\root\AppData\Local\BraveSoftware" %f in (brave.exe) do if exist "%f" start "" "%f" --no-first-run about:version"
 wait 120
 shot brave
 serial ./wine64 taskkill /f /t /im brave.exe
