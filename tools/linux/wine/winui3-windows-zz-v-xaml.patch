@@ -1,0 +1,464 @@
+winui3-windows-zz-v-xaml
+
+A WinUI 3 page made with XAML shows itself.
+
+- win32u asks which window is under the pointer without sending
+  WM_NCHITTEST: a window being made got one before it was ready, and
+  the program ended itself.
+- d2d1 answers the compositor's interface on every device context, as
+  XAML draws its text with its own device. Method 9 limits the drawing to
+  some pixels of a bitmap (the pieces of text share one), method 12 makes
+  another bitmap for the pixels of one.
+- dwrite has the interface that tells the reading direction of a text,
+  and font families, collections and layouts take font axes, turned into
+  weight, stretch and style.
+- dwrite's system font collection no longer loses a reference that is not
+  its own when two threads ask for the first one together, and a list of
+  matching fonts gives the fonts in it, not the first ones of the family.
+
+diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
+index d7ef934..f8a6b4e 100644
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -769,6 +769,7 @@ struct d2d_device
+ struct d2d_device *unsafe_impl_from_ID2D1Device(ID2D1Device1 *iface);
+ HRESULT d2d_device_context_call_compositor(ID2D1DeviceContext6 *iface, IUnknown *callback);
+ void d2d_device_context_set_compositor_clip(ID2D1DeviceContext6 *iface, const D2D1_RECT_F *clip);
++extern const GUID IID_d2d_compositor_context;
+ HRESULT d2d_compositor_object_create(IUnknown *object, const char *name, const GUID *iid, void **out);
+ HRESULT d2d_device_add_indexed_object(struct d2d_indexed_objects *objects, const GUID *id,
+         IUnknown *object);
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 97edbcc..3c3af7c 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -253,7 +253,8 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_inner_QueryInterface(IUnknow
+         return S_OK;
+     }
+ 
+-    if (context->device->compositor && !IsEqualGUID(iid, &IID_IMarshal))
++    /* The compositor also draws with contexts of a program's own device: XAML's. */
++    if ((context->device->compositor && !IsEqualGUID(iid, &IID_IMarshal)) || IsEqualGUID(iid, &IID_d2d_compositor_context))
+         return d2d_compositor_object_create((IUnknown *)&context->ID2D1DeviceContext6_iface, "context", iid, out);
+ 
+     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+diff --git a/dlls/d2d1/factory.c b/dlls/d2d1/factory.c
+index 91a8c3d..bc072e4 100644
+--- a/dlls/d2d1/factory.c
++++ b/dlls/d2d1/factory.c
+@@ -194,7 +194,7 @@ static ULONG STDMETHODCALLTYPE d2d_compositor_object_Release(IUnknown *iface)
+ 
+ /* The interface the compositor draws a picture with: what its methods are is
+  * told by when they are called, and with what. */
+-static const GUID IID_d2d_compositor_context =
++const GUID IID_d2d_compositor_context =
+         {0x2ea67ed7, 0xd42e, 0x4c07, {0x9d, 0xd5, 0xa9, 0x1e, 0xa2, 0x3e, 0x01, 0xd2}};
+ 
+ /* A call that only sets something, like the rendering state that the compositor
+@@ -213,9 +213,43 @@ static HRESULT d2d_compositor_object_call(const struct d2d_compositor_object *ob
+             case 7: /* The bitmap to draw on, after BeginDraw(). */
+                 ID2D1DeviceContext6_SetTarget(context, (ID2D1Image *)args[0]);
+                 return S_OK;
++            case 9: /* The pixels of a bitmap that may change until this is called without them.
++                * What is around them stays: a picture's texture holds several. */
++                if (args[1])
++                {
++                    const D2D1_RECT_U *r = (const D2D1_RECT_U *)args[1];
++                    D2D1_RECT_F clip = {r->left, r->top, r->right, r->bottom};
++
++                    d2d_device_context_set_compositor_clip(context, &clip);
++                }
++                else
++                    d2d_device_context_set_compositor_clip(context, NULL);
++                return S_OK;
+             case 10: /* The rectangle to stay in, or none. */
+                 d2d_device_context_set_compositor_clip(context, (const D2D1_RECT_F *)args[0]);
+                 return S_OK;
++            case 12: /* Another bitmap for the pixels of one: that, its D2D1_BITMAP_PROPERTIES1 and where it goes. */
++            {
++                IDXGISurface *surface = NULL;
++                ID2D1Bitmap1 *bitmap;
++                HRESULT hr;
++
++                *(void **)args[2] = NULL;
++                if (SUCCEEDED(hr = IUnknown_QueryInterface((IUnknown *)args[0], &IID_ID2D1Bitmap1, (void **)&bitmap)))
++                {
++                    hr = ID2D1Bitmap1_GetSurface(bitmap, &surface);
++                    ID2D1Bitmap1_Release(bitmap);
++                }
++                else hr = IUnknown_QueryInterface((IUnknown *)args[0], &IID_IDXGISurface, (void **)&surface);
++                if (SUCCEEDED(hr))
++                {
++                    hr = ID2D1DeviceContext6_CreateBitmapFromDxgiSurface(context, surface,
++                            (const D2D1_BITMAP_PROPERTIES1 *)args[1], (ID2D1Bitmap1 **)args[2]);
++                    IDXGISurface_Release(surface);
++                }
++                if (FAILED(hr)) FIXME("Failed to create a bitmap, %#lx.\n", hr);
++                return hr;
++            }
+             case 15: /* Something that draws by itself. */
+                 return d2d_device_context_call_compositor(context, (IUnknown *)args[0]);
+         }
+diff --git a/dlls/dwrite/analyzer.c b/dlls/dwrite/analyzer.c
+index a0bc41e..df0d7b7 100644
+--- a/dlls/dwrite/analyzer.c
++++ b/dlls/dwrite/analyzer.c
+@@ -1299,6 +1299,23 @@ static HRESULT analyze_linebreaks(IDWriteTextAnalysisSource *source, UINT32 posi
+     return S_OK;
+ }
+ 
++/* An interface of the analyzer nothing describes, but its only caller's source
++ * is known: TextAnalysis_GetContentReadingDirection() of WinUI 3. Its one method
++ * says which way a text reads by its own letters, and if none of them tells. */
++static const GUID IID_content_direction_analyzer =
++        {0xb7e6163e, 0x7f46, 0x43b4, {0x84, 0xb3, 0xe4, 0xe6, 0x24, 0x9c, 0x36, 0x5e}};
++
++struct content_direction_analyzer_vtbl
++{
++    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *iface, REFIID riid, void **obj);
++    ULONG (STDMETHODCALLTYPE *AddRef)(void *iface);
++    ULONG (STDMETHODCALLTYPE *Release)(void *iface);
++    HRESULT (STDMETHODCALLTYPE *GetContentReadingDirection)(void *iface, IDWriteTextAnalysisSource *source,
++            UINT32 position, UINT32 length, DWRITE_READING_DIRECTION *direction, BOOL *ambiguous);
++};
++
++static const struct content_direction_analyzer_vtbl *content_direction_analyzer;
++
+ static HRESULT WINAPI dwritetextanalyzer_QueryInterface(IDWriteTextAnalyzer2 *iface, REFIID riid, void **obj)
+ {
+     TRACE("%s, %p.\n", debugstr_guid(riid), obj);
+@@ -1312,6 +1329,12 @@ static HRESULT WINAPI dwritetextanalyzer_QueryInterface(IDWriteTextAnalyzer2 *if
+         return S_OK;
+     }
+ 
++    if (IsEqualIID(riid, &IID_content_direction_analyzer))
++    {
++        *obj = &content_direction_analyzer;
++        return S_OK;
++    }
++
+     WARN("%s not implemented.\n", debugstr_guid(riid));
+ 
+     *obj = NULL;
+@@ -2351,6 +2374,65 @@ static const IDWriteTextAnalyzer2Vtbl textanalyzervtbl =
+ 
+ static IDWriteTextAnalyzer2 textanalyzer = { &textanalyzervtbl };
+ 
++static HRESULT STDMETHODCALLTYPE content_direction_analyzer_QueryInterface(void *iface, REFIID riid, void **obj)
++{
++    return dwritetextanalyzer_QueryInterface(&textanalyzer, riid, obj);
++}
++
++static ULONG STDMETHODCALLTYPE content_direction_analyzer_AddRef(void *iface)
++{
++    return 2;
++}
++
++static ULONG STDMETHODCALLTYPE content_direction_analyzer_Release(void *iface)
++{
++    return 1;
++}
++
++static HRESULT STDMETHODCALLTYPE content_direction_analyzer_GetContentReadingDirection(void *iface,
++        IDWriteTextAnalysisSource *source, UINT32 position, UINT32 length, DWRITE_READING_DIRECTION *direction,
++        BOOL *ambiguous)
++{
++    struct text_source_context context;
++    unsigned int isolates = 0;
++    BOOL rtl;
++
++    TRACE("%p, %u, %u, %p, %p.\n", source, position, length, direction, ambiguous);
++
++    *direction = IDWriteTextAnalysisSource_GetParagraphReadingDirection(source);
++    *ambiguous = TRUE;
++    if (!length)
++        return S_OK;
++
++    /* The first strong character out of isolates: rules P2 and P3 of the bidirectional algorithm. */
++    text_source_context_init(&context, source, position, length);
++    while (!text_source_get_next_u32_char(&context))
++    {
++        UINT8 class = get_char_bidi_class(context.ch);
++        int change = bidi_isolate_level_change(class);
++
++        if (change > 0) ++isolates;
++        else if (change < 0 && isolates) --isolates;
++        else if (!isolates && bidi_is_strong_class(class, &rtl))
++        {
++            *direction = rtl ? DWRITE_READING_DIRECTION_RIGHT_TO_LEFT : DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
++            *ambiguous = FALSE;
++            break;
++        }
++    }
++    return S_OK;
++}
++
++static const struct content_direction_analyzer_vtbl content_direction_analyzer_vtbl =
++{
++    content_direction_analyzer_QueryInterface,
++    content_direction_analyzer_AddRef,
++    content_direction_analyzer_Release,
++    content_direction_analyzer_GetContentReadingDirection,
++};
++
++static const struct content_direction_analyzer_vtbl *content_direction_analyzer = &content_direction_analyzer_vtbl;
++
+ IDWriteTextAnalyzer2 *get_text_analyzer(void)
+ {
+     return &textanalyzer;
+diff --git a/dlls/dwrite/bidi.c b/dlls/dwrite/bidi.c
+index fd0f762..9318be0 100644
+--- a/dlls/dwrite/bidi.c
++++ b/dlls/dwrite/bidi.c
+@@ -1107,3 +1107,15 @@ HRESULT bidi_computelevels(struct bidi_char *chars, unsigned int count, UINT8 ba
+ 
+     return S_OK;
+ }
++
++BOOL bidi_is_strong_class(unsigned char class, BOOL *rtl)
++{
++    *rtl = class == R || class == AL;
++    return class == L || *rtl;
++}
++
++int bidi_isolate_level_change(unsigned char class)
++{
++    if (class == LRI || class == RLI || class == FSI) return 1;
++    return class == PDI ? -1 : 0;
++}
+diff --git a/dlls/dwrite/dwrite_private.h b/dlls/dwrite/dwrite_private.h
+index 9be7680..80faa5c 100644
+--- a/dlls/dwrite/dwrite_private.h
++++ b/dlls/dwrite/dwrite_private.h
+@@ -544,6 +544,10 @@ extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_
+         unsigned int *axis_count);
+ extern bool opentype_is_whitespace(unsigned int codepoint);
+ extern float opentype_get_width_axis_value(DWRITE_FONT_STRETCH stretch);
++extern void font_props_from_axis_values(const DWRITE_FONT_AXIS_VALUE *values, unsigned int count,
++        DWRITE_FONT_WEIGHT *weight, DWRITE_FONT_STRETCH *stretch, DWRITE_FONT_STYLE *style);
++extern BOOL bidi_is_strong_class(unsigned char class, BOOL *rtl);
++extern int bidi_isolate_level_change(unsigned char class);
+ 
+ struct dwrite_colorglyph {
+     USHORT layer; /* [0, num_layers) index indicating current layer */
+diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
+index bf80f89..114faf2 100644
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -2592,7 +2592,7 @@ HRESULT get_fontsig_from_fontface(IDWriteFontFace *iface, FONTSIGNATURE *fontsig
+     return S_OK;
+ }
+ 
+-static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWriteFont3 **font)
++static HRESULT create_font_from_data(struct dwrite_fontfamily *family, struct dwrite_font_data *data, IDWriteFont3 **font)
+ {
+     struct dwrite_font *object;
+ 
+@@ -2605,7 +2605,7 @@ static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWri
+     object->refcount = 1;
+     object->family = family;
+     IDWriteFontFamily2_AddRef(&family->IDWriteFontFamily2_iface);
+-    object->data = family->data->fonts[index];
++    object->data = data;
+     object->style = object->data->style;
+     addref_font_data(object->data);
+ 
+@@ -2614,6 +2614,11 @@ static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWri
+     return S_OK;
+ }
+ 
++static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWriteFont3 **font)
++{
++    return create_font_from_data(family, family->data->fonts[index], font);
++}
++
+ IDWriteFontFile *get_fontfile_from_font(IDWriteFont *font_iface)
+ {
+     struct dwrite_font *font = unsafe_impl_from_IDWriteFont(font_iface);
+@@ -2709,7 +2714,7 @@ static HRESULT WINAPI dwritefontlist_GetFont(IDWriteFontList2 *iface, UINT32 ind
+     if (index >= fontlist->font_count)
+         return E_INVALIDARG;
+ 
+-    return create_font(fontlist->family, index, (IDWriteFont3 **)font);
++    return create_font_from_data(fontlist->family, fontlist->fonts[index], (IDWriteFont3 **)font);
+ }
+ 
+ static DWRITE_LOCALITY WINAPI dwritefontlist1_GetFontLocality(IDWriteFontList2 *iface, UINT32 index)
+@@ -2730,7 +2735,7 @@ static HRESULT fontlist_get_font(const struct dwrite_fontlist *fontlist, unsigne
+     if (index >= fontlist->font_count)
+         return E_FAIL;
+ 
+-    return create_font(fontlist->family, index, font);
++    return create_font_from_data(fontlist->family, fontlist->fonts[index], font);
+ }
+ 
+ static HRESULT WINAPI dwritefontlist1_GetFont(IDWriteFontList2 *iface, UINT32 index, IDWriteFont3 **font)
+@@ -3088,12 +3093,58 @@ static HRESULT WINAPI dwritefontfamily1_GetFontFaceReference(IDWriteFontFamily2
+             NULL, 0, (IDWriteFontFaceReference1 **)reference);
+ }
+ 
++/* What the axes ask for, in the properties fonts are told apart with here. The
++ * properties whose axis is not there are left as they are; the optical size
++ * changes nothing. */
++void font_props_from_axis_values(const DWRITE_FONT_AXIS_VALUE *values, unsigned int count,
++        DWRITE_FONT_WEIGHT *weight, DWRITE_FONT_STRETCH *stretch, DWRITE_FONT_STYLE *style)
++{
++    BOOL has_style = FALSE, italic = FALSE, slanted = FALSE;
++    unsigned int i;
++
++    for (i = 0; i < count; ++i)
++    {
++        float value = values[i].value;
++
++        switch (values[i].axisTag)
++        {
++            case DWRITE_FONT_AXIS_TAG_WEIGHT:
++                *weight = max(1, min(value + 0.5f, DWRITE_FONT_WEIGHT_ULTRA_BLACK));
++                break;
++            case DWRITE_FONT_AXIS_TAG_WIDTH:
++                *stretch = DWRITE_FONT_STRETCH_ULTRA_CONDENSED;
++                while (*stretch < DWRITE_FONT_STRETCH_ULTRA_EXPANDED && value
++                        >= (opentype_get_width_axis_value(*stretch) + opentype_get_width_axis_value(*stretch + 1)) / 2.0f)
++                    ++*stretch;
++                break;
++            case DWRITE_FONT_AXIS_TAG_ITALIC:
++                has_style = TRUE;
++                italic = value >= 0.5f;
++                break;
++            case DWRITE_FONT_AXIS_TAG_SLANT:
++                has_style = TRUE;
++                slanted = value != 0.0f;
++                break;
++            default:
++                TRACE("Ignoring axis %s.\n", debugstr_an((const char *)&values[i].axisTag, 4));
++        }
++    }
++
++    if (has_style)
++        *style = italic ? DWRITE_FONT_STYLE_ITALIC : slanted ? DWRITE_FONT_STYLE_OBLIQUE : DWRITE_FONT_STYLE_NORMAL;
++}
++
+ static HRESULT WINAPI dwritefontfamily2_GetMatchingFonts(IDWriteFontFamily2 *iface,
+         DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values, IDWriteFontList2 **fontlist)
+ {
+-    FIXME("%p, %p, %u, %p.\n", iface, axis_values, num_values, fontlist);
++    DWRITE_FONT_STRETCH stretch = DWRITE_FONT_STRETCH_NORMAL;
++    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
++    DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %u, %p.\n", iface, axis_values, num_values, fontlist);
++
++    font_props_from_axis_values(axis_values, num_values, &weight, &stretch, &style);
++    return dwritefontfamily_GetMatchingFonts(iface, weight, stretch, style, (IDWriteFontList **)fontlist);
+ }
+ 
+ static HRESULT WINAPI dwritefontfamily2_GetFontSet(IDWriteFontFamily2 *iface, IDWriteFontSet1 **fontset)
+@@ -3484,9 +3535,23 @@ static HRESULT WINAPI dwritefontcollection2_GetMatchingFonts(IDWriteFontCollecti
+         const WCHAR *familyname, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values,
+         IDWriteFontList2 **fontlist)
+ {
+-    FIXME("%p, %s, %p, %u, %p.\n", iface, debugstr_w(familyname), axis_values, num_values, fontlist);
++    IDWriteFontFamily2 *family;
++    UINT32 index;
++    BOOL exists;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %s, %p, %u, %p.\n", iface, debugstr_w(familyname), axis_values, num_values, fontlist);
++
++    *fontlist = NULL;
++    if (FAILED(hr = IDWriteFontCollection3_FindFamilyName(iface, familyname, &index, &exists)))
++        return hr;
++    if (!exists)
++        return DWRITE_E_NOFONT;
++    if (FAILED(hr = IDWriteFontCollection3_GetFontFamily(iface, index, &family)))
++        return hr;
++    hr = IDWriteFontFamily2_GetMatchingFonts(family, axis_values, num_values, fontlist);
++    IDWriteFontFamily2_Release(family);
++    return hr;
+ }
+ 
+ static DWRITE_FONT_FAMILY_MODEL WINAPI dwritefontcollection2_GetFontFamilyModel(IDWriteFontCollection3 *iface)
+diff --git a/dlls/dwrite/layout.c b/dlls/dwrite/layout.c
+index cfe8ac7..d8afa79 100644
+--- a/dlls/dwrite/layout.c
++++ b/dlls/dwrite/layout.c
+@@ -4887,9 +4887,21 @@ static HRESULT WINAPI dwritetextlayout3_GetLineMetrics(IDWriteTextLayout4 *iface
+ static HRESULT WINAPI dwritetextlayout4_SetFontAxisValues(IDWriteTextLayout4 *iface,
+         DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values, DWRITE_TEXT_RANGE range)
+ {
+-    FIXME("%p, %p, %u, %s.\n", iface, axis_values, num_values, debugstr_range(&range));
++    DWRITE_FONT_STRETCH stretch = DWRITE_FONT_STRETCH_UNDEFINED;
++    DWRITE_FONT_WEIGHT weight = 0;
++    DWRITE_FONT_STYLE style = ~0u;
++    HRESULT hr;
+ 
+-    return E_NOTIMPL;
++    TRACE("%p, %p, %u, %s.\n", iface, axis_values, num_values, debugstr_range(&range));
++
++    font_props_from_axis_values(axis_values, num_values, &weight, &stretch, &style);
++    if (weight && FAILED(hr = dwritetextlayout_SetFontWeight(iface, weight, range)))
++        return hr;
++    if (stretch != DWRITE_FONT_STRETCH_UNDEFINED && FAILED(hr = dwritetextlayout_SetFontStretch(iface, stretch, range)))
++        return hr;
++    if (style != ~0u && FAILED(hr = dwritetextlayout_SetFontStyle(iface, style, range)))
++        return hr;
++    return S_OK;
+ }
+ 
+ static UINT32 WINAPI dwritetextlayout4_GetFontAxisValueCount(IDWriteTextLayout4 *iface, UINT32 pos)
+diff --git a/dlls/dwrite/main.c b/dlls/dwrite/main.c
+index 48a607a..0dd7b2e 100644
+--- a/dlls/dwrite/main.c
++++ b/dlls/dwrite/main.c
+@@ -727,7 +727,7 @@ static struct collectionloader *factory_get_collection_loader(struct dwritefacto
+ static HRESULT factory_get_system_collection(struct dwritefactory *factory,
+         DWRITE_FONT_FAMILY_MODEL family_model, REFIID riid, void **out)
+ {
+-    IDWriteFontCollection *collection;
++    IDWriteFontCollection *collection, *existing;
+     HRESULT hr;
+ 
+     *out = NULL;
+@@ -747,11 +747,14 @@ static HRESULT factory_get_system_collection(struct dwritefactory *factory,
+         return hr;
+     }
+ 
+-    if (InterlockedCompareExchangePointer((void **)&factory->system_collections[family_model], collection, NULL))
+-        IDWriteFontCollection_Release(collection);
+-
+-    hr = IDWriteFontCollection_QueryInterface(factory->system_collections[family_model], riid, out);
+-    IDWriteFontCollection_Release(factory->system_collections[family_model]);
++    /* The factory keeps no reference. When another thread was faster, its
++     * collection is the one to give, and the reference to let go is ours. */
++    if ((existing = InterlockedCompareExchangePointer((void **)&factory->system_collections[family_model],
++            collection, NULL)))
++        hr = IDWriteFontCollection_QueryInterface(existing, riid, out);
++    else
++        hr = IDWriteFontCollection_QueryInterface(collection, riid, out);
++    IDWriteFontCollection_Release(collection);
+     return hr;
+ }
+ 
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 557b8b9..be13414 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2519,7 +2519,15 @@ static BOOL apply_window_pos( HWND hwnd, HWND insert_after, UINT swp_flags, stru
+ 
+         owner_hint = NtUserGetWindowRelative(hwnd, GW_OWNER);
+         /* fallback to any window that is right below our top left corner */
+-        if (!owner_hint) owner_hint = NtUserWindowFromPoint(new_rects->window.left - 1, new_rects->window.top - 1);
++        if (!owner_hint)
++        {
++            /* Only where the window is: a program does not expect to be asked
++             * (WM_NCHITTEST) while it makes another one. WinUI 3 ends. */
++            POINT pt = { .x = new_rects->window.left - 1, .y = new_rects->window.top - 1 };
++            INT hittest;
++
++            owner_hint = window_from_point( 0, pt, &hittest, FALSE );
++        }
+         if (owner_hint) owner_hint = NtUserGetAncestor(owner_hint, GA_ROOT);
+ 
+         user_driver->pWindowPosChanged( hwnd, insert_after, owner_hint, swp_flags, &monitor_rects,

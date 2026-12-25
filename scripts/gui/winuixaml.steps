@@ -1,0 +1,29 @@
+# A window of WinUI 3 with XAML (scripts/gui/src/winuixaml.c), with Microsoft's
+# libraries as PowerToys brings them: a blue page, a text, a coloured box and a
+# button.
+# download winuixaml.exe cc:scripts/gui/src/winuixaml.c
+# download xi/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.interactiveexperiences/2.7.0/microsoft.windowsappsdk.interactiveexperiences.2.7.0.nupkg
+# download xf/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.foundation/2.7.0/microsoft.windowsappsdk.foundation.2.7.0.nupkg
+# download xw/ https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.winui/2.7.0/microsoft.windowsappsdk.winui.2.7.0.nupkg
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WX_NOBOX=1
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && WINEDEBUG=err+all,fixme+all ./wine64 'Z:\home\winuixaml.exe' 'Z:\home\xi\runtimes-framework\win-x64\native' 'Z:\home\xf\runtimes-framework\win-x64\native' 'Z:\home\xw\runtimes-framework\win-x64\native' 2>/home/wx.log | cat" &
+until 300 window-shown
+wait 30
+shot winuixaml
+# The page and the box in it.
+find 2040a0
+find e0c020
+# What was refused, each kind once.
+serial ./sh -c "echo refused; grep -a -E ':(err|fixme):' /home/wx.log | sed 's/:fixme:/:fxm:/; s/^[0-9a-f]*://; s/0000[0-9A-Fa-f]\{8,12\}/P/g; s/0x[0-9a-f]\{8,16\}/P/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 80"
+wait 8
+serial shutdown
+wait 30

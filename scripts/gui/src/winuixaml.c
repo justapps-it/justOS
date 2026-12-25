@@ -1,0 +1,264 @@
+/* A window of WinUI 3 with XAML, as PowerToys' are: an Application, a Window
+ * with a blue page, a text, a button and a box to write in; with WX_MICA, its
+ * page is transparent on Mica; WX_NOBOX leaves the box out;
+ * WX_CONTROLS tries the controls first. Each step says how it went.
+ * winuixaml.exe <native folders of the SDK's packages: its compositor's, its
+ * foundation's, WinUI's>
+ * It runs from a copy in the first, with the libraries of the others and a
+ * manifest that names their classes, as a program that brings the SDK with it.
+ * The interfaces are called by their place, as MinGW has no declarations of
+ * them: the numbers are those of Microsoft.UI.Xaml.winmd. */
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <roapi.h>
+#include <winstring.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CALL(obj, slot, ...) \
+    ((HRESULT (WINAPI *)())(*(void ***)(obj))[slot])( obj, ##__VA_ARGS__ )
+
+static int bad;
+
+static HRESULT said( const char *what, HRESULT hr )
+{
+    printf( "wx: %s %s %08lx\n", SUCCEEDED(hr) ? "ok" : "BAD", what, hr );
+    fflush( stdout );
+    if (FAILED(hr)) bad++;
+    return hr;
+}
+
+static HSTRING str( const WCHAR *s )
+{
+    HSTRING ret;
+    WindowsCreateString( s, wcslen( s ), &ret );
+    return ret;
+}
+
+static void *factory( const WCHAR *name, const WCHAR *iid )
+{
+    void *ret = NULL;
+    char what[128];
+    GUID guid;
+
+    IIDFromString( iid, &guid );
+    sprintf( what, "%ls", name );
+    said( what, RoGetActivationFactory( str( name ), &guid, &ret ) );
+    return ret;
+}
+
+static void *query( void *obj, const WCHAR *iid, const char *what )
+{
+    void *ret = NULL;
+    GUID guid;
+
+    if (!obj) return NULL;
+    IIDFromString( iid, &guid );
+    if (FAILED(said( what, IUnknown_QueryInterface( (IUnknown *)obj, &guid, &ret ) ))) return NULL;
+    return ret;
+}
+
+/* The manifest, from the lists of classes in the packages, two folders up. */
+static BOOL write_manifest( WCHAR **dirs, int count, const WCHAR *name )
+{
+    char *text = malloc( 1 << 20 ), *p, *end;
+    WCHAR path[MAX_PATH];
+    FILE *in, *out;
+    int classes = 0, i;
+    size_t len;
+
+    if (!(out = _wfopen( name, L"wb" ))) return FALSE;
+    fprintf( out, "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n"
+             "<assembly manifestVersion=\"1.0\" xmlns=\"urn:schemas-microsoft-com:asm.v1\">\n"
+             "<assemblyIdentity version=\"1.0.0.0\" name=\"winuixaml\"/>\n" );
+    for (i = 0; i < count; i++)
+    {
+        swprintf( path, MAX_PATH, L"%ls\\..\\..\\package.appxfragment", dirs[i] );
+        if (!(in = _wfopen( path, L"rb" )))
+        {
+            printf( "wx: BAD no %ls\n", path );
+            return FALSE;
+        }
+        memset( text, 0, 1 << 20 );
+        len = fread( text, 1, (1 << 20) - 1, in );
+        fclose( in );
+        for (p = text; p < text + len && (p = strstr( p, "<Path>" )); )
+        {
+            char *next;
+
+            p += 6;
+            if (!(end = strstr( p, "</Path>" ))) break;
+            fprintf( out, "<file name=\"%.*s\">\n", (int)(end - p), p );
+            p = end;
+            if (!(next = strstr( p, "<Path>" ))) next = text + len;
+            while ((p = strstr( p, "ActivatableClassId=\"" )) && p < next)
+            {
+                p += 20;
+                end = strchr( p, '"' );
+                fprintf( out, "<activatableClass name=\"%.*s\" threadingModel=\"both\" xmlns=\"urn:schemas-microsoft-com:winrt.v1\"/>\n",
+                         (int)(end - p), p );
+                p = end;
+                classes++;
+            }
+            fprintf( out, "</file>\n" );
+            p = next;
+        }
+    }
+    fprintf( out, "</assembly>\n" );
+    fclose( out );
+    free( text );
+    printf( "wx: %d classes\n", classes );
+    fflush( stdout );
+    return classes > 0;
+}
+
+/* Starts the copy, with the same output, and waits for it. */
+static int run_copy( WCHAR **dirs, int count )
+{
+    WCHAR self[MAX_PATH], copy[MAX_PATH], path[MAX_PATH], from[MAX_PATH], cmdline[2 * MAX_PATH];
+    STARTUPINFOW si = { sizeof(si) };
+    WIN32_FIND_DATAW found;
+    PROCESS_INFORMATION pi;
+    DWORD code = 99;
+    HANDLE find;
+    int i;
+
+    for (i = 1; i < count; i++)
+    {
+        swprintf( path, MAX_PATH, L"%ls\\*", dirs[i] );
+        if ((find = FindFirstFileW( path, &found )) == INVALID_HANDLE_VALUE) continue;
+        do
+        {
+            if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            swprintf( from, MAX_PATH, L"%ls\\%ls", dirs[i], found.cFileName );
+            swprintf( path, MAX_PATH, L"%ls\\%ls", dirs[0], found.cFileName );
+            CopyFileW( from, path, TRUE );
+        } while (FindNextFileW( find, &found ));
+        FindClose( find );
+    }
+    GetModuleFileNameW( NULL, self, MAX_PATH );
+    swprintf( copy, MAX_PATH, L"%ls\\winuixaml.exe", dirs[0] );
+    swprintf( path, MAX_PATH, L"%ls.manifest", copy );
+    if (!write_manifest( dirs, count, path ) || !CopyFileW( self, copy, FALSE )) return 3;
+    swprintf( cmdline, 2 * MAX_PATH, L"\"%ls\"", copy );
+    if (!CreateProcessW( copy, cmdline, NULL, NULL, TRUE, 0, NULL, dirs[0], &si, &pi )) return 4;
+    if (WaitForSingleObject( pi.hProcess, 300000 )) TerminateProcess( pi.hProcess, 98 );
+    GetExitCodeProcess( pi.hProcess, &code );
+    /* The words the steps wait for, so that they do not wait for one that fell. */
+    printf( "wx: ended with %lx%s\n", code, code > 1 ? ", no window-shown" : "" );
+    return code;
+}
+
+/* The two functions the SDK calls: at the start, then from the queue. */
+
+static HRESULT WINAPI fn_QueryInterface( void *iface, REFIID iid, void **out )
+{
+    static const GUID marshal = { 0x00000003, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
+    *out = NULL;
+    if (IsEqualGUID( iid, &marshal )) return E_NOINTERFACE;
+    *out = iface;
+    return S_OK;
+}
+static ULONG WINAPI fn_AddRef( void *iface ) { return 2; }
+static ULONG WINAPI fn_Release( void *iface ) { return 1; }
+
+/* The controls a page may have, one at a time. */
+static void try_controls( void *reader )
+{
+    static const WCHAR *controls[] =
+    {
+        L"TextBox", L"TextBox Text='a'", L"TextBox Width='300'", L"TextBox PlaceholderText='a'", L"PasswordBox", L"RichEditBox",
+        L"RichTextBlock", L"AutoSuggestBox", L"ComboBox", L"CheckBox Content='a'", L"ToggleSwitch", L"Slider", L"ListView",
+        L"GridView", L"ScrollViewer", L"FontIcon Glyph='a'", L"SymbolIcon Symbol='Save'", L"HyperlinkButton Content='a'",
+        L"Image Source='ms-appx:///none.png'", L"Pivot", L"Frame", L"ItemsControl", L"DatePicker", L"CalendarView", L"Canvas",
+        L"Viewbox", L"Path Data='M 0,0 L 10,10'", L"Ellipse Fill='Red'", L"MediaPlayerElement", L"SwapChainPanel", L"CommandBar",
+        L"ProgressRing", L"NavigationView", L"InfoBar", L"NumberBox", L"TreeView", L"TabView", L"SettingsCard",
+    };
+    WCHAR xaml[512];
+    void *content;
+    HRESULT hr;
+    int i;
+
+    for (i = 0; i < ARRAYSIZE(controls); i++)
+    {
+        swprintf( xaml, ARRAYSIZE(xaml), L"<%ls xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'/>", controls[i] );
+        content = NULL;
+        hr = CALL( reader, 6, str( xaml ), &content );
+        printf( "wx: control %ls %08lx\n", controls[i], hr );
+        fflush( stdout );
+    }
+    printf( "wx: controls-tried\n" );
+    fflush( stdout );
+}
+
+static HRESULT WINAPI open_window( void *iface )
+{
+    static const WCHAR page[] =
+        L"<Grid xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Background='%ls'>"
+        L"<StackPanel Margin='40' Spacing='20'>"
+        L"<TextBlock Text='Ciao da WinUI 3' FontSize='32' Foreground='%ls'/>"
+        L"<Border Background='#E0C020' Width='200' Height='60' HorizontalAlignment='Left'/>"
+        L"<Button Content='Premi'/>%ls"
+        L"</StackPanel></Grid>";
+    void *factory_, *inner = NULL, *window = NULL, *window2, *content = NULL, *element, *mica = NULL, *backdrop;
+    BOOL has_mica = !!getenv( "WX_MICA" );
+    WCHAR xaml[2048];
+
+    if (!(factory_ = factory( L"Microsoft.UI.Xaml.Window", L"{f0441536-afef-5222-918f-324a9b2dec75}" ))) return S_OK;
+    said( "new Window", CALL( factory_, 6, NULL, &inner, &window ) );
+    if (!(window = query( window, L"{61f0ec79-5d52-56b5-86fb-40fa4af288b0}", "IWindow" ))) return S_OK;
+    said( "its title", CALL( window, 15, str( L"winuixaml" ) ) );
+    if (has_mica)
+    {
+        factory_ = factory( L"Microsoft.UI.Xaml.Media.MicaBackdrop", L"{774379ce-74bd-59d4-849d-d99c4184d838}" );
+        said( "new MicaBackdrop", CALL( factory_, 6, NULL, &inner, &mica ) );
+        backdrop = query( mica, L"{5aeed5c4-37ac-5852-b73f-1b76ebc3205f}", "ISystemBackdrop" );
+        if ((window2 = query( window, L"{42febaa5-1c32-522a-a591-57618c6f665d}", "IWindow2" )))
+            said( "put_SystemBackdrop", CALL( window2, 7, backdrop ) );
+    }
+    swprintf( xaml, ARRAYSIZE(xaml), page, has_mica ? L"Transparent" : L"#2040A0", has_mica ? L"#40C0FF" : L"White",
+              getenv( "WX_NOBOX" ) ? L"" : L"<TextBox Text='scrivi qui' Width='300' HorizontalAlignment='Left'/>" );
+    if (!(factory_ = factory( L"Microsoft.UI.Xaml.Markup.XamlReader", L"{82a4cd9e-435e-5aeb-8c4f-300cece45cae}" ))) return S_OK;
+    if (getenv( "WX_CONTROLS" )) try_controls( factory_ );
+    said( "the page", CALL( factory_, 6, str( xaml ), &content ) );
+    if ((element = query( content, L"{c3c01020-320c-5cf6-9d24-d396bbfa4d8b}", "IUIElement" )))
+        said( "put_Content", CALL( window, 9, element ) );
+    said( "Activate", CALL( window, 26 ) );
+    printf( "wx: window-shown, %d-bad\n", bad );
+    fflush( stdout );
+    return S_OK;
+}
+
+static HRESULT WINAPI started( void *iface, void *params );
+static void *started_vtbl[] = { fn_QueryInterface, fn_AddRef, fn_Release, started };
+static void *open_vtbl[] = { fn_QueryInterface, fn_AddRef, fn_Release, open_window };
+static void **start_handler = started_vtbl, **open_handler = open_vtbl;
+
+static HRESULT WINAPI started( void *iface, void *params )
+{
+    void *factory_, *inner = NULL, *app = NULL, *queue = NULL;
+    boolean queued = FALSE;
+
+    if ((factory_ = factory( L"Microsoft.UI.Xaml.Application", L"{9fd96657-5294-5a65-a1db-4fea143597da}" )))
+        said( "new Application", CALL( factory_, 6, NULL, &inner, &app ) );
+    if ((factory_ = factory( L"Microsoft.UI.Dispatching.DispatcherQueue", L"{cd3382ea-a455-5124-b63a-ca40d34ca23c}" )))
+        said( "its queue", CALL( factory_, 6, &queue ) );
+    if (queue) said( "TryEnqueue", CALL( queue, 7, &open_handler, &queued ) );
+    return S_OK;
+}
+
+int main(void)
+{
+    void *app;
+    int count;
+    WCHAR **argv = CommandLineToArgvW( GetCommandLineW(), &count );
+
+    if (count > 1) return run_copy( argv + 1, count - 1 );
+    said( "RoInitialize", RoInitialize( RO_INIT_SINGLETHREADED ) );
+    if ((app = factory( L"Microsoft.UI.Xaml.Application", L"{4e0d09f5-4358-512c-a987-503b52848e95}" )))
+        said( "Application.Start", CALL( app, 7, &start_handler ) );
+    printf( "wx: %d bad\n", bad );
+    return !!bad;
+}
