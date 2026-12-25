@@ -52,6 +52,14 @@ package and photographed on justOS:
 
 <table>
 <tr>
+<td width="50%"><img src="docs/screenshots/winapps/powertoys.jpg" alt="PowerToys, from Microsoft: its settings, made with WinUI 3, running on justOS" width="100%"><br><sub>PowerToys, from Microsoft: its settings, made with WinUI 3</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/vscode.jpg" alt="Visual Studio Code, running on justOS" width="100%"><br><sub>Visual Studio Code</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/winapps/joplin.jpg" alt="Joplin, running on justOS" width="100%"><br><sub>Joplin</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/handbrake.jpg" alt="HandBrake, running on justOS" width="100%"><br><sub>HandBrake</sub></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/winapps/chrome.jpg" alt="Google Chrome, running on justOS" width="100%"><br><sub>Google Chrome</sub></td>
 <td width="50%"><img src="docs/screenshots/winapps/vscodium.jpg" alt="VSCodium, running on justOS" width="100%"><br><sub>VSCodium</sub></td>
 </tr>
@@ -77,7 +85,7 @@ package and photographed on justOS:
 </tr>
 </table>
 
-Also opened in our tests: Firefox, 7-Zip, WinRAR, PuTTY, VLC, Git Bash,
+Also opened in our tests: Firefox, qBittorrent, WinMerge, UniGetUI, Rufus, 7-Zip, WinRAR, PuTTY, VLC, Git Bash,
 Everything, Chromium, PowerShell 7, Node.js and Java. Discord, Steam and OBS
 Studio start too: our pictures of them on this branch stop at the updater or at
 the first notice.
@@ -112,7 +120,6 @@ function of every program.
 | Program | Where it stops |
 | --- | --- |
 | Microsoft Word (Microsoft 365) | installs, does not start with the new Wine |
-| PowerToys | installs, then closes by itself after about half a minute |
 | Windows Terminal | does not open |
 | AutoCAD 2027 | the installer does not finish |
 | Autodesk Fusion | installs, does not open |
