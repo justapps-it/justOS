@@ -23,9 +23,9 @@
 >   free for anyone in [just UI](https://github.com/justapps-it/justUi).
 
 > [!WARNING]
-> **This is a work in progress, not a release.** It has not passed a full
-> build of the system since its last changes, and Word, which opens on `main`,
-> does not start here yet. To use justOS, take the
+> **This is a work in progress, not a release.** Its last full build passed on
+> 25 December 2026; what was added since is tested piece by piece. Word, which
+> opens on `main`, does not start here yet. To use justOS, take the
 > [latest release](https://github.com/justapps-it/justOS/releases/latest);
 > the system itself is described in the
 > [README of `main`](https://github.com/justapps-it/justOS/blob/main/README.md).
@@ -39,7 +39,7 @@
 justOS has its own kernel, drivers and desktop: there is no Windows underneath,
 and no Linux either. Windows programs run through
 [Wine](https://www.winehq.org). This branch moves justOS from Debian's Wine 10
-to **Wine 11.23, built whole from its sources with 137 patches of ours**, and
+to **Wine 11.23, built whole from its sources with 143 patches of ours**, and
 teaches the kernel and the desktop what those programs expect.
 
 You double-click an `.exe`, an `.msi` or an `.msix`, and the program opens in a
@@ -85,7 +85,7 @@ package and photographed on justOS:
 </tr>
 </table>
 
-Also opened in our tests: Firefox, qBittorrent, WinMerge, UniGetUI, Rufus, 7-Zip, WinRAR, PuTTY, VLC, Git Bash,
+Also opened in our tests: Slack, Notion, Obsidian, Firefox, qBittorrent, WinMerge, UniGetUI, Rufus, 7-Zip, WinRAR, PuTTY, VLC, Git Bash,
 Everything, Chromium, PowerShell 7, Node.js and Java. Discord, Steam and OBS
 Studio start too: our pictures of them on this branch stop at the updater or at
 the first notice.
@@ -123,6 +123,9 @@ function of every program.
 | Windows Terminal | does not open |
 | AutoCAD 2027 | the installer does not finish |
 | Autodesk Fusion | installs, does not open |
+| Spotify | installs, closes while opening; we are on it |
+| Apple Music | its package installs, closes while opening; we are on it |
+| Epic Games Launcher | opens and updates itself; we have not seen its shop yet |
 | Programs from the Microsoft Store (UWP) | not supported |
 
 Everything is drawn by the CPU, so large games and heavy 3D programs are slow
