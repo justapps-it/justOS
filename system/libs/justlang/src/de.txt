@@ -3362,8 +3362,56 @@ Soundkarte
 Volume e suoni compaiono quando ce n'è una.
 Lautstärke und Töne erscheinen, wenn eine da ist.
 
+Questa foto non si può modificare
+Dieses Foto kann nicht bearbeitet werden
+
+Gli sfondi di sistema non si eliminano
+Die Hintergrundbilder des Systems lassen sich nicht löschen
+
+Nel Cestino
+Im Papierkorb
+
+Copia salvata
+Kopie gesichert
+
+Libero
+Frei
+
+Luce
+Licht
+
+Contrasto
+Kontrast
+
+Calore
+Wärme
+
+Salva una copia
+Kopie sichern
+
+manca la memoria
+zu wenig Speicher
+
 Manca la memoria
 Zu wenig Speicher
+
+Ruota e specchia
+Drehen und spiegeln
+
+Ritaglia
+Zuschneiden
+
+Ripristina
+Zurücksetzen
+
+la foto non si legge
+das Foto ist nicht lesbar
+
+la foto è cambiata nel frattempo
+das Foto wurde inzwischen geändert
+
+modificata
+bearbeitet
 
 Riduci movimento
 Bewegung reduzieren
