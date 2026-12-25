@@ -372,11 +372,8 @@ impl Notes {
                 if !fs::exists(&bin) {
                     let _ = fs::make_dir(&bin);
                 }
-                let name = from.name();
-                let to = bin.join(name);
-                if fs::rename(&from, &to).is_err() {
-                    let _ = fs::remove(&from);
-                }
+                // Beside a note of the same name deleted before.
+                let _ = fs::rename(&from, &bin.join(&crate::gui::dnd::free_name(&bin, from.name())));
             } else {
                 let _ = fs::remove(&from);
             }
