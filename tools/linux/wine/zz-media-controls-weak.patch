@@ -1,0 +1,482 @@
+zz-media-controls-weak
+
+The system's media transport controls can be held weakly, as C++/WinRT does
+for every handler given to them: without it Spotify ends as it opens. The
+buttons that were not there are remembered too.
+
+diff --git a/dlls/windows.media.mediacontrol/Makefile.in b/dlls/windows.media.mediacontrol/Makefile.in
+index f43097a..f7c2604 100644
+--- a/dlls/windows.media.mediacontrol/Makefile.in
++++ b/dlls/windows.media.mediacontrol/Makefile.in
+@@ -1,6 +1,7 @@
+ MODULE  = windows.media.mediacontrol.dll
+-IMPORTS = combase
++IMPORTS = combase uuid
+ 
+ SOURCES = \
+ 	classes.idl \
+-	main.c
++	main.c \
++	weakref.c
+diff --git a/dlls/windows.media.mediacontrol/main.c b/dlls/windows.media.mediacontrol/main.c
+index 2bc0224..50b6a84 100644
+--- a/dlls/windows.media.mediacontrol/main.c
++++ b/dlls/windows.media.mediacontrol/main.c
+@@ -19,6 +19,7 @@
+ 
+ #include "initguid.h"
+ #include "private.h"
++#include "weakref.h"
+ 
+ #include "wine/debug.h"
+ 
+@@ -511,7 +512,7 @@ static const struct ISystemMediaTransportControlsDisplayUpdaterVtbl display_upda
+ struct media_control
+ {
+     ISystemMediaTransportControls ISystemMediaTransportControls_iface;
+-    LONG ref;
++    struct weak_reference_source weak_reference_source;
+ 
+     HWND window;
+     MediaPlaybackStatus media_playback_status;
+@@ -520,6 +521,11 @@ struct media_control
+     boolean is_pause_enabled;
+     boolean is_previous_enabled;
+     boolean is_next_enabled;
++    boolean is_record_enabled;
++    boolean is_fast_forward_enabled;
++    boolean is_rewind_enabled;
++    boolean is_channel_up_enabled;
++    boolean is_channel_down_enabled;
+     boolean is_enabled;
+ };
+ 
+@@ -544,6 +550,13 @@ static HRESULT WINAPI media_control_QueryInterface( ISystemMediaTransportControl
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
++    {
++        *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
++        ISystemMediaTransportControls_AddRef( &impl->ISystemMediaTransportControls_iface );
++        return S_OK;
++    }
++
+     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+     *out = NULL;
+     return E_NOINTERFACE;
+@@ -552,7 +565,7 @@ static HRESULT WINAPI media_control_QueryInterface( ISystemMediaTransportControl
+ static ULONG WINAPI media_control_AddRef( ISystemMediaTransportControls *iface )
+ {
+     struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-    ULONG ref = InterlockedIncrement( &impl->ref );
++    ULONG ref = weak_reference_strong_add_ref( &impl->weak_reference_source );
+     TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
+     return ref;
+ }
+@@ -560,7 +573,7 @@ static ULONG WINAPI media_control_AddRef( ISystemMediaTransportControls *iface )
+ static ULONG WINAPI media_control_Release( ISystemMediaTransportControls *iface )
+ {
+     struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
+-    ULONG ref = InterlockedDecrement( &impl->ref );
++    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
+ 
+     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
+ 
+@@ -625,8 +638,9 @@ static HRESULT WINAPI media_control_get_DisplayUpdater( ISystemMediaTransportCon
+ 
+ static HRESULT WINAPI media_control_get_SoundLevel( ISystemMediaTransportControls *iface, SoundLevel *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, value %p\n", iface, value );
++    *value = SoundLevel_Full;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_get_IsEnabled( ISystemMediaTransportControls *iface, boolean *value )
+@@ -711,38 +725,62 @@ static HRESULT WINAPI media_control_put_IsPauseEnabled( ISystemMediaTransportCon
+ 
+ static HRESULT WINAPI media_control_get_IsRecordEnabled( ISystemMediaTransportControls *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    *value = impl->is_record_enabled;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_put_IsRecordEnabled( ISystemMediaTransportControls *iface, boolean value )
+ {
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %d\n", iface, value );
++
++    impl->is_record_enabled = value;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_get_IsFastForwardEnabled( ISystemMediaTransportControls *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    *value = impl->is_fast_forward_enabled;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_put_IsFastForwardEnabled( ISystemMediaTransportControls *iface, boolean value )
+ {
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %d\n", iface, value );
++
++    impl->is_fast_forward_enabled = value;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_get_IsRewindEnabled( ISystemMediaTransportControls *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    *value = impl->is_rewind_enabled;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_put_IsRewindEnabled( ISystemMediaTransportControls *iface, boolean value )
+ {
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %d\n", iface, value );
++
++    impl->is_rewind_enabled = value;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_get_IsPreviousEnabled( ISystemMediaTransportControls *iface, boolean *value )
+@@ -787,26 +825,42 @@ static HRESULT WINAPI media_control_put_IsNextEnabled( ISystemMediaTransportCont
+ 
+ static HRESULT WINAPI media_control_get_IsChannelUpEnabled( ISystemMediaTransportControls *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    *value = impl->is_channel_up_enabled;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_put_IsChannelUpEnabled( ISystemMediaTransportControls *iface, boolean value )
+ {
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %d\n", iface, value );
++
++    impl->is_channel_up_enabled = value;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_get_IsChannelDownEnabled( ISystemMediaTransportControls *iface, boolean *value )
+ {
+-    FIXME( "iface %p, value %p stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %p\n", iface, value );
++
++    *value = impl->is_channel_down_enabled;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_put_IsChannelDownEnabled( ISystemMediaTransportControls *iface, boolean value )
+ {
+-    FIXME( "iface %p, value %d stub!\n", iface, value );
+-    return E_NOTIMPL;
++    struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
++
++    TRACE( "iface %p, value %d\n", iface, value );
++
++    impl->is_channel_down_enabled = value;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_add_ButtonPressed( ISystemMediaTransportControls *iface,
+@@ -827,13 +881,14 @@ static HRESULT WINAPI media_control_add_PropertyChanged( ISystemMediaTransportCo
+     ITypedEventHandler_SystemMediaTransportControls_SystemMediaTransportControlsPropertyChangedEventArgs *handler, EventRegistrationToken *token )
+ {
+     FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
+-    return E_NOTIMPL;
++    *token = dummy_token;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI media_control_remove_PropertyChanged( ISystemMediaTransportControls *iface, EventRegistrationToken token )
+ {
+     FIXME( "iface %p, token %#I64x stub!\n", iface, token.value );
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static const struct ISystemMediaTransportControlsVtbl media_control_vtbl =
+@@ -891,8 +946,15 @@ static HRESULT WINAPI media_control_statics_GetForWindow( ISystemMediaTransportC
+     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+ 
+     impl->ISystemMediaTransportControls_iface.lpVtbl = &media_control_vtbl;
+-    impl->ref = 2;
+     impl->window = window;
++    if (FAILED(hr = weak_reference_source_init( &impl->weak_reference_source,
++                                                (IUnknown *)&impl->ISystemMediaTransportControls_iface )))
++    {
++        free( impl );
++        return hr;
++    }
++    /* The window keeps its own. */
++    ISystemMediaTransportControls_AddRef( &impl->ISystemMediaTransportControls_iface );
+ 
+     TRACE( "created ISystemMediaTransportControls %p.\n", *control );
+ 
+diff --git a/dlls/windows.media.mediacontrol/weakref.c b/dlls/windows.media.mediacontrol/weakref.c
+new file mode 100644
+index 0000000..6a10390
+--- /dev/null
++++ b/dlls/windows.media.mediacontrol/weakref.c
+@@ -0,0 +1,175 @@
++/* WinRT weak reference helpers
++ *
++ * Copyright 2025 Zhiyi Zhang for CodeWeavers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#define COBJMACROS
++#include "weakref.h"
++
++/* The control block is contained in struct weak_reference so that we don't have to allocate a
++ * separate struct for it */
++struct weak_reference
++{
++    IWeakReference IWeakReference_iface;
++    IUnknown *object;
++    /* control block */
++    LONG ref_strong;
++    LONG ref_weak;
++};
++
++static inline struct weak_reference *impl_from_IWeakReference( IWeakReference *iface )
++{
++    return CONTAINING_RECORD(iface, struct weak_reference, IWeakReference_iface);
++}
++
++static HRESULT WINAPI weak_reference_QueryInterface( IWeakReference *iface, REFIID iid, void **out )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( iface );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IWeakReference ))
++    {
++        *out = &impl->IWeakReference_iface;
++        IWeakReference_AddRef( *out );
++        return S_OK;
++    }
++
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI weak_reference_AddRef( IWeakReference *iface )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( iface );
++    return InterlockedIncrement( &impl->ref_weak );
++}
++
++static ULONG WINAPI weak_reference_Release( IWeakReference *iface )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref_weak );
++
++    if (!ref)
++        free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI weak_reference_Resolve( IWeakReference *iface, REFIID iid, IInspectable **out )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( iface );
++    HRESULT hr;
++    LONG ref;
++
++    *out = NULL;
++    do
++    {
++        if (!(ref = ReadNoFence( &impl->ref_strong )))
++            return S_OK;
++    } while (ref != InterlockedCompareExchange( &impl->ref_strong, ref + 1, ref ));
++
++    hr = IUnknown_QueryInterface( impl->object, iid, (void **)out );
++    IUnknown_Release( impl->object );
++    return hr;
++}
++
++static const struct IWeakReferenceVtbl weak_reference_vtbl =
++{
++    weak_reference_QueryInterface,
++    weak_reference_AddRef,
++    weak_reference_Release,
++    weak_reference_Resolve,
++};
++
++static inline struct weak_reference_source *impl_from_IWeakReferenceSource( IWeakReferenceSource *iface )
++{
++    return CONTAINING_RECORD(iface, struct weak_reference_source, IWeakReferenceSource_iface);
++}
++
++static HRESULT WINAPI weak_reference_source_QueryInterface( IWeakReferenceSource *iface, REFIID iid, void **out )
++{
++    struct weak_reference_source *weak_reference_source = impl_from_IWeakReferenceSource( iface );
++    struct weak_reference *weak_reference = impl_from_IWeakReference( weak_reference_source->weak_reference );
++    return IUnknown_QueryInterface( weak_reference->object, iid, out );
++}
++
++static ULONG WINAPI weak_reference_source_AddRef( IWeakReferenceSource *iface )
++{
++    struct weak_reference_source *weak_reference_source = impl_from_IWeakReferenceSource( iface );
++    struct weak_reference *weak_reference = impl_from_IWeakReference( weak_reference_source->weak_reference );
++    return IUnknown_AddRef( weak_reference->object );
++}
++
++static ULONG WINAPI weak_reference_source_Release( IWeakReferenceSource *iface )
++{
++    struct weak_reference_source *weak_reference_source = impl_from_IWeakReferenceSource( iface );
++    struct weak_reference *weak_reference = impl_from_IWeakReference( weak_reference_source->weak_reference );
++    return IUnknown_Release( weak_reference->object );
++}
++
++static HRESULT WINAPI weak_reference_source_GetWeakReference( IWeakReferenceSource *iface,
++                                                              IWeakReference **weak_reference )
++{
++    struct weak_reference_source *impl = impl_from_IWeakReferenceSource( iface );
++
++    *weak_reference = impl->weak_reference;
++    IWeakReference_AddRef( *weak_reference );
++    return S_OK;
++}
++
++static const struct IWeakReferenceSourceVtbl weak_reference_source_vtbl =
++{
++    weak_reference_source_QueryInterface,
++    weak_reference_source_AddRef,
++    weak_reference_source_Release,
++    weak_reference_source_GetWeakReference,
++};
++
++static HRESULT weak_reference_create( IUnknown *object, IWeakReference **out )
++{
++    struct weak_reference *weak_reference;
++
++    if (!(weak_reference = calloc( 1, sizeof(*weak_reference) )))
++        return E_OUTOFMEMORY;
++
++    weak_reference->IWeakReference_iface.lpVtbl = &weak_reference_vtbl;
++    weak_reference->ref_strong = 1;
++    weak_reference->ref_weak = 1;
++    weak_reference->object = object;
++    *out = &weak_reference->IWeakReference_iface;
++    return S_OK;
++}
++
++HRESULT weak_reference_source_init( struct weak_reference_source *source, IUnknown *object )
++{
++    source->IWeakReferenceSource_iface.lpVtbl = &weak_reference_source_vtbl;
++    return weak_reference_create( object, &source->weak_reference );
++}
++
++ULONG weak_reference_strong_add_ref( struct weak_reference_source *source )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( source->weak_reference );
++    return InterlockedIncrement( &impl->ref_strong );
++}
++
++ULONG weak_reference_strong_release( struct weak_reference_source *source )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( source->weak_reference );
++    ULONG ref = InterlockedDecrement( &impl->ref_strong );
++
++    if (!ref)
++        IWeakReference_Release( source->weak_reference );
++    return ref;
++}
+diff --git a/dlls/windows.media.mediacontrol/weakref.h b/dlls/windows.media.mediacontrol/weakref.h
+new file mode 100644
+index 0000000..7d4bc22
+--- /dev/null
++++ b/dlls/windows.media.mediacontrol/weakref.h
+@@ -0,0 +1,38 @@
++/* WinRT weak reference helpers
++ *
++ * Copyright 2025 Zhiyi Zhang for CodeWeavers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_WEAKREF_H
++#define __WINE_WEAKREF_H
++
++#include "weakreference.h"
++
++struct weak_reference_source
++{
++    IWeakReferenceSource IWeakReferenceSource_iface;
++    IWeakReference *weak_reference;
++};
++
++/* Initialize a IWeakReferenceSource with the object to manage */
++HRESULT weak_reference_source_init( struct weak_reference_source *source, IUnknown *object );
++/* Add a strong reference to the managed object */
++ULONG weak_reference_strong_add_ref( struct weak_reference_source *source );
++/* Release a strong reference to the managed object */
++ULONG weak_reference_strong_release( struct weak_reference_source *source );
++
++#endif /* __WINE_WEAKREF_H */
