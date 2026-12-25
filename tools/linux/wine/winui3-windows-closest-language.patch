@@ -1,0 +1,118 @@
+winui3-windows-closest-language
+
+The resources of WinUI 3 programs are picked by how well their language suits
+the user's: who has it-CH reads the texts for it-IT and not the English ones.
+
+diff --git a/dlls/bcp47mrm/bcp47mrm.spec b/dlls/bcp47mrm/bcp47mrm.spec
+index 32d1be8..be82729 100644
+--- a/dlls/bcp47mrm/bcp47mrm.spec
++++ b/dlls/bcp47mrm/bcp47mrm.spec
+@@ -1 +1,2 @@
++@ stdcall GetDistanceOfClosestLanguageInList(wstr wstr long ptr)
+ @ stdcall IsWellFormedTag(wstr)
+diff --git a/dlls/bcp47mrm/main.c b/dlls/bcp47mrm/main.c
+index 73b7bb1..686a384 100644
+--- a/dlls/bcp47mrm/main.c
++++ b/dlls/bcp47mrm/main.c
+@@ -82,3 +82,101 @@ BOOL WINAPI IsWellFormedTag(const WCHAR *tag)
+         p += len + 1;
+     }
+ }
++
++struct tag
++{
++    WCHAR language[9];
++    WCHAR script[5];
++    WCHAR region[4];
++};
++
++static WCHAR lower(WCHAR c)
++{
++    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
++}
++
++/* The parts of a tag that tell who can read it, in lower case. */
++static void parse_tag(const WCHAR *str, unsigned int length, struct tag *tag)
++{
++    static const WCHAR scripts[][3][5] =
++    {
++        /* where the script is another than usual */
++        {L"zh", L"tw", L"hant"}, {L"zh", L"hk", L"hant"}, {L"zh", L"mo", L"hant"},
++        {L"pa", L"pk", L"arab"}, {L"uz", L"af", L"arab"}, {L"az", L"ir", L"arab"},
++        /* the usual one */
++        {L"zh", L"", L"hans"}, {L"sr", L"", L"cyrl"}, {L"pa", L"", L"guru"},
++        {L"uz", L"", L"latn"}, {L"az", L"", L"latn"}, {L"bs", L"", L"latn"},
++    };
++    unsigned int i, pos = 0;
++    BOOL first = TRUE;
++
++    memset(tag, 0, sizeof(*tag));
++    while (pos < length)
++    {
++        unsigned int len = 0;
++        const WCHAR *part = str + pos;
++        WCHAR *dst = NULL;
++
++        while (pos + len < length && part[len] != '-') ++len;
++        if (first) dst = len < ARRAY_SIZE(tag->language) ? tag->language : NULL;
++        else if (len == 1) break; /* extensions and private use */
++        else if (len == 4 && is_letter(*part) && !*tag->script && !*tag->region) dst = tag->script;
++        else if ((len == 2 || (len == 3 && is_digit(*part))) && !*tag->region) dst = tag->region;
++        if (dst) for (i = 0; i < len; ++i) dst[i] = lower(part[i]);
++        first = FALSE;
++        pos += len + 1;
++    }
++
++    if (*tag->script) return;
++    for (i = 0; i < ARRAY_SIZE(scripts); ++i)
++    {
++        if (wcscmp(scripts[i][0], tag->language)) continue;
++        if (*scripts[i][1] && wcscmp(scripts[i][1], tag->region)) continue;
++        wcscpy(tag->script, scripts[i][2]);
++        return;
++    }
++}
++
++/* How well who asks for a language is served by another, from 0 to 1. */
++static double match_tags(const struct tag *has, const struct tag *wanted)
++{
++    if (!*has->language || wcscmp(has->language, wanted->language)) return 0.0;
++    if (wcscmp(has->script, wanted->script)) return 0.0;
++    if (!wcscmp(has->region, wanted->region)) return 1.0;
++    if (!*has->region) return 0.9;
++    if (!*wanted->region) return 0.8;
++    return 0.6;
++}
++
++/* Despite the name 1 is the language that is wanted most and 0 one that is not
++ * in the list, not even for another region. A language that comes first in the
++ * list is better than any that comes later. */
++HRESULT WINAPI GetDistanceOfClosestLanguageInList(const WCHAR *language, const WCHAR *list, WCHAR delimiter,
++        double *distance)
++{
++    unsigned int count = 1, index = 0;
++    struct tag has, wanted;
++    const WCHAR *p, *end;
++
++    TRACE("%s, %s, %#x, %p.\n", debugstr_w(language), debugstr_w(list), delimiter, distance);
++
++    if (!language || !list || !distance) return E_INVALIDARG;
++
++    *distance = 0.0;
++    parse_tag(language, wcslen(language), &has);
++    for (p = list; *p; ++p) if (*p == delimiter) ++count;
++    for (p = list; ; p = end + 1, ++index)
++    {
++        double match;
++
++        for (end = p; *end && *end != delimiter; ++end) ;
++        parse_tag(p, end - p, &wanted);
++        if ((match = match_tags(&has, &wanted)) > 0.0)
++        {
++            *distance = (count - index - 1 + match) / count;
++            break;
++        }
++        if (!*end) break;
++    }
++    return S_OK;
++}

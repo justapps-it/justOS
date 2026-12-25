@@ -1,0 +1,76 @@
+kernelbase-rename-extension
+
+PathCchRenameExtension() took a part of the name for an extension that was
+already there: "A.B.exe" became "A.B" and not "A.B.pri". WinUI 3 programs
+look for their resources that way, PowerToys.Settings among them.
+
+diff --git a/dlls/kernelbase/path.c b/dlls/kernelbase/path.c
+index ece259e..0f7437b 100644
+--- a/dlls/kernelbase/path.c
++++ b/dlls/kernelbase/path.c
+@@ -513,15 +513,13 @@ HRESULT WINAPI PathCchAddBackslashEx(WCHAR *path, SIZE_T size, WCHAR **endptr, S
+     return S_OK;
+ }
+ 
+-HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extension)
++static HRESULT add_extension(WCHAR *path, SIZE_T size, const WCHAR *extension, BOOL keep_existing)
+ {
+     const WCHAR *existing_extension, *next;
+     SIZE_T path_length, extension_length, dot_length;
+     BOOL has_dot;
+     HRESULT hr;
+ 
+-    TRACE("%s %Iu %s\n", wine_dbgstr_w(path), size, wine_dbgstr_w(extension));
+-
+     if (!path || !size || size > PATHCCH_MAX_CCH || !extension) return E_INVALIDARG;
+ 
+     next = extension;
+@@ -535,7 +533,7 @@ HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extens
+ 
+     hr = PathCchFindExtension(path, size, &existing_extension);
+     if (FAILED(hr)) return hr;
+-    if (*existing_extension) return S_FALSE;
++    if (keep_existing && *existing_extension) return S_FALSE;
+ 
+     path_length = wcsnlen(path, size);
+     dot_length = has_dot ? 0 : 1;
+@@ -556,6 +554,13 @@ HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extens
+     return S_OK;
+ }
+ 
++HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extension)
++{
++    TRACE("%s %Iu %s\n", wine_dbgstr_w(path), size, wine_dbgstr_w(extension));
++
++    return add_extension(path, size, extension, TRUE);
++}
++
+ HRESULT WINAPI PathCchAppend(WCHAR *path1, SIZE_T size, const WCHAR *path2)
+ {
+     TRACE("%s %Iu %s\n", wine_dbgstr_w(path1), size, wine_dbgstr_w(path2));
+@@ -848,7 +853,8 @@ HRESULT WINAPI PathCchRenameExtension(WCHAR *path, SIZE_T size, const WCHAR *ext
+     hr = PathCchRemoveExtension(path, size);
+     if (FAILED(hr)) return hr;
+ 
+-    hr = PathCchAddExtension(path, size, extension);
++    /* What is left may look as if it had an extension: "a.b" of "a.b.c". */
++    hr = add_extension(path, size, extension, FALSE);
+     return FAILED(hr) ? hr : S_OK;
+ }
+ 
+diff --git a/dlls/kernelbase/tests/path.c b/dlls/kernelbase/tests/path.c
+index b6121ca..993dd8a 100644
+--- a/dlls/kernelbase/tests/path.c
++++ b/dlls/kernelbase/tests/path.c
+@@ -1909,7 +1909,10 @@ static const struct renameextension_test renameextension_tests[] =
+     {"\\\\?\\Volume{e51a1864-6f2d-4019-b73d-f4e60e600c26}\\1.exe", ".txt",
+      "\\\\?\\Volume{e51a1864-6f2d-4019-b73d-f4e60e600c26}\\1.txt"},
+     {"C:\\1.exe", "", "C:\\1"},
+-    {"C:\\1.exe", "txt", "C:\\1.txt"}
++    {"C:\\1.exe", "txt", "C:\\1.txt"},
++    {"C:\\1.2.exe", ".txt", "C:\\1.2.txt"},
++    {"C:\\1.2.exe", "txt", "C:\\1.2.txt"},
++    {"C:\\1.2.exe", "", "C:\\1.2"}
+ };
+ 
+ static void test_PathCchRenameExtension(void)
