@@ -1,0 +1,524 @@
+zz-winrt-direct3d-surfaces
+
+d3d11.dll has CreateDirect3D11DeviceFromDXGIDevice and
+CreateDirect3D11SurfaceFromDXGISurface: Direct3D devices and surfaces as
+Windows Runtime objects, which give back the DXGI ones, say their size and
+format, and close (Apple Music imports them). shcore.dll has
+GetFeatureVariant and RecordFeatureError, which WinUI 3's libraries import.
+
+diff --git a/dlls/d3d11/Makefile.in b/dlls/d3d11/Makefile.in
+index 141445f..c27aeda 100644
+--- a/dlls/d3d11/Makefile.in
++++ b/dlls/d3d11/Makefile.in
+@@ -17,4 +17,5 @@ SOURCES = \
+ 	state.c \
+ 	texture.c \
+ 	utils.c \
+-	view.c
++	view.c \
++	winrt.c
+diff --git a/dlls/d3d11/d3d11.spec b/dlls/d3d11/d3d11.spec
+index bb755e2..37bf3b9 100644
+--- a/dlls/d3d11/d3d11.spec
++++ b/dlls/d3d11/d3d11.spec
+@@ -2,6 +2,8 @@
+ @ stub D3D11CoreCreateLayeredDevice
+ @ stub D3D11CoreGetLayeredDeviceSize
+ @ stdcall D3D11CoreRegisterLayers()
++@ stdcall CreateDirect3D11DeviceFromDXGIDevice(ptr ptr)
++@ stdcall CreateDirect3D11SurfaceFromDXGISurface(ptr ptr)
+ @ stdcall D3D11CreateDevice(ptr long ptr long ptr long long ptr ptr ptr)
+ @ stdcall D3D11CreateDeviceAndSwapChain(ptr long ptr long ptr long long ptr ptr ptr ptr ptr)
+ @ stdcall D3D11On12CreateDevice(ptr long ptr long ptr long long ptr ptr ptr)
+diff --git a/dlls/d3d11/winrt.c b/dlls/d3d11/winrt.c
+new file mode 100644
+index 0000000..e65cbb4
+--- /dev/null
++++ b/dlls/d3d11/winrt.c
+@@ -0,0 +1,388 @@
++/* Direct3D devices and surfaces as Windows Runtime objects.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Graphics_DirectX_Direct3D11
++#include "d3d11_private.h"
++#include "initguid.h"
++#include "roerrorapi.h"
++#include "windows.graphics.directx.direct3d11.interop.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
++
++/* The other interfaces of an object hand IUnknown and IInspectable to its first. */
++#define DEFINE_IUNKNOWN(pfx, iface_type, field, impl_type, main_iface) \
++static inline impl_type *impl_from_##pfx(iface_type *iface) \
++{ \
++    return CONTAINING_RECORD(iface, impl_type, field); \
++} \
++static HRESULT STDMETHODCALLTYPE pfx##_QueryInterface(iface_type *iface, REFIID iid, void **out) \
++{ \
++    return IUnknown_QueryInterface((IUnknown *)&impl_from_##pfx(iface)->main_iface, iid, out); \
++} \
++static ULONG STDMETHODCALLTYPE pfx##_AddRef(iface_type *iface) \
++{ \
++    return IUnknown_AddRef((IUnknown *)&impl_from_##pfx(iface)->main_iface); \
++} \
++static ULONG STDMETHODCALLTYPE pfx##_Release(iface_type *iface) \
++{ \
++    return IUnknown_Release((IUnknown *)&impl_from_##pfx(iface)->main_iface); \
++}
++
++#define DEFINE_IINSPECTABLE(pfx, iface_type, field, impl_type, main_iface) \
++DEFINE_IUNKNOWN(pfx, iface_type, field, impl_type, main_iface) \
++static HRESULT STDMETHODCALLTYPE pfx##_GetIids(iface_type *iface, ULONG *count, IID **iids) \
++{ \
++    return IInspectable_GetIids((IInspectable *)&impl_from_##pfx(iface)->main_iface, count, iids); \
++} \
++static HRESULT STDMETHODCALLTYPE pfx##_GetRuntimeClassName(iface_type *iface, HSTRING *name) \
++{ \
++    return IInspectable_GetRuntimeClassName((IInspectable *)&impl_from_##pfx(iface)->main_iface, name); \
++} \
++static HRESULT STDMETHODCALLTYPE pfx##_GetTrustLevel(iface_type *iface, TrustLevel *level) \
++{ \
++    return IInspectable_GetTrustLevel((IInspectable *)&impl_from_##pfx(iface)->main_iface, level); \
++}
++
++struct winrt_device
++{
++    IDirect3DDevice IDirect3DDevice_iface;
++    IClosable closable_iface;
++    IDirect3DDxgiInterfaceAccess access_iface;
++    LONG refcount;
++    IDXGIDevice *device;
++};
++
++static inline struct winrt_device *impl_from_IDirect3DDevice(IDirect3DDevice *iface)
++{
++    return CONTAINING_RECORD(iface, struct winrt_device, IDirect3DDevice_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_device_QueryInterface(IDirect3DDevice *iface, REFIID iid, void **out)
++{
++    struct winrt_device *object = impl_from_IDirect3DDevice(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable)
++            || IsEqualGUID(iid, &IID_IAgileObject) || IsEqualGUID(iid, &IID_IDirect3DDevice))
++        *out = &object->IDirect3DDevice_iface;
++    else if (IsEqualGUID(iid, &IID_IClosable))
++        *out = &object->closable_iface;
++    else if (IsEqualGUID(iid, &IID_IDirect3DDxgiInterfaceAccess))
++        *out = &object->access_iface;
++    else
++    {
++        WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG STDMETHODCALLTYPE winrt_device_AddRef(IDirect3DDevice *iface)
++{
++    return InterlockedIncrement(&impl_from_IDirect3DDevice(iface)->refcount);
++}
++
++static ULONG STDMETHODCALLTYPE winrt_device_Release(IDirect3DDevice *iface)
++{
++    struct winrt_device *object = impl_from_IDirect3DDevice(iface);
++    ULONG refcount = InterlockedDecrement(&object->refcount);
++
++    if (!refcount)
++    {
++        if (object->device) IDXGIDevice_Release(object->device);
++        free(object);
++    }
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_device_GetIids(IDirect3DDevice *iface, ULONG *count, IID **iids)
++{
++    FIXME("iface %p, count %p, iids %p stub!\n", iface, count, iids);
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_device_GetRuntimeClassName(IDirect3DDevice *iface, HSTRING *name)
++{
++    FIXME("iface %p, name %p stub!\n", iface, name);
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_device_GetTrustLevel(IDirect3DDevice *iface, TrustLevel *level)
++{
++    TRACE("iface %p, level %p.\n", iface, level);
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_device_Trim(IDirect3DDevice *iface)
++{
++    struct winrt_device *object = impl_from_IDirect3DDevice(iface);
++    IDXGIDevice3 *device3;
++
++    TRACE("iface %p.\n", iface);
++
++    if (!object->device) return RO_E_CLOSED;
++    if (SUCCEEDED(IDXGIDevice_QueryInterface(object->device, &IID_IDXGIDevice3, (void **)&device3)))
++    {
++        IDXGIDevice3_Trim(device3);
++        IDXGIDevice3_Release(device3);
++    }
++    return S_OK;
++}
++
++static const struct IDirect3DDeviceVtbl winrt_device_vtbl =
++{
++    winrt_device_QueryInterface,
++    winrt_device_AddRef,
++    winrt_device_Release,
++    winrt_device_GetIids,
++    winrt_device_GetRuntimeClassName,
++    winrt_device_GetTrustLevel,
++    winrt_device_Trim,
++};
++
++DEFINE_IINSPECTABLE(winrt_device_closable, IClosable, closable_iface, struct winrt_device, IDirect3DDevice_iface)
++
++static HRESULT STDMETHODCALLTYPE winrt_device_closable_Close(IClosable *iface)
++{
++    struct winrt_device *object = impl_from_winrt_device_closable(iface);
++    IDXGIDevice *device = InterlockedExchangePointer((void **)&object->device, NULL);
++
++    TRACE("iface %p.\n", iface);
++
++    if (device) IDXGIDevice_Release(device);
++    return S_OK;
++}
++
++static const struct IClosableVtbl winrt_device_closable_vtbl =
++{
++    winrt_device_closable_QueryInterface,
++    winrt_device_closable_AddRef,
++    winrt_device_closable_Release,
++    winrt_device_closable_GetIids,
++    winrt_device_closable_GetRuntimeClassName,
++    winrt_device_closable_GetTrustLevel,
++    winrt_device_closable_Close,
++};
++
++DEFINE_IUNKNOWN(winrt_device_access, IDirect3DDxgiInterfaceAccess, access_iface, struct winrt_device, IDirect3DDevice_iface)
++
++static HRESULT STDMETHODCALLTYPE winrt_device_access_GetInterface(IDirect3DDxgiInterfaceAccess *iface, REFIID iid, void **object)
++{
++    struct winrt_device *impl = impl_from_winrt_device_access(iface);
++
++    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
++
++    if (!impl->device) return RO_E_CLOSED;
++    return IDXGIDevice_QueryInterface(impl->device, iid, object);
++}
++
++static const struct IDirect3DDxgiInterfaceAccessVtbl winrt_device_access_vtbl =
++{
++    winrt_device_access_QueryInterface,
++    winrt_device_access_AddRef,
++    winrt_device_access_Release,
++    winrt_device_access_GetInterface,
++};
++
++struct winrt_surface
++{
++    IDirect3DSurface IDirect3DSurface_iface;
++    IClosable closable_iface;
++    IDirect3DDxgiInterfaceAccess access_iface;
++    LONG refcount;
++    IDXGISurface *surface;
++};
++
++static inline struct winrt_surface *impl_from_IDirect3DSurface(IDirect3DSurface *iface)
++{
++    return CONTAINING_RECORD(iface, struct winrt_surface, IDirect3DSurface_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_surface_QueryInterface(IDirect3DSurface *iface, REFIID iid, void **out)
++{
++    struct winrt_surface *object = impl_from_IDirect3DSurface(iface);
++
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_IUnknown) || IsEqualGUID(iid, &IID_IInspectable)
++            || IsEqualGUID(iid, &IID_IAgileObject) || IsEqualGUID(iid, &IID_IDirect3DSurface))
++        *out = &object->IDirect3DSurface_iface;
++    else if (IsEqualGUID(iid, &IID_IClosable))
++        *out = &object->closable_iface;
++    else if (IsEqualGUID(iid, &IID_IDirect3DDxgiInterfaceAccess))
++        *out = &object->access_iface;
++    else
++    {
++        WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    IUnknown_AddRef((IUnknown *)*out);
++    return S_OK;
++}
++
++static ULONG STDMETHODCALLTYPE winrt_surface_AddRef(IDirect3DSurface *iface)
++{
++    return InterlockedIncrement(&impl_from_IDirect3DSurface(iface)->refcount);
++}
++
++static ULONG STDMETHODCALLTYPE winrt_surface_Release(IDirect3DSurface *iface)
++{
++    struct winrt_surface *object = impl_from_IDirect3DSurface(iface);
++    ULONG refcount = InterlockedDecrement(&object->refcount);
++
++    if (!refcount)
++    {
++        if (object->surface) IDXGISurface_Release(object->surface);
++        free(object);
++    }
++    return refcount;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_surface_GetIids(IDirect3DSurface *iface, ULONG *count, IID **iids)
++{
++    FIXME("iface %p, count %p, iids %p stub!\n", iface, count, iids);
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_surface_GetRuntimeClassName(IDirect3DSurface *iface, HSTRING *name)
++{
++    FIXME("iface %p, name %p stub!\n", iface, name);
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_surface_GetTrustLevel(IDirect3DSurface *iface, TrustLevel *level)
++{
++    TRACE("iface %p, level %p.\n", iface, level);
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE winrt_surface_get_Description(IDirect3DSurface *iface, Direct3DSurfaceDescription *value)
++{
++    struct winrt_surface *object = impl_from_IDirect3DSurface(iface);
++    DXGI_SURFACE_DESC desc;
++    HRESULT hr;
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    if (!value) return E_POINTER;
++    if (!object->surface) return RO_E_CLOSED;
++    if (FAILED(hr = IDXGISurface_GetDesc(object->surface, &desc))) return hr;
++    value->Width = desc.Width;
++    value->Height = desc.Height;
++    value->Format = (enum __x_ABI_CWindows_CGraphics_CDirectX_CDirectXPixelFormat)desc.Format;
++    value->MultisampleDescription.Count = desc.SampleDesc.Count;
++    value->MultisampleDescription.Quality = desc.SampleDesc.Quality;
++    return S_OK;
++}
++
++static const struct IDirect3DSurfaceVtbl winrt_surface_vtbl =
++{
++    winrt_surface_QueryInterface,
++    winrt_surface_AddRef,
++    winrt_surface_Release,
++    winrt_surface_GetIids,
++    winrt_surface_GetRuntimeClassName,
++    winrt_surface_GetTrustLevel,
++    winrt_surface_get_Description,
++};
++
++DEFINE_IINSPECTABLE(winrt_surface_closable, IClosable, closable_iface, struct winrt_surface, IDirect3DSurface_iface)
++
++static HRESULT STDMETHODCALLTYPE winrt_surface_closable_Close(IClosable *iface)
++{
++    struct winrt_surface *object = impl_from_winrt_surface_closable(iface);
++    IDXGISurface *surface = InterlockedExchangePointer((void **)&object->surface, NULL);
++
++    TRACE("iface %p.\n", iface);
++
++    if (surface) IDXGISurface_Release(surface);
++    return S_OK;
++}
++
++static const struct IClosableVtbl winrt_surface_closable_vtbl =
++{
++    winrt_surface_closable_QueryInterface,
++    winrt_surface_closable_AddRef,
++    winrt_surface_closable_Release,
++    winrt_surface_closable_GetIids,
++    winrt_surface_closable_GetRuntimeClassName,
++    winrt_surface_closable_GetTrustLevel,
++    winrt_surface_closable_Close,
++};
++
++DEFINE_IUNKNOWN(winrt_surface_access, IDirect3DDxgiInterfaceAccess, access_iface, struct winrt_surface, IDirect3DSurface_iface)
++
++static HRESULT STDMETHODCALLTYPE winrt_surface_access_GetInterface(IDirect3DDxgiInterfaceAccess *iface, REFIID iid, void **object)
++{
++    struct winrt_surface *impl = impl_from_winrt_surface_access(iface);
++
++    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
++
++    if (!impl->surface) return RO_E_CLOSED;
++    return IDXGISurface_QueryInterface(impl->surface, iid, object);
++}
++
++static const struct IDirect3DDxgiInterfaceAccessVtbl winrt_surface_access_vtbl =
++{
++    winrt_surface_access_QueryInterface,
++    winrt_surface_access_AddRef,
++    winrt_surface_access_Release,
++    winrt_surface_access_GetInterface,
++};
++
++HRESULT WINAPI CreateDirect3D11DeviceFromDXGIDevice(IDXGIDevice *dxgi_device, IInspectable **graphics_device)
++{
++    struct winrt_device *object;
++
++    TRACE("dxgi_device %p, graphics_device %p.\n", dxgi_device, graphics_device);
++
++    if (!dxgi_device || !graphics_device) return E_INVALIDARG;
++    *graphics_device = NULL;
++    if (!(object = calloc(1, sizeof(*object)))) return E_OUTOFMEMORY;
++    object->IDirect3DDevice_iface.lpVtbl = &winrt_device_vtbl;
++    object->closable_iface.lpVtbl = &winrt_device_closable_vtbl;
++    object->access_iface.lpVtbl = &winrt_device_access_vtbl;
++    object->refcount = 1;
++    IDXGIDevice_AddRef((object->device = dxgi_device));
++    *graphics_device = (IInspectable *)&object->IDirect3DDevice_iface;
++    return S_OK;
++}
++
++HRESULT WINAPI CreateDirect3D11SurfaceFromDXGISurface(IDXGISurface *dxgi_surface, IInspectable **graphics_surface)
++{
++    struct winrt_surface *object;
++
++    TRACE("dxgi_surface %p, graphics_surface %p.\n", dxgi_surface, graphics_surface);
++
++    if (!dxgi_surface || !graphics_surface) return E_INVALIDARG;
++    *graphics_surface = NULL;
++    if (!(object = calloc(1, sizeof(*object)))) return E_OUTOFMEMORY;
++    object->IDirect3DSurface_iface.lpVtbl = &winrt_surface_vtbl;
++    object->closable_iface.lpVtbl = &winrt_surface_closable_vtbl;
++    object->access_iface.lpVtbl = &winrt_surface_access_vtbl;
++    object->refcount = 1;
++    IDXGISurface_AddRef((object->surface = dxgi_surface));
++    *graphics_surface = (IInspectable *)&object->IDirect3DSurface_iface;
++    return S_OK;
++}
+diff --git a/dlls/shcore/main.c b/dlls/shcore/main.c
+index 271fa9d..ff94c41 100644
+--- a/dlls/shcore/main.c
++++ b/dlls/shcore/main.c
+@@ -2572,6 +2572,26 @@ FEATURE_ENABLED_STATE WINAPI GetFeatureEnabledState(UINT32 feature, FEATURE_CHAN
+     return FEATURE_ENABLED_STATE_DEFAULT;
+ }
+ 
++/*************************************************************************
++ * GetFeatureVariant        [SHCORE.@]
++ */
++UINT32 WINAPI GetFeatureVariant(UINT32 feature, FEATURE_CHANGE_TIME change_time, UINT32 *payload_id, BOOL *has_notification)
++{
++    TRACE("(%u, %u, %p, %p)\n", feature, change_time, payload_id, has_notification);
++    if (payload_id) *payload_id = 0;
++    if (has_notification) *has_notification = FALSE;
++    return 0;
++}
++
++/*************************************************************************
++ * RecordFeatureError        [SHCORE.@]
++ */
++void WINAPI RecordFeatureError(UINT32 feature, const FEATURE_ERROR *error)
++{
++    WARN("(%u, %p) hr %#lx, %s:%u, %s\n", feature, error, error ? error->hr : 0, debugstr_a(error ? error->file : NULL),
++         error ? error->lineNumber : 0, debugstr_a(error ? error->message : NULL));
++}
++
+ /*************************************************************************
+  * RegisterScaleChangeEvent        [SHCORE.@]
+  */
+diff --git a/dlls/shcore/shcore.spec b/dlls/shcore/shcore.spec
+index 30ed14d..698fbfb 100644
+--- a/dlls/shcore/shcore.spec
++++ b/dlls/shcore/shcore.spec
+@@ -10,7 +10,7 @@
+ @ stdcall GetDpiForMonitor(long long ptr ptr)
+ @ stub GetDpiForShellUIComponent
+ @ stdcall GetFeatureEnabledState(long long)
+-# @ stub GetFeatureVariant
++@ stdcall GetFeatureVariant(long long ptr ptr)
+ @ stdcall GetProcessDpiAwareness(long ptr)
+ @ stdcall GetProcessReference(ptr)
+ @ stdcall GetScaleFactorForDevice(long)
+@@ -30,7 +30,7 @@
+ @ stdcall IsOS(long)
+ # @ stub IsProcessInIsolatedContainer
+ # @ stub IsProcessInWDAGContainer
+-# @ stub RecordFeatureError
++@ stdcall RecordFeatureError(long ptr)
+ @ stdcall RecordFeatureUsage(long long long str)
+ @ stdcall RegisterScaleChangeEvent(ptr ptr)
+ @ stdcall RegisterScaleChangeNotifications(long ptr long ptr)
+diff --git a/include/featurestagingapi.h b/include/featurestagingapi.h
+index 7b3ae32..4384e08 100644
+--- a/include/featurestagingapi.h
++++ b/include/featurestagingapi.h
+@@ -42,6 +42,26 @@ typedef enum FEATURE_ENABLED_STATE
+     FEATURE_ENABLED_STATE_ENABLED
+ } FEATURE_ENABLED_STATE;
+ 
++typedef struct FEATURE_ERROR
++{
++    HRESULT hr;
++    UINT16 lineNumber;
++    PCSTR file;
++    PCSTR process;
++    PCSTR module;
++    UINT32 callerReturnAddressOffset;
++    PCSTR callerModule;
++    PCSTR message;
++    UINT16 originLineNumber;
++    PCSTR originFile;
++    PCSTR originModule;
++    UINT32 originCallerReturnAddressOffset;
++    PCSTR originCallerModule;
++    PCSTR originName;
++} FEATURE_ERROR;
++
++UINT32 WINAPI GetFeatureVariant(UINT32 feature_id, FEATURE_CHANGE_TIME change_time, UINT32 *payload_id, BOOL *has_notification);
++void WINAPI RecordFeatureError(UINT32 feature_id, const FEATURE_ERROR *error);
+ void WINAPI RecordFeatureUsage(UINT32 feature_id, UINT32 kind, UINT32 addend, const CHAR *origin_name);
+ 
+ #ifdef __cplusplus
+diff --git a/include/windows.graphics.directx.direct3d11.interop.idl b/include/windows.graphics.directx.direct3d11.interop.idl
+index 3450804..cc76228 100644
+--- a/include/windows.graphics.directx.direct3d11.interop.idl
++++ b/include/windows.graphics.directx.direct3d11.interop.idl
+@@ -23,7 +23,8 @@ import "inspectable.idl";
+ import "windows.graphics.directx.direct3d11.idl";
+ 
+ namespace Windows.Graphics.DirectX.Direct3D11 {
+-    HRESULT CreateDirect3D11DeviceFromDXGIDevice([in] IDXGIDevice* dxgiDevice, [out] IInspectable** graphicsDevice);
++    HRESULT __stdcall CreateDirect3D11DeviceFromDXGIDevice([in] IDXGIDevice* dxgiDevice, [out] IInspectable** graphicsDevice);
++    HRESULT __stdcall CreateDirect3D11SurfaceFromDXGISurface([in] IDXGISurface* dxgiSurface, [out] IInspectable** graphicsSurface);
+ 
+     [
+         uuid(A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1)
