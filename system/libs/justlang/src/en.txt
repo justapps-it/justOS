@@ -6331,3 +6331,15 @@ Linux (encrypted with LUKS)
 
 FreeBSD o Linux (ZFS)
 FreeBSD or Linux (ZFS)
+
+C'è già la versione per Linux: apro quella. Per quella di Windows, riapri il file.
+The Linux version is here already: opening that one. For the Windows one, open the file again.
+
+C'è la versione per Linux, che qui va meglio: installo quella. Per quella di Windows, riapri il file.
+There is a Linux version, which works better here: installing that one. For the Windows one, open the file again.
+
+La versione per Linux non si è installata: apro quella di Windows.
+The Linux version could not be installed: opening the Windows one.
+
+Firefox per Linux è già aperto. Per quello di Windows, riapri il file.
+Firefox for Linux is open already. For the Windows one, open the file again.

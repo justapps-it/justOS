@@ -67,6 +67,11 @@ pub fn is_link(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".lnk") && path.starts_with(&prefix())
 }
 
+/// Whether `path` is inside the Wine prefix.
+pub fn in_prefix(path: &str) -> bool {
+    path.starts_with(&prefix())
+}
+
 fn exists(path: &str) -> bool {
     fs::abs(path).is_ok_and(|p| fs::exists(&p))
 }

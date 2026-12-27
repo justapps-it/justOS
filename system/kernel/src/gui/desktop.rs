@@ -3822,6 +3822,10 @@ impl Desktop {
                 for path in super::apps::winprep::take_ready() {
                     self.open_file(l, &path);
                 }
+                // Linux versions installed instead of a Windows one.
+                for path in super::apps::linuxver::take_ready() {
+                    self.open_file(l, &path);
+                }
                 // Files that Linux programs asked to open (Firefox's
                 // downloads, xdg-open): as a double click in Files.
                 for (show, path) in crate::linux::opener::take() {

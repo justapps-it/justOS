@@ -6334,3 +6334,15 @@ Linux (mit LUKS verschlüsselt)
 
 FreeBSD o Linux (ZFS)
 FreeBSD oder Linux (ZFS)
+
+C'è già la versione per Linux: apro quella. Per quella di Windows, riapri il file.
+Die Linux-Version ist schon da: Sie wird geöffnet. Für die Windows-Version die Datei noch einmal öffnen.
+
+C'è la versione per Linux, che qui va meglio: installo quella. Per quella di Windows, riapri il file.
+Es gibt eine Linux-Version, die hier besser läuft: Sie wird installiert. Für die Windows-Version die Datei noch einmal öffnen.
+
+La versione per Linux non si è installata: apro quella di Windows.
+Die Linux-Version ließ sich nicht installieren: Die Windows-Version wird geöffnet.
+
+Firefox per Linux è già aperto. Per quello di Windows, riapri il file.
+Firefox für Linux ist schon offen. Für die Windows-Version die Datei noch einmal öffnen.

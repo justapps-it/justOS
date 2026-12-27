@@ -21,6 +21,7 @@ mod disks;
 mod recorder;
 pub mod paint;
 pub mod defaults;
+pub mod linuxver;
 mod emojis;
 pub use emojis::paste_text;
 mod photos;
@@ -1215,8 +1216,11 @@ pub fn for_file(path: &str) -> Opener {
         }
         // Windows programs, installers, scripts and shortcuts: Wine when
         // the system has it; else a program with a window of its own needs
-        // no terminal.
-        "exe" | "msi" | "bat" | "cmd" | "lnk" | "msix" | "appx" | "msixbundle" | "appxbundle" => windows(path, ext),
+        // no terminal. An installer of a program there is for Linux too
+        // brings that one.
+        "exe" | "msi" | "bat" | "cmd" | "lnk" | "msix" | "appx" | "msixbundle" | "appxbundle" => {
+            linuxver::instead(path).unwrap_or_else(|| windows(path, ext))
+        }
         // Windows patches.
         "msp" => tell(path, "Le patch .msp non funzionano su justOS: serve il programma da aggiornare, con il suo installatore.", "file-exe"),
         // Android apps get a window; Java programs (DEX) a terminal.

@@ -1,0 +1,32 @@
+# The Windows installer of a program there is for Linux brings the Linux one
+# (gui/apps/linuxver.rs); the same file again is the Windows one. The file
+# is a test program with Geany's installer's name: only the name counts.
+# Then Firefox, which tells websites it runs on Linux.
+# download geany-2.1_setup.exe cc:scripts/gui/src/menus.c
+serial cd sys:/usr/bin
+serial export M=ok
+serial ./sh -c "echo '<body style=font-size:30px><script>document.write(navigator.userAgent+\"<br>\"+navigator.platform+\"<br>\"+navigator.oscpu)</script>' > /home/os.html"
+serial ./sh -c "echo open /home/geany-2.1_setup.exe > /dev/justos/open"
+wait 4
+shot installs
+serial ./sh -c "until [ -e /apps/geany.info ]; do sleep 2; done; echo geany-$M"
+until 300 geany-ok
+wait 20
+shot opened
+key meta_l-q
+wait 3
+serial ./sh -c "echo open /home/geany-2.1_setup.exe > /dev/justos/open"
+wait 5
+shot windows
+wait 100
+shot windows2
+key meta_l-q
+wait 3
+serial ./sh -c "cp /home/geany-2.1_setup.exe /home/geany-2.2_setup.exe; echo open /home/geany-2.2_setup.exe > /dev/justos/open"
+wait 12
+shot there
+key meta_l-q
+wait 3
+serial ./sh -c "echo open /home/os.html > /dev/justos/open"
+wait 40
+shot firefox
