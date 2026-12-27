@@ -1,0 +1,3187 @@
+zz-wintypes-text-resources
+
+Windows.ApplicationModel.Resources: ResourceManager, ResourceMap, NamedResource,
+ResourceCandidate and ResourceLoader, over a reader of the package's
+resources.pri. The variant is chosen as the Windows App SDK's sources do it, by
+language, scale, contrast, theme and the other qualifiers of the context.
+Packaged programs take their strings and pictures from there.
+
+diff --git a/dlls/windows.applicationmodel/Makefile.in b/dlls/windows.applicationmodel/Makefile.in
+index 487d2b0..02bbb80 100644
+--- a/dlls/windows.applicationmodel/Makefile.in
++++ b/dlls/windows.applicationmodel/Makefile.in
+@@ -7,4 +7,6 @@ SOURCES = \
+ 	designmode.c \
+ 	main.c \
+ 	package.c \
++	pri.c \
++	resourcemanager.c \
+ 	resources.c
+diff --git a/dlls/windows.applicationmodel/classes.idl b/dlls/windows.applicationmodel/classes.idl
+index 6d28cb3..0c5532f 100644
+--- a/dlls/windows.applicationmodel/classes.idl
++++ b/dlls/windows.applicationmodel/classes.idl
+@@ -26,12 +26,17 @@ import "windows.storage.idl";
+ import "windows.system.idl";
+ import "windows.applicationmodel.idl";
+ import "windows.applicationmodel.resources.core.idl";
++import "windows.applicationmodel.resources.idl";
+ 
+ namespace Windows.ApplicationModel {
+     runtimeclass AppInstance;
+     runtimeclass Package;
+     runtimeclass DesignMode;
+ }
++namespace Windows.ApplicationModel.Resources {
++    runtimeclass ResourceLoader;
++}
+ namespace Windows.ApplicationModel.Resources.Core {
+     runtimeclass ResourceContext;
++    runtimeclass ResourceManager;
+ }
+diff --git a/dlls/windows.applicationmodel/main.c b/dlls/windows.applicationmodel/main.c
+index ceec24c..3c34899 100644
+--- a/dlls/windows.applicationmodel/main.c
++++ b/dlls/windows.applicationmodel/main.c
+@@ -46,6 +46,10 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+         IActivationFactory_QueryInterface( design_mode_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceContext ))
+         IActivationFactory_QueryInterface( resource_context_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceManager ))
++        IActivationFactory_QueryInterface( resource_manager_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_Resources_ResourceLoader ))
++        IActivationFactory_QueryInterface( resource_loader_factory, &IID_IActivationFactory, (void **)factory );
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/windows.applicationmodel/pri.c b/dlls/windows.applicationmodel/pri.c
+new file mode 100644
+index 0000000..56d01c9
+--- /dev/null
++++ b/dlls/windows.applicationmodel/pri.c
+@@ -0,0 +1,769 @@
++/* Package resource index (.pri) files
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* A .pri file is the catalogue of a program's strings, pictures and pages:
++   a tree of names, and for each of them the variants there are, with what
++   each one is for (a language, a scale, a theme...). The layout is the one
++   the Windows App SDK's sources have. The files come with the programs, so
++   nothing that is read from them is believed without a check. */
++
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "windef.h"
++#include "winbase.h"
++#include "winnls.h"
++
++#include "pri.h"
++
++struct reader
++{
++    const BYTE *ptr;
++    SIZE_T left;
++    BOOL ok;
++};
++
++#pragma pack(push,1)
++
++struct file_header
++{
++    char magic[8];
++    UINT16 major, minor;
++    UINT32 total, toc_offset, data_offset;
++    UINT16 toc_count, descriptor;
++    UINT32 reserved;
++};
++
++struct toc_entry
++{
++    char type[16];
++    UINT16 flags, section_flags;
++    UINT32 qualifier, offset, size;
++};
++
++struct section_header
++{
++    char type[16];
++    UINT32 qualifier;
++    UINT16 flags, section_flags;
++    UINT32 size, reserved;
++};
++
++struct descriptor
++{
++    UINT16 flags, included_files, environments, schemas, decisions, maps, primary_map, file_sections, data_sections, reserved;
++};
++
++struct schema_header { UINT16 versions, unique_id, simple_id, reserved; };
++struct schema_version { UINT16 major, minor; UINT32 type, checksum, scopes, items; };
++
++struct names_header { UINT16 longest, flags; UINT32 nodes, scopes, items, wide_chars, total; };
++
++struct small_node { UINT16 parent, path_length, initial; BYTE length, flags; UINT16 offset, payload; };
++struct large_node { UINT32 parent; UINT16 path_length, initial; BYTE length, flags, offset_middle, pad; UINT16 offset, pad2; UINT32 payload; };
++struct small_scope { UINT16 node, count, first, flags; };
++struct large_scope { UINT32 node, count, first, flags; };
++
++struct map_header
++{
++    UINT16 environment_size, environments, schema, schema_ref_size, decisions, types, directories, ranges, items, flags;
++    UINT32 values, data_size, large_size;
++};
++struct small_directory { UINT16 item, target; };
++struct large_directory { UINT32 item, target; };
++struct small_range { UINT16 count, first; };
++struct large_range { UINT32 count, first; };
++struct small_item { UINT16 decision, value; };
++struct large_item { UINT16 decision, pad; UINT32 value; };
++struct small_value { BYTE locator, type; UINT16 detail, item, section; };
++struct large_value { BYTE locator, type; UINT16 detail, item, section, item_high; };
++
++struct decision_header { UINT16 bases, qualifiers, sets, decisions, references, literals; };
++struct file_decision { UINT16 first, count; };
++struct file_qualifier { UINT16 base, priority, fallback, pad; };
++struct file_base { UINT16 pool, index, operator_pool, operator_index; UINT32 value; };
++
++struct data_header { UINT32 flags; UINT16 small, large; UINT32 size; };
++struct small_data { UINT16 offset, size; };
++struct large_data { UINT32 offset, size; };
++
++#pragma pack(pop)
++
++#define NODE_IS_SCOPE   0x10
++#define NODE_IS_ASCII   0x20
++#define NAMES_LARGE     0x01
++#define MAP_LARGE_VALUE 0x01
++
++enum locator { LOCATOR_INTERNAL, LOCATOR_DATA_ITEM, LOCATOR_FILE_ITEM };
++
++struct pri
++{
++    const BYTE *base;
++    const struct toc_entry *toc;
++    UINT32 toc_count;
++    SIZE_T data_offset, size;
++
++    const WCHAR *name;
++    BOOL large_names;
++    const void *nodes, *scopes, *items;
++    UINT32 node_count, scope_count, item_count;
++    const WCHAR *wide;
++    const char *ascii;
++    UINT32 wide_count, ascii_count;
++
++    struct map_header map;
++    const UINT32 (*types)[2];
++    const struct small_directory *directories;
++    const struct small_range *ranges;
++    const struct small_item *map_items;
++    const struct large_directory *large_directories;
++    const struct large_range *large_ranges;
++    const struct large_item *large_items;
++    UINT32 large_directory_count, large_range_count, large_item_count;
++    const void *values;
++    const BYTE *data;
++
++    struct decision_header decision;
++    const struct file_decision *decisions, *sets;
++    const struct file_qualifier *qualifiers;
++    const struct file_base *bases;
++    const UINT16 *references;
++    const WCHAR *literals;
++};
++
++static const void *take( struct reader *reader, SIZE_T count, SIZE_T size )
++{
++    const void *ret = reader->ptr;
++
++    if (!reader->ok || (size && count > reader->left / size))
++    {
++        reader->ok = FALSE;
++        return NULL;
++    }
++    reader->ptr += count * size;
++    reader->left -= count * size;
++    return ret;
++}
++
++/* The contents of one of the parts of the file, if it is of this type. */
++static BOOL open_section( const struct pri *pri, UINT32 index, const char *type, struct reader *reader )
++{
++    const struct section_header *header;
++    const struct toc_entry *entry;
++    SIZE_T offset;
++
++    if (index >= pri->toc_count) return FALSE;
++    entry = &pri->toc[index];
++    if (memcmp( entry->type, type, strlen( type ) )) return FALSE;
++    if (entry->offset > pri->size - pri->data_offset) return FALSE;
++    offset = pri->data_offset + entry->offset;
++    if (entry->size > pri->size - offset || entry->size < sizeof(*header) + 8) return FALSE;
++    reader->ptr = pri->base + offset + sizeof(*header);
++    reader->left = entry->size - sizeof(*header) - 8;
++    reader->ok = TRUE;
++    return TRUE;
++}
++
++static BOOL terminated( const WCHAR *str, UINT32 count )
++{
++    return count && !str[count - 1];
++}
++
++static BOOL read_names( struct pri *pri, UINT32 section )
++{
++    const struct names_header *names;
++    const struct schema_header *header;
++    struct reader reader;
++    const BYTE *start;
++    BOOL ascii = FALSE;
++
++    if (open_section( pri, section, "[mrm_hschemaex]", &reader ))
++    {
++        const char *type;
++
++        if (!(header = take( &reader, 1, sizeof(*header) )) || !(type = take( &reader, 1, 16 ))) return FALSE;
++        ascii = !memcmp( type, "[def_hnamesx]", 13 );
++    }
++    else
++    {
++        if (!open_section( pri, section, "[mrm_hschema]", &reader )) return FALSE;
++        if (!(header = take( &reader, 1, sizeof(*header) ))) return FALSE;
++    }
++    start = reader.ptr;
++    take( &reader, header->versions, sizeof(struct schema_version) );
++    take( &reader, header->unique_id, sizeof(WCHAR) );
++    pri->name = take( &reader, header->simple_id, sizeof(WCHAR) );
++    if (!reader.ok || !terminated( pri->name, header->simple_id )) return FALSE;
++    take( &reader, -(reader.ptr - start) & 3, 1 );
++
++    if (!(names = take( &reader, 1, sizeof(*names) ))) return FALSE;
++    if (ascii)
++    {
++        const UINT32 *count;
++
++        if (!(count = take( &reader, 1, sizeof(*count) ))) return FALSE;
++        pri->ascii_count = *count;
++    }
++    pri->large_names = !!(names->flags & NAMES_LARGE);
++    pri->nodes = take( &reader, names->nodes, pri->large_names ? sizeof(struct large_node) : sizeof(struct small_node) );
++    pri->scopes = take( &reader, names->scopes, pri->large_names ? sizeof(struct large_scope) : sizeof(struct small_scope) );
++    pri->items = take( &reader, names->items, pri->large_names ? sizeof(UINT32) : sizeof(UINT16) );
++    pri->wide = take( &reader, names->wide_chars, sizeof(WCHAR) );
++    pri->ascii = take( &reader, pri->ascii_count, 1 );
++    pri->node_count = names->nodes;
++    pri->scope_count = names->scopes;
++    pri->item_count = names->items;
++    pri->wide_count = names->wide_chars;
++    return reader.ok && pri->node_count;
++}
++
++static BOOL read_decisions( struct pri *pri, UINT32 section )
++{
++    const struct decision_header *header;
++    struct reader reader;
++
++    if (!open_section( pri, section, "[mrm_decn_info]", &reader )) return FALSE;
++    if (!(header = take( &reader, 1, sizeof(*header) ))) return FALSE;
++    pri->decision = *header;
++    pri->decisions = take( &reader, header->decisions, sizeof(*pri->decisions) );
++    pri->sets = take( &reader, header->sets, sizeof(*pri->sets) );
++    pri->qualifiers = take( &reader, header->qualifiers, sizeof(*pri->qualifiers) );
++    pri->bases = take( &reader, header->bases, sizeof(*pri->bases) );
++    pri->references = take( &reader, header->references, sizeof(*pri->references) );
++    pri->literals = take( &reader, header->literals, sizeof(*pri->literals) );
++    return reader.ok && (!header->literals || terminated( pri->literals, header->literals ));
++}
++
++static BOOL read_map( struct pri *pri, UINT32 section )
++{
++    const struct map_header *header;
++    struct reader reader, large;
++
++    /* The first kind is from Windows 8 and names its qualifiers itself, in the same order. */
++    if (!open_section( pri, section, "[mrm_res_map", &reader )) return FALSE;
++    if (!(header = take( &reader, 1, sizeof(*header) ))) return FALSE;
++    if (header->schema_ref_size) return FALSE; /* part of another file */
++    pri->map = *header;
++    take( &reader, header->environment_size, 1 );
++    pri->types = take( &reader, header->types, sizeof(*pri->types) );
++    pri->directories = take( &reader, header->directories, sizeof(*pri->directories) );
++    pri->ranges = take( &reader, header->ranges, sizeof(*pri->ranges) );
++    pri->map_items = take( &reader, header->items, sizeof(*pri->map_items) );
++    if (header->large_size)
++    {
++        const UINT32 *counts;
++
++        large.left = header->large_size;
++        large.ok = TRUE;
++        if (!(large.ptr = take( &reader, header->large_size, 1 ))) return FALSE;
++        if (!(counts = take( &large, 3, sizeof(*counts) ))) return FALSE;
++        pri->large_directory_count = counts[0];
++        pri->large_range_count = counts[1];
++        pri->large_item_count = counts[2];
++        pri->large_directories = take( &large, counts[0], sizeof(*pri->large_directories) );
++        pri->large_ranges = take( &large, counts[1], sizeof(*pri->large_ranges) );
++        pri->large_items = take( &large, counts[2], sizeof(*pri->large_items) );
++        if (!large.ok) return FALSE;
++    }
++    pri->values = take( &reader, header->values,
++                        header->flags & MAP_LARGE_VALUE ? sizeof(struct large_value) : sizeof(struct small_value) );
++    pri->data = take( &reader, header->data_size, 1 );
++    return reader.ok && read_names( pri, header->schema ) && read_decisions( pri, header->decisions );
++}
++
++/* The data has to stay for as long as the result. */
++struct pri *pri_open( const BYTE *data, SIZE_T size )
++{
++    const struct file_header *header = (const struct file_header *)data;
++    const struct descriptor *descriptor;
++    struct reader reader;
++    struct pri *pri;
++    UINT32 i;
++
++    if (size < sizeof(*header) || memcmp( header->magic, "mrm_pri", 7 )) return NULL;
++    if (header->toc_offset > size || header->data_offset > size) return NULL;
++    if (header->toc_count > (size - header->toc_offset) / sizeof(struct toc_entry)) return NULL;
++    if (!(pri = calloc( 1, sizeof(*pri) ))) return NULL;
++    pri->base = data;
++    pri->size = size;
++    pri->toc = (const struct toc_entry *)(data + header->toc_offset);
++    pri->toc_count = header->toc_count;
++    pri->data_offset = header->data_offset;
++
++    for (i = 0; i < pri->toc_count; i++)
++    {
++        if (!open_section( pri, i, "[mrm_pridescex]", &reader )) continue;
++        if ((descriptor = take( &reader, 1, sizeof(*descriptor) )) && read_map( pri, descriptor->primary_map )) return pri;
++        break;
++    }
++    free( pri );
++    return NULL;
++}
++
++void pri_close( struct pri *pri )
++{
++    free( pri );
++}
++
++const WCHAR *pri_name( const struct pri *pri )
++{
++    return pri->name;
++}
++
++UINT32 pri_item_count( const struct pri *pri )
++{
++    return pri->item_count;
++}
++
++BOOL pri_item_node( const struct pri *pri, UINT32 item, UINT32 *node )
++{
++    if (item >= pri->item_count) return FALSE;
++    *node = pri->large_names ? ((const UINT32 *)pri->items)[item] : ((const UINT16 *)pri->items)[item];
++    return *node < pri->node_count;
++}
++
++BOOL pri_get_node( const struct pri *pri, UINT32 index, struct pri_node *node )
++{
++    BYTE flags;
++
++    if (index >= pri->node_count) return FALSE;
++    if (pri->large_names)
++    {
++        const struct large_node *entry = (const struct large_node *)pri->nodes + index;
++
++        flags = entry->flags;
++        node->parent = entry->parent;
++        node->length = entry->length;
++        node->name = (flags & 0x0f) << 24 | entry->offset_middle << 16 | entry->offset;
++        node->payload = entry->payload;
++    }
++    else
++    {
++        const struct small_node *entry = (const struct small_node *)pri->nodes + index;
++
++        flags = entry->flags;
++        node->parent = entry->parent;
++        node->length = entry->length;
++        node->name = (flags >> 2 & 0x30 | flags & 0x0f) << 16 | entry->offset;
++        node->payload = entry->payload;
++    }
++    node->scope = !!(flags & NODE_IS_SCOPE);
++    node->ascii = !!(flags & NODE_IS_ASCII);
++    if (node->ascii) return node->name <= pri->ascii_count && node->length <= pri->ascii_count - node->name;
++    return node->name <= pri->wide_count && node->length <= pri->wide_count - node->name;
++}
++
++static WCHAR node_char( const struct pri *pri, const struct pri_node *node, UINT32 pos )
++{
++    if (node->ascii) return (BYTE)pri->ascii[node->name + pos];
++    return pri->wide[node->name + pos];
++}
++
++static BOOL is_separator( WCHAR ch )
++{
++    return ch == '/' || ch == '\\';
++}
++
++/* Follows a path down from a node, 0 being the root. */
++BOOL pri_find( const struct pri *pri, UINT32 parent, const WCHAR *path, UINT32 *found )
++{
++    UINT32 first, count, length, i, pos;
++    struct pri_node node;
++
++    for (;;)
++    {
++        while (is_separator( *path )) path++;
++        if (!*path)
++        {
++            *found = parent;
++            return TRUE;
++        }
++        for (length = 0; path[length] && !is_separator( path[length] ); length++) ;
++
++        if (!pri_get_node( pri, parent, &node ) || !node.scope || node.payload >= pri->scope_count) return FALSE;
++        if (pri->large_names)
++        {
++            first = ((const struct large_scope *)pri->scopes)[node.payload].first;
++            count = ((const struct large_scope *)pri->scopes)[node.payload].count;
++        }
++        else
++        {
++            first = ((const struct small_scope *)pri->scopes)[node.payload].first;
++            count = ((const struct small_scope *)pri->scopes)[node.payload].count;
++        }
++        for (i = 0; i < count; i++)
++        {
++            if (!pri_get_node( pri, first + i, &node )) return FALSE;
++            if (node.length != length) continue;
++            for (pos = 0; pos < length; pos++)
++                if (towupper( node_char( pri, &node, pos ) ) != towupper( path[pos] )) break;
++            if (pos == length) break;
++        }
++        if (i == count) return FALSE;
++        parent = first + i;
++        path += length;
++    }
++}
++
++/* The path of a node from one of those above it. Returns the characters needed, with the null; 0 if it isn't below. */
++UINT32 pri_get_path( const struct pri *pri, UINT32 parent, UINT32 index, WCHAR *buffer, UINT32 size )
++{
++    UINT32 depth, total = 0, pos, i, node_index = index;
++    struct pri_node node;
++
++    for (depth = 0; node_index != parent; depth++)
++    {
++        if (!node_index || depth > 256 || !pri_get_node( pri, node_index, &node )) return 0;
++        total += node.length + 1;
++        node_index = node.parent;
++    }
++    if (!total || total > size) return total ? total : 1;
++
++    pos = total;
++    for (node_index = index; node_index != parent; node_index = node.parent)
++    {
++        pri_get_node( pri, node_index, &node );
++        pos -= node.length + 1;
++        buffer[pos + node.length] = node_index == index ? 0 : '/';
++        for (i = 0; i < node.length; i++) buffer[pos + i] = node_char( pri, &node, i );
++    }
++    return total;
++}
++
++static void get_directory( const struct pri *pri, UINT32 index, struct large_directory *entry )
++{
++    if (index < pri->map.directories)
++    {
++        entry->item = pri->directories[index].item;
++        entry->target = pri->directories[index].target;
++    }
++    else *entry = pri->large_directories[index - pri->map.directories];
++}
++
++/* How many variants there are of a resource. */
++UINT32 pri_candidates( const struct pri *pri, UINT32 item, UINT32 *decision, UINT32 *first )
++{
++    UINT32 low = 0, high = pri->map.directories + pri->large_directory_count, mid, offset;
++    UINT32 ranges = pri->map.ranges + pri->large_range_count;
++    struct large_directory entry;
++    struct large_range range;
++
++    while (low < high)
++    {
++        mid = (low + high) / 2;
++        get_directory( pri, mid, &entry );
++        if (entry.item <= item) low = mid + 1;
++        else high = mid;
++    }
++    if (!low) return 0;
++    get_directory( pri, low - 1, &entry );
++    if (entry.target < ranges)
++    {
++        if (entry.target < pri->map.ranges)
++        {
++            range.count = pri->ranges[entry.target].count;
++            range.first = pri->ranges[entry.target].first;
++        }
++        else range = pri->large_ranges[entry.target - pri->map.ranges];
++        if (item - entry.item >= range.count) return 0;
++        offset = range.first + (item - entry.item);
++    }
++    else
++    {
++        if (item != entry.item) return 0;
++        offset = entry.target - ranges;
++    }
++
++    if (offset < pri->map.items)
++    {
++        *decision = pri->map_items[offset].decision;
++        *first = pri->map_items[offset].value;
++    }
++    else
++    {
++        offset -= pri->map.items;
++        if (offset >= pri->large_item_count) return 0;
++        *decision = pri->large_items[offset].decision;
++        *first = pri->large_items[offset].value;
++    }
++    if (*decision >= pri->decision.decisions) return 0;
++    return pri->decisions[*decision].count;
++}
++
++BOOL pri_get_value( const struct pri *pri, UINT32 index, struct pri_value *value )
++{
++    const struct data_header *header;
++    UINT32 item, type, offset, size;
++    struct large_value entry;
++    const struct small_data *small;
++    const struct large_data *large;
++    struct reader reader;
++    const BYTE *data;
++
++    if (index >= pri->map.values) return FALSE;
++    if (pri->map.flags & MAP_LARGE_VALUE) entry = ((const struct large_value *)pri->values)[index];
++    else
++    {
++        entry.item_high = 0;
++        memcpy( &entry, (const struct small_value *)pri->values + index, sizeof(struct small_value) );
++    }
++    if (entry.type >= pri->map.types) return FALSE;
++    type = pri->types[entry.type][1];
++
++    if (entry.locator == LOCATOR_INTERNAL)
++    {
++        offset = entry.item | entry.section << 16;
++        size = entry.detail;
++        if (offset > pri->map.data_size || size > pri->map.data_size - offset) return FALSE;
++        data = pri->data + offset;
++    }
++    else if (entry.locator == LOCATOR_DATA_ITEM)
++    {
++        if (entry.detail) return FALSE; /* in another file */
++        if (!open_section( pri, entry.section, "[mrm_dataitem]", &reader )) return FALSE;
++        if (!(header = take( &reader, 1, sizeof(*header) ))) return FALSE;
++        item = entry.item | entry.item_high << 16;
++        small = take( &reader, header->small, sizeof(*small) );
++        size = header->large;
++        if (header->flags & 1) size |= header->flags & 0xff0000;
++        large = take( &reader, size, sizeof(*large) );
++        if (!(data = take( &reader, header->size, 1 ))) return FALSE;
++        if (item < header->small)
++        {
++            offset = small[item].offset;
++            size = small[item].size;
++        }
++        else
++        {
++            if (item - header->small >= size) return FALSE;
++            large += item - header->small;
++            offset = large->offset;
++            size = large->size;
++        }
++        if (offset > header->size || size > header->size - offset) return FALSE;
++        data += offset;
++    }
++    else return FALSE;
++
++    value->data = data;
++    value->codepage = 0;
++    switch (type)
++    {
++    case 0: value->type = PRI_STRING; break;
++    case 1: value->type = PRI_PATH; break;
++    case 2: value->type = PRI_DATA; break;
++    case 3: value->type = PRI_STRING; value->codepage = CP_UTF8; break;
++    case 4: value->type = PRI_STRING; value->codepage = CP_UTF8; break;
++    case 5: value->type = PRI_PATH; value->codepage = CP_UTF8; break;
++    case 6: value->type = PRI_PATH; value->codepage = CP_UTF8; break;
++    default: return FALSE;
++    }
++    if (value->type != PRI_DATA)
++    {
++        if (value->codepage)
++        {
++            while (size && !data[size - 1]) size--;
++        }
++        else
++        {
++            size &= ~1;
++            while (size && !((const WCHAR *)data)[size / 2 - 1]) size -= 2;
++        }
++    }
++    value->size = size;
++    return TRUE;
++}
++
++BOOL pri_get_qualifier( const struct pri *pri, UINT32 decision, UINT32 candidate, UINT32 index, struct pri_qualifier *qualifier )
++{
++    UINT32 offset;
++
++    if (decision >= pri->decision.decisions || candidate >= pri->decisions[decision].count) return FALSE;
++    offset = pri->decisions[decision].first + candidate;
++    if (offset >= pri->decision.references || (offset = pri->references[offset]) >= pri->decision.sets) return FALSE;
++    if (index >= pri->sets[offset].count) return FALSE;
++    offset = pri->sets[offset].first + index;
++    if (offset >= pri->decision.references || (offset = pri->references[offset]) >= pri->decision.qualifiers) return FALSE;
++    qualifier->priority = pri->qualifiers[offset].priority;
++    qualifier->fallback = pri->qualifiers[offset].fallback;
++    if ((offset = pri->qualifiers[offset].base) >= pri->decision.bases) return FALSE;
++    qualifier->index = pri->bases[offset].index;
++    if (pri->bases[offset].value >= pri->decision.literals) return FALSE;
++    qualifier->value = pri->literals + pri->bases[offset].value;
++    return TRUE;
++}
++
++/* The parts of a language's name: "zh-Hant-TW" is zh, Hant and TW. */
++struct language { WCHAR name[9], script[5], region[4]; };
++
++static void split_language( const WCHAR *str, UINT32 length, struct language *language )
++{
++    static const WCHAR hans[] = {'H','a','n','s',0}, hant[] = {'H','a','n','t',0};
++    static const WCHAR zh[] = {'z','h',0};
++    static const WCHAR regions[][3] = { {'T','W',0}, {'H','K',0}, {'M','O',0} };
++    UINT32 pos = 0, size, part = 0, i;
++    WCHAR *dst;
++
++    memset( language, 0, sizeof(*language) );
++    while (pos < length)
++    {
++        for (size = 0; pos + size < length && str[pos + size] != '-' && str[pos + size] != '_'; size++) ;
++        dst = NULL;
++        if (!part) dst = size < ARRAY_SIZE(language->name) ? language->name : NULL;
++        else if (size == 1) break; /* extensions */
++        else if (size == 4 && !language->region[0]) dst = language->script;
++        else if (size == 2 || size == 3) dst = language->region;
++        if (dst) memcpy( dst, str + pos, size * sizeof(WCHAR) );
++        pos += size + 1;
++        part++;
++    }
++    if (!wcsicmp( language->name, zh ) && !language->script[0])
++    {
++        memcpy( language->script, hans, sizeof(hans) );
++        for (i = 0; i < ARRAY_SIZE(regions); i++)
++            if (!wcsicmp( language->region, regions[i] )) memcpy( language->script, hant, sizeof(hant) );
++    }
++}
++
++/* 0 for another language, up to 100 for the same. */
++static UINT32 compare_languages( const WCHAR *have, const WCHAR *want, UINT32 length )
++{
++    struct language a, b;
++
++    split_language( have, wcslen( have ), &a );
++    split_language( want, length, &b );
++    if (!a.name[0] || wcsicmp( a.name, b.name )) return 0;
++    if (a.script[0] && b.script[0] && wcsicmp( a.script, b.script )) return 0;
++    if (!wcsicmp( a.region, b.region )) return 100;
++    if (!a.region[0]) return 90;
++    if (!b.region[0]) return 80;
++    return 50;
++}
++
++static UINT32 score_number( int have, int want, int min, int max )
++{
++    if (have == want) return 1000;
++    if (have <= 0 || want <= 0) return 0;
++    if (have > want)
++    {
++        if (have <= want * 2) return 1000 - max( 1, (have - want) * 250 / want );
++        if (max <= want * 2) return 250;
++        return 500 - min( 250, max( 1, (INT64)(have - want * 2) * 250 / (max - want * 2) ) );
++    }
++    if (have >= want / 2) return 500 + (have - want / 2) * 250 / max( 1, want - want / 2 );
++    return 10 + max( 0, have - min ) * 230 / max( 1, want / 2 - min );
++}
++
++/* How well what a variant is for meets what is wanted: 0 if it doesn't, 1000 if they are the same. */
++UINT32 pri_score( const struct pri_qualifier *qualifier, const WCHAR *wanted )
++{
++    static const WCHAR standard[] = {'s','t','a','n','d','a','r','d',0}, high[] = {'h','i','g','h',0};
++    static const WCHAR white[] = {'w','h','i','t','e',0}, universal[] = {'U','n','i','v','e','r','s','a','l',0};
++    static const WCHAR world[] = {'0','0','1',0};
++    const WCHAR *value = qualifier->value;
++    UINT32 score, best = 1000, length;
++    int have, want;
++
++    if (!wanted || !wanted[0]) return 0;
++    switch (qualifier->index)
++    {
++    case LANGUAGE:
++        /* A list, with the first ones wanted most: each has the upper half of what is left. */
++        for (;;)
++        {
++            for (length = 0; wanted[length] && wanted[length] != ';'; length++) ;
++            if ((score = compare_languages( value, wanted, length ))) return max( 1, best / 2 + best * score / 200 );
++            if (!wanted[length]) return 0;
++            wanted += length + 1;
++            if (best > 2) best /= 2;
++        }
++    case SCALE:
++        return score_number( wcstol( value, NULL, 10 ), wcstol( wanted, NULL, 10 ), 50, 1000 );
++    case TARGET_SIZE:
++        return score_number( wcstol( value, NULL, 10 ), wcstol( wanted, NULL, 10 ), 1, 65535 );
++    case CONTRAST:
++        if (!wcsicmp( value, wanted )) return 1000;
++        if (!wcsicmp( value, standard ) || !wcsicmp( wanted, standard )) return 0;
++        if (!wcsicmp( value, high )) return 500;
++        return !wcsicmp( value, white ) || !wcsicmp( wanted, white ) ? 100 : 500;
++    case HOME_REGION:
++        if (!wcsicmp( value, wanted )) return 1000;
++        return !wcsicmp( value, world ) ? 100 : 0;
++    case DX_FEATURE_LEVEL:
++        /* DX9 to DX12: what is older works too. */
++        if (wcslen( value ) < 3 || wcslen( wanted ) < 3) return 0;
++        have = wcstol( value + 2, NULL, 10 );
++        want = wcstol( wanted + 2, NULL, 10 );
++        if (have < 9 || have > want) return 0;
++        return have == want ? 1000 : have == 9 && want > 10 ? 250 : want - have == 1 ? 750 : 500;
++    case DEVICE_FAMILY:
++        if (!wcsicmp( value, wanted )) return 1000;
++        return !wcsicmp( value, universal ) ? 500 : 0;
++    }
++    return !wcsicmp( value, wanted ) ? 1000 : 0;
++}
++
++static BOOL get_scored( const struct pri *pri, UINT32 decision, UINT32 candidate, UINT32 index, const WCHAR **wanted,
++                        struct pri_qualifier *qualifier, UINT32 *score )
++{
++    if (!pri_get_qualifier( pri, decision, candidate, index, qualifier )) return FALSE;
++    *score = qualifier->index < QUALIFIER_COUNT ? pri_score( qualifier, wanted[qualifier->index] ) : 0;
++    return TRUE;
++}
++
++/* Whether a variant is for what is wanted; fallback tells if it can be taken when there is nothing better. */
++BOOL pri_match( const struct pri *pri, UINT32 decision, UINT32 candidate, const WCHAR **wanted, BOOL *fallback )
++{
++    struct pri_qualifier qualifier;
++    BOOL match = TRUE;
++    UINT32 i, score;
++
++    *fallback = TRUE;
++    for (i = 0; get_scored( pri, decision, candidate, i, wanted, &qualifier, &score ); i++)
++    {
++        if (score) continue;
++        match = FALSE;
++        if (!qualifier.fallback) *fallback = FALSE;
++    }
++    return match;
++}
++
++/* Which one of two variants is better, as the App SDK decides: by what matters most first. Above 0 it is the first. */
++int pri_compare( const struct pri *pri, UINT32 decision, UINT32 a, UINT32 b, const WCHAR **wanted )
++{
++    BOOL match_a, match_b, usable_a, usable_b, have_a, have_b;
++    struct pri_qualifier qualifier_a, qualifier_b;
++    UINT32 i, score_a, score_b;
++
++    match_a = pri_match( pri, decision, a, wanted, &usable_a );
++    match_b = pri_match( pri, decision, b, wanted, &usable_b );
++    if (match_a != match_b) return match_a ? 1 : -1;
++    if (usable_a != usable_b) return usable_a ? 1 : -1;
++
++    for (i = 0;; i++)
++    {
++        have_a = get_scored( pri, decision, a, i, wanted, &qualifier_a, &score_a );
++        have_b = get_scored( pri, decision, b, i, wanted, &qualifier_b, &score_b );
++        if (!have_a && !have_b) return 0;
++        /* One that says nothing is between one that matches and one that does not. */
++        if (!have_b || (have_a && qualifier_a.priority > qualifier_b.priority)) return score_a ? 1 : -1;
++        if (!have_a || qualifier_a.priority < qualifier_b.priority) return score_b ? -1 : 1;
++        if (score_a != score_b) return score_a > score_b ? 1 : -1;
++        if (!score_a && qualifier_a.fallback != qualifier_b.fallback) return qualifier_a.fallback > qualifier_b.fallback ? 1 : -1;
++    }
++}
+diff --git a/dlls/windows.applicationmodel/pri.h b/dlls/windows.applicationmodel/pri.h
+new file mode 100644
+index 0000000..252dfad
+--- /dev/null
++++ b/dlls/windows.applicationmodel/pri.h
+@@ -0,0 +1,70 @@
++/* Package resource index (.pri) files
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_PRI_H
++#define __WINE_PRI_H
++
++/* What a program's strings and files are chosen by; the numbers are those of the files. */
++enum qualifier { LANGUAGE, CONTRAST, SCALE, HOME_REGION, TARGET_SIZE, LAYOUT_DIRECTION, THEME, ALTERNATE_FORM,
++                 DX_FEATURE_LEVEL, CONFIGURATION, DEVICE_FAMILY, CUSTOM, QUALIFIER_COUNT };
++
++enum pri_type { PRI_STRING, PRI_PATH, PRI_DATA };
++
++struct pri_value
++{
++    enum pri_type type;
++    UINT32 codepage;     /* of a string or a path, 0 if it is UTF-16 */
++    const BYTE *data;
++    UINT32 size;         /* in bytes, without the final null */
++};
++
++struct pri_qualifier
++{
++    UINT32 index;        /* enum qualifier, or above for one not known */
++    const WCHAR *value;
++    UINT32 priority;
++    UINT32 fallback;     /* 0 to 1000 */
++};
++
++struct pri_node
++{
++    UINT32 parent;
++    UINT32 length;       /* of the name */
++    UINT32 name;         /* offset */
++    UINT32 payload;      /* the scope or the item */
++    BOOL scope, ascii;
++};
++
++struct pri;
++
++extern struct pri *pri_open( const BYTE *data, SIZE_T size );
++extern void pri_close( struct pri *pri );
++extern const WCHAR *pri_name( const struct pri *pri );
++extern UINT32 pri_item_count( const struct pri *pri );
++extern BOOL pri_item_node( const struct pri *pri, UINT32 item, UINT32 *node );
++extern BOOL pri_get_node( const struct pri *pri, UINT32 index, struct pri_node *node );
++extern BOOL pri_find( const struct pri *pri, UINT32 parent, const WCHAR *path, UINT32 *found );
++extern UINT32 pri_get_path( const struct pri *pri, UINT32 parent, UINT32 node, WCHAR *buffer, UINT32 size );
++extern UINT32 pri_candidates( const struct pri *pri, UINT32 item, UINT32 *decision, UINT32 *first );
++extern BOOL pri_get_value( const struct pri *pri, UINT32 index, struct pri_value *value );
++extern BOOL pri_get_qualifier( const struct pri *pri, UINT32 decision, UINT32 candidate, UINT32 index,
++                               struct pri_qualifier *qualifier );
++extern UINT32 pri_score( const struct pri_qualifier *qualifier, const WCHAR *wanted );
++extern BOOL pri_match( const struct pri *pri, UINT32 decision, UINT32 candidate, const WCHAR **wanted, BOOL *fallback );
++extern int pri_compare( const struct pri *pri, UINT32 decision, UINT32 a, UINT32 b, const WCHAR **wanted );
++
++#endif
+diff --git a/dlls/windows.applicationmodel/private.h b/dlls/windows.applicationmodel/private.h
+index 369a0c8..2a64add 100644
+--- a/dlls/windows.applicationmodel/private.h
++++ b/dlls/windows.applicationmodel/private.h
+@@ -39,13 +39,24 @@
+ #include "windows.applicationmodel.h"
+ #define WIDL_using_Windows_ApplicationModel_Resources_Core
+ #include "windows.applicationmodel.resources.core.h"
++#define WIDL_using_Windows_ApplicationModel_Resources
++#include "windows.applicationmodel.resources.h"
+ #define WIDL_using_Windows_Globalization
+ #include "windows.globalization.h"
+ 
++#include "pri.h"
++
+ extern IActivationFactory *app_instance_factory;
+ extern IActivationFactory *package_factory;
+ extern IActivationFactory *design_mode_factory;
+ extern IActivationFactory *resource_context_factory;
++extern IActivationFactory *resource_manager_factory;
++extern IActivationFactory *resource_loader_factory;
++
++extern HRESULT resource_context_create( IResourceContext **out );
++extern HRESULT resource_context_values( IResourceContext *context, HSTRING values[QUALIFIER_COUNT] );
++extern const WCHAR *qualifier_name( UINT32 index );
++extern int find_qualifier( HSTRING name );
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/dlls/windows.applicationmodel/resourcemanager.c b/dlls/windows.applicationmodel/resourcemanager.c
+new file mode 100644
+index 0000000..7c2d1de
+--- /dev/null
++++ b/dlls/windows.applicationmodel/resourcemanager.c
+@@ -0,0 +1,1789 @@
++/* WinRT Windows.ApplicationModel.Resources Implementation
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++
++#include "private.h"
++#include "roapi.h"
++#include "wine/debug.h"
++
++#include "pathcch.h"
++#include "appmodel.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(model);
++
++#define E_MRM_NAMED_RESOURCE_NOT_FOUND HRESULT_FROM_WIN32( 15127 )
++#define E_MRM_MAP_NOT_FOUND            HRESULT_FROM_WIN32( 15135 )
++#define E_MRM_TYPE_MISMATCH            HRESULT_FROM_WIN32( 15137 )
++
++/* The catalogue of the package this program is in, open until it ends. */
++static struct pri *main_pri;
++static WCHAR package_path[MAX_PATH];
++static INIT_ONCE main_pri_once = INIT_ONCE_STATIC_INIT;
++
++static BOOL WINAPI open_main_pri( INIT_ONCE *once, void *param, void **context )
++{
++    WCHAR path[MAX_PATH];
++    LARGE_INTEGER size;
++    HANDLE file, mapping;
++    const BYTE *data = NULL;
++    UINT32 length = ARRAY_SIZE(package_path);
++
++    if (GetCurrentPackagePath( &length, package_path ))
++    {
++        WARN( "Not in a package.\n" );
++        package_path[0] = 0;
++        return TRUE;
++    }
++    if (FAILED(PathCchCombine( path, ARRAY_SIZE(path), package_path, L"resources.pri" ))) return TRUE;
++    file = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
++    if (file == INVALID_HANDLE_VALUE)
++    {
++        WARN( "No %s.\n", debugstr_w( path ) );
++        return TRUE;
++    }
++    if (GetFileSizeEx( file, &size ) && (mapping = CreateFileMappingW( file, NULL, PAGE_READONLY, 0, 0, NULL )))
++    {
++        data = MapViewOfFile( mapping, FILE_MAP_READ, 0, 0, 0 );
++        CloseHandle( mapping );
++    }
++    CloseHandle( file );
++    if (!data) return TRUE;
++    if (!(main_pri = pri_open( data, size.QuadPart )))
++    {
++        ERR( "Can't read %s.\n", debugstr_w( path ) );
++        UnmapViewOfFile( data );
++    }
++    else TRACE( "%s: %s, %u resources.\n", debugstr_w( path ), debugstr_w( pri_name( main_pri ) ), pri_item_count( main_pri ) );
++    return TRUE;
++}
++
++static const struct pri *get_main_pri(void)
++{
++    InitOnceExecuteOnce( &main_pri_once, open_main_pri, NULL, NULL );
++    return main_pri;
++}
++
++static HRESULT create_string( const WCHAR *str, HSTRING *out )
++{
++    return WindowsCreateString( str, wcslen( str ), out );
++}
++
++/* A node by its name, or by a reference such as ms-resource:Name or ms-appx:///Images/Logo.png. */
++static HRESULT find_node( UINT32 parent, const WCHAR *name, UINT32 *node )
++{
++    static const WCHAR resource[] = L"ms-resource:", appx[] = L"ms-appx:";
++    const WCHAR *prefix = NULL;
++    WCHAR *path, *end;
++    BOOL found;
++
++    if (!wcsnicmp( name, resource, wcslen( resource ) ))
++    {
++        name += wcslen( resource );
++        prefix = L"Resources/";
++    }
++    else if (!wcsnicmp( name, appx, wcslen( appx ) ))
++    {
++        name += wcslen( appx );
++        prefix = L"Files/";
++    }
++    if (prefix)
++    {
++        parent = 0;
++        if (name[0] == '/' && name[1] == '/')
++        {
++            /* The package's name, usually left out. */
++            for (name += 2; *name && *name != '/'; name++) ;
++        }
++        if (name[0] == '/' && !wcscmp( prefix, L"Resources/" )) prefix = L"";
++    }
++    else prefix = L"";
++
++    if (!(path = malloc( (wcslen( prefix ) + wcslen( name ) + 1) * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
++    wcscpy( path, prefix );
++    wcscat( path, name );
++    if (prefix[0] == 'F' && (end = wcspbrk( path, L"?#" ))) *end = 0;
++    found = pri_find( get_main_pri(), parent, path, node );
++    free( path );
++    return found ? S_OK : E_MRM_NAMED_RESOURCE_NOT_FOUND;
++}
++
++static HRESULT find_item( UINT32 parent, HSTRING name, UINT32 *item )
++{
++    struct pri_node node;
++    UINT32 index;
++    HRESULT hr;
++
++    if (FAILED(hr = find_node( parent, WindowsGetStringRawBuffer( name, NULL ), &index ))) return hr;
++    if (!pri_get_node( get_main_pri(), index, &node ) || node.scope) return E_MRM_NAMED_RESOURCE_NOT_FOUND;
++    *item = node.payload;
++    return S_OK;
++}
++
++static HRESULT create_uri( UINT32 node, IUriRuntimeClass **out )
++{
++    const WCHAR *name = pri_name( get_main_pri() );
++    UINT32 size = pri_get_path( get_main_pri(), 0, node, NULL, 0 ), prefix;
++    IUriRuntimeClassFactory *factory;
++    HSTRING str;
++    WCHAR *buffer;
++    HRESULT hr;
++
++    *out = NULL;
++    prefix = wcslen( L"ms-resource:///" ) + wcslen( name );
++    if (!(buffer = malloc( (prefix + size + 1) * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
++    swprintf( buffer, prefix + 1, L"ms-resource://%s/", name );
++    if (node) pri_get_path( get_main_pri(), 0, node, buffer + prefix, size );
++    hr = create_string( buffer, &str );
++    free( buffer );
++    if (FAILED(hr)) return hr;
++
++    {
++        HSTRING_HEADER header;
++        HSTRING class;
++
++        WindowsCreateStringReference( RuntimeClass_Windows_Foundation_Uri, wcslen( RuntimeClass_Windows_Foundation_Uri ),
++                                      &header, &class );
++        hr = RoGetActivationFactory( class, &IID_IUriRuntimeClassFactory, (void **)&factory );
++    }
++    if (SUCCEEDED(hr))
++    {
++        hr = IUriRuntimeClassFactory_CreateUri( factory, str, out );
++        IUriRuntimeClassFactory_Release( factory );
++    }
++    WindowsDeleteString( str );
++    return hr;
++}
++
++/* The variant to take, or -1. */
++static int resolve( UINT32 item, IResourceContext *context, HRESULT *hr )
++{
++    HSTRING values[QUALIFIER_COUNT];
++    const WCHAR *wanted[QUALIFIER_COUNT];
++    UINT32 count, decision, first, i;
++    BOOL fallback;
++    int best = -1;
++
++    if (SUCCEEDED(*hr = resource_context_values( context, values )))
++    {
++        for (i = 0; i < QUALIFIER_COUNT; i++) wanted[i] = WindowsGetStringRawBuffer( values[i], NULL );
++        count = pri_candidates( get_main_pri(), item, &decision, &first );
++        for (i = 0; i < count; i++)
++            if (best < 0 || pri_compare( get_main_pri(), decision, i, best, wanted ) > 0) best = i;
++        if (best >= 0 && !pri_match( get_main_pri(), decision, best, wanted, &fallback ) && !fallback) best = -1;
++        if (best < 0) *hr = E_MRM_NAMED_RESOURCE_NOT_FOUND;
++    }
++    for (i = 0; i < QUALIFIER_COUNT; i++) WindowsDeleteString( values[i] );
++    return best;
++}
++
++static HRESULT value_to_string( const struct pri_value *value, HSTRING *out )
++{
++    HSTRING_BUFFER buffer;
++    UINT32 length, prefix = 0;
++    WCHAR *str;
++    HRESULT hr;
++
++    if (value->type == PRI_DATA) return E_MRM_TYPE_MISMATCH;
++    if (value->type == PRI_PATH) prefix = wcslen( package_path ) + 1;
++    if (value->codepage) length = value->size ? MultiByteToWideChar( value->codepage, 0, (char *)value->data, value->size, NULL, 0 ) : 0;
++    else length = value->size / sizeof(WCHAR);
++    if (!(prefix + length)) return WindowsCreateString( NULL, 0, out );
++
++    if (FAILED(hr = WindowsPreallocateStringBuffer( prefix + length, &str, &buffer ))) return hr;
++    if (prefix)
++    {
++        memcpy( str, package_path, (prefix - 1) * sizeof(WCHAR) );
++        str[prefix - 1] = '\\';
++    }
++    if (value->codepage) MultiByteToWideChar( value->codepage, 0, (char *)value->data, value->size, str + prefix, length );
++    else memcpy( str + prefix, value->data, length * sizeof(WCHAR) );
++    return WindowsPromoteStringBuffer( buffer, out );
++}
++
++static HRESULT get_item_string( UINT32 item, IResourceContext *context, HSTRING *out )
++{
++    UINT32 decision, first;
++    struct pri_value value;
++    HRESULT hr;
++    int index;
++
++    if ((index = resolve( item, context, &hr )) < 0) return hr;
++    if (!pri_candidates( get_main_pri(), item, &decision, &first )) return E_MRM_NAMED_RESOURCE_NOT_FOUND;
++    if (!pri_get_value( get_main_pri(), first + index, &value )) return E_MRM_NAMED_RESOURCE_NOT_FOUND;
++    return value_to_string( &value, out );
++}
++
++/* The parts that all of the objects here have in common. */
++#define DEFINE_OBJECT( pfx, iface_type, impl_type, class_name )                                    \
++    static inline impl_type *impl_from_##iface_type( iface_type *iface )                           \
++    {                                                                                              \
++        return CONTAINING_RECORD( iface, impl_type, iface_type##_iface );                          \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                          \
++    {                                                                                              \
++        return InterlockedIncrement( &impl_from_##iface_type( iface )->ref );                      \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *count, IID **iids )             \
++    {                                                                                              \
++        FIXME( "iface %p, count %p, iids %p stub!\n", iface, count, iids );                        \
++        return E_NOTIMPL;                                                                          \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *name )            \
++    {                                                                                              \
++        return create_string( class_name, name );                                                  \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *level )              \
++    {                                                                                              \
++        *level = BaseTrust;                                                                        \
++        return S_OK;                                                                               \
++    }
++
++static BOOL is_base_iid( REFIID iid )
++{
++    return IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject );
++}
++
++static HRESULT query_result( void *iface, REFIID iid, void **out )
++{
++    if ((*out = iface))
++    {
++        IUnknown_AddRef( (IUnknown *)iface );
++        return S_OK;
++    }
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++/* A list that does not change. Those of all types are alike but for the identifiers. */
++struct list_iids { const IID *view, *iterable, *iterator; };
++
++struct list
++{
++    IVectorView_IInspectable IVectorView_IInspectable_iface;
++    IIterable_IInspectable IIterable_IInspectable_iface;
++    const struct list_iids *iids;
++    LONG ref;
++    UINT32 count;
++    IInspectable *items[];
++};
++
++struct list_iterator
++{
++    IIterator_IInspectable IIterator_IInspectable_iface;
++    struct list *list;
++    UINT32 index;
++    LONG ref;
++};
++
++DEFINE_OBJECT( list_iterator, IIterator_IInspectable, struct list_iterator, L"Windows.Foundation.Collections.IIterator`1" )
++DEFINE_OBJECT( list, IVectorView_IInspectable, struct list, L"Windows.Foundation.Collections.IVectorView`1" )
++
++static HRESULT WINAPI list_iterator_QueryInterface( IIterator_IInspectable *iface, REFIID iid, void **out )
++{
++    struct list_iterator *impl = impl_from_IIterator_IInspectable( iface );
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, impl->list->iids->iterator ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI list_iterator_Release( IIterator_IInspectable *iface )
++{
++    struct list_iterator *impl = impl_from_IIterator_IInspectable( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IVectorView_IInspectable_Release( &impl->list->IVectorView_IInspectable_iface );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI list_iterator_get_Current( IIterator_IInspectable *iface, IInspectable **value )
++{
++    struct list_iterator *impl = impl_from_IIterator_IInspectable( iface );
++
++    *value = NULL;
++    if (impl->index >= impl->list->count) return E_BOUNDS;
++    IInspectable_AddRef( (*value = impl->list->items[impl->index]) );
++    return S_OK;
++}
++
++static HRESULT WINAPI list_iterator_get_HasCurrent( IIterator_IInspectable *iface, boolean *value )
++{
++    struct list_iterator *impl = impl_from_IIterator_IInspectable( iface );
++
++    *value = impl->index < impl->list->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_iterator_MoveNext( IIterator_IInspectable *iface, boolean *value )
++{
++    struct list_iterator *impl = impl_from_IIterator_IInspectable( iface );
++
++    if (impl->index < impl->list->count) impl->index++;
++    *value = impl->index < impl->list->count;
++    return S_OK;
++}
++
++static HRESULT list_get_many( struct list *list, UINT32 start, UINT32 size, IInspectable **items, UINT32 *count )
++{
++    UINT32 i;
++
++    for (i = 0; i < size && start + i < list->count; i++) IInspectable_AddRef( (items[i] = list->items[start + i]) );
++    *count = i;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_iterator_GetMany( IIterator_IInspectable *iface, UINT32 size, IInspectable **items, UINT32 *count )
++{
++    struct list_iterator *impl = impl_from_IIterator_IInspectable( iface );
++
++    list_get_many( impl->list, impl->index, size, items, count );
++    impl->index += *count;
++    return S_OK;
++}
++
++static const struct IIterator_IInspectableVtbl list_iterator_vtbl =
++{
++    list_iterator_QueryInterface,
++    list_iterator_AddRef,
++    list_iterator_Release,
++    /* IInspectable methods */
++    list_iterator_GetIids,
++    list_iterator_GetRuntimeClassName,
++    list_iterator_GetTrustLevel,
++    /* IIterator<IInspectable *> methods */
++    list_iterator_get_Current,
++    list_iterator_get_HasCurrent,
++    list_iterator_MoveNext,
++    list_iterator_GetMany,
++};
++
++static HRESULT WINAPI list_QueryInterface( IVectorView_IInspectable *iface, REFIID iid, void **out )
++{
++    struct list *impl = impl_from_IVectorView_IInspectable( iface );
++
++    if (IsEqualGUID( iid, impl->iids->iterable )) return query_result( &impl->IIterable_IInspectable_iface, iid, out );
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, impl->iids->view ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI list_Release( IVectorView_IInspectable *iface )
++{
++    struct list *impl = impl_from_IVectorView_IInspectable( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        while (impl->count) IInspectable_Release( impl->items[--impl->count] );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI list_GetAt( IVectorView_IInspectable *iface, UINT32 index, IInspectable **value )
++{
++    struct list *impl = impl_from_IVectorView_IInspectable( iface );
++
++    *value = NULL;
++    if (index >= impl->count) return E_BOUNDS;
++    IInspectable_AddRef( (*value = impl->items[index]) );
++    return S_OK;
++}
++
++static HRESULT WINAPI list_get_Size( IVectorView_IInspectable *iface, UINT32 *value )
++{
++    *value = impl_from_IVectorView_IInspectable( iface )->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_IndexOf( IVectorView_IInspectable *iface, IInspectable *element, UINT32 *index, boolean *found )
++{
++    struct list *impl = impl_from_IVectorView_IInspectable( iface );
++
++    for (*index = 0; *index < impl->count; ++*index) if (impl->items[*index] == element) break;
++    if (!(*found = *index < impl->count)) *index = 0;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_GetMany( IVectorView_IInspectable *iface, UINT32 start, UINT32 size, IInspectable **items, UINT32 *count )
++{
++    struct list *impl = impl_from_IVectorView_IInspectable( iface );
++
++    *count = 0;
++    if (start > impl->count) return E_BOUNDS;
++    return list_get_many( impl, start, size, items, count );
++}
++
++static const struct IVectorView_IInspectableVtbl list_vtbl =
++{
++    list_QueryInterface,
++    list_AddRef,
++    list_Release,
++    /* IInspectable methods */
++    list_GetIids,
++    list_GetRuntimeClassName,
++    list_GetTrustLevel,
++    /* IVectorView<IInspectable *> methods */
++    list_GetAt,
++    list_get_Size,
++    list_IndexOf,
++    list_GetMany,
++};
++
++DEFINE_IINSPECTABLE( list_iterable, IIterable_IInspectable, struct list, IVectorView_IInspectable_iface )
++
++static HRESULT WINAPI list_iterable_First( IIterable_IInspectable *iface, IIterator_IInspectable **value )
++{
++    struct list *impl = impl_from_IIterable_IInspectable( iface );
++    struct list_iterator *iterator;
++
++    *value = NULL;
++    if (!(iterator = calloc( 1, sizeof(*iterator) ))) return E_OUTOFMEMORY;
++    iterator->IIterator_IInspectable_iface.lpVtbl = &list_iterator_vtbl;
++    iterator->list = impl;
++    IVectorView_IInspectable_AddRef( &impl->IVectorView_IInspectable_iface );
++    iterator->ref = 1;
++    *value = &iterator->IIterator_IInspectable_iface;
++    return S_OK;
++}
++
++static const struct IIterable_IInspectableVtbl list_iterable_vtbl =
++{
++    list_iterable_QueryInterface,
++    list_iterable_AddRef,
++    list_iterable_Release,
++    /* IInspectable methods */
++    list_iterable_GetIids,
++    list_iterable_GetRuntimeClassName,
++    list_iterable_GetTrustLevel,
++    /* IIterable<IInspectable *> methods */
++    list_iterable_First,
++};
++
++static struct list *list_create( const struct list_iids *iids, UINT32 size )
++{
++    struct list *list;
++
++    if (!(list = calloc( 1, offsetof( struct list, items[size] ) ))) return NULL;
++    list->IVectorView_IInspectable_iface.lpVtbl = &list_vtbl;
++    list->IIterable_IInspectable_iface.lpVtbl = &list_iterable_vtbl;
++    list->iids = iids;
++    list->ref = 1;
++    return list;
++}
++
++static const struct list_iids candidate_iids =
++{
++    &IID_IVectorView_ResourceCandidate, &IID_IIterable_ResourceCandidate, &IID_IIterator_ResourceCandidate
++};
++static const struct list_iids qualifier_iids =
++{
++    &IID_IVectorView_ResourceQualifier, &IID_IIterable_ResourceQualifier, &IID_IIterator_ResourceQualifier
++};
++
++/* What a variant is for. */
++struct resource_qualifier
++{
++    IResourceQualifier IResourceQualifier_iface;
++    struct pri_qualifier qualifier;
++    UINT32 score;
++    LONG ref;
++};
++
++DEFINE_OBJECT( qualifier, IResourceQualifier, struct resource_qualifier, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceQualifier )
++
++static HRESULT WINAPI qualifier_QueryInterface( IResourceQualifier *iface, REFIID iid, void **out )
++{
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IResourceQualifier ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI qualifier_Release( IResourceQualifier *iface )
++{
++    struct resource_qualifier *impl = impl_from_IResourceQualifier( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI qualifier_get_QualifierName( IResourceQualifier *iface, HSTRING *value )
++{
++    return create_string( qualifier_name( impl_from_IResourceQualifier( iface )->qualifier.index ), value );
++}
++
++static HRESULT WINAPI qualifier_get_QualifierValue( IResourceQualifier *iface, HSTRING *value )
++{
++    return create_string( impl_from_IResourceQualifier( iface )->qualifier.value, value );
++}
++
++static HRESULT WINAPI qualifier_get_IsDefault( IResourceQualifier *iface, boolean *value )
++{
++    *value = !!impl_from_IResourceQualifier( iface )->qualifier.fallback;
++    return S_OK;
++}
++
++static HRESULT WINAPI qualifier_get_IsMatch( IResourceQualifier *iface, boolean *value )
++{
++    *value = !!impl_from_IResourceQualifier( iface )->score;
++    return S_OK;
++}
++
++static HRESULT WINAPI qualifier_get_Score( IResourceQualifier *iface, DOUBLE *value )
++{
++    *value = impl_from_IResourceQualifier( iface )->score / 1000.0;
++    return S_OK;
++}
++
++static const struct IResourceQualifierVtbl qualifier_vtbl =
++{
++    qualifier_QueryInterface,
++    qualifier_AddRef,
++    qualifier_Release,
++    /* IInspectable methods */
++    qualifier_GetIids,
++    qualifier_GetRuntimeClassName,
++    qualifier_GetTrustLevel,
++    /* IResourceQualifier methods */
++    qualifier_get_QualifierName,
++    qualifier_get_QualifierValue,
++    qualifier_get_IsDefault,
++    qualifier_get_IsMatch,
++    qualifier_get_Score,
++};
++
++/* One of the variants of a resource. */
++struct candidate
++{
++    IResourceCandidate IResourceCandidate_iface;
++    IResourceCandidate2 IResourceCandidate2_iface;
++    IResourceCandidate3 IResourceCandidate3_iface;
++    IResourceContext *context;
++    struct pri_value value;
++    UINT32 decision, index;
++    LONG ref;
++};
++
++DEFINE_OBJECT( candidate, IResourceCandidate, struct candidate, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceCandidate )
++
++static HRESULT WINAPI candidate_QueryInterface( IResourceCandidate *iface, REFIID iid, void **out )
++{
++    struct candidate *impl = impl_from_IResourceCandidate( iface );
++    void *ret = NULL;
++
++    if (is_base_iid( iid ) || IsEqualGUID( iid, &IID_IResourceCandidate )) ret = iface;
++    else if (IsEqualGUID( iid, &IID_IResourceCandidate2 )) ret = &impl->IResourceCandidate2_iface;
++    else if (IsEqualGUID( iid, &IID_IResourceCandidate3 )) ret = &impl->IResourceCandidate3_iface;
++    return query_result( ret, iid, out );
++}
++
++static ULONG WINAPI candidate_Release( IResourceCandidate *iface )
++{
++    struct candidate *impl = impl_from_IResourceCandidate( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        if (impl->context) IResourceContext_Release( impl->context );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI candidate_get_Qualifiers( IResourceCandidate *iface, IVectorView_ResourceQualifier **value )
++{
++    struct candidate *impl = impl_from_IResourceCandidate( iface );
++    HSTRING values[QUALIFIER_COUNT];
++    struct pri_qualifier qualifier;
++    struct list *list;
++    UINT32 count = 0, i;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    while (pri_get_qualifier( get_main_pri(), impl->decision, impl->index, count, &qualifier )) count++;
++    if (!(list = list_create( &qualifier_iids, count ))) return E_OUTOFMEMORY;
++    hr = resource_context_values( impl->context, values );
++    for (i = 0; i < count && SUCCEEDED(hr); i++)
++    {
++        struct resource_qualifier *object;
++
++        if (!(object = calloc( 1, sizeof(*object) )))
++        {
++            hr = E_OUTOFMEMORY;
++            break;
++        }
++        object->IResourceQualifier_iface.lpVtbl = &qualifier_vtbl;
++        object->ref = 1;
++        pri_get_qualifier( get_main_pri(), impl->decision, impl->index, i, &object->qualifier );
++        if (object->qualifier.index < QUALIFIER_COUNT)
++            object->score = pri_score( &object->qualifier, WindowsGetStringRawBuffer( values[object->qualifier.index], NULL ) );
++        list->items[list->count++] = (IInspectable *)&object->IResourceQualifier_iface;
++    }
++    for (i = 0; i < QUALIFIER_COUNT; i++) WindowsDeleteString( values[i] );
++    if (FAILED(hr)) IVectorView_IInspectable_Release( &list->IVectorView_IInspectable_iface );
++    else *value = (IVectorView_ResourceQualifier *)&list->IVectorView_IInspectable_iface;
++    return hr;
++}
++
++static HRESULT candidate_match( struct candidate *impl, BOOL *match, BOOL *fallback )
++{
++    HSTRING values[QUALIFIER_COUNT];
++    const WCHAR *wanted[QUALIFIER_COUNT];
++    HRESULT hr;
++    UINT32 i;
++
++    if (SUCCEEDED(hr = resource_context_values( impl->context, values )))
++    {
++        for (i = 0; i < QUALIFIER_COUNT; i++) wanted[i] = WindowsGetStringRawBuffer( values[i], NULL );
++        *match = pri_match( get_main_pri(), impl->decision, impl->index, wanted, fallback );
++    }
++    for (i = 0; i < QUALIFIER_COUNT; i++) WindowsDeleteString( values[i] );
++    return hr;
++}
++
++static HRESULT WINAPI candidate_get_IsMatch( IResourceCandidate *iface, boolean *value )
++{
++    BOOL match = FALSE, fallback;
++    HRESULT hr = candidate_match( impl_from_IResourceCandidate( iface ), &match, &fallback );
++
++    *value = match;
++    return hr;
++}
++
++static HRESULT WINAPI candidate_get_IsMatchAsDefault( IResourceCandidate *iface, boolean *value )
++{
++    BOOL match, fallback = FALSE;
++    HRESULT hr = candidate_match( impl_from_IResourceCandidate( iface ), &match, &fallback );
++
++    *value = fallback;
++    return hr;
++}
++
++static HRESULT WINAPI candidate_get_IsDefault( IResourceCandidate *iface, boolean *value )
++{
++    struct candidate *impl = impl_from_IResourceCandidate( iface );
++    struct pri_qualifier qualifier;
++    UINT32 i;
++
++    *value = TRUE;
++    for (i = 0; pri_get_qualifier( get_main_pri(), impl->decision, impl->index, i, &qualifier ); i++)
++        if (!qualifier.fallback) *value = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI candidate_get_ValueAsString( IResourceCandidate *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = NULL;
++    return value_to_string( &impl_from_IResourceCandidate( iface )->value, value );
++}
++
++static HRESULT WINAPI candidate_GetValueAsFileAsync( IResourceCandidate *iface, IAsyncOperation_StorageFile **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    *operation = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI candidate_GetQualifierValue( IResourceCandidate *iface, HSTRING name, HSTRING *value )
++{
++    struct candidate *impl = impl_from_IResourceCandidate( iface );
++    struct pri_qualifier qualifier;
++    int index = find_qualifier( name );
++    UINT32 i;
++
++    *value = NULL;
++    if (index < 0) return E_INVALIDARG;
++    for (i = 0; pri_get_qualifier( get_main_pri(), impl->decision, impl->index, i, &qualifier ); i++)
++        if (qualifier.index == index) return create_string( qualifier.value, value );
++    return S_OK;
++}
++
++static const struct IResourceCandidateVtbl candidate_vtbl =
++{
++    candidate_QueryInterface,
++    candidate_AddRef,
++    candidate_Release,
++    /* IInspectable methods */
++    candidate_GetIids,
++    candidate_GetRuntimeClassName,
++    candidate_GetTrustLevel,
++    /* IResourceCandidate methods */
++    candidate_get_Qualifiers,
++    candidate_get_IsMatch,
++    candidate_get_IsMatchAsDefault,
++    candidate_get_IsDefault,
++    candidate_get_ValueAsString,
++    candidate_GetValueAsFileAsync,
++    candidate_GetQualifierValue,
++};
++
++DEFINE_IINSPECTABLE( candidate2, IResourceCandidate2, struct candidate, IResourceCandidate_iface )
++
++static HRESULT WINAPI candidate2_GetValueAsStreamAsync( IResourceCandidate2 *iface, IAsyncOperation_IRandomAccessStream **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    *operation = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IResourceCandidate2Vtbl candidate2_vtbl =
++{
++    candidate2_QueryInterface,
++    candidate2_AddRef,
++    candidate2_Release,
++    /* IInspectable methods */
++    candidate2_GetIids,
++    candidate2_GetRuntimeClassName,
++    candidate2_GetTrustLevel,
++    /* IResourceCandidate2 methods */
++    candidate2_GetValueAsStreamAsync,
++};
++
++DEFINE_IINSPECTABLE( candidate3, IResourceCandidate3, struct candidate, IResourceCandidate_iface )
++
++static HRESULT WINAPI candidate3_get_Kind( IResourceCandidate3 *iface, ResourceCandidateKind *value )
++{
++    switch (impl_from_IResourceCandidate3( iface )->value.type)
++    {
++    case PRI_STRING: *value = ResourceCandidateKind_String; break;
++    case PRI_PATH: *value = ResourceCandidateKind_File; break;
++    case PRI_DATA: *value = ResourceCandidateKind_EmbeddedData; break;
++    }
++    return S_OK;
++}
++
++static const struct IResourceCandidate3Vtbl candidate3_vtbl =
++{
++    candidate3_QueryInterface,
++    candidate3_AddRef,
++    candidate3_Release,
++    /* IInspectable methods */
++    candidate3_GetIids,
++    candidate3_GetRuntimeClassName,
++    candidate3_GetTrustLevel,
++    /* IResourceCandidate3 methods */
++    candidate3_get_Kind,
++};
++
++static HRESULT candidate_create( UINT32 item, UINT32 index, IResourceContext *context, IResourceCandidate **out )
++{
++    struct candidate *impl;
++    UINT32 first;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    if (index >= pri_candidates( get_main_pri(), item, &impl->decision, &first )
++            || !pri_get_value( get_main_pri(), first + index, &impl->value ))
++    {
++        free( impl );
++        return E_MRM_NAMED_RESOURCE_NOT_FOUND;
++    }
++    impl->IResourceCandidate_iface.lpVtbl = &candidate_vtbl;
++    impl->IResourceCandidate2_iface.lpVtbl = &candidate2_vtbl;
++    impl->IResourceCandidate3_iface.lpVtbl = &candidate3_vtbl;
++    impl->index = index;
++    if ((impl->context = context)) IResourceContext_AddRef( context );
++    impl->ref = 1;
++    *out = &impl->IResourceCandidate_iface;
++    return S_OK;
++}
++
++static HRESULT resolve_item( UINT32 item, IResourceContext *context, IResourceCandidate **out )
++{
++    HRESULT hr;
++    int index;
++
++    *out = NULL;
++    if ((index = resolve( item, context, &hr )) < 0) return hr;
++    return candidate_create( item, index, context, out );
++}
++
++/* A string, a picture or a page, in all of its variants. */
++struct named_resource
++{
++    INamedResource INamedResource_iface;
++    UINT32 item;
++    LONG ref;
++};
++
++DEFINE_OBJECT( resource, INamedResource, struct named_resource, RuntimeClass_Windows_ApplicationModel_Resources_Core_NamedResource )
++
++static HRESULT WINAPI resource_QueryInterface( INamedResource *iface, REFIID iid, void **out )
++{
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_INamedResource ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI resource_Release( INamedResource *iface )
++{
++    struct named_resource *impl = impl_from_INamedResource( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI resource_get_Uri( INamedResource *iface, IUriRuntimeClass **value )
++{
++    UINT32 node;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!pri_item_node( get_main_pri(), impl_from_INamedResource( iface )->item, &node )) return E_MRM_NAMED_RESOURCE_NOT_FOUND;
++    return create_uri( node, value );
++}
++
++/* All of the variants, with the best first if they are to be sorted. */
++static HRESULT resource_get_all( UINT32 item, IResourceContext *context, BOOL sort, IVectorView_ResourceCandidate **out )
++{
++    HSTRING values[QUALIFIER_COUNT];
++    const WCHAR *wanted[QUALIFIER_COUNT];
++    UINT32 count, decision = 0, first, i, j, index, *order;
++    IResourceCandidate *candidate;
++    struct list *list;
++    HRESULT hr = S_OK;
++
++    *out = NULL;
++    count = pri_candidates( get_main_pri(), item, &decision, &first );
++    if (!(order = malloc( (count + 1) * sizeof(*order) ))) return E_OUTOFMEMORY;
++    if (!(list = list_create( &candidate_iids, count )))
++    {
++        free( order );
++        return E_OUTOFMEMORY;
++    }
++    for (i = 0; i < count; i++) order[i] = i;
++    if (sort)
++    {
++        hr = resource_context_values( context, values );
++        for (i = 0; i < QUALIFIER_COUNT; i++) wanted[i] = WindowsGetStringRawBuffer( values[i], NULL );
++        for (i = 1; i < count && SUCCEEDED(hr); i++)
++        {
++            for (j = i, index = order[i]; j && pri_compare( get_main_pri(), decision, index, order[j - 1], wanted ) > 0; j--)
++                order[j] = order[j - 1];
++            order[j] = index;
++        }
++        for (i = 0; i < QUALIFIER_COUNT; i++) WindowsDeleteString( values[i] );
++    }
++    for (i = 0; i < count && SUCCEEDED(hr); i++)
++        if (SUCCEEDED(hr = candidate_create( item, order[i], context, &candidate )))
++            list->items[list->count++] = (IInspectable *)candidate;
++    free( order );
++    if (FAILED(hr)) IVectorView_IInspectable_Release( &list->IVectorView_IInspectable_iface );
++    else *out = (IVectorView_ResourceCandidate *)&list->IVectorView_IInspectable_iface;
++    return hr;
++}
++
++static HRESULT WINAPI resource_get_Candidates( INamedResource *iface, IVectorView_ResourceCandidate **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return resource_get_all( impl_from_INamedResource( iface )->item, NULL, FALSE, value );
++}
++
++static HRESULT WINAPI resource_Resolve( INamedResource *iface, IResourceCandidate **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return resolve_item( impl_from_INamedResource( iface )->item, NULL, value );
++}
++
++static HRESULT WINAPI resource_ResolveForContext( INamedResource *iface, IResourceContext *context, IResourceCandidate **value )
++{
++    TRACE( "iface %p, context %p, value %p.\n", iface, context, value );
++    return resolve_item( impl_from_INamedResource( iface )->item, context, value );
++}
++
++static HRESULT WINAPI resource_ResolveAll( INamedResource *iface, IVectorView_ResourceCandidate **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return resource_get_all( impl_from_INamedResource( iface )->item, NULL, TRUE, value );
++}
++
++static HRESULT WINAPI resource_ResolveAllForContext( INamedResource *iface, IResourceContext *context, IVectorView_ResourceCandidate **value )
++{
++    TRACE( "iface %p, context %p, value %p.\n", iface, context, value );
++    return resource_get_all( impl_from_INamedResource( iface )->item, context, TRUE, value );
++}
++
++static const struct INamedResourceVtbl resource_vtbl =
++{
++    resource_QueryInterface,
++    resource_AddRef,
++    resource_Release,
++    /* IInspectable methods */
++    resource_GetIids,
++    resource_GetRuntimeClassName,
++    resource_GetTrustLevel,
++    /* INamedResource methods */
++    resource_get_Uri,
++    resource_get_Candidates,
++    resource_Resolve,
++    resource_ResolveForContext,
++    resource_ResolveAll,
++    resource_ResolveAllForContext,
++};
++
++static HRESULT resource_create( UINT32 item, INamedResource **out )
++{
++    struct named_resource *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->INamedResource_iface.lpVtbl = &resource_vtbl;
++    impl->item = item;
++    impl->ref = 1;
++    *out = &impl->INamedResource_iface;
++    return S_OK;
++}
++
++/* A name with its resource, as one gets them from going through a map. */
++struct pair
++{
++    IKeyValuePair_HSTRING_NamedResource IKeyValuePair_HSTRING_NamedResource_iface;
++    HSTRING key;
++    UINT32 item;
++    LONG ref;
++};
++
++DEFINE_OBJECT( pair, IKeyValuePair_HSTRING_NamedResource, struct pair, L"Windows.Foundation.Collections.IKeyValuePair`2" )
++
++static HRESULT WINAPI pair_QueryInterface( IKeyValuePair_HSTRING_NamedResource *iface, REFIID iid, void **out )
++{
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IKeyValuePair_HSTRING_NamedResource ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI pair_Release( IKeyValuePair_HSTRING_NamedResource *iface )
++{
++    struct pair *impl = impl_from_IKeyValuePair_HSTRING_NamedResource( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        WindowsDeleteString( impl->key );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI pair_get_Key( IKeyValuePair_HSTRING_NamedResource *iface, HSTRING *value )
++{
++    return WindowsDuplicateString( impl_from_IKeyValuePair_HSTRING_NamedResource( iface )->key, value );
++}
++
++static HRESULT WINAPI pair_get_Value( IKeyValuePair_HSTRING_NamedResource *iface, INamedResource **value )
++{
++    return resource_create( impl_from_IKeyValuePair_HSTRING_NamedResource( iface )->item, value );
++}
++
++static const struct IKeyValuePair_HSTRING_NamedResourceVtbl pair_vtbl =
++{
++    pair_QueryInterface,
++    pair_AddRef,
++    pair_Release,
++    /* IInspectable methods */
++    pair_GetIids,
++    pair_GetRuntimeClassName,
++    pair_GetTrustLevel,
++    /* IKeyValuePair<HSTRING, NamedResource *> methods */
++    pair_get_Key,
++    pair_get_Value,
++};
++
++struct map_iterator
++{
++    IIterator_IKeyValuePair_HSTRING_NamedResource IIterator_IKeyValuePair_HSTRING_NamedResource_iface;
++    UINT32 node, item;
++    LONG ref;
++};
++
++DEFINE_OBJECT( map_iterator, IIterator_IKeyValuePair_HSTRING_NamedResource, struct map_iterator, L"Windows.Foundation.Collections.IIterator`1" )
++
++/* The first resource below a node, from this one on. */
++static BOOL next_item( UINT32 parent, UINT32 *item )
++{
++    UINT32 node;
++
++    for (; *item < pri_item_count( get_main_pri() ); ++*item)
++        if (pri_item_node( get_main_pri(), *item, &node ) && node != parent && pri_get_path( get_main_pri(), parent, node, NULL, 0 )) return TRUE;
++    return FALSE;
++}
++
++static HRESULT WINAPI map_iterator_QueryInterface( IIterator_IKeyValuePair_HSTRING_NamedResource *iface, REFIID iid, void **out )
++{
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IIterator_IKeyValuePair_HSTRING_NamedResource ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI map_iterator_Release( IIterator_IKeyValuePair_HSTRING_NamedResource *iface )
++{
++    struct map_iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_NamedResource( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI map_iterator_get_Current( IIterator_IKeyValuePair_HSTRING_NamedResource *iface, IKeyValuePair_HSTRING_NamedResource **value )
++{
++    struct map_iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_NamedResource( iface );
++    UINT32 node, size;
++    struct pair *pair;
++    WCHAR *path;
++    HRESULT hr;
++
++    *value = NULL;
++    if (!pri_item_node( get_main_pri(), impl->item, &node )) return E_BOUNDS;
++    size = pri_get_path( get_main_pri(), impl->node, node, NULL, 0 );
++    if (!(path = malloc( size * sizeof(*path) ))) return E_OUTOFMEMORY;
++    pri_get_path( get_main_pri(), impl->node, node, path, size );
++    if (!(pair = calloc( 1, sizeof(*pair) )))
++    {
++        free( path );
++        return E_OUTOFMEMORY;
++    }
++    pair->IKeyValuePair_HSTRING_NamedResource_iface.lpVtbl = &pair_vtbl;
++    pair->item = impl->item;
++    pair->ref = 1;
++    hr = create_string( path, &pair->key );
++    free( path );
++    if (FAILED(hr)) free( pair );
++    else *value = &pair->IKeyValuePair_HSTRING_NamedResource_iface;
++    return hr;
++}
++
++static HRESULT WINAPI map_iterator_get_HasCurrent( IIterator_IKeyValuePair_HSTRING_NamedResource *iface, boolean *value )
++{
++    *value = impl_from_IIterator_IKeyValuePair_HSTRING_NamedResource( iface )->item < pri_item_count( get_main_pri() );
++    return S_OK;
++}
++
++static HRESULT WINAPI map_iterator_MoveNext( IIterator_IKeyValuePair_HSTRING_NamedResource *iface, boolean *value )
++{
++    struct map_iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_NamedResource( iface );
++
++    if (impl->item < pri_item_count( get_main_pri() )) impl->item++;
++    *value = next_item( impl->node, &impl->item );
++    return S_OK;
++}
++
++static HRESULT WINAPI map_iterator_GetMany( IIterator_IKeyValuePair_HSTRING_NamedResource *iface, UINT32 size,
++                                            IKeyValuePair_HSTRING_NamedResource **items, UINT32 *count )
++{
++    boolean current;
++    HRESULT hr;
++
++    *count = 0;
++    map_iterator_get_HasCurrent( iface, &current );
++    while (current && *count < size)
++    {
++        if (FAILED(hr = map_iterator_get_Current( iface, &items[*count] ))) return hr;
++        ++*count;
++        map_iterator_MoveNext( iface, &current );
++    }
++    return S_OK;
++}
++
++static const struct IIterator_IKeyValuePair_HSTRING_NamedResourceVtbl map_iterator_vtbl =
++{
++    map_iterator_QueryInterface,
++    map_iterator_AddRef,
++    map_iterator_Release,
++    /* IInspectable methods */
++    map_iterator_GetIids,
++    map_iterator_GetRuntimeClassName,
++    map_iterator_GetTrustLevel,
++    /* IIterator<IKeyValuePair<HSTRING, NamedResource *> *> methods */
++    map_iterator_get_Current,
++    map_iterator_get_HasCurrent,
++    map_iterator_MoveNext,
++    map_iterator_GetMany,
++};
++
++/* All of the resources, or those below a name. */
++struct resource_map
++{
++    IResourceMap IResourceMap_iface;
++    IMapView_HSTRING_NamedResource IMapView_HSTRING_NamedResource_iface;
++    IIterable_IKeyValuePair_HSTRING_NamedResource IIterable_IKeyValuePair_HSTRING_NamedResource_iface;
++    UINT32 node;
++    LONG ref;
++};
++
++DEFINE_OBJECT( map, IResourceMap, struct resource_map, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceMap )
++
++static HRESULT map_create( UINT32 node, IResourceMap **out );
++
++static HRESULT WINAPI map_QueryInterface( IResourceMap *iface, REFIID iid, void **out )
++{
++    struct resource_map *impl = impl_from_IResourceMap( iface );
++    void *ret = NULL;
++
++    if (is_base_iid( iid ) || IsEqualGUID( iid, &IID_IResourceMap )) ret = iface;
++    else if (IsEqualGUID( iid, &IID_IMapView_HSTRING_NamedResource )) ret = &impl->IMapView_HSTRING_NamedResource_iface;
++    else if (IsEqualGUID( iid, &IID_IIterable_IKeyValuePair_HSTRING_NamedResource )) ret = &impl->IIterable_IKeyValuePair_HSTRING_NamedResource_iface;
++    return query_result( ret, iid, out );
++}
++
++static ULONG WINAPI map_Release( IResourceMap *iface )
++{
++    struct resource_map *impl = impl_from_IResourceMap( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI map_get_Uri( IResourceMap *iface, IUriRuntimeClass **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return create_uri( impl_from_IResourceMap( iface )->node, value );
++}
++
++static HRESULT WINAPI map_GetValueForContext( IResourceMap *iface, HSTRING resource, IResourceContext *context, IResourceCandidate **value )
++{
++    HRESULT hr;
++    UINT32 item;
++
++    TRACE( "iface %p, resource %s, context %p, value %p.\n", iface, debugstr_hstring( resource ), context, value );
++
++    *value = NULL;
++    if (FAILED(hr = find_item( impl_from_IResourceMap( iface )->node, resource, &item )))
++    {
++        WARN( "No %s.\n", debugstr_hstring( resource ) );
++        return hr;
++    }
++    return resolve_item( item, context, value );
++}
++
++static HRESULT WINAPI map_GetValue( IResourceMap *iface, HSTRING resource, IResourceCandidate **value )
++{
++    return map_GetValueForContext( iface, resource, NULL, value );
++}
++
++static HRESULT WINAPI map_GetSubtree( IResourceMap *iface, HSTRING reference, IResourceMap **value )
++{
++    struct pri_node node;
++    UINT32 index;
++
++    TRACE( "iface %p, reference %s, value %p.\n", iface, debugstr_hstring( reference ), value );
++
++    *value = NULL;
++    if (FAILED(find_node( impl_from_IResourceMap( iface )->node, WindowsGetStringRawBuffer( reference, NULL ), &index ))
++            || !pri_get_node( get_main_pri(), index, &node ) || !node.scope)
++    {
++        WARN( "No %s.\n", debugstr_hstring( reference ) );
++        return S_OK;
++    }
++    return map_create( index, value );
++}
++
++static const struct IResourceMapVtbl map_vtbl =
++{
++    map_QueryInterface,
++    map_AddRef,
++    map_Release,
++    /* IInspectable methods */
++    map_GetIids,
++    map_GetRuntimeClassName,
++    map_GetTrustLevel,
++    /* IResourceMap methods */
++    map_get_Uri,
++    map_GetValue,
++    map_GetValueForContext,
++    map_GetSubtree,
++};
++
++DEFINE_IINSPECTABLE( map_view, IMapView_HSTRING_NamedResource, struct resource_map, IResourceMap_iface )
++
++static HRESULT WINAPI map_view_Lookup( IMapView_HSTRING_NamedResource *iface, HSTRING key, INamedResource **value )
++{
++    UINT32 item;
++
++    TRACE( "iface %p, key %s, value %p.\n", iface, debugstr_hstring( key ), value );
++
++    *value = NULL;
++    if (FAILED(find_item( impl_from_IMapView_HSTRING_NamedResource( iface )->node, key, &item ))) return E_BOUNDS;
++    return resource_create( item, value );
++}
++
++static HRESULT WINAPI map_view_get_Size( IMapView_HSTRING_NamedResource *iface, UINT32 *value )
++{
++    struct resource_map *impl = impl_from_IMapView_HSTRING_NamedResource( iface );
++    UINT32 item;
++
++    for (item = 0, *value = 0; next_item( impl->node, &item ); item++) ++*value;
++    return S_OK;
++}
++
++static HRESULT WINAPI map_view_HasKey( IMapView_HSTRING_NamedResource *iface, HSTRING key, boolean *value )
++{
++    UINT32 item;
++
++    TRACE( "iface %p, key %s, value %p.\n", iface, debugstr_hstring( key ), value );
++
++    *value = SUCCEEDED(find_item( impl_from_IMapView_HSTRING_NamedResource( iface )->node, key, &item ));
++    return S_OK;
++}
++
++static HRESULT WINAPI map_view_Split( IMapView_HSTRING_NamedResource *iface, IMapView_HSTRING_NamedResource **first,
++                                      IMapView_HSTRING_NamedResource **second )
++{
++    /* That it could not be split is a valid answer. */
++    *first = *second = NULL;
++    return S_OK;
++}
++
++static const struct IMapView_HSTRING_NamedResourceVtbl map_view_vtbl =
++{
++    map_view_QueryInterface,
++    map_view_AddRef,
++    map_view_Release,
++    /* IInspectable methods */
++    map_view_GetIids,
++    map_view_GetRuntimeClassName,
++    map_view_GetTrustLevel,
++    /* IMapView<HSTRING, NamedResource *> methods */
++    map_view_Lookup,
++    map_view_get_Size,
++    map_view_HasKey,
++    map_view_Split,
++};
++
++DEFINE_IINSPECTABLE( map_iterable, IIterable_IKeyValuePair_HSTRING_NamedResource, struct resource_map, IResourceMap_iface )
++
++static HRESULT WINAPI map_iterable_First( IIterable_IKeyValuePair_HSTRING_NamedResource *iface, IIterator_IKeyValuePair_HSTRING_NamedResource **value )
++{
++    struct map_iterator *impl;
++
++    *value = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IIterator_IKeyValuePair_HSTRING_NamedResource_iface.lpVtbl = &map_iterator_vtbl;
++    impl->node = impl_from_IIterable_IKeyValuePair_HSTRING_NamedResource( iface )->node;
++    impl->ref = 1;
++    next_item( impl->node, &impl->item );
++    *value = &impl->IIterator_IKeyValuePair_HSTRING_NamedResource_iface;
++    return S_OK;
++}
++
++static const struct IIterable_IKeyValuePair_HSTRING_NamedResourceVtbl map_iterable_vtbl =
++{
++    map_iterable_QueryInterface,
++    map_iterable_AddRef,
++    map_iterable_Release,
++    /* IInspectable methods */
++    map_iterable_GetIids,
++    map_iterable_GetRuntimeClassName,
++    map_iterable_GetTrustLevel,
++    /* IIterable<IKeyValuePair<HSTRING, NamedResource *> *> methods */
++    map_iterable_First,
++};
++
++static HRESULT map_create( UINT32 node, IResourceMap **out )
++{
++    struct resource_map *impl;
++
++    *out = NULL;
++    if (!get_main_pri()) return E_MRM_MAP_NOT_FOUND;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IResourceMap_iface.lpVtbl = &map_vtbl;
++    impl->IMapView_HSTRING_NamedResource_iface.lpVtbl = &map_view_vtbl;
++    impl->IIterable_IKeyValuePair_HSTRING_NamedResource_iface.lpVtbl = &map_iterable_vtbl;
++    impl->node = node;
++    impl->ref = 1;
++    *out = &impl->IResourceMap_iface;
++    return S_OK;
++}
++
++/* There is one manager only, for the whole program. */
++struct manager_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IResourceManagerStatics IResourceManagerStatics_iface;
++    IResourceManager IResourceManager_iface;
++    IResourceManager2 IResourceManager2_iface;
++    LONG ref;
++};
++
++DEFINE_OBJECT( manager_factory, IActivationFactory, struct manager_statics, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceManager )
++DEFINE_OBJECT( manager, IResourceManager, struct manager_statics, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceManager )
++
++static HRESULT WINAPI manager_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct manager_statics *impl = impl_from_IActivationFactory( iface );
++
++    if (IsEqualGUID( iid, &IID_IResourceManagerStatics )) return query_result( &impl->IResourceManagerStatics_iface, iid, out );
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IActivationFactory ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI manager_factory_Release( IActivationFactory *iface )
++{
++    return InterlockedDecrement( &impl_from_IActivationFactory( iface )->ref );
++}
++
++static HRESULT WINAPI manager_factory_ActivateInstance( IActivationFactory *iface, IInspectable **out )
++{
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl manager_factory_vtbl =
++{
++    manager_factory_QueryInterface,
++    manager_factory_AddRef,
++    manager_factory_Release,
++    /* IInspectable methods */
++    manager_factory_GetIids,
++    manager_factory_GetRuntimeClassName,
++    manager_factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    manager_factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( manager_statics, IResourceManagerStatics, struct manager_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI manager_statics_get_Current( IResourceManagerStatics *iface, IResourceManager **value )
++{
++    struct manager_statics *impl = impl_from_IResourceManagerStatics( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    IResourceManager_AddRef( (*value = &impl->IResourceManager_iface) );
++    return S_OK;
++}
++
++static HRESULT WINAPI manager_statics_IsResourceReference( IResourceManagerStatics *iface, HSTRING reference, boolean *value )
++{
++    const WCHAR *str = WindowsGetStringRawBuffer( reference, NULL );
++
++    TRACE( "iface %p, reference %s, value %p.\n", iface, debugstr_hstring( reference ), value );
++
++    *value = !wcsnicmp( str, L"ms-resource:", wcslen( L"ms-resource:" ) );
++    return S_OK;
++}
++
++static const struct IResourceManagerStaticsVtbl manager_statics_vtbl =
++{
++    manager_statics_QueryInterface,
++    manager_statics_AddRef,
++    manager_statics_Release,
++    /* IInspectable methods */
++    manager_statics_GetIids,
++    manager_statics_GetRuntimeClassName,
++    manager_statics_GetTrustLevel,
++    /* IResourceManagerStatics methods */
++    manager_statics_get_Current,
++    manager_statics_IsResourceReference,
++};
++
++static HRESULT WINAPI manager_QueryInterface( IResourceManager *iface, REFIID iid, void **out )
++{
++    struct manager_statics *impl = impl_from_IResourceManager( iface );
++
++    if (IsEqualGUID( iid, &IID_IResourceManager2 )) return query_result( &impl->IResourceManager2_iface, iid, out );
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IResourceManager ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI manager_Release( IResourceManager *iface )
++{
++    return InterlockedDecrement( &impl_from_IResourceManager( iface )->ref );
++}
++
++static HRESULT WINAPI manager_get_MainResourceMap( IResourceManager *iface, IResourceMap **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return map_create( 0, value );
++}
++
++static HRESULT WINAPI manager_get_AllResourceMaps( IResourceManager *iface, IMapView_HSTRING_ResourceMap **value )
++{
++    FIXME( "iface %p, value %p stub!\n", iface, value );
++    *value = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI manager_get_DefaultContext( IResourceManager *iface, IResourceContext **value )
++{
++    static IResourceContext *shared;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!shared)
++    {
++        if (FAILED(hr = resource_context_create( value ))) return hr;
++        if (InterlockedCompareExchangePointer( (void **)&shared, *value, NULL )) IResourceContext_Release( *value );
++    }
++    IResourceContext_AddRef( (*value = shared) );
++    return S_OK;
++}
++
++static HRESULT WINAPI manager_LoadPriFiles( IResourceManager *iface, IIterable_IStorageFile *files )
++{
++    FIXME( "iface %p, files %p stub!\n", iface, files );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI manager_UnloadPriFiles( IResourceManager *iface, IIterable_IStorageFile *files )
++{
++    FIXME( "iface %p, files %p stub!\n", iface, files );
++    return E_NOTIMPL;
++}
++
++static const struct IResourceManagerVtbl manager_vtbl =
++{
++    manager_QueryInterface,
++    manager_AddRef,
++    manager_Release,
++    /* IInspectable methods */
++    manager_GetIids,
++    manager_GetRuntimeClassName,
++    manager_GetTrustLevel,
++    /* IResourceManager methods */
++    manager_get_MainResourceMap,
++    manager_get_AllResourceMaps,
++    manager_get_DefaultContext,
++    manager_LoadPriFiles,
++    manager_UnloadPriFiles,
++};
++
++DEFINE_IINSPECTABLE( manager2, IResourceManager2, struct manager_statics, IResourceManager_iface )
++
++static HRESULT WINAPI manager2_GetAllNamedResourcesForPackage( IResourceManager2 *iface, HSTRING package, ResourceLayoutInfo info,
++                                                               IVectorView_NamedResource **value )
++{
++    FIXME( "iface %p, package %s, value %p stub!\n", iface, debugstr_hstring( package ), value );
++    *value = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI manager2_GetAllSubtreesForPackage( IResourceManager2 *iface, HSTRING package, ResourceLayoutInfo info,
++                                                         IVectorView_ResourceMap **value )
++{
++    FIXME( "iface %p, package %s, value %p stub!\n", iface, debugstr_hstring( package ), value );
++    *value = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IResourceManager2Vtbl manager2_vtbl =
++{
++    manager2_QueryInterface,
++    manager2_AddRef,
++    manager2_Release,
++    /* IInspectable methods */
++    manager2_GetIids,
++    manager2_GetRuntimeClassName,
++    manager2_GetTrustLevel,
++    /* IResourceManager2 methods */
++    manager2_GetAllNamedResourcesForPackage,
++    manager2_GetAllSubtreesForPackage,
++};
++
++static struct manager_statics manager_statics =
++{
++    {&manager_factory_vtbl},
++    {&manager_statics_vtbl},
++    {&manager_vtbl},
++    {&manager2_vtbl},
++    1,
++};
++
++IActivationFactory *resource_manager_factory = &manager_statics.IActivationFactory_iface;
++
++/* The simple way to the strings: by name, from one of the program's string files. */
++struct loader
++{
++    IResourceLoader IResourceLoader_iface;
++    IResourceLoader2 IResourceLoader2_iface;
++    UINT32 node;
++    LONG ref;
++};
++
++DEFINE_OBJECT( loader, IResourceLoader, struct loader, RuntimeClass_Windows_ApplicationModel_Resources_ResourceLoader )
++
++static HRESULT WINAPI loader_QueryInterface( IResourceLoader *iface, REFIID iid, void **out )
++{
++    struct loader *impl = impl_from_IResourceLoader( iface );
++
++    if (IsEqualGUID( iid, &IID_IResourceLoader2 )) return query_result( &impl->IResourceLoader2_iface, iid, out );
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IResourceLoader ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI loader_Release( IResourceLoader *iface )
++{
++    struct loader *impl = impl_from_IResourceLoader( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI loader_GetString( IResourceLoader *iface, HSTRING resource, HSTRING *value )
++{
++    struct loader *impl = impl_from_IResourceLoader( iface );
++    const WCHAR *name = WindowsGetStringRawBuffer( resource, NULL );
++    UINT32 item;
++
++    TRACE( "iface %p, resource %s, value %p.\n", iface, debugstr_hstring( resource ), value );
++
++    /* One with a slash first is from the top; one that isn't there is an empty string. */
++    *value = NULL;
++    if (!*name) return E_INVALIDARG;
++    if (FAILED(find_item( *name == '/' ? 0 : impl->node, resource, &item )) || FAILED(get_item_string( item, NULL, value )))
++        WARN( "No %s.\n", debugstr_hstring( resource ) );
++    return S_OK;
++}
++
++static const struct IResourceLoaderVtbl loader_vtbl =
++{
++    loader_QueryInterface,
++    loader_AddRef,
++    loader_Release,
++    /* IInspectable methods */
++    loader_GetIids,
++    loader_GetRuntimeClassName,
++    loader_GetTrustLevel,
++    /* IResourceLoader methods */
++    loader_GetString,
++};
++
++DEFINE_IINSPECTABLE( loader2, IResourceLoader2, struct loader, IResourceLoader_iface )
++
++static HRESULT get_uri_string( IUriRuntimeClass *uri, HSTRING *value )
++{
++    HSTRING str;
++    UINT32 item;
++    HRESULT hr;
++
++    *value = NULL;
++    if (!uri) return E_INVALIDARG;
++    if (!get_main_pri()) return E_MRM_MAP_NOT_FOUND;
++    if (FAILED(hr = IUriRuntimeClass_get_RawUri( uri, &str ))) return hr;
++    TRACE( "uri %s, value %p.\n", debugstr_hstring( str ), value );
++    if (SUCCEEDED(hr = find_item( 0, str, &item ))) hr = get_item_string( item, NULL, value );
++    WindowsDeleteString( str );
++    return hr;
++}
++
++static HRESULT WINAPI loader2_GetStringForUri( IResourceLoader2 *iface, IUriRuntimeClass *uri, HSTRING *value )
++{
++    return get_uri_string( uri, value );
++}
++
++static const struct IResourceLoader2Vtbl loader2_vtbl =
++{
++    loader2_QueryInterface,
++    loader2_AddRef,
++    loader2_Release,
++    /* IInspectable methods */
++    loader2_GetIids,
++    loader2_GetRuntimeClassName,
++    loader2_GetTrustLevel,
++    /* IResourceLoader2 methods */
++    loader2_GetStringForUri,
++};
++
++static HRESULT loader_create( const WCHAR *name, IResourceLoader **out )
++{
++    struct pri_node node;
++    struct loader *impl;
++    UINT32 index;
++
++    *out = NULL;
++    if (!get_main_pri() || !pri_find( get_main_pri(), 0, *name ? name : L"Resources", &index )
++            || !pri_get_node( get_main_pri(), index, &node ) || !node.scope)
++    {
++        WARN( "No %s.\n", debugstr_w( name ) );
++        return E_MRM_MAP_NOT_FOUND;
++    }
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IResourceLoader_iface.lpVtbl = &loader_vtbl;
++    impl->IResourceLoader2_iface.lpVtbl = &loader2_vtbl;
++    impl->node = index;
++    impl->ref = 1;
++    *out = &impl->IResourceLoader_iface;
++    return S_OK;
++}
++
++struct loader_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IResourceLoaderFactory IResourceLoaderFactory_iface;
++    IResourceLoaderStatics IResourceLoaderStatics_iface;
++    IResourceLoaderStatics2 IResourceLoaderStatics2_iface;
++    IResourceLoaderStatics4 IResourceLoaderStatics4_iface;
++    LONG ref;
++};
++
++static struct loader_statics loader_statics;
++
++static HRESULT WINAPI loader_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    void *ret = NULL;
++
++    if (is_base_iid( iid ) || IsEqualGUID( iid, &IID_IActivationFactory )) ret = iface;
++    else if (IsEqualGUID( iid, &IID_IResourceLoaderFactory )) ret = &loader_statics.IResourceLoaderFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IResourceLoaderStatics )) ret = &loader_statics.IResourceLoaderStatics_iface;
++    else if (IsEqualGUID( iid, &IID_IResourceLoaderStatics2 )) ret = &loader_statics.IResourceLoaderStatics2_iface;
++    else if (IsEqualGUID( iid, &IID_IResourceLoaderStatics4 )) ret = &loader_statics.IResourceLoaderStatics4_iface;
++    return query_result( ret, iid, out );
++}
++
++static ULONG WINAPI loader_factory_AddRef( IActivationFactory *iface )
++{
++    return InterlockedIncrement( &loader_statics.ref );
++}
++
++static ULONG WINAPI loader_factory_Release( IActivationFactory *iface )
++{
++    return InterlockedDecrement( &loader_statics.ref );
++}
++
++static HRESULT WINAPI loader_factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    return create_string( RuntimeClass_Windows_ApplicationModel_Resources_ResourceLoader, name );
++}
++
++static HRESULT WINAPI loader_factory_ActivateInstance( IActivationFactory *iface, IInspectable **out )
++{
++    TRACE( "iface %p, out %p.\n", iface, out );
++    return loader_create( L"", (IResourceLoader **)out );
++}
++
++static const struct IActivationFactoryVtbl loader_factory_vtbl =
++{
++    loader_factory_QueryInterface,
++    loader_factory_AddRef,
++    loader_factory_Release,
++    /* IInspectable methods */
++    manager_factory_GetIids,
++    loader_factory_GetRuntimeClassName,
++    manager_factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    loader_factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( loader_factory2, IResourceLoaderFactory, struct loader_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI loader_factory2_CreateResourceLoaderByName( IResourceLoaderFactory *iface, HSTRING name, IResourceLoader **value )
++{
++    TRACE( "iface %p, name %s, value %p.\n", iface, debugstr_hstring( name ), value );
++    return loader_create( WindowsGetStringRawBuffer( name, NULL ), value );
++}
++
++static const struct IResourceLoaderFactoryVtbl loader_factory2_vtbl =
++{
++    loader_factory2_QueryInterface,
++    loader_factory2_AddRef,
++    loader_factory2_Release,
++    /* IInspectable methods */
++    loader_factory2_GetIids,
++    loader_factory2_GetRuntimeClassName,
++    loader_factory2_GetTrustLevel,
++    /* IResourceLoaderFactory methods */
++    loader_factory2_CreateResourceLoaderByName,
++};
++
++DEFINE_IINSPECTABLE( loader_statics, IResourceLoaderStatics, struct loader_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI loader_statics_GetStringForReference( IResourceLoaderStatics *iface, IUriRuntimeClass *uri, HSTRING *value )
++{
++    return get_uri_string( uri, value );
++}
++
++static const struct IResourceLoaderStaticsVtbl loader_statics_vtbl =
++{
++    loader_statics_QueryInterface,
++    loader_statics_AddRef,
++    loader_statics_Release,
++    /* IInspectable methods */
++    loader_statics_GetIids,
++    loader_statics_GetRuntimeClassName,
++    loader_statics_GetTrustLevel,
++    /* IResourceLoaderStatics methods */
++    loader_statics_GetStringForReference,
++};
++
++DEFINE_IINSPECTABLE( loader_statics2, IResourceLoaderStatics2, struct loader_statics, IActivationFactory_iface )
++
++/* The one for the view is the same: there is nothing here that a view would have of its own. */
++static HRESULT WINAPI loader_statics2_GetForCurrentView( IResourceLoaderStatics2 *iface, IResourceLoader **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return loader_create( L"", value );
++}
++
++static HRESULT WINAPI loader_statics2_GetForCurrentViewWithName( IResourceLoaderStatics2 *iface, HSTRING name, IResourceLoader **value )
++{
++    TRACE( "iface %p, name %s, value %p.\n", iface, debugstr_hstring( name ), value );
++    return loader_create( WindowsGetStringRawBuffer( name, NULL ), value );
++}
++
++static const struct IResourceLoaderStatics2Vtbl loader_statics2_vtbl =
++{
++    loader_statics2_QueryInterface,
++    loader_statics2_AddRef,
++    loader_statics2_Release,
++    /* IInspectable methods */
++    loader_statics2_GetIids,
++    loader_statics2_GetRuntimeClassName,
++    loader_statics2_GetTrustLevel,
++    /* IResourceLoaderStatics2 methods */
++    loader_statics2_GetForCurrentView,
++    loader_statics2_GetForCurrentViewWithName,
++    loader_statics2_GetForCurrentView,
++    loader_statics2_GetForCurrentViewWithName,
++};
++
++DEFINE_IINSPECTABLE( loader_statics4, IResourceLoaderStatics4, struct loader_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI loader_statics4_GetDefaultPriPath( IResourceLoaderStatics4 *iface, HSTRING package, HSTRING *value )
++{
++    WCHAR path[MAX_PATH], pri[MAX_PATH];
++    UINT32 size = ARRAY_SIZE(path);
++    HRESULT hr;
++    LONG ret;
++
++    TRACE( "iface %p, package %s, value %p.\n", iface, debugstr_hstring( package ), value );
++
++    *value = NULL;
++    if ((ret = GetPackagePathByFullName( WindowsGetStringRawBuffer( package, NULL ), &size, path ))) return HRESULT_FROM_WIN32( ret );
++    if (FAILED(hr = PathCchCombine( pri, ARRAY_SIZE(pri), path, L"resources.pri" ))) return hr;
++    return create_string( pri, value );
++}
++
++static const struct IResourceLoaderStatics4Vtbl loader_statics4_vtbl =
++{
++    loader_statics4_QueryInterface,
++    loader_statics4_AddRef,
++    loader_statics4_Release,
++    /* IInspectable methods */
++    loader_statics4_GetIids,
++    loader_statics4_GetRuntimeClassName,
++    loader_statics4_GetTrustLevel,
++    /* IResourceLoaderStatics4 methods */
++    loader_statics4_GetDefaultPriPath,
++};
++
++static struct loader_statics loader_statics =
++{
++    {&loader_factory_vtbl},
++    {&loader_factory2_vtbl},
++    {&loader_statics_vtbl},
++    {&loader_statics2_vtbl},
++    {&loader_statics4_vtbl},
++    1,
++};
++
++IActivationFactory *resource_loader_factory = &loader_statics.IActivationFactory_iface;
+diff --git a/dlls/windows.applicationmodel/resources.c b/dlls/windows.applicationmodel/resources.c
+index c1817dd..1ec8ad1 100644
+--- a/dlls/windows.applicationmodel/resources.c
++++ b/dlls/windows.applicationmodel/resources.c
+@@ -25,9 +25,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(model);
+ 
+ /* What resources are chosen by. The values are the ones Windows starts from
+    on a desktop; the ones left empty here depend on the user. */
+-enum qualifier { LANGUAGE, SCALE, CONTRAST, HOME_REGION, TARGET_SIZE, LAYOUT_DIRECTION, THEME, ALTERNATE_FORM,
+-                 DX_FEATURE_LEVEL, CONFIGURATION, DEVICE_FAMILY, CUSTOM, QUALIFIER_COUNT };
+-
+ static const struct { const WCHAR *name, *value; } qualifiers[QUALIFIER_COUNT] =
+ {
+     [LANGUAGE]         = { L"Language",        L"" },
+@@ -48,7 +45,12 @@ static const struct { const WCHAR *name, *value; } qualifiers[QUALIFIER_COUNT] =
+ static HSTRING global_values[QUALIFIER_COUNT];
+ static SRWLOCK global_lock = SRWLOCK_INIT;
+ 
+-static int find_qualifier( HSTRING name )
++const WCHAR *qualifier_name( UINT32 index )
++{
++    return index < QUALIFIER_COUNT ? qualifiers[index].name : L"";
++}
++
++int find_qualifier( HSTRING name )
+ {
+     const WCHAR *str = WindowsGetStringRawBuffer( name, NULL );
+     int i;
+@@ -459,6 +461,41 @@ static HRESULT context_create( IResourceContext **out )
+     return S_OK;
+ }
+ 
++HRESULT resource_context_create( IResourceContext **out )
++{
++    return context_create( out );
++}
++
++/* What is to be chosen by; without a context by what holds for the whole program. */
++HRESULT resource_context_values( IResourceContext *context, HSTRING values[QUALIFIER_COUNT] )
++{
++    IObservableMap_HSTRING_HSTRING *observable;
++    IMap_HSTRING_HSTRING *map;
++    HRESULT hr = S_OK;
++    HSTRING name;
++    int i;
++
++    memset( values, 0, QUALIFIER_COUNT * sizeof(*values) );
++    if (!context)
++    {
++        for (i = 0; i < QUALIFIER_COUNT && SUCCEEDED(hr); i++) hr = get_default_value( i, &values[i] );
++        return hr;
++    }
++
++    if (FAILED(hr = IResourceContext_get_QualifierValues( context, &observable ))) return hr;
++    hr = IObservableMap_HSTRING_HSTRING_QueryInterface( observable, &IID_IMap_HSTRING_HSTRING, (void **)&map );
++    IObservableMap_HSTRING_HSTRING_Release( observable );
++    if (FAILED(hr)) return hr;
++    for (i = 0; i < QUALIFIER_COUNT; i++)
++    {
++        if (FAILED(hr = WindowsCreateString( qualifiers[i].name, wcslen( qualifiers[i].name ), &name ))) break;
++        if (FAILED(IMap_HSTRING_HSTRING_Lookup( map, name, &values[i] ))) values[i] = NULL;
++        WindowsDeleteString( name );
++    }
++    IMap_HSTRING_HSTRING_Release( map );
++    return hr;
++}
++
+ struct context_statics
+ {
+     IActivationFactory IActivationFactory_iface;
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 21b093e..c39397b 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1028,6 +1028,7 @@ SOURCES = \
+ 	windows.applicationmodel.datatransfer.idl \
+ 	windows.applicationmodel.idl \
+ 	windows.applicationmodel.resources.core.idl \
++	windows.applicationmodel.resources.idl \
+ 	windows.data.json.idl \
+ 	windows.data.xml.dom.idl \
+ 	windows.devices.bluetooth.advertisement.idl \
+diff --git a/include/windows.applicationmodel.resources.core.idl b/include/windows.applicationmodel.resources.core.idl
+index 9fb4a9e..8d259ca 100644
+--- a/include/windows.applicationmodel.resources.core.idl
++++ b/include/windows.applicationmodel.resources.core.idl
+@@ -23,24 +23,61 @@ import "asyncinfo.idl";
+ import "eventtoken.idl";
+ import "windowscontracts.idl";
+ import "windows.foundation.idl";
++import "windows.storage.idl";
++import "windows.storage.streams.idl";
+ 
+ namespace Windows.ApplicationModel.Resources.Core
+ {
++    typedef enum ResourceCandidateKind ResourceCandidateKind;
+     typedef enum ResourceQualifierPersistence ResourceQualifierPersistence;
+ 
++    typedef struct ResourceLayoutInfo ResourceLayoutInfo;
++
++    interface INamedResource;
++    interface IResourceCandidate;
++    interface IResourceCandidate2;
++    interface IResourceCandidate3;
+     interface IResourceContext;
+     interface IResourceContextStatics;
+     interface IResourceContextStatics2;
+     interface IResourceContextStatics3;
++    interface IResourceManager;
++    interface IResourceManager2;
++    interface IResourceManagerStatics;
++    interface IResourceMap;
+     interface IResourceQualifier;
+ 
++    runtimeclass NamedResource;
++    runtimeclass ResourceCandidate;
+     runtimeclass ResourceContext;
++    runtimeclass ResourceManager;
++    runtimeclass ResourceMap;
+     runtimeclass ResourceQualifier;
+ 
+     declare
+     {
++        interface Windows.Foundation.Collections.IIterable<Windows.Storage.IStorageFile *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Storage.IStorageFile *>;
++        interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *> *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *> *>;
++        interface Windows.Foundation.Collections.IMapView<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *>;
++        interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.ResourceMap *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.ResourceMap *> *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.ResourceMap *> *>;
++        interface Windows.Foundation.Collections.IMapView<HSTRING, Windows.ApplicationModel.Resources.Core.ResourceMap *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Resources.Core.NamedResource *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.Resources.Core.NamedResource *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.NamedResource *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Resources.Core.ResourceCandidate *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.Resources.Core.ResourceCandidate *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceCandidate *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Resources.Core.ResourceMap *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.Resources.Core.ResourceMap *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceMap *>;
+         interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Resources.Core.ResourceQualifier *>;
+         interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.Resources.Core.ResourceQualifier *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceQualifier *>;
+     }
+ 
+     [contract(Windows.Foundation.UniversalApiContract, 1.0)]
+@@ -50,6 +87,24 @@ namespace Windows.ApplicationModel.Resources.Core
+         LocalMachine = 1
+     };
+ 
++    [contract(Windows.Foundation.UniversalApiContract, 5.0)]
++    enum ResourceCandidateKind
++    {
++        String       = 0,
++        File         = 1,
++        EmbeddedData = 2
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    struct ResourceLayoutInfo
++    {
++        UINT32 MajorVersion;
++        UINT32 MinorVersion;
++        UINT32 ResourceSubtreeCount;
++        UINT32 NamedResourceCount;
++        INT32 Checksum;
++    };
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+         exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceContext),
+@@ -100,6 +155,109 @@ namespace Windows.ApplicationModel.Resources.Core
+         [overload("SetGlobalQualifierValue")] HRESULT SetGlobalQualifierValueWithPersistence([in] HSTRING key, [in] HSTRING value, [in] Windows.ApplicationModel.Resources.Core.ResourceQualifierPersistence persistence);
+     }
+ 
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.NamedResource),
++        uuid(1c98c219-0b13-4240-89a5-d495dc189a00)
++    ]
++    interface INamedResource : IInspectable
++    {
++        [propget] HRESULT Uri([out, retval] Windows.Foundation.Uri **value);
++        [propget] HRESULT Candidates([out, retval] Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceCandidate *> **value);
++        [overload("Resolve")] HRESULT Resolve([out, retval] Windows.ApplicationModel.Resources.Core.ResourceCandidate **value);
++        [overload("Resolve")] HRESULT ResolveForContext([in] Windows.ApplicationModel.Resources.Core.ResourceContext *context, [out, retval] Windows.ApplicationModel.Resources.Core.ResourceCandidate **value);
++        [overload("ResolveAll")] HRESULT ResolveAll([out, retval] Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceCandidate *> **value);
++        [overload("ResolveAll")] HRESULT ResolveAllForContext([in] Windows.ApplicationModel.Resources.Core.ResourceContext *context, [out, retval] Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceCandidate *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceCandidate),
++        uuid(af5207d9-c433-4764-b3fd-8fa6bfbcbadc)
++    ]
++    interface IResourceCandidate : IInspectable
++    {
++        [propget] HRESULT Qualifiers([out, retval] Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceQualifier *> **value);
++        [propget] HRESULT IsMatch([out, retval] boolean *value);
++        [propget] HRESULT IsMatchAsDefault([out, retval] boolean *value);
++        [propget] HRESULT IsDefault([out, retval] boolean *value);
++        [propget] HRESULT ValueAsString([out, retval] HSTRING *value);
++        HRESULT GetValueAsFileAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **operation);
++        HRESULT GetQualifierValue([in] HSTRING name, [out, retval] HSTRING *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceCandidate),
++        uuid(69e5b468-f6fc-4013-aaa2-d53f1757d3b5)
++    ]
++    interface IResourceCandidate2 : IInspectable
++    {
++        HRESULT GetValueAsStreamAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.Streams.IRandomAccessStream *> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 5.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceCandidate),
++        uuid(08ae97f8-517a-4674-958c-4a3c7cd2cc6b)
++    ]
++    interface IResourceCandidate3 : IInspectable
++    {
++        [propget] HRESULT Kind([out, retval] Windows.ApplicationModel.Resources.Core.ResourceCandidateKind *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceManager),
++        uuid(f744d97b-9988-44fb-abd6-5378844cfa8b)
++    ]
++    interface IResourceManager : IInspectable
++    {
++        [propget] HRESULT MainResourceMap([out, retval] Windows.ApplicationModel.Resources.Core.ResourceMap **value);
++        [propget] HRESULT AllResourceMaps([out, retval] Windows.Foundation.Collections.IMapView<HSTRING, Windows.ApplicationModel.Resources.Core.ResourceMap *> **value);
++        [propget] HRESULT DefaultContext([out, retval] Windows.ApplicationModel.Resources.Core.ResourceContext **value);
++        HRESULT LoadPriFiles([in] Windows.Foundation.Collections.IIterable<Windows.Storage.IStorageFile *> *files);
++        HRESULT UnloadPriFiles([in] Windows.Foundation.Collections.IIterable<Windows.Storage.IStorageFile *> *files);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceManager),
++        uuid(9d66fe6c-a4d7-4c23-9e85-675f304c252d)
++    ]
++    interface IResourceManager2 : IInspectable
++    {
++        HRESULT GetAllNamedResourcesForPackage([in] HSTRING package, [in] Windows.ApplicationModel.Resources.Core.ResourceLayoutInfo info, [out, retval] Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.NamedResource *> **value);
++        HRESULT GetAllSubtreesForPackage([in] HSTRING package, [in] Windows.ApplicationModel.Resources.Core.ResourceLayoutInfo info, [out, retval] Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.Resources.Core.ResourceMap *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceManager),
++        uuid(1cc0fdfc-69ee-4e43-9901-47f12687baf7)
++    ]
++    interface IResourceManagerStatics : IInspectable
++    {
++        [propget] HRESULT Current([out, retval] Windows.ApplicationModel.Resources.Core.ResourceManager **value);
++        HRESULT IsResourceReference([in] HSTRING reference, [out, retval] boolean *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceMap),
++        uuid(72284824-db8c-42f8-b08c-53ff357dad82)
++    ]
++    interface IResourceMap : IInspectable
++        requires
++            Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *> *>,
++            Windows.Foundation.Collections.IMapView<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *>
++    {
++        [propget] HRESULT Uri([out, retval] Windows.Foundation.Uri **value);
++        [overload("GetValue")] HRESULT GetValue([in] HSTRING resource, [out, retval] Windows.ApplicationModel.Resources.Core.ResourceCandidate **value);
++        [overload("GetValue")] HRESULT GetValueForContext([in] HSTRING resource, [in] Windows.ApplicationModel.Resources.Core.ResourceContext *context, [out, retval] Windows.ApplicationModel.Resources.Core.ResourceCandidate **value);
++        HRESULT GetSubtree([in] HSTRING reference, [out, retval] Windows.ApplicationModel.Resources.Core.ResourceMap **value);
++    }
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+         exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceQualifier),
+@@ -137,4 +295,50 @@ namespace Windows.ApplicationModel.Resources.Core
+     {
+         [default] interface Windows.ApplicationModel.Resources.Core.IResourceQualifier;
+     }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass NamedResource
++    {
++        [default] interface Windows.ApplicationModel.Resources.Core.INamedResource;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass ResourceCandidate
++    {
++        [default] interface Windows.ApplicationModel.Resources.Core.IResourceCandidate;
++        [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.ApplicationModel.Resources.Core.IResourceCandidate2;
++        [contract(Windows.Foundation.UniversalApiContract, 5.0)] interface Windows.ApplicationModel.Resources.Core.IResourceCandidate3;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.ApplicationModel.Resources.Core.IResourceManagerStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass ResourceManager
++    {
++        [default] interface Windows.ApplicationModel.Resources.Core.IResourceManager;
++        [contract(Windows.Foundation.UniversalApiContract, 2.0)] interface Windows.ApplicationModel.Resources.Core.IResourceManager2;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass ResourceMap
++    {
++        [default] interface Windows.ApplicationModel.Resources.Core.IResourceMap;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *> *>;
++        interface Windows.Foundation.Collections.IMapView<HSTRING, Windows.ApplicationModel.Resources.Core.NamedResource *>;
++    }
+ }
+diff --git a/include/windows.applicationmodel.resources.idl b/include/windows.applicationmodel.resources.idl
+new file mode 100644
+index 0000000..01dd408
+--- /dev/null
++++ b/include/windows.applicationmodel.resources.idl
+@@ -0,0 +1,116 @@
++/*
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows.ApplicationModel.Resources
++{
++    interface IResourceLoader;
++    interface IResourceLoader2;
++    interface IResourceLoaderFactory;
++    interface IResourceLoaderStatics;
++    interface IResourceLoaderStatics2;
++    interface IResourceLoaderStatics4;
++
++    runtimeclass ResourceLoader;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.ResourceLoader),
++        uuid(08524908-16ef-45ad-a602-293637d7e61a)
++    ]
++    interface IResourceLoader : IInspectable
++    {
++        HRESULT GetString([in] HSTRING resource, [out, retval] HSTRING *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.ResourceLoader),
++        uuid(10eb6ec6-8138-48c1-bc65-e1f14207367c)
++    ]
++    interface IResourceLoader2 : IInspectable
++    {
++        HRESULT GetStringForUri([in] Windows.Foundation.Uri *uri, [out, retval] HSTRING *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.ResourceLoader),
++        uuid(c33a3603-69dc-4285-a077-d5c0e47ccbe8)
++    ]
++    interface IResourceLoaderFactory : IInspectable
++    {
++        HRESULT CreateResourceLoaderByName([in] HSTRING name, [out, retval] Windows.ApplicationModel.Resources.ResourceLoader **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.ResourceLoader),
++        uuid(bf777ce1-19c8-49c2-953c-47e9227b334e)
++    ]
++    interface IResourceLoaderStatics : IInspectable
++    {
++        HRESULT GetStringForReference([in] Windows.Foundation.Uri *uri, [out, retval] HSTRING *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.ResourceLoader),
++        uuid(0cc04141-6466-4989-9494-0b82dfc53f1f)
++    ]
++    interface IResourceLoaderStatics2 : IInspectable
++    {
++        [overload("GetForCurrentView")] HRESULT GetForCurrentView([out, retval] Windows.ApplicationModel.Resources.ResourceLoader **value);
++        [overload("GetForCurrentView")] HRESULT GetForCurrentViewWithName([in] HSTRING name, [out, retval] Windows.ApplicationModel.Resources.ResourceLoader **value);
++        [overload("GetForViewIndependentUse")] HRESULT GetForViewIndependentUse([out, retval] Windows.ApplicationModel.Resources.ResourceLoader **value);
++        [overload("GetForViewIndependentUse")] HRESULT GetForViewIndependentUseWithName([in] HSTRING name, [out, retval] Windows.ApplicationModel.Resources.ResourceLoader **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 14.0),
++        exclusiveto(Windows.ApplicationModel.Resources.ResourceLoader),
++        uuid(9fb36c32-6c8c-4316-962e-909539b5c259)
++    ]
++    interface IResourceLoaderStatics4 : IInspectable
++    {
++        HRESULT GetDefaultPriPath([in] HSTRING package, [out, retval] HSTRING *value);
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        activatable(Windows.ApplicationModel.Resources.IResourceLoaderFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.ApplicationModel.Resources.IResourceLoaderStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.ApplicationModel.Resources.IResourceLoaderStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.ApplicationModel.Resources.IResourceLoaderStatics4, Windows.Foundation.UniversalApiContract, 14.0),
++        threading(both)
++    ]
++    runtimeclass ResourceLoader
++    {
++        [default] interface Windows.ApplicationModel.Resources.IResourceLoader;
++        [contract(Windows.Foundation.UniversalApiContract, 1.0)] interface Windows.ApplicationModel.Resources.IResourceLoader2;
++    }
++}
