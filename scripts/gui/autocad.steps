@@ -70,7 +70,11 @@ shot inst8
 # goes to /home/acad.txt.
 serial ./wine64 tasklist
 serial cd sys:/usr/bin
-serial ./sh -c "n=0; until [ -f /home/.wine/drive_c/windows/system32/mfc140u.dll ]; do n=$((n+1)); [ $n -gt 240 ] && break; [ $((n % 20)) -eq 0 ] && (cd /usr/lib/wine && ./wine64 tasklist); sleep 30; done; echo mfc n=$n; n=0; until grep -rqs 'installer exit' /home/.wine/drive_c/users/root/AppData/Local/Temp /home/.wine/drive_c/users/root/AppData/Local/Autodesk; do n=$((n+1)); [ $n -gt 240 ] && break; sleep 30; done; echo acad-start n=$n; sleep 60; cd /usr/lib/wine && WINEDEBUG=err+all,fixme-all ./wine64 '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027/acad.exe' >/home/acad.txt 2>&1; echo acad-exit=$?" &
+# The licensing service's installer writes that it is done and stays: what
+# it waits for, whether that is the analytics client it started, and then
+# the rest of the installation without it.
+serial ./sh -c "L=/home/.wine/drive_c/users/root/AppData/Local/Temp; until grep -aqs 'analytics session end' $L/installbuilder_installer_*.log; do sleep 20; done; sleep 180; cd /usr/lib/wine; p=$(./wine64 tasklist | grep -a AdskLicensing-ins | tr -s ' ' | cut -d' ' -f2); echo stuck pid=$p; [ ${p:-0} -gt 0 ] && WINEDEBUG=-all ./wine64 winedbg --command 'bt all' $p 2>&1 | cut -c1-150 | grep -a -v '^$' | head -n 150; ./wine64 taskkill /f /im ADPClientService.exe; sleep 60; ./wine64 tasklist | grep -a -e Licens -e ADP; echo stuck-2; ./wine64 taskkill /f /im AdskLicensing-installer.exe; touch /home/stuck; echo stuck-3" &
+serial ./sh -c "n=0; until [ -f /home/.wine/drive_c/windows/system32/mfc140u.dll -o -f /home/stuck ]; do n=$((n+1)); [ $n -gt 240 ] && break; [ $((n % 20)) -eq 0 ] && (cd /usr/lib/wine && ./wine64 tasklist); sleep 30; done; echo mfc n=$n; n=0; until grep -rqs 'installer exit' /home/.wine/drive_c/users/root/AppData/Local/Temp /home/.wine/drive_c/users/root/AppData/Local/Autodesk; do n=$((n+1)); [ $n -gt 240 ] && break; sleep 30; done; echo acad-start n=$n; sleep 60; cd /usr/lib/wine && WINEDEBUG=err+all,fixme-all ./wine64 '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027/acad.exe' >/home/acad.txt 2>&1; echo acad-exit=$?" &
 serial cd sys:/usr/lib/wine
 wait 300
 shot acad0
