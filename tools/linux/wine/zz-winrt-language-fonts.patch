@@ -1,0 +1,520 @@
+zz-winrt-language-fonts
+
+Windows.Globalization.Fonts.LanguageFontGroup: the fonts Windows shows a
+language with. Apple Music asks for them before its window and ends
+without them.
+
+diff --git a/dlls/windows.globalization/Makefile.in b/dlls/windows.globalization/Makefile.in
+index eac0fb3..688c0a2 100644
+--- a/dlls/windows.globalization/Makefile.in
++++ b/dlls/windows.globalization/Makefile.in
+@@ -5,6 +5,7 @@ SOURCES = \
+ 	calendar.c \
+ 	classes.idl \
+ 	datetime.c \
++	fonts.c \
+ 	geographic_region.c \
+ 	main.c \
+ 	numbers.c \
+diff --git a/dlls/windows.globalization/classes.idl b/dlls/windows.globalization/classes.idl
+index 64da5de..fe1e956 100644
+--- a/dlls/windows.globalization/classes.idl
++++ b/dlls/windows.globalization/classes.idl
+@@ -28,6 +28,7 @@ import "windowscontracts.idl";
+ import "windows.foundation.idl";
+ import "windows.system.idl";
+ import "windows.globalization.idl";
++import "windows.globalization.fonts.idl";
+ import "windows.globalization.datetimeformatting.idl";
+ import "windows.globalization.numberformatting.idl";
+ import "windows.system.userprofile.idl";
+@@ -52,3 +53,6 @@ namespace Windows.Globalization.NumberFormatting {
+     runtimeclass PermilleFormatter;
+     runtimeclass SignificantDigitsNumberRounder;
+ }
++namespace Windows.Globalization.Fonts {
++    runtimeclass LanguageFontGroup;
++}
+diff --git a/dlls/windows.globalization/fonts.c b/dlls/windows.globalization/fonts.c
+new file mode 100644
+index 0000000..6e0e408
+--- /dev/null
++++ b/dlls/windows.globalization/fonts.c
+@@ -0,0 +1,272 @@
++/* WinRT Windows.Globalization.Fonts.LanguageFontGroup
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(locale);
++
++/* The fonts Windows shows a language's user interface and documents with. */
++static const struct { const WCHAR *language, *ui, *traditional, *modern, *fixed; } languages[] =
++{
++    { L"zh-Hant", L"Microsoft JhengHei UI", L"PMingLiU",        L"Microsoft JhengHei", L"MingLiU" },
++    { L"zh-HK",   L"Microsoft JhengHei UI", L"PMingLiU",        L"Microsoft JhengHei", L"MingLiU" },
++    { L"zh-MO",   L"Microsoft JhengHei UI", L"PMingLiU",        L"Microsoft JhengHei", L"MingLiU" },
++    { L"zh-TW",   L"Microsoft JhengHei UI", L"PMingLiU",        L"Microsoft JhengHei", L"MingLiU" },
++    { L"zh",      L"Microsoft YaHei UI",    L"SimSun",          L"Microsoft YaHei",    L"SimSun" },
++    { L"ja",      L"Yu Gothic UI",          L"MS Mincho",       L"Yu Gothic",          L"MS Gothic" },
++    { L"ko",      L"Malgun Gothic",         L"Batang",          L"Malgun Gothic",      L"GulimChe" },
++    { L"th",      L"Leelawadee UI",         L"Cordia New",      L"Leelawadee UI",      L"Consolas" },
++    { L"hi",      L"Nirmala UI",            L"Mangal",          L"Nirmala UI",         L"Consolas" },
++    { NULL,       L"Segoe UI",              L"Times New Roman", L"Calibri",            L"Consolas" },
++};
++
++struct font
++{
++    ILanguageFont ILanguageFont_iface;
++    const WCHAR *family;
++    UINT16 weight;
++    LONG ref;
++};
++
++static void font_destroy( struct font *impl )
++{
++    free( impl );
++}
++
++DEFINE_OUTER( font, ILanguageFont, struct font, RuntimeClass_Windows_Globalization_Fonts_LanguageFont )
++
++static HRESULT WINAPI font_QueryInterface( ILanguageFont *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILanguageFont ))
++    {
++        ILanguageFont_AddRef( iface );
++        *out = iface;
++        return S_OK;
++    }
++    WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static HRESULT WINAPI font_get_FontFamily( ILanguageFont *iface, HSTRING *value )
++{
++    return string_result( impl_from_ILanguageFont( iface )->family, value );
++}
++
++static HRESULT WINAPI font_get_FontWeight( ILanguageFont *iface, FontWeight *value )
++{
++    value->Weight = impl_from_ILanguageFont( iface )->weight;
++    return S_OK;
++}
++
++static HRESULT WINAPI font_get_FontStretch( ILanguageFont *iface, FontStretch *value )
++{
++    *value = FontStretch_Normal;
++    return S_OK;
++}
++
++static HRESULT WINAPI font_get_FontStyle( ILanguageFont *iface, FontStyle *value )
++{
++    *value = FontStyle_Normal;
++    return S_OK;
++}
++
++static HRESULT WINAPI font_get_ScaleFactor( ILanguageFont *iface, DOUBLE *value )
++{
++    *value = 100.0;
++    return S_OK;
++}
++
++static const struct ILanguageFontVtbl font_vtbl =
++{
++    INSPECTABLE_METHODS( font ),
++    font_get_FontFamily,
++    font_get_FontWeight,
++    font_get_FontStretch,
++    font_get_FontStyle,
++    font_get_ScaleFactor,
++};
++
++static HRESULT font_create( const WCHAR *family, UINT16 weight, ILanguageFont **out )
++{
++    struct font *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ILanguageFont_iface.lpVtbl = &font_vtbl;
++    impl->family = family;
++    impl->weight = weight;
++    impl->ref = 1;
++    *out = &impl->ILanguageFont_iface;
++    return S_OK;
++}
++
++struct group
++{
++    ILanguageFontGroup ILanguageFontGroup_iface;
++    UINT language;
++    LONG ref;
++};
++
++static void group_destroy( struct group *impl )
++{
++    free( impl );
++}
++
++DEFINE_OUTER( group, ILanguageFontGroup, struct group, RuntimeClass_Windows_Globalization_Fonts_LanguageFontGroup )
++
++static HRESULT WINAPI group_QueryInterface( ILanguageFontGroup *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_ILanguageFontGroup ))
++    {
++        ILanguageFontGroup_AddRef( iface );
++        *out = iface;
++        return S_OK;
++    }
++    WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++#define DEFINE_FONT( name, member, weight )                                                         \
++    static HRESULT WINAPI group_get_##name( ILanguageFontGroup *iface, ILanguageFont **value )      \
++    {                                                                                               \
++        TRACE( "iface %p, value %p.\n", iface, value );                                             \
++        return font_create( languages[impl_from_ILanguageFontGroup( iface )->language].member, weight, value ); \
++    }
++
++DEFINE_FONT( UITextFont, ui, FW_NORMAL )
++DEFINE_FONT( UIHeadingFont, ui, FW_NORMAL )
++DEFINE_FONT( UITitleFont, ui, FW_LIGHT )
++DEFINE_FONT( UICaptionFont, ui, FW_NORMAL )
++DEFINE_FONT( UINotificationHeadingFont, ui, FW_SEMIBOLD )
++DEFINE_FONT( TraditionalDocumentFont, traditional, FW_NORMAL )
++DEFINE_FONT( ModernDocumentFont, modern, FW_NORMAL )
++DEFINE_FONT( DocumentHeadingFont, modern, FW_NORMAL )
++DEFINE_FONT( FixedWidthTextFont, fixed, FW_NORMAL )
++
++/* Only some languages have these. */
++static HRESULT WINAPI group_get_DocumentAlternate1Font( ILanguageFontGroup *iface, ILanguageFont **value )
++{
++    *value = NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI group_get_DocumentAlternate2Font( ILanguageFontGroup *iface, ILanguageFont **value )
++{
++    *value = NULL;
++    return S_OK;
++}
++
++static const struct ILanguageFontGroupVtbl group_vtbl =
++{
++    INSPECTABLE_METHODS( group ),
++    group_get_UITextFont,
++    group_get_UIHeadingFont,
++    group_get_UITitleFont,
++    group_get_UICaptionFont,
++    group_get_UINotificationHeadingFont,
++    group_get_TraditionalDocumentFont,
++    group_get_ModernDocumentFont,
++    group_get_DocumentHeadingFont,
++    group_get_FixedWidthTextFont,
++    group_get_DocumentAlternate1Font,
++    group_get_DocumentAlternate2Font,
++};
++
++struct group_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    ILanguageFontGroupFactory ILanguageFontGroupFactory_iface;
++};
++
++DEFINE_FACTORY( factory, struct group_factory )
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct group_factory *impl = impl_from_IActivationFactory_factory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_ILanguageFontGroupFactory ))
++        *out = &impl->ILanguageFontGroupFactory_iface;
++    else
++    {
++        WARN( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **out )
++{
++    *out = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    INSPECTABLE_METHODS( factory ),
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( group_factory, ILanguageFontGroupFactory, struct group_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI group_factory_CreateLanguageFontGroup( ILanguageFontGroupFactory *iface, HSTRING tag,
++                                                             ILanguageFontGroup **value )
++{
++    const WCHAR *name = WindowsGetStringRawBuffer( tag, NULL );
++    struct group *impl;
++    size_t len;
++    UINT i;
++
++    TRACE( "iface %p, tag %s, value %p.\n", iface, debugstr_hstring( tag ), value );
++
++    *value = NULL;
++    if (!*name) return E_INVALIDARG;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    for (i = 0; languages[i].language; i++)
++    {
++        len = wcslen( languages[i].language );
++        if (!wcsnicmp( name, languages[i].language, len ) && (!name[len] || name[len] == '-')) break;
++    }
++    impl->ILanguageFontGroup_iface.lpVtbl = &group_vtbl;
++    impl->language = i;
++    impl->ref = 1;
++    *value = &impl->ILanguageFontGroup_iface;
++    return S_OK;
++}
++
++static const struct ILanguageFontGroupFactoryVtbl group_factory_vtbl =
++{
++    INSPECTABLE_METHODS( group_factory ),
++    group_factory_CreateLanguageFontGroup,
++};
++
++static struct group_factory group_statics = {{&factory_vtbl}, {&group_factory_vtbl}};
++
++IActivationFactory *language_font_group_factory = &group_statics.IActivationFactory_iface;
+diff --git a/dlls/windows.globalization/main.c b/dlls/windows.globalization/main.c
+index 093e815..08d66e3 100644
+--- a/dlls/windows.globalization/main.c
++++ b/dlls/windows.globalization/main.c
+@@ -1339,6 +1339,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+         *factory = increment_rounder_factory;
+     else if (!wcscmp(name, RuntimeClass_Windows_Globalization_NumberFormatting_NumeralSystemTranslator))
+         *factory = numeral_translator_factory;
++    else if (!wcscmp(name, RuntimeClass_Windows_Globalization_Fonts_LanguageFontGroup))
++        *factory = language_font_group_factory;
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/windows.globalization/private.h b/dlls/windows.globalization/private.h
+index 9291aa1..ed2596e 100644
+--- a/dlls/windows.globalization/private.h
++++ b/dlls/windows.globalization/private.h
+@@ -40,6 +40,9 @@
+ #include "windows.globalization.datetimeformatting.h"
+ #define WIDL_using_Windows_Globalization_NumberFormatting
+ #include "windows.globalization.numberformatting.h"
++#define WIDL_using_Windows_UI_Text
++#define WIDL_using_Windows_Globalization_Fonts
++#include "windows.globalization.fonts.h"
+ 
+ extern IActivationFactory *geographic_region_factory;
+ extern IActivationFactory *calendar_factory;
+@@ -50,6 +53,7 @@ extern IActivationFactory *permille_formatter_factory;
+ extern IActivationFactory *significant_digits_rounder_factory;
+ extern IActivationFactory *increment_rounder_factory;
+ extern IActivationFactory *numeral_translator_factory;
++extern IActivationFactory *language_font_group_factory;
+ 
+ extern HRESULT hstring_vector_create( HSTRING *values, SIZE_T count, IVectorView_HSTRING **out );
+ /* The languages a program gave, or the user's, and the first of them that Wine knows. */
+diff --git a/include/Makefile.in b/include/Makefile.in
+index d06dc08..ac8b358 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1050,6 +1050,7 @@ SOURCES = \
+ 	windows.gaming.input.idl \
+ 	windows.gaming.ui.idl \
+ 	windows.globalization.datetimeformatting.idl \
++	windows.globalization.fonts.idl \
+ 	windows.globalization.idl \
+ 	windows.globalization.numberformatting.idl \
+ 	windows.graphics.capture.idl \
+diff --git a/include/windows.globalization.fonts.idl b/include/windows.globalization.fonts.idl
+new file mode 100644
+index 0000000..bf9d2a4
+--- /dev/null
++++ b/include/windows.globalization.fonts.idl
+@@ -0,0 +1,102 @@
++/*
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.ui.text.idl";
++
++namespace Windows.Globalization.Fonts
++{
++    interface ILanguageFont;
++    interface ILanguageFontGroup;
++    interface ILanguageFontGroupFactory;
++
++    runtimeclass LanguageFont;
++    runtimeclass LanguageFontGroup;
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Globalization.Fonts.LanguageFont),
++        uuid(b12e5c3a-b76d-459b-beeb-901151cd77d1)
++    ]
++    interface ILanguageFont : IInspectable
++    {
++        [propget] HRESULT FontFamily([out, retval] HSTRING *value);
++        [propget] HRESULT FontWeight([out, retval] Windows.UI.Text.FontWeight *value);
++        [propget] HRESULT FontStretch([out, retval] Windows.UI.Text.FontStretch *value);
++        [propget] HRESULT FontStyle([out, retval] Windows.UI.Text.FontStyle *value);
++        [propget] HRESULT ScaleFactor([out, retval] DOUBLE *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Globalization.Fonts.LanguageFontGroup),
++        uuid(f33a7fc3-3a5c-4aea-b9ff-b39fb242f7f6)
++    ]
++    interface ILanguageFontGroup : IInspectable
++    {
++        [propget] HRESULT UITextFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT UIHeadingFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT UITitleFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT UICaptionFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT UINotificationHeadingFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT TraditionalDocumentFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT ModernDocumentFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT DocumentHeadingFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT FixedWidthTextFont([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT DocumentAlternate1Font([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++        [propget] HRESULT DocumentAlternate2Font([out, retval] Windows.Globalization.Fonts.LanguageFont **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Globalization.Fonts.LanguageFontGroup),
++        uuid(fcaeac67-4e77-49c7-b856-dde934fc735b)
++    ]
++    interface ILanguageFontGroupFactory : IInspectable
++    {
++        HRESULT CreateLanguageFontGroup([in] HSTRING tag, [out, retval] Windows.Globalization.Fonts.LanguageFontGroup **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass LanguageFont
++    {
++        [default] interface Windows.Globalization.Fonts.ILanguageFont;
++    }
++
++    [
++        activatable(Windows.Globalization.Fonts.ILanguageFontGroupFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass LanguageFontGroup
++    {
++        [default] interface Windows.Globalization.Fonts.ILanguageFontGroup;
++    }
++}
+diff --git a/include/windows.ui.text.idl b/include/windows.ui.text.idl
+index 28d2ecf..cbb833b 100644
+--- a/include/windows.ui.text.idl
++++ b/include/windows.ui.text.idl
+@@ -30,13 +30,45 @@ import "windows.globalization.idl";
+ 
+ namespace Windows.UI.Text
+ {
++    typedef enum FontStretch FontStretch;
++    typedef enum FontStyle FontStyle;
+     typedef enum UnderlineType UnderlineType;
++    typedef struct FontWeight FontWeight;
+ 
+     declare
+     {
+         interface Windows.Foundation.IReference<Windows.UI.Text.UnderlineType>;
+     }
+ 
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum FontStretch
++    {
++        Undefined      = 0,
++        UltraCondensed = 1,
++        ExtraCondensed = 2,
++        Condensed      = 3,
++        SemiCondensed  = 4,
++        Normal         = 5,
++        SemiExpanded   = 6,
++        Expanded       = 7,
++        ExtraExpanded  = 8,
++        UltraExpanded  = 9
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum FontStyle
++    {
++        Normal  = 0,
++        Oblique = 1,
++        Italic  = 2
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    struct FontWeight
++    {
++        UINT16 Weight;
++    };
++
+     [contract(Windows.Foundation.UniversalApiContract, 1.0)]
+     enum UnderlineType
+     {
