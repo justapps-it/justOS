@@ -1,0 +1,1398 @@
+zz-wintypes-string-map
+
+wintypes: The maps can hold strings; StringMap with them, and an
+IObservableMap of strings. A program that registers for a PropertySet's
+changes gets a token instead of an error.
+windows.applicationmodel: ResourceContext, what resources are chosen by
+(language, scale, contrast, theme, region, direction): the user's values,
+the program's own over them for one context or for all. GetForCurrentView
+fails as on Windows without a CoreWindow. Apple Music asks for it.
+
+diff --git a/dlls/windows.applicationmodel/Makefile.in b/dlls/windows.applicationmodel/Makefile.in
+index 3e9fb83..487d2b0 100644
+--- a/dlls/windows.applicationmodel/Makefile.in
++++ b/dlls/windows.applicationmodel/Makefile.in
+@@ -1,9 +1,10 @@
+ MODULE  = windows.applicationmodel.dll
+-IMPORTS = combase kernelbase advapi32
++IMPORTS = combase kernelbase user32 advapi32
+ 
+ SOURCES = \
+ 	appinstance.c \
+ 	classes.idl \
+ 	designmode.c \
+ 	main.c \
+-	package.c
++	package.c \
++	resources.c
+diff --git a/dlls/windows.applicationmodel/classes.idl b/dlls/windows.applicationmodel/classes.idl
+index 4f729f9..6d28cb3 100644
+--- a/dlls/windows.applicationmodel/classes.idl
++++ b/dlls/windows.applicationmodel/classes.idl
+@@ -25,9 +25,13 @@ import "windows.foundation.idl";
+ import "windows.storage.idl";
+ import "windows.system.idl";
+ import "windows.applicationmodel.idl";
++import "windows.applicationmodel.resources.core.idl";
+ 
+ namespace Windows.ApplicationModel {
+     runtimeclass AppInstance;
+     runtimeclass Package;
+     runtimeclass DesignMode;
+ }
++namespace Windows.ApplicationModel.Resources.Core {
++    runtimeclass ResourceContext;
++}
+diff --git a/dlls/windows.applicationmodel/main.c b/dlls/windows.applicationmodel/main.c
+index 19a3674..ceec24c 100644
+--- a/dlls/windows.applicationmodel/main.c
++++ b/dlls/windows.applicationmodel/main.c
+@@ -44,6 +44,8 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+         IActivationFactory_QueryInterface( package_factory, &IID_IActivationFactory, (void **)factory );
+     else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_DesignMode ))
+         IActivationFactory_QueryInterface( design_mode_factory, &IID_IActivationFactory, (void **)factory );
++    else if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceContext ))
++        IActivationFactory_QueryInterface( resource_context_factory, &IID_IActivationFactory, (void **)factory );
+ 
+     if (*factory) return S_OK;
+     return CLASS_E_CLASSNOTAVAILABLE;
+diff --git a/dlls/windows.applicationmodel/private.h b/dlls/windows.applicationmodel/private.h
+index a70c1ba..369a0c8 100644
+--- a/dlls/windows.applicationmodel/private.h
++++ b/dlls/windows.applicationmodel/private.h
+@@ -37,10 +37,15 @@
+ #define WIDL_using_Windows_Storage
+ #define WIDL_using_Windows_ApplicationModel_Activation
+ #include "windows.applicationmodel.h"
++#define WIDL_using_Windows_ApplicationModel_Resources_Core
++#include "windows.applicationmodel.resources.core.h"
++#define WIDL_using_Windows_Globalization
++#include "windows.globalization.h"
+ 
+ extern IActivationFactory *app_instance_factory;
+ extern IActivationFactory *package_factory;
+ extern IActivationFactory *design_mode_factory;
++extern IActivationFactory *resource_context_factory;
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/dlls/windows.applicationmodel/resources.c b/dlls/windows.applicationmodel/resources.c
+new file mode 100644
+index 0000000..c1817dd
+--- /dev/null
++++ b/dlls/windows.applicationmodel/resources.c
+@@ -0,0 +1,677 @@
++/* WinRT Windows.ApplicationModel.Resources.Core.ResourceContext
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "roapi.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(model);
++
++#define E_MRM_NO_CURRENT_VIEW_ON_THREAD HRESULT_FROM_WIN32( 15623 )
++
++/* What resources are chosen by. The values are the ones Windows starts from
++   on a desktop; the ones left empty here depend on the user. */
++enum qualifier { LANGUAGE, SCALE, CONTRAST, HOME_REGION, TARGET_SIZE, LAYOUT_DIRECTION, THEME, ALTERNATE_FORM,
++                 DX_FEATURE_LEVEL, CONFIGURATION, DEVICE_FAMILY, CUSTOM, QUALIFIER_COUNT };
++
++static const struct { const WCHAR *name, *value; } qualifiers[QUALIFIER_COUNT] =
++{
++    [LANGUAGE]         = { L"Language",        L"" },
++    [SCALE]            = { L"Scale",           L"" },
++    [CONTRAST]         = { L"Contrast",        L"standard" },
++    [HOME_REGION]      = { L"HomeRegion",      L"" },
++    [TARGET_SIZE]      = { L"TargetSize",      L"256" },
++    [LAYOUT_DIRECTION] = { L"LayoutDirection", L"" },
++    [THEME]            = { L"Theme",           L"" },
++    [ALTERNATE_FORM]   = { L"AlternateForm",   L"" },
++    [DX_FEATURE_LEVEL] = { L"DXFeatureLevel",  L"DX11" },
++    [CONFIGURATION]    = { L"Configuration",   L"" },
++    [DEVICE_FAMILY]    = { L"DeviceFamily",    L"Desktop" },
++    [CUSTOM]           = { L"Custom",          L"" },
++};
++
++/* What the program set for all of its contexts. */
++static HSTRING global_values[QUALIFIER_COUNT];
++static SRWLOCK global_lock = SRWLOCK_INIT;
++
++static int find_qualifier( HSTRING name )
++{
++    const WCHAR *str = WindowsGetStringRawBuffer( name, NULL );
++    int i;
++
++    for (i = 0; i < QUALIFIER_COUNT; i++) if (!wcsicmp( str, qualifiers[i].name )) return i;
++    return -1;
++}
++
++static HRESULT get_languages( IVectorView_HSTRING **out )
++{
++    IApplicationLanguagesStatics *statics;
++    HSTRING name;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = WindowsCreateString( L"Windows.Globalization.ApplicationLanguages",
++                                         wcslen( L"Windows.Globalization.ApplicationLanguages" ), &name ))) return hr;
++    hr = RoGetActivationFactory( name, &IID_IApplicationLanguagesStatics, (void **)&statics );
++    WindowsDeleteString( name );
++    if (FAILED(hr)) return hr;
++    hr = IApplicationLanguagesStatics_get_Languages( statics, out );
++    IApplicationLanguagesStatics_Release( statics );
++    return hr;
++}
++
++/* The languages in one string, as the qualifier has them. */
++static HRESULT join_languages( IVectorView_HSTRING *languages, HSTRING *out )
++{
++    HSTRING list = NULL, separator, item, tmp;
++    UINT32 i, count = 0;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = IVectorView_HSTRING_get_Size( languages, &count ))) return hr;
++    if (FAILED(hr = WindowsCreateString( L";", 1, &separator ))) return hr;
++    for (i = 0; i < count && SUCCEEDED(hr); i++)
++    {
++        if (i)
++        {
++            if (FAILED(hr = WindowsConcatString( list, separator, &tmp ))) break;
++            WindowsDeleteString( list );
++            list = tmp;
++        }
++        if (FAILED(hr = IVectorView_HSTRING_GetAt( languages, i, &item ))) break;
++        if (SUCCEEDED(hr = WindowsConcatString( list, item, &tmp )))
++        {
++            WindowsDeleteString( list );
++            list = tmp;
++        }
++        WindowsDeleteString( item );
++    }
++    WindowsDeleteString( separator );
++    if (FAILED(hr)) WindowsDeleteString( list );
++    else *out = list;
++    return hr;
++}
++
++static HRESULT get_default_value( int index, HSTRING *out )
++{
++    IVectorView_HSTRING *languages;
++    const WCHAR *value = qualifiers[index].value;
++    WCHAR buffer[LOCALE_NAME_MAX_LENGTH];
++    DWORD number, size = sizeof(number);
++    HRESULT hr;
++
++    AcquireSRWLockShared( &global_lock );
++    if (global_values[index])
++    {
++        hr = WindowsDuplicateString( global_values[index], out );
++        ReleaseSRWLockShared( &global_lock );
++        return hr;
++    }
++    ReleaseSRWLockShared( &global_lock );
++
++    switch (index)
++    {
++    case LANGUAGE:
++        if (SUCCEEDED(get_languages( &languages )))
++        {
++            hr = join_languages( languages, out );
++            IVectorView_HSTRING_Release( languages );
++            return hr;
++        }
++        if (GetUserDefaultLocaleName( buffer, ARRAY_SIZE(buffer) )) value = buffer;
++        break;
++    case SCALE:
++        swprintf( buffer, ARRAY_SIZE(buffer), L"%u", MulDiv( GetDpiForSystem(), 100, USER_DEFAULT_SCREEN_DPI ) );
++        value = buffer;
++        break;
++    case HOME_REGION:
++        if (GetUserDefaultGeoName( buffer, ARRAY_SIZE(buffer) )) value = buffer;
++        break;
++    case LAYOUT_DIRECTION:
++        if (!GetLocaleInfoEx( LOCALE_NAME_USER_DEFAULT, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
++                              (WCHAR *)&number, sizeof(number) / sizeof(WCHAR) )) number = 0;
++        value = number == 1 ? L"RTL" : L"LTR";
++        break;
++    case THEME:
++        if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
++                          L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &number, &size )) number = 1;
++        value = number ? L"light" : L"dark";
++        break;
++    }
++    return WindowsCreateString( value, wcslen( value ), out );
++}
++
++struct context
++{
++    IResourceContext IResourceContext_iface;
++    IObservableMap_HSTRING_HSTRING *values;
++    IVectorView_HSTRING *languages;
++    SRWLOCK lock;
++    LONG ref;
++};
++
++static inline struct context *impl_from_IResourceContext( IResourceContext *iface )
++{
++    return CONTAINING_RECORD( iface, struct context, IResourceContext_iface );
++}
++
++static HRESULT context_create( IResourceContext **out );
++
++static HRESULT WINAPI context_QueryInterface( IResourceContext *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IResourceContext ))
++    {
++        IResourceContext_AddRef( iface );
++        *out = iface;
++        return S_OK;
++    }
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI context_AddRef( IResourceContext *iface )
++{
++    return InterlockedIncrement( &impl_from_IResourceContext( iface )->ref );
++}
++
++static ULONG WINAPI context_Release( IResourceContext *iface )
++{
++    struct context *impl = impl_from_IResourceContext( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        if (impl->values) IObservableMap_HSTRING_HSTRING_Release( impl->values );
++        if (impl->languages) IVectorView_HSTRING_Release( impl->languages );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI context_GetIids( IResourceContext *iface, ULONG *count, IID **iids )
++{
++    FIXME( "iface %p, count %p, iids %p stub!\n", iface, count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI context_GetRuntimeClassName( IResourceContext *iface, HSTRING *name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceContext,
++                                wcslen( RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceContext ), name );
++}
++
++static HRESULT WINAPI context_GetTrustLevel( IResourceContext *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI context_get_QualifierValues( IResourceContext *iface, IObservableMap_HSTRING_HSTRING **value )
++{
++    struct context *impl = impl_from_IResourceContext( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    IObservableMap_HSTRING_HSTRING_AddRef( (*value = impl->values) );
++    return S_OK;
++}
++
++static HRESULT context_reset_value( struct context *impl, int index )
++{
++    IMap_HSTRING_HSTRING *map;
++    HSTRING name, value;
++    boolean replaced;
++    HRESULT hr;
++
++    if (index == LANGUAGE)
++    {
++        IVectorView_HSTRING *old;
++
++        AcquireSRWLockExclusive( &impl->lock );
++        old = impl->languages;
++        impl->languages = NULL;
++        ReleaseSRWLockExclusive( &impl->lock );
++        if (old) IVectorView_HSTRING_Release( old );
++    }
++    if (FAILED(hr = IObservableMap_HSTRING_HSTRING_QueryInterface( impl->values, &IID_IMap_HSTRING_HSTRING, (void **)&map ))) return hr;
++    if (SUCCEEDED(hr = WindowsCreateString( qualifiers[index].name, wcslen( qualifiers[index].name ), &name )))
++    {
++        if (SUCCEEDED(hr = get_default_value( index, &value )))
++        {
++            hr = IMap_HSTRING_HSTRING_Insert( map, name, value, &replaced );
++            WindowsDeleteString( value );
++        }
++        WindowsDeleteString( name );
++    }
++    IMap_HSTRING_HSTRING_Release( map );
++    return hr;
++}
++
++static HRESULT WINAPI context_Reset( IResourceContext *iface )
++{
++    struct context *impl = impl_from_IResourceContext( iface );
++    HRESULT hr = S_OK;
++    int i;
++
++    TRACE( "iface %p.\n", iface );
++
++    for (i = 0; i < QUALIFIER_COUNT && SUCCEEDED(hr); i++) hr = context_reset_value( impl, i );
++    return hr;
++}
++
++/* Calls reset for each of the qualifiers; all have to be known. */
++static HRESULT for_each_qualifier( IIterable_HSTRING *names, HRESULT (*reset)( struct context *, int ), struct context *arg )
++{
++    IIterator_HSTRING *iterator;
++    boolean current;
++    HSTRING name;
++    HRESULT hr;
++    int index;
++
++    if (!names) return E_INVALIDARG;
++    if (FAILED(hr = IIterable_HSTRING_First( names, &iterator ))) return hr;
++    hr = IIterator_HSTRING_get_HasCurrent( iterator, &current );
++    while (SUCCEEDED(hr) && current)
++    {
++        if (FAILED(hr = IIterator_HSTRING_get_Current( iterator, &name ))) break;
++        index = find_qualifier( name );
++        WindowsDeleteString( name );
++        if (index < 0) hr = E_INVALIDARG;
++        else hr = reset( arg, index );
++        if (SUCCEEDED(hr)) hr = IIterator_HSTRING_MoveNext( iterator, &current );
++    }
++    IIterator_HSTRING_Release( iterator );
++    return hr;
++}
++
++static HRESULT WINAPI context_ResetQualifierValues( IResourceContext *iface, IIterable_HSTRING *names )
++{
++    TRACE( "iface %p, names %p.\n", iface, names );
++    return for_each_qualifier( names, context_reset_value, impl_from_IResourceContext( iface ) );
++}
++
++static HRESULT WINAPI context_OverrideToMatch( IResourceContext *iface, IIterable_ResourceQualifier *result )
++{
++    FIXME( "iface %p, result %p stub!\n", iface, result );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI context_Clone( IResourceContext *iface, IResourceContext **value )
++{
++    struct context *impl = impl_from_IResourceContext( iface ), *clone;
++    IMap_HSTRING_HSTRING *src, *dst;
++    HSTRING name, str;
++    boolean ignored;
++    HRESULT hr;
++    int i;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (FAILED(hr = context_create( value ))) return hr;
++    clone = impl_from_IResourceContext( *value );
++    AcquireSRWLockShared( &impl->lock );
++    if ((clone->languages = impl->languages)) IVectorView_HSTRING_AddRef( clone->languages );
++    ReleaseSRWLockShared( &impl->lock );
++
++    hr = IObservableMap_HSTRING_HSTRING_QueryInterface( impl->values, &IID_IMap_HSTRING_HSTRING, (void **)&src );
++    if (SUCCEEDED(hr))
++    {
++        hr = IObservableMap_HSTRING_HSTRING_QueryInterface( clone->values, &IID_IMap_HSTRING_HSTRING, (void **)&dst );
++        if (SUCCEEDED(hr))
++        {
++            for (i = 0; i < QUALIFIER_COUNT && SUCCEEDED(hr); i++)
++            {
++                if (FAILED(hr = WindowsCreateString( qualifiers[i].name, wcslen( qualifiers[i].name ), &name ))) break;
++                if (SUCCEEDED(IMap_HSTRING_HSTRING_Lookup( src, name, &str )))
++                {
++                    hr = IMap_HSTRING_HSTRING_Insert( dst, name, str, &ignored );
++                    WindowsDeleteString( str );
++                }
++                WindowsDeleteString( name );
++            }
++            IMap_HSTRING_HSTRING_Release( dst );
++        }
++        IMap_HSTRING_HSTRING_Release( src );
++    }
++    if (FAILED(hr))
++    {
++        IResourceContext_Release( *value );
++        *value = NULL;
++    }
++    return hr;
++}
++
++static HRESULT WINAPI context_get_Languages( IResourceContext *iface, IVectorView_HSTRING **value )
++{
++    struct context *impl = impl_from_IResourceContext( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    AcquireSRWLockShared( &impl->lock );
++    if ((*value = impl->languages)) IVectorView_HSTRING_AddRef( *value );
++    ReleaseSRWLockShared( &impl->lock );
++    return *value ? S_OK : get_languages( value );
++}
++
++static HRESULT WINAPI context_put_Languages( IResourceContext *iface, IVectorView_HSTRING *value )
++{
++    struct context *impl = impl_from_IResourceContext( iface );
++    IVectorView_HSTRING *old;
++    IMap_HSTRING_HSTRING *map;
++    HSTRING name, list;
++    boolean replaced;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!value) return E_INVALIDARG;
++    if (FAILED(hr = join_languages( value, &list ))) return hr;
++    if (SUCCEEDED(hr = IObservableMap_HSTRING_HSTRING_QueryInterface( impl->values, &IID_IMap_HSTRING_HSTRING, (void **)&map )))
++    {
++        if (SUCCEEDED(hr = WindowsCreateString( qualifiers[LANGUAGE].name, wcslen( qualifiers[LANGUAGE].name ), &name )))
++        {
++            hr = IMap_HSTRING_HSTRING_Insert( map, name, list, &replaced );
++            WindowsDeleteString( name );
++        }
++        IMap_HSTRING_HSTRING_Release( map );
++    }
++    WindowsDeleteString( list );
++    if (FAILED(hr)) return hr;
++
++    IVectorView_HSTRING_AddRef( value );
++    AcquireSRWLockExclusive( &impl->lock );
++    old = impl->languages;
++    impl->languages = value;
++    ReleaseSRWLockExclusive( &impl->lock );
++    if (old) IVectorView_HSTRING_Release( old );
++    return S_OK;
++}
++
++static const struct IResourceContextVtbl context_vtbl =
++{
++    context_QueryInterface,
++    context_AddRef,
++    context_Release,
++    /* IInspectable methods */
++    context_GetIids,
++    context_GetRuntimeClassName,
++    context_GetTrustLevel,
++    /* IResourceContext methods */
++    context_get_QualifierValues,
++    context_Reset,
++    context_ResetQualifierValues,
++    context_OverrideToMatch,
++    context_Clone,
++    context_get_Languages,
++    context_put_Languages,
++};
++
++static HRESULT context_create( IResourceContext **out )
++{
++    IInspectable *map;
++    struct context *impl;
++    HSTRING name;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IResourceContext_iface.lpVtbl = &context_vtbl;
++    InitializeSRWLock( &impl->lock );
++    impl->ref = 1;
++
++    if (SUCCEEDED(hr = WindowsCreateString( RuntimeClass_Windows_Foundation_Collections_StringMap,
++                                            wcslen( RuntimeClass_Windows_Foundation_Collections_StringMap ), &name )))
++    {
++        hr = RoActivateInstance( name, &map );
++        WindowsDeleteString( name );
++    }
++    if (SUCCEEDED(hr))
++    {
++        hr = IInspectable_QueryInterface( map, &IID_IObservableMap_HSTRING_HSTRING, (void **)&impl->values );
++        IInspectable_Release( map );
++    }
++    if (SUCCEEDED(hr)) hr = context_Reset( &impl->IResourceContext_iface );
++    if (FAILED(hr))
++    {
++        ERR( "No context, hr %#lx.\n", hr );
++        context_Release( &impl->IResourceContext_iface );
++        return hr;
++    }
++    *out = &impl->IResourceContext_iface;
++    return S_OK;
++}
++
++struct context_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IResourceContextStatics IResourceContextStatics_iface;
++    IResourceContextStatics2 IResourceContextStatics2_iface;
++    IResourceContextStatics3 IResourceContextStatics3_iface;
++};
++
++static inline struct context_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct context_statics, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct context_statics *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IResourceContextStatics ))
++        *out = &impl->IResourceContextStatics_iface;
++    else if (IsEqualGUID( iid, &IID_IResourceContextStatics2 ))
++        *out = &impl->IResourceContextStatics2_iface;
++    else if (IsEqualGUID( iid, &IID_IResourceContextStatics3 ))
++        *out = &impl->IResourceContextStatics3_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *count, IID **iids )
++{
++    FIXME( "iface %p, count %p, iids %p stub!\n", iface, count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceContext,
++                                wcslen( RuntimeClass_Windows_ApplicationModel_Resources_Core_ResourceContext ), name );
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **out )
++{
++    TRACE( "iface %p, out %p.\n", iface, out );
++    return context_create( (IResourceContext **)out );
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( statics, IResourceContextStatics, struct context_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI statics_CreateMatchingContext( IResourceContextStatics *iface, IIterable_ResourceQualifier *result,
++                                                     IResourceContext **value )
++{
++    FIXME( "iface %p, result %p, value %p stub!\n", iface, result, value );
++    *value = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IResourceContextStaticsVtbl statics_vtbl =
++{
++    statics_QueryInterface,
++    statics_AddRef,
++    statics_Release,
++    /* IInspectable methods */
++    statics_GetIids,
++    statics_GetRuntimeClassName,
++    statics_GetTrustLevel,
++    /* IResourceContextStatics methods */
++    statics_CreateMatchingContext,
++};
++
++static HRESULT set_global_value( int index, HSTRING value )
++{
++    HSTRING copy, old;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    AcquireSRWLockExclusive( &global_lock );
++    old = global_values[index];
++    global_values[index] = copy;
++    ReleaseSRWLockExclusive( &global_lock );
++    WindowsDeleteString( old );
++    return S_OK;
++}
++
++static HRESULT reset_global_value( struct context *arg, int index )
++{
++    return set_global_value( index, NULL );
++}
++
++DEFINE_IINSPECTABLE( statics2, IResourceContextStatics2, struct context_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI statics2_GetForCurrentView( IResourceContextStatics2 *iface, IResourceContext **value )
++{
++    /* A desktop program's threads have no CoreWindow, so no view: it is to use the call below. */
++    WARN( "iface %p, value %p: no view.\n", iface, value );
++    *value = NULL;
++    return E_MRM_NO_CURRENT_VIEW_ON_THREAD;
++}
++
++static HRESULT WINAPI statics2_SetGlobalQualifierValue( IResourceContextStatics2 *iface, HSTRING key, HSTRING value )
++{
++    int index = find_qualifier( key );
++
++    TRACE( "iface %p, key %s, value %s.\n", iface, debugstr_hstring( key ), debugstr_hstring( value ) );
++
++    if (index < 0) return E_INVALIDARG;
++    return set_global_value( index, value );
++}
++
++static HRESULT WINAPI statics2_ResetGlobalQualifierValues( IResourceContextStatics2 *iface )
++{
++    int i;
++
++    TRACE( "iface %p.\n", iface );
++
++    for (i = 0; i < QUALIFIER_COUNT; i++) set_global_value( i, NULL );
++    return S_OK;
++}
++
++static HRESULT WINAPI statics2_ResetGlobalQualifierValuesForSpecifiedQualifiers( IResourceContextStatics2 *iface,
++                                                                                  IIterable_HSTRING *names )
++{
++    TRACE( "iface %p, names %p.\n", iface, names );
++    return for_each_qualifier( names, reset_global_value, NULL );
++}
++
++static HRESULT WINAPI statics2_GetForViewIndependentUse( IResourceContextStatics2 *iface, IResourceContext **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return context_create( value );
++}
++
++static const struct IResourceContextStatics2Vtbl statics2_vtbl =
++{
++    statics2_QueryInterface,
++    statics2_AddRef,
++    statics2_Release,
++    /* IInspectable methods */
++    statics2_GetIids,
++    statics2_GetRuntimeClassName,
++    statics2_GetTrustLevel,
++    /* IResourceContextStatics2 methods */
++    statics2_GetForCurrentView,
++    statics2_SetGlobalQualifierValue,
++    statics2_ResetGlobalQualifierValues,
++    statics2_ResetGlobalQualifierValuesForSpecifiedQualifiers,
++    statics2_GetForViewIndependentUse,
++};
++
++DEFINE_IINSPECTABLE( statics3, IResourceContextStatics3, struct context_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI statics3_SetGlobalQualifierValueWithPersistence( IResourceContextStatics3 *iface, HSTRING key,
++                                                                       HSTRING value, ResourceQualifierPersistence persistence )
++{
++    int index = find_qualifier( key );
++
++    TRACE( "iface %p, key %s, value %s, persistence %d.\n", iface, debugstr_hstring( key ), debugstr_hstring( value ), persistence );
++
++    if (persistence != ResourceQualifierPersistence_None) FIXME( "The value is not kept for the next run.\n" );
++    if (index < 0) return E_INVALIDARG;
++    return set_global_value( index, value );
++}
++
++static const struct IResourceContextStatics3Vtbl statics3_vtbl =
++{
++    statics3_QueryInterface,
++    statics3_AddRef,
++    statics3_Release,
++    /* IInspectable methods */
++    statics3_GetIids,
++    statics3_GetRuntimeClassName,
++    statics3_GetTrustLevel,
++    /* IResourceContextStatics3 methods */
++    statics3_SetGlobalQualifierValueWithPersistence,
++};
++
++static struct context_statics context_statics = {{&factory_vtbl}, {&statics_vtbl}, {&statics2_vtbl}, {&statics3_vtbl}};
++
++IActivationFactory *resource_context_factory = &context_statics.IActivationFactory_iface;
+diff --git a/dlls/wintypes/Makefile.in b/dlls/wintypes/Makefile.in
+index ccb0792..6ab9a46 100644
+--- a/dlls/wintypes/Makefile.in
++++ b/dlls/wintypes/Makefile.in
+@@ -11,4 +11,5 @@ SOURCES = \
+ 	map.c \
+ 	propertyset.c \
+ 	storage.c \
++	stringmap.c \
+ 	wintypes_private.idl
+diff --git a/dlls/wintypes/classes.idl b/dlls/wintypes/classes.idl
+index 8454760..4fcb6b0 100644
+--- a/dlls/wintypes/classes.idl
++++ b/dlls/wintypes/classes.idl
+@@ -32,6 +32,7 @@ namespace Windows.Foundation {
+ }
+ namespace Windows.Foundation.Collections {
+     runtimeclass PropertySet;
++    runtimeclass StringMap;
+     runtimeclass ValueSet;
+ }
+ namespace Windows.Foundation.Diagnostics {
+diff --git a/dlls/wintypes/main.c b/dlls/wintypes/main.c
+index b3effeb..d820a01 100644
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -1905,6 +1905,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+     /* a ValueSet only refuses what cannot be written down */
+     if (!wcscmp(buffer, L"Windows.Foundation.Collections.PropertySet") || !wcscmp(buffer, L"Windows.Foundation.Collections.ValueSet"))
+         IActivationFactory_AddRef((*factory = property_set_factory));
++    if (!wcscmp(buffer, L"Windows.Foundation.Collections.StringMap"))
++        IActivationFactory_AddRef((*factory = string_map_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.Buffer"))
+         IActivationFactory_AddRef((*factory = buffer_activation_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.DataWriter"))
+diff --git a/dlls/wintypes/map.c b/dlls/wintypes/map.c
+index c9ff251..7dad4aa 100644
+--- a/dlls/wintypes/map.c
++++ b/dlls/wintypes/map.c
+@@ -24,32 +24,46 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(combase);
+ 
++/* The value is a HSTRING in a map of strings: both are one pointer to its callers. */
+ struct map_entry
+ {
+     HSTRING key;
+     IInspectable *value;
++    BOOL string;
+ };
+ 
+-static HRESULT map_entry_init( HSTRING key, IInspectable *value, struct map_entry *entry )
++static HRESULT map_entry_get_value( const struct map_entry *entry, IInspectable **value )
+ {
++    if (entry->string) return WindowsDuplicateString( (HSTRING)entry->value, (HSTRING *)value );
++    if ((*value = entry->value)) IInspectable_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT map_entry_init( HSTRING key, IInspectable *value, BOOL string, struct map_entry *entry )
++{
++    const struct map_entry src = {.value = value, .string = string};
+     HRESULT hr;
++
+     if (FAILED(hr = WindowsDuplicateString( key, &entry->key ))) return hr;
+-    IInspectable_AddRef( (entry->value = value) );
+-    return S_OK;
++    entry->string = string;
++    if (FAILED(hr = map_entry_get_value( &src, &entry->value ))) WindowsDeleteString( entry->key );
++    return hr;
+ }
+ 
+ static void map_entry_copy( struct map_entry *dst, const struct map_entry *src )
+ {
+     /* key has been duplicated already and further duplication cannot fail */
+     WindowsDuplicateString( src->key, &dst->key );
+-    IInspectable_AddRef( (dst->value = src->value) );
++    dst->string = src->string;
++    map_entry_get_value( src, &dst->value );
+ }
+ 
+ static void map_entry_clear( struct map_entry *entry )
+ {
+     WindowsDeleteString( entry->key );
+     entry->key = NULL;
+-    IInspectable_Release( entry->value );
++    if (entry->string) WindowsDeleteString( (HSTRING)entry->value );
++    else if (entry->value) IInspectable_Release( entry->value );
+     entry->value = NULL;
+ }
+ 
+@@ -159,8 +173,7 @@ static HRESULT WINAPI pair_get_Value( IKeyValuePair_HSTRING_IInspectable *iface,
+ {
+     struct pair *impl = impl_from_IKeyValuePair_HSTRING_IInspectable( iface );
+     TRACE( "iface %p, value %p\n", iface, value );
+-    IInspectable_AddRef( (*value = impl->entry.value) );
+-    return S_OK;
++    return map_entry_get_value( &impl->entry, value );
+ }
+ 
+ static const IKeyValuePair_HSTRING_IInspectableVtbl pair_vtbl =
+@@ -456,8 +469,7 @@ static HRESULT WINAPI map_view_Lookup( IMapView_HSTRING_IInspectable *iface, HST
+ 
+     if (FAILED(hr = map_view_check_serial( impl ))) return hr;
+     if (!(entry = map_entries_lower_bound( impl->entries, impl->size, key, &order )) || order) return E_BOUNDS;
+-    IInspectable_AddRef( (*value = entry->value ));
+-    return S_OK;
++    return map_entry_get_value( entry, value );
+ }
+ 
+ static HRESULT WINAPI map_view_get_Size( IMapView_HSTRING_IInspectable *iface, UINT32 *value )
+@@ -677,8 +689,7 @@ static HRESULT WINAPI map_Lookup( IMap_HSTRING_IInspectable *iface, HSTRING key,
+     TRACE( "iface %p, key %s, value %p\n", iface, debugstr_hstring( key ), value );
+ 
+     if (!(entry = map_entries_lower_bound( impl->entries, impl->size, key, &order )) || order) return E_BOUNDS;
+-    IInspectable_AddRef( (*value = entry->value ));
+-    return S_OK;
++    return map_entry_get_value( entry, value );
+ }
+ 
+ static HRESULT WINAPI map_get_Size( IMap_HSTRING_IInspectable *iface, UINT32 *size )
+@@ -730,7 +741,7 @@ static HRESULT WINAPI map_Insert( IMap_HSTRING_IInspectable *iface, HSTRING key,
+     }
+ 
+     if (!(entry = map_entries_lower_bound( impl->entries, impl->size, key, &order ))) return E_OUTOFMEMORY;
+-    if (FAILED(hr = map_entry_init( key, value, &copy ))) return hr;
++    if (FAILED(hr = map_entry_init( key, value, impl->iids.strings, &copy ))) return hr;
+ 
+     if ((*replaced = !order)) map_entry_clear( entry );
+     else memmove( entry + 1, entry, (impl->entries + impl->size++ - entry) * sizeof(*impl->entries) );
+diff --git a/dlls/wintypes/private.h b/dlls/wintypes/private.h
+index d0ad786..3347690 100644
+--- a/dlls/wintypes/private.h
++++ b/dlls/wintypes/private.h
+@@ -46,6 +46,7 @@ struct map_iids
+     const GUID *iterable;
+     const GUID *iterator;
+     const GUID *pair;
++    BOOL strings;
+ };
+ extern HRESULT single_threaded_map_create( const struct map_iids *iids, IInspectable *outer, IInspectable **out );
+ extern HRESULT multi_threaded_map_create( const struct map_iids *iids, IInspectable *outer, IInspectable **out );
+@@ -53,6 +54,7 @@ extern HRESULT multi_threaded_map_create( const struct map_iids *iids, IInspecta
+ extern IActivationFactory *data_writer_activation_factory;
+ extern IActivationFactory *buffer_activation_factory;
+ extern IActivationFactory *property_set_factory;
++extern IActivationFactory *string_map_factory;
+ extern IActivationFactory *logging_factory_of( const WCHAR *class_name );
+ extern IActivationFactory *deferral_factory;
+ extern IActivationFactory *logging_factory_of( const WCHAR *class_name );
+diff --git a/dlls/wintypes/propertyset.c b/dlls/wintypes/propertyset.c
+index 1480475..214f5e3 100644
+--- a/dlls/wintypes/propertyset.c
++++ b/dlls/wintypes/propertyset.c
+@@ -130,14 +130,16 @@ static HRESULT STDMETHODCALLTYPE propertyset_IObservableMap_add_MapChanged( IObs
+                                                                             IMapChangedEventHandler_HSTRING_IInspectable *handler,
+                                                                             EventRegistrationToken *token )
+ {
++    /* a program that listens is better off without the news than without the set */
+     FIXME( "(%p, %p, %p) stub!\n", iface, handler, token );
+-    return E_NOTIMPL;
++    token->value = 1;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE propertyset_IObservableMap_remove_MapChanged( IObservableMap_HSTRING_IInspectable *iface, EventRegistrationToken token )
+ {
+     FIXME( "(%p, %I64d) stub!\n", iface, token.value );
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ const static IObservableMap_HSTRING_IInspectableVtbl propertyset_IObservableMap_vtbl =
+diff --git a/dlls/wintypes/stringmap.c b/dlls/wintypes/stringmap.c
+new file mode 100644
+index 0000000..8f49ba5
+--- /dev/null
++++ b/dlls/wintypes/stringmap.c
+@@ -0,0 +1,254 @@
++/* WinRT Windows.Foundation.Collections.StringMap implementation
++ * Copyright 2024 Vibhav Pant
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#define COBJMACROS
++#include <winstring.h>
++#include <objbase.h>
++#include <wine/debug.h>
++#include <activation.h>
++
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL( wintypes );
++
++struct stringmap
++{
++    IObservableMap_HSTRING_HSTRING IObservableMap_HSTRING_HSTRING_iface;
++    LONG ref;
++
++    IInspectable *map_inner;
++};
++
++static inline struct stringmap *impl_from_IObservableMap( IObservableMap_HSTRING_HSTRING *iface )
++{
++    return CONTAINING_RECORD( iface, struct stringmap, IObservableMap_HSTRING_HSTRING_iface );
++}
++
++static HRESULT STDMETHODCALLTYPE stringmap_QueryInterface( IObservableMap_HSTRING_HSTRING *iface, REFIID iid, void **out )
++{
++    struct stringmap *impl = impl_from_IObservableMap( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IObservableMap_HSTRING_HSTRING ))
++    {
++        *out = iface;
++        IUnknown_AddRef( (IUnknown *)*out );
++        return S_OK;
++    }
++
++    if (SUCCEEDED(IInspectable_QueryInterface( impl->map_inner, iid, out ))) return S_OK;
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE stringmap_AddRef( IObservableMap_HSTRING_HSTRING *iface )
++{
++    struct stringmap *impl = impl_from_IObservableMap( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG STDMETHODCALLTYPE stringmap_Release( IObservableMap_HSTRING_HSTRING *iface )
++{
++    struct stringmap *impl = impl_from_IObservableMap( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        /* guard against re-entry if inner releases an outer iface */
++        InterlockedIncrement( &impl->ref );
++        IInspectable_Release( impl->map_inner );
++        free( impl );
++    }
++
++    return ref;
++}
++
++static HRESULT STDMETHODCALLTYPE stringmap_GetIids( IObservableMap_HSTRING_HSTRING *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p) stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE stringmap_GetRuntimeClassName( IObservableMap_HSTRING_HSTRING *iface, HSTRING *class_name )
++{
++    FIXME( "(%p, %p) stub!\n", iface, class_name );
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE stringmap_GetTrustLevel( IObservableMap_HSTRING_HSTRING *iface, TrustLevel *trust_level )
++{
++    FIXME( "(%p, %p) stub!\n", iface, trust_level );
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE stringmap_add_MapChanged( IObservableMap_HSTRING_HSTRING *iface,
++                                                                            IMapChangedEventHandler_HSTRING_HSTRING *handler,
++                                                                            EventRegistrationToken *token )
++{
++    /* a program that listens is better off without the news than without the set */
++    FIXME( "(%p, %p, %p) stub!\n", iface, handler, token );
++    token->value = 1;
++    return S_OK;
++}
++
++static HRESULT STDMETHODCALLTYPE stringmap_remove_MapChanged( IObservableMap_HSTRING_HSTRING *iface, EventRegistrationToken token )
++{
++    FIXME( "(%p, %I64d) stub!\n", iface, token.value );
++    return S_OK;
++}
++
++const static IObservableMap_HSTRING_HSTRINGVtbl stringmap_vtbl =
++{
++    /* IUnknown */
++    stringmap_QueryInterface,
++    stringmap_AddRef,
++    stringmap_Release,
++    /* IInspectable */
++    stringmap_GetIids,
++    stringmap_GetRuntimeClassName,
++    stringmap_GetTrustLevel,
++    /* IObservableMap<HSTRING, IInspectable*> */
++    stringmap_add_MapChanged,
++    stringmap_remove_MapChanged,
++};
++
++struct stringmap_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    LONG ref;
++};
++
++static inline struct stringmap_factory *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct stringmap_factory, IActivationFactory_iface );
++}
++
++static HRESULT STDMETHODCALLTYPE factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++    *out = NULL;
++    if (IsEqualGUID( &IID_IUnknown, iid ) ||
++        IsEqualGUID( &IID_IInspectable, iid ) ||
++        IsEqualGUID( &IID_IAgileObject, iid ) ||
++        IsEqualGUID( &IID_IActivationFactory, iid ))
++    {
++        *out = iface;
++        IUnknown_AddRef( (IUnknown *)*out );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, return E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE factory_AddRef( IActivationFactory *iface )
++{
++    struct stringmap_factory *impl = impl_from_IActivationFactory( iface );
++    TRACE( "(%p)\n", iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG STDMETHODCALLTYPE factory_Release( IActivationFactory *iface )
++{
++    struct stringmap_factory *impl = impl_from_IActivationFactory( iface );
++    TRACE( "(%p)\n", iface );
++    return InterlockedDecrement( &impl->ref );
++}
++
++static HRESULT STDMETHODCALLTYPE factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p) stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    FIXME( "(%p, %p) stub!\n", iface, class_name );
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    FIXME( "(%p, %p) stub!\n", iface, trust_level );
++    return E_NOTIMPL;
++}
++
++static HRESULT STDMETHODCALLTYPE factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    static const struct map_iids iids =
++    {
++        .map = &IID_IMap_HSTRING_HSTRING,
++        .view = &IID_IMapView_HSTRING_HSTRING,
++        .iterable = &IID_IIterable_IKeyValuePair_HSTRING_HSTRING,
++        .iterator = &IID_IIterator_IKeyValuePair_HSTRING_HSTRING,
++        .pair = &IID_IKeyValuePair_HSTRING_HSTRING,
++        .strings = TRUE,
++    };
++
++    struct stringmap *impl;
++    HRESULT hr;
++
++    TRACE( "(%p, %p)\n", iface, instance );
++
++    impl = calloc( 1, sizeof( *impl ) );
++    if (!impl)
++        return E_OUTOFMEMORY;
++
++    impl->IObservableMap_HSTRING_HSTRING_iface.lpVtbl = &stringmap_vtbl;
++    impl->ref = 1;
++
++    if (FAILED(hr = multi_threaded_map_create( &iids, (IInspectable *)&impl->IObservableMap_HSTRING_HSTRING_iface, &impl->map_inner )))
++    {
++        free( impl );
++        return hr;
++    }
++
++    *instance = (IInspectable *)&impl->IObservableMap_HSTRING_HSTRING_iface;
++    return S_OK;
++}
++
++static const IActivationFactoryVtbl stringmap_factory_vtbl =
++{
++    /* IUnknown */
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory */
++    factory_ActivateInstance,
++};
++
++static struct stringmap_factory stringmap_factory =
++{
++    {&stringmap_factory_vtbl},
++    1
++};
++
++IActivationFactory *string_map_factory = &stringmap_factory.IActivationFactory_iface;
+diff --git a/include/Makefile.in b/include/Makefile.in
+index ac8b358..21b093e 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1027,6 +1027,7 @@ SOURCES = \
+ 	windows.applicationmodel.datatransfer.dragdrop.idl \
+ 	windows.applicationmodel.datatransfer.idl \
+ 	windows.applicationmodel.idl \
++	windows.applicationmodel.resources.core.idl \
+ 	windows.data.json.idl \
+ 	windows.data.xml.dom.idl \
+ 	windows.devices.bluetooth.advertisement.idl \
+diff --git a/include/windows.applicationmodel.resources.core.idl b/include/windows.applicationmodel.resources.core.idl
+new file mode 100644
+index 0000000..9fb4a9e
+--- /dev/null
++++ b/include/windows.applicationmodel.resources.core.idl
+@@ -0,0 +1,140 @@
++/*
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows.ApplicationModel.Resources.Core
++{
++    typedef enum ResourceQualifierPersistence ResourceQualifierPersistence;
++
++    interface IResourceContext;
++    interface IResourceContextStatics;
++    interface IResourceContextStatics2;
++    interface IResourceContextStatics3;
++    interface IResourceQualifier;
++
++    runtimeclass ResourceContext;
++    runtimeclass ResourceQualifier;
++
++    declare
++    {
++        interface Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Resources.Core.ResourceQualifier *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.ApplicationModel.Resources.Core.ResourceQualifier *>;
++    }
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum ResourceQualifierPersistence
++    {
++        None         = 0,
++        LocalMachine = 1
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceContext),
++        uuid(2fa22f4b-707e-4b27-ad0d-d0d8cd468fd2)
++    ]
++    interface IResourceContext : IInspectable
++    {
++        [propget] HRESULT QualifierValues([out, retval] Windows.Foundation.Collections.IObservableMap<HSTRING, HSTRING> **value);
++        HRESULT Reset();
++        [overload("Reset")] HRESULT ResetQualifierValues([in] Windows.Foundation.Collections.IIterable<HSTRING> *names);
++        HRESULT OverrideToMatch([in] Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Resources.Core.ResourceQualifier *> *result);
++        HRESULT Clone([out, retval] Windows.ApplicationModel.Resources.Core.ResourceContext **value);
++        [propget] HRESULT Languages([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> **value);
++        [propput] HRESULT Languages([in] Windows.Foundation.Collections.IVectorView<HSTRING> *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceContext),
++        uuid(98be9d6c-6338-4b31-99df-b2b442f17149)
++    ]
++    interface IResourceContextStatics : IInspectable
++    {
++        HRESULT CreateMatchingContext([in] Windows.Foundation.Collections.IIterable<Windows.ApplicationModel.Resources.Core.ResourceQualifier *> *result, [out, retval] Windows.ApplicationModel.Resources.Core.ResourceContext **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceContext),
++        uuid(41f752ef-12af-41b9-ab36-b1eb4b512460)
++    ]
++    interface IResourceContextStatics2 : IInspectable
++    {
++        HRESULT GetForCurrentView([out, retval] Windows.ApplicationModel.Resources.Core.ResourceContext **value);
++        HRESULT SetGlobalQualifierValue([in] HSTRING key, [in] HSTRING value);
++        HRESULT ResetGlobalQualifierValues();
++        [overload("ResetGlobalQualifierValues")] HRESULT ResetGlobalQualifierValuesForSpecifiedQualifiers([in] Windows.Foundation.Collections.IIterable<HSTRING> *names);
++        HRESULT GetForViewIndependentUse([out, retval] Windows.ApplicationModel.Resources.Core.ResourceContext **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceContext),
++        uuid(20cf492c-af0f-450b-9da6-106dd0c29a39)
++    ]
++    interface IResourceContextStatics3 : IInspectable
++    {
++        [overload("SetGlobalQualifierValue")] HRESULT SetGlobalQualifierValueWithPersistence([in] HSTRING key, [in] HSTRING value, [in] Windows.ApplicationModel.Resources.Core.ResourceQualifierPersistence persistence);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.ApplicationModel.Resources.Core.ResourceQualifier),
++        uuid(785da5b2-4afd-4376-a888-c5f9a6b7a05c)
++    ]
++    interface IResourceQualifier : IInspectable
++    {
++        [propget] HRESULT QualifierName([out, retval] HSTRING *value);
++        [propget] HRESULT QualifierValue([out, retval] HSTRING *value);
++        [propget] HRESULT IsDefault([out, retval] boolean *value);
++        [propget] HRESULT IsMatch([out, retval] boolean *value);
++        [propget] HRESULT Score([out, retval] DOUBLE *value);
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.ApplicationModel.Resources.Core.IResourceContextStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.ApplicationModel.Resources.Core.IResourceContextStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.ApplicationModel.Resources.Core.IResourceContextStatics3, Windows.Foundation.UniversalApiContract, 2.0),
++        threading(both)
++    ]
++    runtimeclass ResourceContext
++    {
++        [default] interface Windows.ApplicationModel.Resources.Core.IResourceContext;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass ResourceQualifier
++    {
++        [default] interface Windows.ApplicationModel.Resources.Core.IResourceQualifier;
++    }
++}
+diff --git a/include/windows.foundation.idl b/include/windows.foundation.idl
+index 7fbb454..c076fbd 100644
+--- a/include/windows.foundation.idl
++++ b/include/windows.foundation.idl
+@@ -31,6 +31,7 @@ namespace Windows.Foundation.Collections {
+     interface IPropertySet;
+ 
+     runtimeclass PropertySet;
++    runtimeclass StringMap;
+ 
+     declare {
+         interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, HSTRING>;
+@@ -40,11 +41,13 @@ namespace Windows.Foundation.Collections {
+         interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, HSTRING> *>;
+         interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *> *>;
+         interface Windows.Foundation.Collections.IMapChangedEventArgs<HSTRING>;
++        interface Windows.Foundation.Collections.MapChangedEventHandler<HSTRING, HSTRING>;
+         interface Windows.Foundation.Collections.MapChangedEventHandler<HSTRING, IInspectable *>;
+         interface Windows.Foundation.Collections.IMap<HSTRING, HSTRING>;
+         interface Windows.Foundation.Collections.IMap<HSTRING, IInspectable *>;
+         interface Windows.Foundation.Collections.IMapView<HSTRING, HSTRING>;
+         interface Windows.Foundation.Collections.IMapView<HSTRING, IInspectable *>;
++        interface Windows.Foundation.Collections.IObservableMap<HSTRING, HSTRING>;
+         interface Windows.Foundation.Collections.IObservableMap<HSTRING, IInspectable *>;
+     }
+ 
+@@ -73,6 +76,19 @@ namespace Windows.Foundation.Collections {
+         interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, IInspectable *> *>;
+     }
+ 
++    [
++        activatable(Windows.Foundation.FoundationContract, 1.0),
++        contract(Windows.Foundation.FoundationContract, 1.0),
++        marshaling_behavior(agile),
++        threading(both)
++    ]
++    runtimeclass StringMap
++    {
++        [default] interface Windows.Foundation.Collections.IMap<HSTRING, HSTRING>;
++        interface Windows.Foundation.Collections.IObservableMap<HSTRING, HSTRING>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, HSTRING> *>;
++    }
++
+     [
+         activatable(Windows.Foundation.FoundationContract, 1.0),
+         contract(Windows.Foundation.FoundationContract, 1.0),

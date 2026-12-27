@@ -1,0 +1,125 @@
+# Linux programs from Debian that also exist for Windows: which of them open
+# here, so that the store can bring them instead of the Windows one
+# (gui/apps/linuxver.rs). size=40G.
+serial cd sys:/usr/bin
+serial export M=ok
+serial deb get qbittorrent
+serial ./sh -c "echo qbittorrent-in-$M; ls /usr/share/applications | grep -i qbittorrent"
+until 900 qbittorrent-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.qbittorrent.qBittorrent.desktop > /dev/justos/open"
+wait 30
+shot qbittorrent
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get keepassxc
+serial ./sh -c "echo keepassxc-in-$M; ls /usr/share/applications | grep -i keepassxc"
+until 900 keepassxc-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.keepassxc.KeePassXC.desktop > /dev/justos/open"
+wait 30
+shot keepassxc
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get vlc
+serial ./sh -c "echo vlc-in-$M; ls /usr/share/applications | grep -i vlc"
+until 900 vlc-in-ok
+serial ./sh -c "echo open /usr/share/applications/vlc.desktop > /dev/justos/open"
+wait 30
+shot vlc
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get telegram-desktop
+serial ./sh -c "echo telegram-desktop-in-$M; ls /usr/share/applications | grep -i telegram"
+until 900 telegram-desktop-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.telegram.desktop.desktop > /dev/justos/open"
+wait 30
+shot telegram-desktop
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get obs-studio
+serial ./sh -c "echo obs-studio-in-$M; ls /usr/share/applications | grep -i obs"
+until 900 obs-studio-in-ok
+serial ./sh -c "echo open /usr/share/applications/com.obsproject.Studio.desktop > /dev/justos/open"
+wait 30
+shot obs-studio
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get handbrake
+serial ./sh -c "echo handbrake-in-$M; ls /usr/share/applications | grep -i handbrake"
+until 900 handbrake-in-ok
+serial ./sh -c "echo open /usr/share/applications/fr.handbrake.ghb.desktop > /dev/justos/open"
+wait 30
+shot handbrake
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get krita
+serial ./sh -c "echo krita-in-$M; ls /usr/share/applications | grep -i krita"
+until 900 krita-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.kde.krita.desktop > /dev/justos/open"
+wait 30
+shot krita
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get kdenlive
+serial ./sh -c "echo kdenlive-in-$M; ls /usr/share/applications | grep -i kdenlive"
+until 900 kdenlive-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.kde.kdenlive.desktop > /dev/justos/open"
+wait 30
+shot kdenlive
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get calibre
+serial ./sh -c "echo calibre-in-$M; ls /usr/share/applications | grep -i calibre"
+until 900 calibre-in-ok
+serial ./sh -c "echo open /usr/share/applications/calibre-gui.desktop > /dev/justos/open"
+wait 30
+shot calibre
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get libreoffice-calc
+serial ./sh -c "echo libreoffice-calc-in-$M; ls /usr/share/applications | grep -i libreoffice"
+until 900 libreoffice-calc-in-ok
+serial ./sh -c "echo open /usr/share/applications/libreoffice-calc.desktop > /dev/justos/open"
+wait 30
+shot libreoffice-calc
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get putty
+serial ./sh -c "echo putty-in-$M; ls /usr/share/applications | grep -i putty"
+until 900 putty-in-ok
+serial ./sh -c "echo open /usr/share/applications/putty.desktop > /dev/justos/open"
+wait 30
+shot putty
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get wireshark
+serial ./sh -c "echo wireshark-in-$M; ls /usr/share/applications | grep -i wireshark"
+until 900 wireshark-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.wireshark.Wireshark.desktop > /dev/justos/open"
+wait 30
+shot wireshark
+key meta_l-q
+wait 3
+key ret
+wait 2

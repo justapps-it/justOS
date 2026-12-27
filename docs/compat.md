@@ -332,13 +332,21 @@ usa il dizionario di `hunspell-it` (`/usr/share/hunspell`, dove lo cerca il
 Firefox di Debian); `dictionaries-common`, che lo registrerebbe per altri
 programmi con script Perl, resta fuori (`LINUX_SKIP`).
 
-Ai siti Firefox si presenta come Firefox su Windows 10 a 64 bit
-(`general.useragent.override`, `general.platform.override` e
-`general.oscpu.override` in `/etc/firefox-esr/justos.js`): le pagine di
-download propongono così la versione per Windows di programmi, driver e
-giochi, che qui gira con Wine, invece di quella per Linux, che di rado si
-installa. Il numero di versione nella stringa segue quello di Firefox (140)
-e va cambiato con lui.
+Ai siti Firefox si presenta per quello che è, Firefox su Linux: le pagine
+di download propongono così la versione per Linux di un programma (un
+`.deb` o un'AppImage si aprono con un doppio clic), e quella per Windows,
+che qui gira con Wine, quando c'è solo quella.
+
+Lo stesso vale per gli installatori di Windows già scaricati
+(`gui/apps/linuxver.rs`): aprendo quello di un programma che il Negozio ha
+per Linux (`gimp-3.0.4-setup.exe`), justOS lo dice, installa quella per
+Linux e la apre; se c'è già, la apre subito. Riaprendo lo stesso file parte
+l'installatore di Windows, e così pure se quella per Linux non si è potuta
+installare. Il programma si riconosce dal nome del file; il campo
+`"windows"` del catalogo aggiunge i nomi diversi da quello del programma.
+Se il nome nel catalogo porta un numero («MuseScore 3»), deve essere anche
+quello dell'installatore: una versione nuova per Windows non lascia il
+posto a una vecchia per Linux.
 
 Alla chiusura Firefox ferma il thread che raccoglie i rapporti della sandbox
 (`SandboxReporter`): fa `shutdown(SHUT_RD)` sul socket `AF_UNIX` seqpacket

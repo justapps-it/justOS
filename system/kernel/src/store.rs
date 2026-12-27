@@ -350,6 +350,9 @@ pub struct CatalogApp {
     /// Android Translation Layer, which opens .apk files): no `.desktop`
     /// file, so the launcher does not list it.
     pub runtime: bool,
+    /// How its Windows installers are called, when not after its name
+    /// ("tsetup" is Telegram's): opening one installs this instead.
+    pub windows: Vec<String>,
     /// For a justScript app: the folder of its repository with the project
     /// (`Arc.toml`, `src/main.as`); "justos" when not said.
     pub folder: String,
@@ -395,6 +398,7 @@ fn parse_catalog(v: &Value) -> Vec<CatalogApp> {
                 tree: a.get("tree").str().to_string(),
                 version: a.get("version").str().to_string(),
                 runtime: a.get("runtime").as_bool().unwrap_or(false),
+                windows: a.get("windows").as_array().iter().filter_map(|t| t.as_str().map(String::from)).collect(),
                 folder: a.get("folder").as_str().unwrap_or(SCRIPT_FOLDER).trim_matches('/').to_string(),
                 screenshots: a.get("screenshots").as_array().iter().filter_map(|t| t.as_str().map(String::from)).collect(),
                 news: a.get("news").str().to_string(),

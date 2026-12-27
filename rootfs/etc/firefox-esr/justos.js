@@ -8,16 +8,9 @@ pref("browser.download.useDownloadDir", true);
 pref("browser.download.folderList", 2);
 pref("browser.download.dir", "/home/Scaricati");
 
-// Websites see a Windows PC: download pages (programs, drivers, games)
-// then offer their Windows version, which runs here with Wine, instead of
-// a Linux one that would rarely install. The version in it must follow
-// Firefox's own (rootfs/../LINUX_PKGS: firefox-esr 140), so that sites
-// that check it keep working; scripts see the same through
-// navigator.platform and navigator.oscpu.
-pref("general.useragent.override", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0");
-pref("general.platform.override", "Win32");
-pref("general.oscpu.override", "Windows NT 10.0; Win64; x64");
-pref("general.appversion.override", "5.0 (Windows)");
+// Websites see what this is, Firefox on Linux (its own user agent, no
+// override): download pages then offer their Linux version, and the Windows
+// one, which runs here too, when that is all there is.
 
 // Less memory (justOS runs on computers with little of it): no web
 // content processes started ahead of time (Firefox keeps three waiting,
