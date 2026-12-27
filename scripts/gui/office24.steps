@@ -1,0 +1,58 @@
+# Microsoft 365's web installer to its end, then Word: what its window
+# shows, and what it says when it does not come.
+# download office.exe https://c2rsetup.officeapps.live.com/c2r/download.aspx?ProductreleaseID=O365ProPlusRetail&platform=x64&language=it-it&version=O16GA
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme+all
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\office.exe' 2>&1 | head -c 16000000000 > /home/all.log" &
+wait 300
+serial cd sys:/usr/bin
+serial ./sh -c "n=0; while [ ! -f '/home/.wine/drive_c/Program Files/Microsoft Office/root/Office16/WINWORD.EXE' ] && [ $n -lt 220 ]; do sleep 15; n=$((n+1)); done; echo office-files-$(echo ready)"
+serial cd sys:/usr/lib/wine
+until 3500 office-files-ready
+serial cd sys:/usr/bin
+serial ./sh -c "p=0; k=0; n=0; while [ $k -lt 4 ] && [ $n -lt 90 ]; do sleep 60; c=$(du -s '/home/.wine/drive_c/Program Files/Microsoft Office' | cut -f1); if [ $c = $p ]; then k=$((k+1)); else k=0; fi; p=$c; n=$((n+1)); done; echo office-$(echo settled) $c"
+serial cd sys:/usr/lib/wine
+until 5500 office-settled
+wait 120
+shot office-installed
+click 552 452
+wait 60
+shot office-closed
+serial cd sys:/usr/bin
+serial export WINEDEBUG=err+all,fixme+all,warn+module,warn+combase,trace+process,trace+seh
+serial ./sh -c "cd /usr/lib/wine; ./wine64 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE' 2>&1 | head -c 8000000000 > /home/word.log; echo word-$(echo exit)" &
+wait 90
+shot word1
+wait 90
+shot word2
+wait 180
+shot word3
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 20
+serial cd sys:/usr/bin
+serial ./sh -c "ls -l /home/word.log; echo started; grep -a 'trace:process:CreateProcessInternalW' /home/word.log | cut -c1-260 | tail -n 30"
+wait 10
+serial ./sh -c "echo missing; grep -a -E 'import_dll|not found|Failed to find library|unimplemented|could not load|entry point|err:' /home/word.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-230 | sort | uniq -c | sort -rn | head -n 100"
+wait 10
+serial ./sh -c "echo faults; grep -a -E 'dispatch_exception code|unhandled|FailFast' /home/word.log | grep -v 406d1388 | cut -c1-200 | tail -n 60"
+wait 10
+serial ./sh -c "echo stubs; grep -a 'fixme:' /home/word.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 150"
+wait 10
+serial ./sh -c "echo rest; grep -a -v -E 'warn:module|trace:' /home/word.log | sed 's/fixme/fxm/' | cut -c1-230 | tail -n 150"
+wait 10
+serial ./sh -c "echo wlogs; find /home/.wine/drive_c/users -name '*.log' -size +0 -mmin -12 | while read f; do echo file-$f; tr -d '\000' < $f | grep -a -i -E 'unexpected|error|fail' | cut -c1-500 | tail -n 25; done"
+wait 20
+shot word4
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
