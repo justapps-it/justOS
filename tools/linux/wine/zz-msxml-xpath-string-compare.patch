@@ -1,0 +1,105 @@
+zz-msxml-xpath-string-compare
+
+XPath expressions know ms:string-compare(), which Office asks its
+virtual file system's metadata with. Functions with a prefix were taken
+for the names of elements, and a minus sign evaluated the expression's
+first step once more, so that "x = -1" was never true.
+
+diff --git a/dlls/msxml3/xpath.c b/dlls/msxml3/xpath.c
+index 79ae20e..dfce371 100644
+--- a/dlls/msxml3/xpath.c
++++ b/dlls/msxml3/xpath.c
+@@ -792,6 +792,7 @@ static void xpath_push_unary_step(struct xpath_parser_context *ctxt, enum xpath_
+ 
+     step->op = op;
+     step->ch1 = ch;
++    step->ch2 = -1;
+     step->value = value;
+     step->value2 = value2;
+ }
+@@ -1761,6 +1762,14 @@ static WCHAR * xpath_scan_name(struct xpath_parser_context *ctxt)
+    }
+    while (xml_is_ncnamechar(ctxt->cur[len]));
+ 
++   /* A prefixed name, but not an axis. */
++   if (ctxt->cur[len] == ':' && xml_is_ncname_startchar(ctxt->cur[len + 1]))
++   {
++       ++len;
++       while (xml_is_ncnamechar(ctxt->cur[len]))
++           ++len;
++   }
++
+    return xpath_strndup(ctxt, start, len);
+ }
+ 
+@@ -7717,6 +7726,62 @@ static void xslpattern_builtin_node_name(struct xpath_parser_context *ctxt, int
+     }
+ }
+ 
++/* ms:string-compare(x, y[, language[, options]]): -1, 0 or 1. "i" compares
++   without case, "u" sorts upper case first. */
++static void xpath_msxsl_string_compare(struct xpath_parser_context *ctxt, int nargs)
++{
++    struct xpath_object *args[4] = { 0 };
++    const WCHAR *locale = LOCALE_NAME_USER_DEFAULT;
++    const WCHAR *x, *y;
++    bool upper_first = false;
++    DWORD flags = 0;
++    int i, ret;
++
++    if (nargs < 2 || nargs > 4)
++    {
++        xpath_parser_context_set_error(ctxt, XPATH_INVALID_ARITY);
++        return;
++    }
++
++    for (i = nargs - 1; i >= 0; --i)
++    {
++        xpath_arg_cast_to_string(ctxt);
++        args[i] = xpath_pop_value(ctxt);
++        if (!args[i] || args[i]->type != _XPATH_STRING)
++        {
++            for (; i < nargs; ++i)
++                xpath_object_release(ctxt->context, args[i]);
++            xpath_parser_context_set_error(ctxt, XPATH_INVALID_TYPE);
++            return;
++        }
++    }
++
++    if (nargs > 2 && *args[2]->stringval)
++        locale = args[2]->stringval;
++    if (nargs > 3)
++    {
++        if (wcschr(args[3]->stringval, 'i'))
++            flags |= NORM_IGNORECASE;
++        upper_first = !!wcschr(args[3]->stringval, 'u');
++    }
++
++    x = args[0]->stringval;
++    y = args[1]->stringval;
++    ret = CompareStringEx(locale, flags, x, -1, y, -1, NULL, NULL, 0);
++    if (!ret && locale != LOCALE_NAME_USER_DEFAULT)
++    {
++        WARN("Unknown language %s.\n", debugstr_w(locale));
++        ret = CompareStringEx(LOCALE_NAME_USER_DEFAULT, flags, x, -1, y, -1, NULL, NULL, 0);
++    }
++    if (upper_first && !(flags & NORM_IGNORECASE) && ret != CSTR_EQUAL
++            && CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, x, -1, y, -1, NULL, NULL, 0) == CSTR_EQUAL)
++        ret = ret == CSTR_LESS_THAN ? CSTR_GREATER_THAN : CSTR_LESS_THAN;
++
++    xpath_push_value(ctxt, xpath_new_number(ctxt, ret - CSTR_EQUAL));
++    for (i = 0; i < nargs; ++i)
++        xpath_object_release(ctxt->context, args[i]);
++}
++
+ static void xpath_register_xpath_functions(struct xpath_context *ctxt)
+ {
+     xpath_register_func(ctxt, L"boolean", xpath_builtin_boolean);
+@@ -7746,6 +7811,7 @@ static void xpath_register_xpath_functions(struct xpath_context *ctxt)
+     xpath_register_func(ctxt, L"sum", xpath_builtin_sum);
+     xpath_register_func(ctxt, L"true", xpath_builtin_true);
+     xpath_register_func(ctxt, L"translate", xpath_builtin_translate);
++    xpath_register_func_uri(ctxt, L"string-compare", L"urn:schemas-microsoft-com:xslt", xpath_msxsl_string_compare);
+ }
+ 
+ static void xpath_register_xslpattern_functions(struct xpath_context *ctxt)
