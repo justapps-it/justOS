@@ -1,0 +1,378 @@
+zz-wintypes-api-information
+
+ApiInformation answers whether a type, a method or a property is there
+instead of failing: a program asks before it uses what an older Windows
+lacks. Apple Music asks for its own debugging page and ended on the
+error.
+
+diff --git a/dlls/wintypes/main.c b/dlls/wintypes/main.c
+index 3bed8d0..b3effeb 100644
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -29,6 +29,7 @@ static const struct
+ }
+ present_contracts[] =
+ {
++    { L"Windows.Foundation.FoundationContract", 4, },
+     { L"Windows.Foundation.UniversalApiContract", 10, },
+ };
+ 
+@@ -143,15 +144,40 @@ static const struct IActivationFactoryVtbl api_information_statics_factory_vtbl
+ 
+ DEFINE_IINSPECTABLE(api_information_statics, IApiInformationStatics, struct api_information_statics, IActivationFactory_iface)
+ 
++/* There is no metadata to look in: a type is present when it is a class
++   that can be activated, or a contract. A program asks before it uses what an older
++   Windows lacks, so the answer has to be one and not an error. */
++static BOOLEAN is_type_registered( HSTRING name )
++{
++    static const WCHAR classes[] = L"Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\";
++    const WCHAR *str;
++    UINT32 len;
++    WCHAR *path;
++    LSTATUS ret;
++    HKEY key;
++
++    str = WindowsGetStringRawBuffer( name, &len );
++    if (!len || wcschr( str, '\\' )) return FALSE;
++    if (!(path = malloc( sizeof(classes) + len * sizeof(WCHAR) ))) return FALSE;
++    wcscpy( path, classes );
++    wcscat( path, str );
++    ret = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key );
++    free( path );
++    if (ret) return FALSE;
++    RegCloseKey( key );
++    return TRUE;
++}
++
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsTypePresent(
+         IApiInformationStatics *iface, HSTRING type_name, BOOLEAN *value)
+ {
+-    FIXME("iface %p, type_name %s, value %p stub!\n", iface, debugstr_hstring(type_name), value);
++    TRACE("iface %p, type_name %s, value %p.\n", iface, debugstr_hstring(type_name), value);
+ 
+-    if (!type_name)
++    if (!type_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    *value = is_api_contract_present(type_name, 0) || is_type_registered(type_name);
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresent(
+@@ -160,7 +186,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresent(
+     FIXME("iface %p, type_name %s, method_name %s, value %p stub!\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(method_name), value);
+ 
+-    if (!type_name)
++    if (!type_name || !value)
+         return E_INVALIDARG;
+ 
+     *value = FALSE;
+@@ -175,10 +201,11 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsMethodPresentWithArit
+             iface, debugstr_hstring(type_name), debugstr_hstring(method_name),
+             input_parameter_count, value);
+ 
+-    if (!type_name)
++    if (!type_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEventPresent(
+@@ -187,10 +214,11 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEventPresent(
+     FIXME("iface %p, type_name %s, event_name %s, value %p stub!\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(event_name), value);
+ 
+-    if (!type_name)
++    if (!type_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsPropertyPresent(
+@@ -199,10 +227,11 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsPropertyPresent(
+     FIXME("iface %p, type_name %s, property_name %s, value %p stub!\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
+ 
+-    if (!type_name)
++    if (!type_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsReadOnlyPropertyPresent(
+@@ -212,10 +241,11 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsReadOnlyPropertyPrese
+     FIXME("iface %p, type_name %s, property_name %s, value %p stub!\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
+ 
+-    if (!type_name)
++    if (!type_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsWriteablePropertyPresent(
+@@ -224,10 +254,11 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsWriteablePropertyPres
+     FIXME("iface %p, type_name %s, property_name %s, value %p stub!\n", iface,
+             debugstr_hstring(type_name), debugstr_hstring(property_name), value);
+ 
+-    if (!type_name)
++    if (!type_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEnumNamedValuePresent(
+@@ -236,10 +267,11 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsEnumNamedValuePresent
+     FIXME("iface %p, enum_type_name %s, value_name %s, value %p stub!\n", iface,
+             debugstr_hstring(enum_type_name), debugstr_hstring(value_name), value);
+ 
+-    if (!enum_type_name)
++    if (!enum_type_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    *value = FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByMajor(
+@@ -248,7 +280,7 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByM
+     FIXME("iface %p, contract_name %s, major_version %u, value %p semi-stub.\n", iface,
+             debugstr_hstring(contract_name), major_version, value);
+ 
+-    if (!contract_name)
++    if (!contract_name || !value)
+         return E_INVALIDARG;
+ 
+     *value = is_api_contract_present( contract_name, major_version );
+@@ -259,13 +291,16 @@ static HRESULT STDMETHODCALLTYPE api_information_statics_IsApiContractPresentByM
+         IApiInformationStatics *iface, HSTRING contract_name, UINT16 major_version,
+         UINT16 minor_version, BOOLEAN *value)
+ {
+-    FIXME("iface %p, contract_name %s, major_version %u, minor_version %u, value %p stub!\n", iface,
++    FIXME("iface %p, contract_name %s, major_version %u, minor_version %u, value %p semi-stub.\n", iface,
+             debugstr_hstring(contract_name), major_version, minor_version, value);
+ 
+-    if (!contract_name)
++    if (!contract_name || !value)
+         return E_INVALIDARG;
+ 
+-    return E_NOTIMPL;
++    /* Every version Windows has had is a .0 one. */
++    *value = is_api_contract_present( contract_name, major_version )
++            && (!minor_version || is_api_contract_present( contract_name, major_version + 1 ));
++    return S_OK;
+ }
+ 
+ static const struct IApiInformationStaticsVtbl api_information_statics_vtbl =
+diff --git a/dlls/wintypes/tests/wintypes.c b/dlls/wintypes/tests/wintypes.c
+index 66a6567..92cc4d5 100644
+--- a/dlls/wintypes/tests/wintypes.c
++++ b/dlls/wintypes/tests/wintypes.c
+@@ -518,9 +518,7 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsTypePresent(statics, str, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsTypePresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == TRUE, "IsTypePresent returned FALSE.\n");
+ 
+     WindowsDeleteString(str);
+@@ -558,23 +556,17 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsMethodPresentWithArity(statics, str, NULL, 1, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsMethodPresentWithArity failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsMethodPresentWithArity returned FALSE.\n");
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsMethodPresentWithArity(statics, str, str2, 0, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsMethodPresentWithArity failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsMethodPresentWithArity returned FALSE.\n");
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsMethodPresentWithArity(statics, str, str2, 2, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsMethodPresentWithArity failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsMethodPresentWithArity returned FALSE.\n");
+ 
+     if (0) /* Crash on Windows */
+@@ -585,7 +577,6 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsMethodPresentWithArity(statics, str, str2, 1, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsMethodPresentWithArity failed, hr %#lx.\n", hr);
+     todo_wine
+     ok(ret == TRUE, "IsMethodPresentWithArity returned FALSE.\n");
+@@ -605,9 +596,7 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsEventPresent(statics, str, NULL, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsEventPresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsEventPresent returned FALSE.\n");
+ 
+     if (0) /* Crash on Windows */
+@@ -618,7 +607,6 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsEventPresent(statics, str, str2, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsEventPresent failed, hr %#lx.\n", hr);
+     todo_wine
+     ok(ret == TRUE, "IsEventPresent returned FALSE.\n");
+@@ -638,9 +626,7 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsPropertyPresent(statics, str, NULL, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsPropertyPresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsPropertyPresent returned TRUE.\n");
+ 
+     if (0) /* Crash on Windows */
+@@ -651,7 +637,6 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsPropertyPresent(statics, str, str2, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsPropertyPresent failed, hr %#lx.\n", hr);
+     todo_wine
+     ok(ret == TRUE, "IsPropertyPresent returned FALSE.\n");
+@@ -671,9 +656,7 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsReadOnlyPropertyPresent(statics, str, NULL, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsReadOnlyPropertyPresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsReadOnlyPropertyPresent returned TRUE.\n");
+ 
+     if (0) /* Crash on Windows */
+@@ -684,9 +667,7 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsReadOnlyPropertyPresent(statics, str, str2, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsReadOnlyPropertyPresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsReadOnlyPropertyPresent returned TRUE.\n");
+ 
+     WindowsDeleteString(str2);
+@@ -704,9 +685,7 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsWriteablePropertyPresent(statics, str, NULL, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsWriteablePropertyPresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsWriteablePropertyPresent returned TRUE.\n");
+ 
+     if (0) /* Crash on Windows */
+@@ -717,7 +696,6 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsWriteablePropertyPresent(statics, str, str2, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsWriteablePropertyPresent failed, hr %#lx.\n", hr);
+     todo_wine
+     ok(ret == TRUE || broken(ret == FALSE) /* Win10 1507 */,
+@@ -738,9 +716,7 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsEnumNamedValuePresent(statics, str, NULL, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsEnumNamedValuePresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsEnumNamedValuePresent returned TRUE.\n");
+ 
+     if (0) /* Crash on Windows */
+@@ -751,16 +727,13 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsEnumNamedValuePresent(statics, str, str2, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsEnumNamedValuePresent failed, hr %#lx.\n", hr);
+     todo_wine
+     ok(ret == TRUE, "IsEnumNamedValuePresent returned FALSE.\n");
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsEnumNamedValuePresent(statics, str, str, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsEnumNamedValuePresent failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsEnumNamedValuePresent returned TRUE.\n");
+ 
+     WindowsDeleteString(str2);
+@@ -783,13 +756,11 @@ static void test_IApiInformationStatics(void)
+     ret = FALSE;
+     hr = IApiInformationStatics_IsApiContractPresentByMajor(statics, str, 1, &ret);
+     ok(hr == S_OK, "IsApiContractPresentByMajor failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == TRUE, "IsApiContractPresentByMajor returned FALSE.\n");
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsApiContractPresentByMajor(statics, str, 0, &ret);
+     ok(hr == S_OK, "IsApiContractPresentByMajor failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == TRUE, "IsApiContractPresentByMajor returned FALSE.\n");
+ 
+     ret = TRUE;
+@@ -815,31 +786,23 @@ static void test_IApiInformationStatics(void)
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsApiContractPresentByMajorAndMinor(statics, str, 1, 0, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsApiContractPresentByMajorAndMinor failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == TRUE, "IsApiContractPresentByMajorAndMinor returned FALSE.\n");
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsApiContractPresentByMajorAndMinor(statics, str, 0, 999, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsApiContractPresentByMajorAndMinor failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == TRUE, "IsApiContractPresentByMajorAndMinor returned FALSE.\n");
+ 
+     ret = FALSE;
+     hr = IApiInformationStatics_IsApiContractPresentByMajorAndMinor(statics, str, 1, 999, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsApiContractPresentByMajorAndMinor failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == TRUE || broken(ret == FALSE) /* Win10 1507 */,
+             "IsApiContractPresentByMajorAndMinor returned FALSE.\n");
+ 
+     ret = TRUE;
+     hr = IApiInformationStatics_IsApiContractPresentByMajorAndMinor(statics, str, 999, 999, &ret);
+-    todo_wine
+     ok(hr == S_OK, "IsApiContractPresentByMajorAndMinor failed, hr %#lx.\n", hr);
+-    todo_wine
+     ok(ret == FALSE, "IsApiContractPresentByMajorAndMinor returned TRUE.\n");
+ 
+     WindowsDeleteString(str);
