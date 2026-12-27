@@ -22,6 +22,8 @@ wait 100
 shot windows2
 key meta_l-q
 wait 3
+# The Windows program ran in the terminal, in its own folder.
+serial cd sys:/usr/bin
 serial ./sh -c "cp /home/geany-2.1_setup.exe /home/geany-2.2_setup.exe; echo open /home/geany-2.2_setup.exe > /dev/justos/open"
 wait 12
 shot there
