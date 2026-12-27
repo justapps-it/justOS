@@ -5,7 +5,7 @@
 # download geany-2.1_setup.exe cc:scripts/gui/src/menus.c
 serial cd sys:/usr/bin
 serial export M=ok
-serial ./sh -c "echo '<body style=font-size:30px><script>document.write(navigator.userAgent+\"<br>\"+navigator.platform+\"<br>\"+navigator.oscpu)</script>' > /home/os.html"
+serial ./sh -c "echo '<body style=font-size:30px><script>document.write(navigator.userAgent);document.write(String(/ - /));document.write(navigator.platform)</script>' > /home/os.html"
 serial ./sh -c "echo open /home/geany-2.1_setup.exe > /dev/justos/open"
 wait 4
 shot installs
