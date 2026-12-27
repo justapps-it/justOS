@@ -1,0 +1,343 @@
+zz-sppc-installed-products
+
+sppc keeps the licenses Office's integrator installs and tells which products
+they are for: installed, never licensed, as no licensing service activates
+them here. With no product at all Word took its installation for broken
+instead of asking for an account.
+
+diff --git a/dlls/sppc/Makefile.in b/dlls/sppc/Makefile.in
+index e9209fe..66a3e4f 100644
+--- a/dlls/sppc/Makefile.in
++++ b/dlls/sppc/Makefile.in
+@@ -1,5 +1,6 @@
+ EXTRADEFS = -D_SLC_
+ MODULE    = sppc.dll
++IMPORTS   = advapi32
+ 
+ EXTRADLLFLAGS = -Wb,--prefer-native
+ 
+diff --git a/dlls/sppc/sppc.c b/dlls/sppc/sppc.c
+index 66bb756..ccc96ce 100644
+--- a/dlls/sppc/sppc.c
++++ b/dlls/sppc/sppc.c
+@@ -23,29 +23,16 @@
+ #include "ntstatus.h"
+ #include "windef.h"
+ #include "winbase.h"
++#include "winnls.h"
+ #include "winternl.h"
+ #include "wine/debug.h"
+ 
+ #include "slpublic.h"
+ #include "slerror.h"
++#include "winreg.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(slc);
+ 
+-HRESULT WINAPI SLGetLicensingStatusInformation(HSLC handle, const SLID *app, const SLID *product,
+-                                               LPCWSTR name, UINT *count, SL_LICENSING_STATUS **status)
+-{
+-    FIXME("(%p %s %s %s %p %p) stub\n", handle, wine_dbgstr_guid(app), wine_dbgstr_guid(product),
+-          debugstr_w(name), count, status );
+-
+-    /* No licensing service holds licenses: the answer is an empty list, not
+-     * an error, which Office takes for a broken licensing platform. */
+-    if (!handle || !count || !status)
+-        return E_INVALIDARG;
+-    *count = 0;
+-    *status = NULL;
+-    return S_OK;
+-}
+-
+ HRESULT WINAPI SLOpen(HSLC *handle)
+ {
+     FIXME("(%p) stub\n", handle );
+@@ -75,10 +62,174 @@ HRESULT WINAPI SLPersistApplicationPolicies(const SLID *app, const SLID *product
+     return S_OK;
+ }
+ 
+-/* Office's integrator installs its licenses here, and its programs look
+- * them up. No Software Protection Platform runs, so a license is taken
+- * and forgotten: lookups find nothing, which is what Office sees on a
+- * machine where it is licensed through an account instead. */
++/* Office's integrator installs its licenses here, and its programs look them
++ * up. They are kept, with what they say of their product (an XrML document:
++ * the application, the product, its name). No Software Protection Platform
++ * checks or activates them, so no product here is ever licensed: programs
++ * are told that theirs is installed and not activated, and ask for the
++ * account or the key as they do on a fresh Windows. */
++
++static const WCHAR licenses_key[] = L"Software\\Wine\\SoftwareLicensing\\Licenses";
++static const WCHAR hex_digits[] = L"0123456789ABCDEF";
++
++static void guid_to_string(const GUID *id, WCHAR *str)
++{
++    swprintf(str, 39, L"{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", id->Data1, id->Data2, id->Data3,
++             id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3], id->Data4[4], id->Data4[5], id->Data4[6], id->Data4[7]);
++}
++
++/* "{0ff1ce15-a989-...}", with or without the braces. */
++static BOOL guid_from_string(const WCHAR *str, GUID *id)
++{
++    static const BYTE order[] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
++    unsigned int i, digits = 0;
++    BYTE *bytes = (BYTE *)id;
++
++    for (i = 0; str[i] && digits < 32; i++)
++    {
++        const WCHAR *digit;
++
++        if (str[i] == '{' || str[i] == '-') continue;
++        if (!(digit = wcschr(hex_digits, towupper(str[i])))) return FALSE;
++        if (digits & 1) bytes[order[digits / 2]] |= digit - hex_digits;
++        else bytes[order[digits / 2]] = (digit - hex_digits) << 4;
++        digits++;
++    }
++    return digits == 32;
++}
++
++static const char *find_bytes(const char *start, const char *end, const char *str)
++{
++    size_t len = strlen(str);
++
++    for (; end - start >= len; start++) if (!memcmp(start, str, len)) return start;
++    return NULL;
++}
++
++/* A text of the license's list: <tm:infoStr name="productName">...</tm:infoStr>. */
++static WCHAR *license_text(UINT size, const BYTE *blob, const WCHAR *name)
++{
++    const char *start = (const char *)blob, *end = start + size, *close;
++    char tag[128];
++    WCHAR *ret;
++    int len;
++
++    if (wcslen(name) > 64) return NULL;
++    sprintf(tag, " name=\"%ls\"", name);
++    if (!(start = find_bytes(start, end, tag))) return NULL;
++    if (!(start = find_bytes(start, end, ">"))) return NULL;
++    start++;
++    if (!(close = find_bytes(start, end, "<"))) return NULL;
++    len = MultiByteToWideChar(CP_UTF8, 0, start, close - start, NULL, 0);
++    if (!(ret = LocalAlloc(LMEM_ZEROINIT, (len + 1) * sizeof(WCHAR)))) return NULL;
++    MultiByteToWideChar(CP_UTF8, 0, start, close - start, ret, len);
++    return ret;
++}
++
++static BOOL license_guid(UINT size, const BYTE *blob, const WCHAR *name, GUID *id)
++{
++    WCHAR *text = license_text(size, blob, name);
++    BOOL ret = text && guid_from_string(text, id);
++
++    LocalFree(text);
++    return ret;
++}
++
++/* The next installed license; to be freed with LocalFree. */
++static BYTE *next_license(HKEY key, DWORD *index, UINT *size, SLID *id)
++{
++    WCHAR name[64];
++    BYTE *blob;
++    DWORD len, type, bytes;
++
++    for (;;)
++    {
++        len = ARRAY_SIZE(name);
++        bytes = 0;
++        if (RegEnumValueW(key, *index, name, &len, NULL, &type, NULL, &bytes)) return NULL;
++        ++*index;
++        if (type != REG_BINARY || !bytes || !guid_from_string(name, id)) continue;
++        if (!(blob = LocalAlloc(LMEM_FIXED, bytes))) return NULL;
++        if (!RegQueryValueExW(key, name, NULL, NULL, blob, &bytes))
++        {
++            *size = bytes;
++            return blob;
++        }
++        LocalFree(blob);
++    }
++}
++
++/* The products of the installed licenses, of one application or product when
++ * asked. *ids is freed with LocalFree. */
++static HRESULT list_products(const SLID *app, const SLID *product, UINT *count, SLID **ids)
++{
++    SLID *list = NULL, *grown, id, sku, owner;
++    DWORD index = 0;
++    UINT size, i, n = 0;
++    HRESULT hr = S_OK;
++    BYTE *blob;
++    HKEY key;
++
++    *count = 0;
++    *ids = NULL;
++    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, licenses_key, 0, KEY_READ | KEY_WOW64_64KEY, &key)) return S_OK;
++    while ((blob = next_license(key, &index, &size, &id)))
++    {
++        BOOL match = license_guid(size, blob, L"productSkuId", &sku)
++                && (!product || IsEqualGUID(product, &sku))
++                && (!app || (license_guid(size, blob, L"applicationId", &owner) && IsEqualGUID(app, &owner)));
++
++        LocalFree(blob);
++        for (i = 0; match && i < n; i++) if (IsEqualGUID(&list[i], &sku)) match = FALSE;
++        if (!match) continue;
++        grown = list ? LocalReAlloc(list, (n + 1) * sizeof(*list), LMEM_MOVEABLE) : LocalAlloc(LMEM_FIXED, sizeof(*list));
++        if (!grown)
++        {
++            LocalFree(list);
++            list = NULL;
++            n = 0;
++            hr = E_OUTOFMEMORY;
++            break;
++        }
++        list = grown;
++        list[n++] = sku;
++    }
++    RegCloseKey(key);
++    *count = n;
++    *ids = list;
++    return hr;
++}
++
++HRESULT WINAPI SLGetLicensingStatusInformation(HSLC handle, const SLID *app, const SLID *product,
++                                               LPCWSTR name, UINT *count, SL_LICENSING_STATUS **status)
++{
++    SLID *ids;
++    HRESULT hr;
++    UINT i;
++
++    TRACE("(%p %s %s %s %p %p)\n", handle, wine_dbgstr_guid(app), wine_dbgstr_guid(product),
++          debugstr_w(name), count, status );
++
++    if (!handle || !count || !status)
++        return E_INVALIDARG;
++    *status = NULL;
++    if (FAILED(hr = list_products(app, product, count, &ids)) || !*count)
++        return hr;
++    if (!(*status = LocalAlloc(LMEM_ZEROINIT, *count * sizeof(**status))))
++    {
++        *count = 0;
++        LocalFree(ids);
++        return E_OUTOFMEMORY;
++    }
++    for (i = 0; i < *count; i++)
++    {
++        (*status)[i].SkuId = ids[i];
++        (*status)[i].eStatus = SL_LICENSING_STATUS_UNLICENSED;
++        (*status)[i].hrReason = SL_E_PKEY_NOT_INSTALLED;
++    }
++    LocalFree(ids);
++    return S_OK;
++}
+ 
+ static void license_file_id(UINT size, const BYTE *blob, SLID *id)
+ {
+@@ -106,16 +257,32 @@ HRESULT WINAPI SLGetLicenseFileId(HSLC handle, UINT size, const BYTE *blob, SLID
+ 
+ HRESULT WINAPI SLInstallLicense(HSLC handle, UINT size, const BYTE *blob, SLID *id)
+ {
+-    FIXME("(%p %u %p %p) semi-stub\n", handle, size, blob, id);
++    WCHAR name[39];
++    HRESULT hr;
++    LSTATUS ret;
++    HKEY key;
++
++    TRACE("(%p %u %p %p)\n", handle, size, blob, id);
+ 
+-    return SLGetLicenseFileId(handle, size, blob, id);
++    if (FAILED(hr = SLGetLicenseFileId(handle, size, blob, id))) return hr;
++    guid_to_string(id, name);
++    ret = RegCreateKeyExW(HKEY_LOCAL_MACHINE, licenses_key, 0, NULL, 0, KEY_WRITE | KEY_WOW64_64KEY, NULL, &key, NULL);
++    if (ret) return HRESULT_FROM_WIN32(ret);
++    ret = RegSetValueExW(key, name, 0, REG_BINARY, blob, size);
++    RegCloseKey(key);
++    return HRESULT_FROM_WIN32(ret);
+ }
+ 
+ HRESULT WINAPI SLUninstallLicense(HSLC handle, const SLID *id)
+ {
+-    FIXME("(%p %s) semi-stub\n", handle, wine_dbgstr_guid(id));
++    WCHAR name[39];
+ 
+-    return handle && id ? S_OK : E_INVALIDARG;
++    TRACE("(%p %s)\n", handle, wine_dbgstr_guid(id));
++
++    if (!handle || !id) return E_INVALIDARG;
++    guid_to_string(id, name);
++    RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, licenses_key, name);
++    return S_OK;
+ }
+ 
+ HRESULT WINAPI SLInstallProofOfPurchase(HSLC handle, const WCHAR *algorithm, const WCHAR *key,
+@@ -146,13 +313,23 @@ HRESULT WINAPI SLSetCurrentProductKey(HSLC handle, const SLID *sku, const SLID *
+ HRESULT WINAPI SLGetSLIDList(HSLC handle, UINT query_type, const SLID *query, UINT return_type,
+                              UINT *count, SLID **ids)
+ {
+-    FIXME("(%p %u %s %u %p %p) stub\n", handle, query_type, wine_dbgstr_guid(query), return_type, count, ids);
++    enum { ID_APPLICATION, ID_PRODUCT_SKU, ID_LICENSE_FILE, ID_LICENSE, ID_PKEY, ID_ALL_LICENSES, ID_ALL_LICENSE_FILES };
++    HRESULT hr;
++
++    TRACE("(%p %u %s %u %p %p)\n", handle, query_type, wine_dbgstr_guid(query), return_type, count, ids);
+ 
+     if (!handle || !count || !ids)
+         return E_INVALIDARG;
+     *count = 0;
+     *ids = NULL;
+-    return SL_E_VALUE_NOT_FOUND;
++    if (return_type == ID_PRODUCT_SKU && (query_type == ID_APPLICATION || query_type == ID_PRODUCT_SKU))
++        hr = list_products(query_type == ID_APPLICATION ? query : NULL, query_type == ID_PRODUCT_SKU ? query : NULL, count, ids);
++    else
++    {
++        FIXME("query type %u, return type %u\n", query_type, return_type);
++        hr = S_OK;
++    }
++    return hr == S_OK && !*count ? SL_E_VALUE_NOT_FOUND : hr;
+ }
+ 
+ HRESULT WINAPI SLGetInstalledProductKeyIds(HSLC handle, const SLID *sku, UINT *count, SLID **ids)
+@@ -319,9 +496,32 @@ HRESULT WINAPI SLGetPKeyInformation(HSLC handle, const SLID *id, const WCHAR *na
+ HRESULT WINAPI SLGetProductSkuInformation(HSLC handle, const SLID *sku, const WCHAR *name,
+                                           SLDATATYPE *type, UINT *size, BYTE **value)
+ {
+-    FIXME("(%p %s %s %p %p %p) stub\n", handle, wine_dbgstr_guid(sku), debugstr_w(name), type, size, value);
++    DWORD index = 0;
++    WCHAR *text = NULL;
++    UINT len;
++    BYTE *blob;
++    SLID id, product;
++    HKEY key;
+ 
+-    return value_not_found(size, value);
++    TRACE("(%p %s %s %p %p %p)\n", handle, wine_dbgstr_guid(sku), debugstr_w(name), type, size, value);
++
++    if (!handle || !sku || !name || !size || !value)
++        return E_INVALIDARG;
++    if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, licenses_key, 0, KEY_READ | KEY_WOW64_64KEY, &key))
++    {
++        while (!text && (blob = next_license(key, &index, &len, &id)))
++        {
++            if (license_guid(len, blob, L"productSkuId", &product) && IsEqualGUID(&product, sku))
++                text = license_text(len, blob, name);
++            LocalFree(blob);
++        }
++        RegCloseKey(key);
++    }
++    if (type) *type = text ? SL_DATA_SZ : SL_DATA_NONE;
++    if (!text) return value_not_found(size, value);
++    *size = (wcslen(text) + 1) * sizeof(WCHAR);
++    *value = (BYTE *)text;
++    return S_OK;
+ }
+ 
+ HRESULT WINAPI SLGetApplicationInformation(HSLC handle, const SLID *app, const WCHAR *name,
+diff --git a/include/slerror.h b/include/slerror.h
+index 4980a96..e2e431f 100644
+--- a/include/slerror.h
++++ b/include/slerror.h
+@@ -22,6 +22,7 @@
+ #define SL_E_RIGHT_NOT_CONSUMED       0xC004F002
+ #define SL_E_VALUE_NOT_FOUND          0xC004F012
+ #define SL_E_RIGHT_NOT_GRANTED        0xC004F013
++#define SL_E_PKEY_NOT_INSTALLED       0xC004F014
+ #define SL_E_DATATYPE_MISMATCHED      0xC004F01E
+ 
+ #endif /* __WINE_SLERROR_H */
