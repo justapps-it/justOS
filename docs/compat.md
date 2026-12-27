@@ -877,9 +877,9 @@ scarica e installa Word, Excel, PowerPoint e gli altri programmi
 (`scripts/gui/office12.steps`). Word si apre, ma non riesce a verificare la
 licenza: le licenze che Office installa (`Licenses16`, file `.xrm-ms`)
 passano dal servizio licenze di Windows (SPP), che Wine non ha. `sppc`
-risponde che non ci sono licenze (`sppc-licenses.patch`,
-`sppc-licensing-status.patch`); concedere il diritto senza le loro regole fa
-chiudere Word (`scripts/gui/office13.steps`). Con l'attivazione per computer
+le conserva e risponde quali prodotti sono installati, sempre come non
+attivati (`zz-sppc-installed-products.patch`): l'attivazione resta quella di
+Microsoft, con l'account. Con l'attivazione per computer
 condivisi (`HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Configuration`,
 `SharedComputerLicensing=1`), che usa l'account invece di SPP, Word apre
 "Documento1" e la finestra "Accedi per configurare Office"
