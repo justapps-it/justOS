@@ -1,0 +1,106 @@
+zz-xweb-view
+
+appinstaller: a package that has the library of the WebView2 runtime gets the
+runtime too, from Microsoft, when it is not there. Windows comes with it, so
+packages do not ask for it, and Apple Music ends itself without it.
+
+diff --git a/programs/appinstaller/Makefile.in b/programs/appinstaller/Makefile.in
+index 4c3a41f..051b578 100644
+--- a/programs/appinstaller/Makefile.in
++++ b/programs/appinstaller/Makefile.in
+@@ -1,5 +1,5 @@
+ MODULE    = appinstaller.exe
+-IMPORTS   = $(ZLIB_PE_LIBS) uuid xmllite shell32 shlwapi ole32 user32 advapi32 bcrypt version
++IMPORTS   = $(ZLIB_PE_LIBS) uuid xmllite shell32 shlwapi ole32 user32 advapi32 bcrypt version urlmon
+ EXTRAINCL = $(ZLIB_PE_CFLAGS)
+ ENABLE_ARCHS = $(HOST_ARCH)
+ 
+diff --git a/programs/appinstaller/main.c b/programs/appinstaller/main.c
+index 6541bf0..1e9c767 100644
+--- a/programs/appinstaller/main.c
++++ b/programs/appinstaller/main.c
+@@ -37,6 +37,7 @@
+ #include "shlobj.h"
+ #include "shlwapi.h"
+ #include "bcrypt.h"
++#include "urlmon.h"
+ #include "winver.h"
+ #include "wine/debug.h"
+ 
+@@ -757,6 +758,68 @@ static void remove_others( const WCHAR *name, const WCHAR *publisher, const WCHA
+     for (i = 0; i < found.count; i++) uninstall( found.items[i] );
+ }
+ 
++/* Whether the runtime that shows web pages in programs is there: its updater
++ * writes down the version, for everybody or for this user. */
++static BOOL has_web_view(void)
++{
++    static const WCHAR machine[] = L"Software\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
++    static const WCHAR user[] = L"Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
++    WCHAR *version = get_value( HKEY_LOCAL_MACHINE, machine, L"pv" );
++    BOOL ret;
++
++    if (!version) version = get_value( HKEY_LOCAL_MACHINE, user, L"pv" );
++    if (!version) version = get_value( HKEY_CURRENT_USER, user, L"pv" );
++    ret = version && *version && wcscmp( version, L"0.0.0.0" );
++    free( version );
++    return ret;
++}
++
++static BOOL wants_web_view( const struct zip *zip )
++{
++    UINT64 i;
++
++    for (i = 0; i < zip->count; i++)
++    {
++        const WCHAR *name = file_part( zip->entries[i].name );
++        if (!wcsicmp( name, L"WebView2Loader.dll" ) || !wcsicmp( name, L"Microsoft.Web.WebView2.Core.dll" )) return TRUE;
++    }
++    return FALSE;
++}
++
++/* Windows comes with the WebView2 runtime, so packages do not bring it nor ask
++ * for it, and some end themselves without it. Microsoft's own installer of it
++ * is fetched the first time one has the library that uses it. A package is
++ * installed all the same when that does not work. */
++static void add_web_view(void)
++{
++    static const WCHAR url[] = L"https://go.microsoft.com/fwlink/?linkid=2124701"; /* the whole of it, x64 */
++    WCHAR temp[MAX_PATH], *path, *command;
++    PROCESS_INFORMATION process;
++    STARTUPINFOW startup = {.cb = sizeof(startup)};
++    DWORD code = ~0u;
++    HRESULT hr;
++
++    if (!GetTempPathW( ARRAY_SIZE(temp), temp )) return;
++    path = format( L"%swebview2-%lu.exe", temp, GetCurrentProcessId() );
++    TRACE( "fetching the web view\n" );
++    if (FAILED(hr = URLDownloadToFileW( NULL, url, path, 0, NULL ))) ERR( "cannot fetch the web view, hr %#lx\n", hr );
++    else
++    {
++        command = format( L"\"%s\" /silent /install", path );
++        if (CreateProcessW( path, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process ))
++        {
++            WaitForSingleObject( process.hProcess, INFINITE );
++            GetExitCodeProcess( process.hProcess, &code );
++            CloseHandle( process.hThread );
++            CloseHandle( process.hProcess );
++        }
++        if (code) ERR( "the installer of the web view gives %#lx\n", code );
++        free( command );
++    }
++    DeleteFileW( path );
++    free( path );
++}
++
+ static int install_package( const struct zip *zip )
+ {
+     const struct zip_entry *entry = zip_find( zip, L"AppxManifest.xml" );
+@@ -879,6 +942,7 @@ static int install_package( const struct zip *zip )
+ 
+     /* Several versions of what others are made on can be there at once. */
+     if (!m.framework) remove_others( m.name, id, full );
++    if (runs && wants_web_view( zip ) && !has_web_view()) add_web_view();
+     return DONE;
+ }
+ 
