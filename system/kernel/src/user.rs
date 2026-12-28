@@ -355,7 +355,7 @@ fn spawn_with(path: &Path, args: &str, cwd: Path, env: Vec<String>, as_user: boo
     }
 }
 
-fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>, as_user: bool) -> Result<u32, Error> {
+fn spawn_file(path: &Path, args: &str, cwd: Path, mut env: Vec<String>, as_user: bool) -> Result<u32, Error> {
     let name = path.name();
     let (app, cwd) = app_for(path, cwd);
     let mut magic = [0u8; 4];
@@ -394,6 +394,10 @@ fn spawn_file(path: &Path, args: &str, cwd: Path, env: Vec<String>, as_user: boo
     let image = fs::read_file(path).map_err(fs_error)?;
     let kind = if name.to_ascii_lowercase().ends_with(".app") { Kind::Native } else { Kind::Linux };
     let shown = if kind == Kind::Native { &name[..name.len() - 4] } else { name };
+    let bus = |v: &String| v.starts_with(crate::linux::dbus::VAR);
+    if as_user && kind == Kind::Linux && !env.iter().any(bus) && crate::linux::dbus::wanted(&image) {
+        env.extend(crate::linux::dbus::session());
+    }
     start(image, String::from(shown), args, cwd, kind, path, app, env, as_user)
 }
 

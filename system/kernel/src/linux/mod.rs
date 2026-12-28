@@ -25,6 +25,7 @@
 pub mod amdgpu;
 mod ashmem;
 mod binder;
+pub mod dbus;
 mod drm;
 mod drm_core;
 mod drm_vm;

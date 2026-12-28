@@ -1,0 +1,86 @@
+# More Linux programs from Debian, two of which (Kdenlive, Kate) end without
+# a D-Bus session bus. size=60G.
+serial cd sys:/usr/bin
+serial export M=ok
+serial deb get -y kdenlive
+serial ./sh -c "echo kdenlive-in-$M; ls /usr/share/applications | grep -i kdenlive"
+until 900 kdenlive-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i kde.kdenlive | head -n 1) > /dev/justos/open"
+wait 45
+shot kdenlive
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y kate
+serial ./sh -c "echo kate-in-$M; ls /usr/share/applications | grep -i kate"
+until 900 kate-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i kde.kate | head -n 1) > /dev/justos/open"
+wait 45
+shot kate
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y okular
+serial ./sh -c "echo okular-in-$M; ls /usr/share/applications | grep -i okular"
+until 900 okular-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i kde.okular.desktop | head -n 1) > /dev/justos/open"
+wait 45
+shot okular
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y rawtherapee
+serial ./sh -c "echo rawtherapee-in-$M; ls /usr/share/applications | grep -i rawtherapee"
+until 900 rawtherapee-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i rawtherapee | head -n 1) > /dev/justos/open"
+wait 45
+shot rawtherapee
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y telegram-desktop
+serial ./sh -c "echo telegram-desktop-in-$M; ls /usr/share/applications | grep -i telegram"
+until 900 telegram-desktop-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i telegram | head -n 1) > /dev/justos/open"
+wait 45
+shot telegram-desktop
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y pdfarranger
+serial ./sh -c "echo pdfarranger-in-$M; ls /usr/share/applications | grep -i pdfarranger"
+until 900 pdfarranger-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i pdfarranger | head -n 1) > /dev/justos/open"
+wait 45
+shot pdfarranger
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y meld
+serial ./sh -c "echo meld-in-$M; ls /usr/share/applications | grep -i meld"
+until 900 meld-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i meld | head -n 1) > /dev/justos/open"
+wait 45
+shot meld
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y scummvm
+serial ./sh -c "echo scummvm-in-$M; ls /usr/share/applications | grep -i scummvm"
+until 900 scummvm-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i scummvm | head -n 1) > /dev/justos/open"
+wait 45
+shot scummvm
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial shutdown
+wait 20
