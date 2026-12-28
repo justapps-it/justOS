@@ -1,0 +1,53 @@
+# Linux programs that did not get to their window in linuxapps5: what they say
+# when started from the terminal. size=80G.
+serial cd sys:/usr/bin
+serial export M=ok
+serial deb get -y picard
+serial ./sh -c "echo picard-in-$M"
+until 900 picard-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.musicbrainz.Picard.desktop > /dev/justos/open"
+wait 60
+shot picard
+serial cd sys:/usr/bin
+serial deb get -y mixxx
+serial ./sh -c "echo mixxx-in-$M; cat /usr/share/applications/*ixxx*.desktop | grep -i exec"
+until 900 mixxx-in-ok
+serial ./sh -c "./mixxx > /home/mx.log 2>&1; echo mixxx-ended-$M $?" &
+wait 60
+shot mixxx1
+wait 40
+shot mixxx2
+serial ./sh -c "tail -n 45 /home/mx.log | cut -c1-220; ps aux | grep -i mixxx | head -n 3"
+wait 5
+serial deb get -y hugin
+serial ./sh -c "echo hugin-in-$M"
+until 900 hugin-in-ok
+serial ./sh -c "./hugin > /home/hu.log 2>&1; echo hugin-ended-$M $?" &
+wait 60
+shot hugin1
+serial ./sh -c "tail -n 45 /home/hu.log | cut -c1-220"
+wait 5
+serial deb get -y doublecmd-qt
+serial ./sh -c "echo dc-in-$M"
+until 900 dc-in-ok
+serial ./sh -c "./doublecmd > /home/dc.log 2>&1; echo dc-ended-$M $?" &
+wait 40
+shot doublecmd
+serial ./sh -c "tail -n 45 /home/dc.log | cut -c1-220"
+wait 5
+serial deb get -y kdenlive
+serial ./sh -c "echo kdenlive-in-$M"
+until 900 kdenlive-in-ok
+serial ./sh -c "QT_LOGGING_RULES='*.debug=true;qt.*.debug=false' ./kdenlive > /home/kd.log 2>&1; echo kdenlive-ended-$M $?" &
+wait 100
+shot kdenlive1
+serial ./sh -c "wc -l /home/kd.log; tail -n 70 /home/kd.log | cut -c1-260"
+wait 10
+wait 100
+shot kdenlive2
+serial strace on
+wait 2
+serial strace off
+wait 5
+serial shutdown
+wait 20
