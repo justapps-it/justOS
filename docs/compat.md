@@ -549,7 +549,11 @@ completo>`); una versione nuova toglie la vecchia. Limiti: il programma gira
 senza l'identità di pacchetto che ha su Windows (`GetCurrentPackageFullName`
 dice che non c'è), la firma non è controllata, le app fatte solo per il Store
 (UWP) non partono e una notifica lo dice, e se serve un altro pacchetto
-(per esempio Windows App Runtime) va installato prima.
+(per esempio Windows App Runtime) va installato prima. Windows ha già il
+componente WebView2, che mostra le pagine web dentro i programmi: qui
+`appinstaller` lo scarica da Microsoft (circa 200 MB) e lo installa la prima
+volta che un pacchetto lo usa; se non ci riesce, il pacchetto resta
+installato lo stesso.
 
 **Installare con un `.msi`.** Il doppio clic su un `.msi` (sul disco di
 sistema: Wine vede solo `sys:`) lancia `msiexec /i` in un thread e mostra
