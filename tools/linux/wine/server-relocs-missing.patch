@@ -1,0 +1,51 @@
+server-relocs-missing
+
+A program whose directory says its relocations are where the file has
+nothing cannot be moved: it's mapped at its own address, as on Windows,
+and not somewhere else without its addresses being corrected. Installers
+made by NSIS with room for longer strings are like that (MediaInfo).
+
+diff --git a/server/mapping.c b/server/mapping.c
+index 53e0191..cd90819 100644
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -729,6 +729,24 @@ static int load_data_dir( void *dir, size_t dir_size, size_t va, size_t size, si
+     return 0;
+ }
+ 
++/* check whether the file has anything where the relocations are said to be */
++static int has_relocs( const IMAGE_DATA_DIRECTORY *data, size_t align_mask,
++                       const IMAGE_SECTION_HEADER *sec, unsigned int nb_sec )
++{
++    size_t map_size, file_size;
++    off_t file_start;
++    unsigned int i;
++
++    for (i = 0; i < nb_sec; i++)
++    {
++        get_section_sizes( &sec[i], align_mask, &map_size, &file_start, &file_size );
++        if (data->VirtualAddress < sec[i].VirtualAddress) continue;
++        if (data->VirtualAddress - sec[i].VirtualAddress >= map_size) continue;
++        return data->VirtualAddress - sec[i].VirtualAddress < file_size;
++    }
++    return 1;
++}
++
+ /* load EXPORT_DIRECTORY.Name from its section */
+ static int load_export_name( char **ret_buf, IMAGE_DATA_DIRECTORY *data, size_t align_mask,
+                              int unix_fd, IMAGE_SECTION_HEADER *sec, unsigned int nb_sec )
+@@ -1046,6 +1064,14 @@ static unsigned int get_image_params( struct mapping *mapping, file_pos_t file_s
+         if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) mapping->image.contains_code = 1;
+     }
+ 
++    if (rel_dir && !has_relocs( rel_dir, align_mask, sec, nt.FileHeader.NumberOfSections ))
++    {
++        /* installers made by NSIS with a larger .ndata have the directory still
++         * point to where .reloc was: it cannot be relocated */
++        mapping->image.image_charact |= IMAGE_FILE_RELOCS_STRIPPED;
++        mapping->image.image_flags &= ~IMAGE_FLAGS_ImageDynamicallyRelocated;
++    }
++
+     if (mapping->image.wine_builtin || mapping->image.wine_fakedll)
+     {
+         if (exp_dir) mapping->exp_len = load_export_name( &mapping->exp_name, exp_dir, align_mask,

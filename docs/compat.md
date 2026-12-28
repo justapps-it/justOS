@@ -1132,7 +1132,7 @@ Con `powershell-questions` risponde no. Quelli dei browser fatti con Chromium
 (Vivaldi) si chiudevano perché a `wofutil` mancava `WofSetFileDataLocation`
 (`wofutil-unsupported`).
 
-**Quattro errori di Wine trovati provando le app.** MPC-HC si chiudeva mentre
+**Cinque errori di Wine trovati provando le app.** MPC-HC si chiudeva mentre
 misurava il suo menu disegnato da sé (`win32u-menu-item-rect`: Wine mandava
 messaggi al programma tenendo un proprio blocco). Blender si chiudeva alla
 prima domanda sulla memoria della scheda video (`win32u-vulkan-maintenance4`:
@@ -1142,6 +1142,9 @@ aggiunta a un controllo senza scheda attiva mandava anche l'avviso che
 l'utente l'aveva scelta (`comctl32-tab-focus`).
 I menu di WinDirStat mostravano le sigle al posto delle parole: tiene i testi
 compressi in XPRESS, che in Wine non c'era (`ntdll-xpress`).
+L'installatore di MediaInfo, come altri fatti con NSIS, dichiara male la tabella
+che serve a spostarlo in memoria: Wine lo spostava lo stesso, e finiva subito
+(`server-relocs-missing`).
 
 **Password dei programmi WinRT.** `Windows.Security.Credentials.PasswordVault`
 è in `zz-z-vault`, sopra le credenziali di `advapi32` (cifrate nel
