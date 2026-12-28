@@ -21,9 +21,21 @@ Chromium) and converted to QOI with `tools/assets/qoi.py`:
 | remmina.qoi | remmina-common | org.remmina.Remmina (512) |
 | ristretto.qoi | ristretto | org.xfce.ristretto.svg |
 | aisleriot.qoi | aisleriot | gnome-aisleriot (256) |
+| libreoffice-calc.qoi | libreoffice-common | libreoffice-calc (256) |
+| obs-studio.qoi | obs-studio | com.obsproject.Studio (256) |
+| shotcut.qoi | shotcut | org.shotcut.Shotcut (128) |
+| handbrake.qoi | handbrake | fr.handbrake.ghb.svg |
+| darktable.qoi | darktable | darktable (256) |
+| calibre.qoi | calibre | calibre-gui (256) |
+| qbittorrent.qoi | qbittorrent | qbittorrent (128) |
+| transmission.qoi | transmission-common | transmission.svg |
+| putty.qoi | putty | putty (128) |
+| keepassxc.qoi | keepassxc-full | keepassxc (256) |
+| wireshark.qoi | wireshark-common | org.wireshark.Wireshark (256) |
 | thunderbird.qoi | papirus-icon-theme (GPL-3.0) | Papirus/64x64/apps/thunderbird.svg |
 
-Thunderbird's Ubuntu package is a snap stub without an icon, hence Papirus.
+From `libreoffice-calc.qoi` to `wireshark.qoi` the packages are Debian 13's, those
+the Store installs. Thunderbird's Ubuntu package is a snap stub without an icon, hence Papirus.
 Each icon keeps the license of the package it comes from (its
 `/usr/share/doc/<package>/copyright`); the logos are trademarks of their
 projects and are shown only to name the app that gets installed.

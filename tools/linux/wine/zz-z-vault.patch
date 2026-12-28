@@ -1,0 +1,926 @@
+zz-z-vault
+
+windows.security.credentials.dll: PasswordVault and PasswordCredential, where
+programs from the Store keep their passwords, over the credentials of
+advapi32.
+
+diff --git a/configure b/configure
+index b1dd5fc..2aa555b 100755
+--- a/configure
++++ b/configure
+@@ -1606,6 +1606,7 @@ enable_windows_networking_hostname
+ enable_windows_networking
+ enable_windows_perception_stub
+ enable_windows_security_authentication_onlineid
++enable_windows_security_credentials
+ enable_windows_security_credentials_ui_userconsentverifier
+ enable_windows_storage_applicationdata
+ enable_windows_storage_pickers
+@@ -22969,6 +22970,7 @@ wine_fn_config_makefile dlls/windows.perception.stub enable_windows_perception_s
+ wine_fn_config_makefile dlls/windows.perception.stub/tests enable_tests
+ wine_fn_config_makefile dlls/windows.security.authentication.onlineid enable_windows_security_authentication_onlineid
+ wine_fn_config_makefile dlls/windows.security.authentication.onlineid/tests enable_tests
++wine_fn_config_makefile dlls/windows.security.credentials enable_windows_security_credentials
+ wine_fn_config_makefile dlls/windows.security.credentials.ui.userconsentverifier enable_windows_security_credentials_ui_userconsentverifier
+ wine_fn_config_makefile dlls/windows.security.credentials.ui.userconsentverifier/tests enable_tests
+ wine_fn_config_makefile dlls/windows.storage.applicationdata enable_windows_storage_applicationdata
+diff --git a/configure.ac b/configure.ac
+index d73e530..53cc9a5 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3318,6 +3318,7 @@ WINE_CONFIG_MAKEFILE(dlls/windows.perception.stub)
+ WINE_CONFIG_MAKEFILE(dlls/windows.perception.stub/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.security.authentication.onlineid)
+ WINE_CONFIG_MAKEFILE(dlls/windows.security.authentication.onlineid/tests)
++WINE_CONFIG_MAKEFILE(dlls/windows.security.credentials)
+ WINE_CONFIG_MAKEFILE(dlls/windows.security.credentials.ui.userconsentverifier)
+ WINE_CONFIG_MAKEFILE(dlls/windows.security.credentials.ui.userconsentverifier/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage.applicationdata)
+diff --git a/dlls/windows.security.credentials/Makefile.in b/dlls/windows.security.credentials/Makefile.in
+new file mode 100644
+index 0000000..3d4d8c6
+--- /dev/null
++++ b/dlls/windows.security.credentials/Makefile.in
+@@ -0,0 +1,10 @@
++MODULE    = windows.security.credentials.dll
++IMPORTS   = ole32 combase advapi32 kernelbase
++PARENTSRC = ../windows.storage
++
++SOURCES = \
++	async_private.idl \
++	classes.idl \
++	main.c \
++	vault_private.idl \
++	vector.c
+diff --git a/dlls/windows.security.credentials/classes.idl b/dlls/windows.security.credentials/classes.idl
+new file mode 100644
+index 0000000..9df81c5
+--- /dev/null
++++ b/dlls/windows.security.credentials/classes.idl
+@@ -0,0 +1,31 @@
++/*
++ * Runtime Classes for windows.security.credentials.dll
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep register
++#pragma winrt ns_prefix
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows.Security.Credentials {
++    runtimeclass PasswordCredential;
++    runtimeclass PasswordVault;
++}
+diff --git a/dlls/windows.security.credentials/main.c b/dlls/windows.security.credentials/main.c
+new file mode 100644
+index 0000000..74dfff6
+--- /dev/null
++++ b/dlls/windows.security.credentials/main.c
+@@ -0,0 +1,706 @@
++/*
++ * WinRT Windows.Security.Credentials.PasswordVault
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The passwords programs keep: generic credentials of advapi32, that the
++ * registry has encrypted. A program with a package sees its own only, the
++ * others share theirs, as on Windows. */
++
++#include "initguid.h"
++#include "private.h"
++#include "appmodel.h"
++#include "wincred.h"
++#define WIDL_using_Windows_Security_Credentials
++#include "vault_private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(vault);
++
++#define VAULT L"PasswordVault:"
++
++struct credential
++{
++    IPasswordCredential IPasswordCredential_iface;
++    LONG ref;
++
++    SRWLOCK lock;
++    HSTRING resource;
++    HSTRING username;
++    HSTRING password;
++    IPropertySet *properties;
++};
++
++static HRESULT set_string( struct credential *impl, HSTRING *field, HSTRING value )
++{
++    HSTRING copy, old;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    AcquireSRWLockExclusive( &impl->lock );
++    old = *field;
++    *field = copy;
++    ReleaseSRWLockExclusive( &impl->lock );
++    WindowsDeleteString( old );
++    return S_OK;
++}
++
++/* what all the names of the program's credentials start with */
++static WCHAR *vault_name( const WCHAR *rest )
++{
++    WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1], *name;
++    UINT32 len = ARRAY_SIZE(family);
++
++    if (GetCurrentPackageFamilyName( &len, family )) family[0] = 0;
++    len = wcslen( VAULT ) + wcslen( family ) + 1 + wcslen( rest ) + 1;
++    if (!(name = malloc( len * sizeof(WCHAR) ))) return NULL;
++    swprintf( name, len, L"%s%s:%s", VAULT, family, rest );
++    return name;
++}
++
++/* the length of the resource tells where the user name starts */
++static WCHAR *credential_name( HSTRING resource, HSTRING username )
++{
++    const WCHAR *res = WindowsGetStringRawBuffer( resource, NULL ), *user = WindowsGetStringRawBuffer( username, NULL );
++    SIZE_T len = wcslen( res ) + wcslen( user ) + 16;
++    WCHAR *rest, *name;
++
++    if (!(rest = malloc( len * sizeof(WCHAR) ))) return NULL;
++    swprintf( rest, len, L"%u:%s:%s", (UINT)wcslen( res ), res, user );
++    name = vault_name( rest );
++    free( rest );
++    return name;
++}
++
++static HRESULT credential_create( HSTRING resource, HSTRING username, HSTRING password, IPasswordCredential **out );
++
++/* the credential of one of advapi32, NULL if it isn't one of the vault */
++static HRESULT credential_from_stored( const CREDENTIALW *stored, BOOL with_password, IPasswordCredential **out )
++{
++    HSTRING resource = NULL, username = NULL, password = NULL;
++    const WCHAR *start;
++    WCHAR *prefix, *end;
++    HRESULT hr;
++    ULONG len;
++
++    *out = NULL;
++    if (!(prefix = vault_name( L"" ))) return E_OUTOFMEMORY;
++    len = wcslen( prefix );
++    if (wcsnicmp( stored->TargetName, prefix, len ))
++    {
++        free( prefix );
++        return S_FALSE;
++    }
++    free( prefix );
++    len = wcstoul( stored->TargetName + len, &end, 10 );
++    start = end + 1;
++    if (*end != ':' || wcslen( start ) <= len || start[len] != ':') return S_FALSE;
++
++    if (SUCCEEDED(hr = WindowsCreateString( start, len, &resource )) &&
++        SUCCEEDED(hr = WindowsCreateString( start + len + 1, wcslen( start + len + 1 ), &username )) &&
++        (!with_password || SUCCEEDED(hr = WindowsCreateString( (const WCHAR *)stored->CredentialBlob,
++                                                               stored->CredentialBlobSize / sizeof(WCHAR), &password ))))
++        hr = credential_create( resource, username, password, out );
++
++    WindowsDeleteString( resource );
++    WindowsDeleteString( username );
++    WindowsDeleteString( password );
++    return hr;
++}
++
++static HRESULT vault_retrieve( HSTRING resource, HSTRING username, IPasswordCredential **out )
++{
++    CREDENTIALW *stored;
++    WCHAR *name;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(name = credential_name( resource, username ))) return E_OUTOFMEMORY;
++    if (!CredReadW( name, CRED_TYPE_GENERIC, 0, &stored )) hr = HRESULT_FROM_WIN32( GetLastError() );
++    else
++    {
++        hr = credential_from_stored( stored, TRUE, out );
++        CredFree( stored );
++    }
++    free( name );
++    return hr;
++}
++
++static inline struct credential *impl_from_IPasswordCredential( IPasswordCredential *iface )
++{
++    return CONTAINING_RECORD( iface, struct credential, IPasswordCredential_iface );
++}
++
++static HRESULT WINAPI credential_QueryInterface( IPasswordCredential *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IPasswordCredential ))
++    {
++        IPasswordCredential_AddRef( (*out = iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI credential_AddRef( IPasswordCredential *iface )
++{
++    ULONG ref = InterlockedIncrement( &impl_from_IPasswordCredential( iface )->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI credential_Release( IPasswordCredential *iface )
++{
++    struct credential *impl = impl_from_IPasswordCredential( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        WindowsDeleteString( impl->resource );
++        WindowsDeleteString( impl->username );
++        WindowsDeleteString( impl->password );
++        if (impl->properties) IPropertySet_Release( impl->properties );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI credential_GetIids( IPasswordCredential *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI credential_GetRuntimeClassName( IPasswordCredential *iface, HSTRING *class_name )
++{
++    const WCHAR *name = RuntimeClass_Windows_Security_Credentials_PasswordCredential;
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI credential_GetTrustLevel( IPasswordCredential *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI credential_get_Resource( IPasswordCredential *iface, HSTRING *value )
++{
++    struct credential *impl = impl_from_IPasswordCredential( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    AcquireSRWLockShared( &impl->lock );
++    hr = WindowsDuplicateString( impl->resource, value );
++    ReleaseSRWLockShared( &impl->lock );
++    return hr;
++}
++
++static HRESULT WINAPI credential_put_Resource( IPasswordCredential *iface, HSTRING value )
++{
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl_from_IPasswordCredential( iface ), &impl_from_IPasswordCredential( iface )->resource, value );
++}
++
++static HRESULT WINAPI credential_get_UserName( IPasswordCredential *iface, HSTRING *value )
++{
++    struct credential *impl = impl_from_IPasswordCredential( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    AcquireSRWLockShared( &impl->lock );
++    hr = WindowsDuplicateString( impl->username, value );
++    ReleaseSRWLockShared( &impl->lock );
++    return hr;
++}
++
++static HRESULT WINAPI credential_put_UserName( IPasswordCredential *iface, HSTRING value )
++{
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl_from_IPasswordCredential( iface ), &impl_from_IPasswordCredential( iface )->username, value );
++}
++
++static HRESULT WINAPI credential_get_Password( IPasswordCredential *iface, HSTRING *value )
++{
++    struct credential *impl = impl_from_IPasswordCredential( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    AcquireSRWLockShared( &impl->lock );
++    hr = WindowsDuplicateString( impl->password, value );
++    ReleaseSRWLockShared( &impl->lock );
++    return hr;
++}
++
++static HRESULT WINAPI credential_put_Password( IPasswordCredential *iface, HSTRING value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return set_string( impl_from_IPasswordCredential( iface ), &impl_from_IPasswordCredential( iface )->password, value );
++}
++
++static HRESULT WINAPI credential_RetrievePassword( IPasswordCredential *iface )
++{
++    struct credential *impl = impl_from_IPasswordCredential( iface );
++    HSTRING resource = NULL, username = NULL, password;
++    IPasswordCredential *stored;
++    HRESULT hr;
++
++    TRACE( "iface %p.\n", iface );
++
++    if (SUCCEEDED(hr = credential_get_Resource( iface, &resource )) && SUCCEEDED(hr = credential_get_UserName( iface, &username )) &&
++        SUCCEEDED(hr = vault_retrieve( resource, username, &stored )))
++    {
++        if (SUCCEEDED(hr = IPasswordCredential_get_Password( stored, &password )))
++        {
++            hr = set_string( impl, &impl->password, password );
++            WindowsDeleteString( password );
++        }
++        IPasswordCredential_Release( stored );
++    }
++    WindowsDeleteString( resource );
++    WindowsDeleteString( username );
++    return hr;
++}
++
++static HRESULT WINAPI credential_get_Properties( IPasswordCredential *iface, IPropertySet **value )
++{
++    struct credential *impl = impl_from_IPasswordCredential( iface );
++    const WCHAR *name = RuntimeClass_Windows_Foundation_Collections_PropertySet;
++    IInspectable *object;
++    HSTRING string;
++    HRESULT hr = S_OK;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    AcquireSRWLockExclusive( &impl->lock );
++    if (!impl->properties && SUCCEEDED(hr = WindowsCreateString( name, wcslen( name ), &string )))
++    {
++        if (SUCCEEDED(hr = RoActivateInstance( string, &object )))
++        {
++            hr = IInspectable_QueryInterface( object, &IID_IPropertySet, (void **)&impl->properties );
++            IInspectable_Release( object );
++        }
++        WindowsDeleteString( string );
++    }
++    if ((*value = impl->properties)) IPropertySet_AddRef( *value );
++    ReleaseSRWLockExclusive( &impl->lock );
++    return hr;
++}
++
++static const struct IPasswordCredentialVtbl credential_vtbl =
++{
++    credential_QueryInterface,
++    credential_AddRef,
++    credential_Release,
++    /* IInspectable methods */
++    credential_GetIids,
++    credential_GetRuntimeClassName,
++    credential_GetTrustLevel,
++    /* IPasswordCredential methods */
++    credential_get_Resource,
++    credential_put_Resource,
++    credential_get_UserName,
++    credential_put_UserName,
++    credential_get_Password,
++    credential_put_Password,
++    credential_RetrievePassword,
++    credential_get_Properties,
++};
++
++static HRESULT credential_create( HSTRING resource, HSTRING username, HSTRING password, IPasswordCredential **out )
++{
++    struct credential *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IPasswordCredential_iface.lpVtbl = &credential_vtbl;
++    impl->ref = 1;
++    if (FAILED(hr = WindowsDuplicateString( resource, &impl->resource )) ||
++        FAILED(hr = WindowsDuplicateString( username, &impl->username )) ||
++        FAILED(hr = WindowsDuplicateString( password, &impl->password )))
++    {
++        IPasswordCredential_Release( &impl->IPasswordCredential_iface );
++        return hr;
++    }
++    *out = &impl->IPasswordCredential_iface;
++    return S_OK;
++}
++
++struct vault
++{
++    IPasswordVault IPasswordVault_iface;
++    LONG ref;
++};
++
++static inline struct vault *impl_from_IPasswordVault( IPasswordVault *iface )
++{
++    return CONTAINING_RECORD( iface, struct vault, IPasswordVault_iface );
++}
++
++static HRESULT WINAPI vault_QueryInterface( IPasswordVault *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IPasswordVault ))
++    {
++        IPasswordVault_AddRef( (*out = iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI vault_AddRef( IPasswordVault *iface )
++{
++    ULONG ref = InterlockedIncrement( &impl_from_IPasswordVault( iface )->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI vault_Release( IPasswordVault *iface )
++{
++    struct vault *impl = impl_from_IPasswordVault( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI vault_GetIids( IPasswordVault *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI vault_GetRuntimeClassName( IPasswordVault *iface, HSTRING *class_name )
++{
++    const WCHAR *name = RuntimeClass_Windows_Security_Credentials_PasswordVault;
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI vault_GetTrustLevel( IPasswordVault *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI vault_Add( IPasswordVault *iface, IPasswordCredential *credential )
++{
++    HSTRING resource = NULL, username = NULL, password = NULL;
++    CREDENTIALW stored = {.Type = CRED_TYPE_GENERIC, .Persist = CRED_PERSIST_LOCAL_MACHINE};
++    UINT32 len;
++    HRESULT hr;
++
++    TRACE( "iface %p, credential %p.\n", iface, credential );
++
++    if (!credential) return E_POINTER;
++    if (SUCCEEDED(hr = IPasswordCredential_get_Resource( credential, &resource )) &&
++        SUCCEEDED(hr = IPasswordCredential_get_UserName( credential, &username )) &&
++        SUCCEEDED(hr = IPasswordCredential_get_Password( credential, &password )))
++    {
++        stored.CredentialBlob = (BYTE *)WindowsGetStringRawBuffer( password, &len );
++        stored.CredentialBlobSize = len * sizeof(WCHAR);
++        stored.UserName = (WCHAR *)WindowsGetStringRawBuffer( username, &len );
++        if (!resource || !username || !password) hr = E_INVALIDARG;
++        else if (!(stored.TargetName = credential_name( resource, username ))) hr = E_OUTOFMEMORY;
++        else if (!CredWriteW( &stored, 0 )) hr = HRESULT_FROM_WIN32( GetLastError() );
++        free( stored.TargetName );
++    }
++    WindowsDeleteString( resource );
++    WindowsDeleteString( username );
++    WindowsDeleteString( password );
++    return hr;
++}
++
++static HRESULT WINAPI vault_Remove( IPasswordVault *iface, IPasswordCredential *credential )
++{
++    HSTRING resource = NULL, username = NULL;
++    WCHAR *name;
++    HRESULT hr;
++
++    TRACE( "iface %p, credential %p.\n", iface, credential );
++
++    if (!credential) return E_POINTER;
++    if (SUCCEEDED(hr = IPasswordCredential_get_Resource( credential, &resource )) &&
++        SUCCEEDED(hr = IPasswordCredential_get_UserName( credential, &username )))
++    {
++        if (!(name = credential_name( resource, username ))) hr = E_OUTOFMEMORY;
++        else if (!CredDeleteW( name, CRED_TYPE_GENERIC, 0 )) hr = HRESULT_FROM_WIN32( GetLastError() );
++        free( name );
++    }
++    WindowsDeleteString( resource );
++    WindowsDeleteString( username );
++    return hr;
++}
++
++static HRESULT WINAPI vault_Retrieve( IPasswordVault *iface, HSTRING resource, HSTRING username, IPasswordCredential **credential )
++{
++    TRACE( "iface %p, resource %s, username %s, credential %p.\n", iface, debugstr_hstring( resource ), debugstr_hstring( username ), credential );
++    *credential = NULL;
++    if (!resource || !username) return E_INVALIDARG;
++    return vault_retrieve( resource, username, credential );
++}
++
++/* those of a resource, of a user, or all: without the passwords, that RetrievePassword gets */
++static HRESULT vault_find( HSTRING resource, HSTRING username, IVectorView_PasswordCredential **credentials )
++{
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVector_IInspectable, .view = &IID_IVectorView_PasswordCredential,
++        .iterable = &IID_IIterable_PasswordCredential, .iterator = &IID_IIterator_PasswordCredential,
++    };
++    IVector_IInspectable *vector;
++    IPasswordCredential *credential;
++    CREDENTIALW **stored = NULL;
++    DWORD i, count = 0;
++    WCHAR *filter;
++    UINT32 found = 0;
++    HRESULT hr;
++
++    *credentials = NULL;
++    if (!(filter = vault_name( L"*" ))) return E_OUTOFMEMORY;
++    if (!CredEnumerateW( filter, 0, &count, &stored )) count = 0;
++    free( filter );
++
++    if (SUCCEEDED(hr = vector_create( &iids, (void **)&vector )))
++    {
++        for (i = 0; SUCCEEDED(hr) && i < count; i++)
++        {
++            struct credential *impl;
++            INT32 order = 0;
++
++            if (stored[i]->Type != CRED_TYPE_GENERIC) continue;
++            if (FAILED(hr = credential_from_stored( stored[i], FALSE, &credential )) || !credential) continue;
++            impl = impl_from_IPasswordCredential( credential );
++            if (resource) WindowsCompareStringOrdinal( impl->resource, resource, &order );
++            if (!order && username) WindowsCompareStringOrdinal( impl->username, username, &order );
++            if (!order && SUCCEEDED(hr = IVector_IInspectable_Append( vector, (IInspectable *)credential ))) found++;
++            IPasswordCredential_Release( credential );
++        }
++        /* to look for something that isn't there is an error, to ask for all when there's none isn't */
++        if (SUCCEEDED(hr) && !found && (resource || username)) hr = HRESULT_FROM_WIN32( ERROR_NOT_FOUND );
++        if (SUCCEEDED(hr)) hr = IVector_IInspectable_GetView( vector, (IVectorView_IInspectable **)credentials );
++        IVector_IInspectable_Release( vector );
++    }
++    if (stored) CredFree( stored );
++    return hr;
++}
++
++static HRESULT WINAPI vault_FindAllByResource( IPasswordVault *iface, HSTRING resource, IVectorView_PasswordCredential **credentials )
++{
++    TRACE( "iface %p, resource %s, credentials %p.\n", iface, debugstr_hstring( resource ), credentials );
++    if (!resource) return E_INVALIDARG;
++    return vault_find( resource, NULL, credentials );
++}
++
++static HRESULT WINAPI vault_FindAllByUserName( IPasswordVault *iface, HSTRING username, IVectorView_PasswordCredential **credentials )
++{
++    TRACE( "iface %p, username %s, credentials %p.\n", iface, debugstr_hstring( username ), credentials );
++    if (!username) return E_INVALIDARG;
++    return vault_find( NULL, username, credentials );
++}
++
++static HRESULT WINAPI vault_RetrieveAll( IPasswordVault *iface, IVectorView_PasswordCredential **credentials )
++{
++    TRACE( "iface %p, credentials %p.\n", iface, credentials );
++    return vault_find( NULL, NULL, credentials );
++}
++
++static const struct IPasswordVaultVtbl vault_vtbl =
++{
++    vault_QueryInterface,
++    vault_AddRef,
++    vault_Release,
++    /* IInspectable methods */
++    vault_GetIids,
++    vault_GetRuntimeClassName,
++    vault_GetTrustLevel,
++    /* IPasswordVault methods */
++    vault_Add,
++    vault_Remove,
++    vault_Retrieve,
++    vault_FindAllByResource,
++    vault_FindAllByUserName,
++    vault_RetrieveAll,
++};
++
++static HRESULT vault_create( IInspectable **out )
++{
++    struct vault *impl;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IPasswordVault_iface.lpVtbl = &vault_vtbl;
++    impl->ref = 1;
++    *out = (IInspectable *)&impl->IPasswordVault_iface;
++    return S_OK;
++}
++
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    ICredentialFactory ICredentialFactory_iface;
++    const WCHAR *name;
++};
++
++static inline struct factory *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
++}
++
++static struct factory credential_statics;
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (impl == &credential_statics && IsEqualGUID( iid, &IID_ICredentialFactory ))
++        *out = &impl->ICredentialFactory_iface;
++    else
++    {
++        FIXME( "%s of %s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ), debugstr_w( impl->name ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    const WCHAR *name = impl_from_IActivationFactory( iface )->name;
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, wcslen( name ), class_name );
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    *instance = NULL;
++    if (impl_from_IActivationFactory( iface ) == &credential_statics) return credential_create( NULL, NULL, NULL, (IPasswordCredential **)instance );
++    return vault_create( instance );
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( credential_factory, ICredentialFactory, struct factory, IActivationFactory_iface )
++
++static HRESULT WINAPI credential_factory_CreatePasswordCredential( ICredentialFactory *iface, HSTRING resource, HSTRING username,
++                                                                   HSTRING password, IPasswordCredential **credential )
++{
++    TRACE( "iface %p, resource %s, username %s, credential %p.\n", iface, debugstr_hstring( resource ), debugstr_hstring( username ), credential );
++    *credential = NULL;
++    if (!resource || !username || !password) return E_INVALIDARG;
++    return credential_create( resource, username, password, credential );
++}
++
++static const struct ICredentialFactoryVtbl credential_factory_vtbl =
++{
++    credential_factory_QueryInterface,
++    credential_factory_AddRef,
++    credential_factory_Release,
++    /* IInspectable methods */
++    credential_factory_GetIids,
++    credential_factory_GetRuntimeClassName,
++    credential_factory_GetTrustLevel,
++    /* ICredentialFactory methods */
++    credential_factory_CreatePasswordCredential,
++};
++
++static struct factory credential_statics =
++{
++    {&factory_vtbl}, {&credential_factory_vtbl}, RuntimeClass_Windows_Security_Credentials_PasswordCredential
++};
++static struct factory vault_statics =
++{
++    {&factory_vtbl}, {&credential_factory_vtbl}, RuntimeClass_Windows_Security_Credentials_PasswordVault
++};
++
++HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
++{
++    FIXME( "clsid %s, riid %s, out %p stub!\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
++
++HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
++{
++    const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
++
++    TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
++
++    *factory = NULL;
++    if (!wcscmp( buffer, vault_statics.name )) *factory = &vault_statics.IActivationFactory_iface;
++    else if (!wcscmp( buffer, credential_statics.name )) *factory = &credential_statics.IActivationFactory_iface;
++    return *factory ? S_OK : CLASS_E_CLASSNOTAVAILABLE;
++}
+diff --git a/dlls/windows.security.credentials/vault_private.idl b/dlls/windows.security.credentials/vault_private.idl
+new file mode 100644
+index 0000000..f5adfe1
+--- /dev/null
++++ b/dlls/windows.security.credentials/vault_private.idl
+@@ -0,0 +1,108 @@
++/*
++ * WinRT Windows.Security.Credentials.PasswordVault
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep header
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows.Security.Credentials {
++    interface ICredentialFactory;
++    interface IPasswordCredential;
++    interface IPasswordVault;
++
++    runtimeclass PasswordCredential;
++    runtimeclass PasswordVault;
++
++    declare
++    {
++        interface Windows.Foundation.Collections.IIterable<Windows.Security.Credentials.PasswordCredential *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Security.Credentials.PasswordCredential *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.Security.Credentials.PasswordCredential *>;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Security.Credentials.PasswordCredential),
++        uuid(54ef13a1-bf26-47b5-97dd-de779b7cad58)
++    ]
++    interface ICredentialFactory : IInspectable
++    {
++        HRESULT CreatePasswordCredential([in] HSTRING resource, [in] HSTRING username, [in] HSTRING password, [out, retval] Windows.Security.Credentials.PasswordCredential **credential);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Security.Credentials.PasswordCredential),
++        uuid(6ab18989-c720-41a7-a6c1-feadb36329a0)
++    ]
++    interface IPasswordCredential : IInspectable
++    {
++        [propget] HRESULT Resource([out, retval] HSTRING *resource);
++        [propput] HRESULT Resource([in] HSTRING resource);
++        [propget] HRESULT UserName([out, retval] HSTRING *username);
++        [propput] HRESULT UserName([in] HSTRING username);
++        [propget] HRESULT Password([out, retval] HSTRING *password);
++        [propput] HRESULT Password([in] HSTRING password);
++        HRESULT RetrievePassword();
++        [propget] HRESULT Properties([out, retval] Windows.Foundation.Collections.IPropertySet **props);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Security.Credentials.PasswordVault),
++        uuid(61fd2c0b-c8d4-48c1-a54f-bc5a64205af2)
++    ]
++    interface IPasswordVault : IInspectable
++    {
++        HRESULT Add([in] Windows.Security.Credentials.PasswordCredential *credential);
++        HRESULT Remove([in] Windows.Security.Credentials.PasswordCredential *credential);
++        HRESULT Retrieve([in] HSTRING resource, [in] HSTRING username, [out, retval] Windows.Security.Credentials.PasswordCredential **credential);
++        HRESULT FindAllByResource([in] HSTRING resource, [out, retval] Windows.Foundation.Collections.IVectorView<Windows.Security.Credentials.PasswordCredential *> **credentials);
++        HRESULT FindAllByUserName([in] HSTRING username, [out, retval] Windows.Foundation.Collections.IVectorView<Windows.Security.Credentials.PasswordCredential *> **credentials);
++        HRESULT RetrieveAll([out, retval] Windows.Foundation.Collections.IVectorView<Windows.Security.Credentials.PasswordCredential *> **credentials);
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        activatable(Windows.Security.Credentials.ICredentialFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass PasswordCredential
++    {
++        [default] interface Windows.Security.Credentials.IPasswordCredential;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass PasswordVault
++    {
++        [default] interface Windows.Security.Credentials.IPasswordVault;
++    }
++}
+diff --git a/dlls/windows.security.credentials/windows.security.credentials.spec b/dlls/windows.security.credentials/windows.security.credentials.spec
+new file mode 100644
+index 0000000..31a5eaf
+--- /dev/null
++++ b/dlls/windows.security.credentials/windows.security.credentials.spec
+@@ -0,0 +1,3 @@
++@ stdcall -private DllGetActivationFactory(ptr ptr)
++@ stdcall -private DllCanUnloadNow()
++@ stdcall -private DllGetClassObject(ptr ptr ptr)

@@ -883,11 +883,11 @@ licenza: le licenze che Office installa (`Licenses16`, file `.xrm-ms`)
 passano dal servizio licenze di Windows (SPP), che Wine non ha. `sppc`
 le conserva e risponde quali prodotti sono installati, sempre come non
 attivati (`zz-sppc-installed-products.patch`): l'attivazione resta quella di
-Microsoft, con l'account. Con l'attivazione per computer
-condivisi (`HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Configuration`,
-`SharedComputerLicensing=1`), che usa l'account invece di SPP, Word apre
-"Documento1" e la finestra "Accedi per configurare Office"
-(`scripts/gui/office16.steps`); senza accesso si chiude. PowerPoint fa lo
+Microsoft, con l'account. Per questo un disco C: nuovo ha già
+l'attivazione per computer condivisi (`HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Configuration`,
+`SharedComputerLicensing=1`, da `wineinf-defaults`), che usa l'account invece
+di SPP: Word apre la sua Home e la finestra "Accedi per configurare Office"
+(`scripts/gui/office24.steps`); senza accesso si chiude. PowerPoint fa lo
 stesso: apre la sua Home con "Presentazione vuota" e i modelli, poi la
 richiesta di accesso (`scripts/gui/office18.steps`). Resta da provare
 l'accesso con un account Microsoft 365 aziendale; i piani personali non
@@ -1090,6 +1090,10 @@ propri, nei due sensi. La prova è `scripts/gui/src/clipboard-winrt.c`.
 (`FileOpenPicker`, `FileSavePicker`, `FolderPicker`) è in `zz-z-pickers`: mostra
 le finestre di `comdlg32`, in un thread suo, con i tipi di file e la cartella
 che il programma propone. La prova è `scripts/gui/src/pickers-winrt.c`.
+
+**Password dei programmi WinRT.** `Windows.Security.Credentials.PasswordVault`
+è in `zz-z-vault`, sopra le credenziali di `advapi32` (cifrate nel
+registro). Un programma con un pacchetto vede solo le sue.
 
 **Lettere accentate nei programmi Windows.** justOS manda ai programmi una
 tastiera americana più un tasto per ogni carattere che non c'è (è, ç, £, €).
