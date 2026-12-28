@@ -1,6 +1,7 @@
 # Apple Music, which only the Microsoft Store has: a package (.msixbundle) of
 # an ordinary program. It is installed as with a double click, then opened.
 # download applemusic.msixbundle store:9PFHDD62MXS1
+# download webview2.exe winget:Microsoft.EdgeWebView2Runtime
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -14,6 +15,11 @@ serial export WINEDEBUG=-all,err+all,+appinstaller
 serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\applemusic.msixbundle'; echo msix-$M=$?"
 until 400 msix-exit=
+# What Windows 11 comes with, and the program shows its pages in.
+serial cd sys:/usr/lib/wine
+serial ./wine64 cmd /v:on /c "start /wait Z:\home\webview2.exe /silent /install & echo webview2-!M!=!errorlevel!"
+until 900 webview2-exit=
+serial cd sys:/usr/bin
 wait 5
 # The classes of Windows its own files name, and that no library here has.
 serial ./sh -c "cd '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*; export LC_ALL=C; cat AppleMusic.exe AMPLibraryAgent.exe AMP*.dll AuthKitWin.dll CFNetwork.dll CoreFP.dll AppleMediaServicesKit.dll StoreKit*.dll 2>/dev/null | grep -a -o -P 'W\x00i\x00n\x00d\x00o\x00w\x00s\x00\.\x00([A-Za-z0-9.]\x00)+' | tr -d '\000' | sort -u > /home/named.txt; grep -a -o -i 'ActivatableClassId.*\]' /home/.wine/system.reg | tr -d ']' | sed 's/.*[\\]//' | sort -u > /home/known.txt; echo wanted $(wc -l < /home/named.txt) of $(wc -l < /home/known.txt); comm -23 /home/named.txt /home/known.txt; echo wanted-$M"
