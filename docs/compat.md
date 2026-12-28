@@ -1065,6 +1065,28 @@ nella barra) torna sul desktop.
 Una finestra di un programma che si chiude male (KeePassXC) non resta più
 sul desktop: justwl guarda ogni due secondi se il processo c'è ancora.
 
+**I link e i documenti dei programmi Windows.** Un programma installato in
+Wine registra i tipi di file che apre (`.docx`) e i suoi link (`slack://`, con
+cui una pagina web torna all'app dopo il login), spesso solo per l'utente, in
+`HKCU\Software\Classes`: la patch `zz-y-user-classes` fa di
+`HKEY_CLASSES_ROOT` la vista unita di utente e macchina, come su Windows.
+`explorer` guarda i cambi di quelle chiavi e chiama `winemenubuilder`
+(`zz-y-user-associations`), che scrive per ognuno un file
+`~/.local/share/applications/wine-protocol-*.desktop` o
+`wine-extension-*.desktop`. Li leggono Firefox (GIO), che al clic sul link
+chiede «Aprire con…?», e la scrivania: un doppio clic su un documento, o un
+link arrivato con `xdg-open` (`linux/opener.rs`), apre il programma Windows
+quando justOS non ha un'app sua per quel tipo; per i link viene prima il
+programma Linux che li registra in `/usr/share/applications`. `/usr/bin/wine`
+avvia Wine come fa la scrivania, per chi lo chiama per nome.
+
+**Un wineserver solo.** I programmi aperti dalla scrivania girano come utente
+(uid 1000), quelli del terminale, gli installatori `.msi` e la preparazione
+del prefisso come root. Wine metteva l'uid nella cartella del suo server
+(`/tmp/.wine-1000`, `/tmp/.wine-0`), quindi ce n'erano due sullo stesso
+prefisso, ognuno con la sua copia del registro, e le scritture di uno si
+perdevano. Con `zz-y-one-server` la cartella è `/tmp/.wine` per tutti.
+
 ## Programmi Java e app Android
 
 Le app Android e i programmi Java compilati per Android sono bytecode
