@@ -1,0 +1,22 @@
+services-token-elevated
+
+services: run elevated, as on Windows. Services inherited the limited token of
+the process that booted the prefix; GOG Galaxy's service refused to write its
+registry keys and the client gave up without a window.
+
+diff --git a/programs/services/services.c b/programs/services/services.c
+index db54266..3622ccf 100644
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -1422,6 +1422,11 @@ int __cdecl main(int argc, char *argv[])
+     HANDLE started_event, process_monitor_thread, others_thread;
+     DWORD err;
+ 
++    /* Windows runs services as LocalSystem, always elevated: what they start
++     * with here is inherited from whoever booted the prefix, a limited token. */
++    if (NtSetInformationProcess(GetCurrentProcess(), ProcessWineGrantAdminToken, NULL, 0))
++        WINE_WARN("couldn't get an admin token\n");
++
+     job_object = CreateJobObjectW(NULL, NULL);
+     job_limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+     if (!SetInformationJobObject(job_object, JobObjectExtendedLimitInformation, &job_limit, sizeof(job_limit)))
