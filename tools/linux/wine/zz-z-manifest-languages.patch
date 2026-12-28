@@ -1,0 +1,101 @@
+zz-z-manifest-languages
+
+ApplicationLanguages.ManifestLanguages: the languages the program's package
+says it is translated in, none for a program without a package. Apple Music
+asks after its licence is accepted, and ended at the refusal.
+
+diff --git a/dlls/appxdeploymentclient/package.c b/dlls/appxdeploymentclient/package.c
+index 6c6271a..2fd0ba5 100644
+--- a/dlls/appxdeploymentclient/package.c
++++ b/dlls/appxdeploymentclient/package.c
+@@ -594,6 +594,7 @@ static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID
+ 
+     if (IsEqualGUID( iid, &IID_IUnknown ) ||
+         IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
+         IsEqualGUID( iid, &IID_IActivationFactory ))
+     {
+         *out = &impl->IActivationFactory_iface;
+diff --git a/dlls/windows.globalization/main.c b/dlls/windows.globalization/main.c
+index 08d66e3..3722e39 100644
+--- a/dlls/windows.globalization/main.c
++++ b/dlls/windows.globalization/main.c
+@@ -19,6 +19,7 @@
+ 
+ #include "initguid.h"
+ #include "private.h"
++#include "appmodel.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(locale);
+ 
+@@ -1197,11 +1198,68 @@ static HRESULT STDMETHODCALLTYPE application_languages_statics_get_Languages(
+     return hstring_vector_create(&hstring, 1, value);
+ }
+ 
++/* the manifest of the program's package as text, NULL without one */
++static WCHAR *read_manifest(void)
++{
++    WCHAR *path, *text = NULL;
++    UINT32 len = 0;
++    HANDLE file;
++    DWORD size;
++    char *data;
++
++    if (GetCurrentPackagePath(&len, NULL) != ERROR_INSUFFICIENT_BUFFER) return NULL;
++    if (!(path = malloc((len + 20) * sizeof(WCHAR)))) return NULL;
++    if (GetCurrentPackagePath(&len, path)) path[0] = 0;
++    wcscat(path, L"\\AppxManifest.xml");
++    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
++    free(path);
++    if (file == INVALID_HANDLE_VALUE) return NULL;
++
++    size = GetFileSize(file, NULL);
++    if (size < 0x1000000 && (data = malloc(size + sizeof(WCHAR))))
++    {
++        if (ReadFile(file, data, size, &size, NULL))
++        {
++            memset(data + size, 0, sizeof(WCHAR));
++            if (size >= 2 && !memcmp(data, "\xff\xfe", 2)) text = wcsdup((WCHAR *)data);
++            else if ((text = malloc((size + 1) * sizeof(WCHAR))))
++                text[MultiByteToWideChar(CP_UTF8, 0, data, size, text, size)] = 0;
++        }
++        free(data);
++    }
++    CloseHandle(file);
++    return text;
++}
++
++/* What the package says it is translated in: <Resource Language="en-us"/>. */
+ static HRESULT STDMETHODCALLTYPE application_languages_statics_get_ManifestLanguages(
+         IApplicationLanguagesStatics *iface, IVectorView_HSTRING **value)
+ {
+-    FIXME("iface %p, value %p stub!\n", iface, value);
+-    return E_NOTIMPL;
++    WCHAR *manifest = read_manifest(), *resource, *language, *end;
++    HSTRING values[256];
++    ULONG i, count = 0;
++    HRESULT hr = S_OK;
++
++    TRACE("iface %p, value %p.\n", iface, value);
++
++    *value = NULL;
++    resource = manifest ? wcsstr(manifest, L"<Resource ") : NULL;
++    while (resource && SUCCEEDED(hr) && count < ARRAY_SIZE(values))
++    {
++        if (!(end = wcschr(resource, '>'))) break;
++        *end = 0;
++        if ((language = wcsstr(resource, L"Language=")) && (language[9] == '"' || language[9] == '\''))
++        {
++            WCHAR *last = wcschr(language + 10, language[9]);
++            if (last && SUCCEEDED(hr = WindowsCreateString(language + 10, last - language - 10, &values[count]))) count++;
++        }
++        resource = wcsstr(end + 1, L"<Resource ");
++    }
++    free(manifest);
++
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = hstring_vector_create(values, count, value))) return S_OK;
++    for (i = 0; i < count; i++) WindowsDeleteString(values[i]);
++    return hr;
+ }
+ 
+ static const struct IApplicationLanguagesStaticsVtbl application_languages_statics_vtbl =

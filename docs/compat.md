@@ -1091,6 +1091,10 @@ propri, nei due sensi. La prova è `scripts/gui/src/clipboard-winrt.c`.
 le finestre di `comdlg32`, in un thread suo, con i tipi di file e la cartella
 che il programma propone. La prova è `scripts/gui/src/pickers-winrt.c`.
 
+**Lingue di un pacchetto.** `ApplicationLanguages.ManifestLanguages` dice le
+lingue scritte nell'`AppxManifest.xml` del programma (`zz-z-manifest-languages`):
+Apple Music le chiede dopo la licenza, e senza risposta si chiudeva.
+
 **Password dei programmi WinRT.** `Windows.Security.Credentials.PasswordVault`
 è in `zz-z-vault`, sopra le credenziali di `advapi32` (cifrate nel
 registro). Un programma con un pacchetto vede solo le sue.
