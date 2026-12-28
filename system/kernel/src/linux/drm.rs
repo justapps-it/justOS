@@ -911,13 +911,10 @@ fn execbuffer(f: &Drm, g: &Gpu, a: &mut Arg) -> i64 {
     if flags & FENCE_FD_IN != 0 {
         let Some(d) = fd::get(a.u32(36) as i32) else { return -err::EINVAL };
         let Kind::Fence(fence) = &d.kind else { return -err::EINVAL };
-        let mut fence = Some(fence.clone());
+        let fence = fence.clone();
         drop(d);
-        while let Some(f) = &fence {
-            if f.wq.wait_for_timeout(50, || f.ready().then_some(())).is_some() {
-                break;
-            }
-            if let Some(e) = super::signal::interrupted_then(|| fence = None) {
+        while fence.wq.wait_for_timeout(50, || fence.ready().then_some(())).is_none() {
+            if let Some(e) = super::signal::interrupted() {
                 return e;
             }
         }

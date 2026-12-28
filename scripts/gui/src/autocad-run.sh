@@ -1,9 +1,10 @@
 #!/bin/sh
-# Starts AutoCAD's installer (autocadlic.steps) with Wine's traces of packages
-# and programs, and keeps only those around the custom action that registers
-# the licence, in /home/cust.txt.
+# Starts AutoCAD's installer (autocadlic.steps) and keeps, in /home/cust.txt,
+# what Wine says around the custom action that registers the licence. With
+# ACAD_DEBUG=trace+msi,trace+process,trace+loaddll,trace+seh it says more, and
+# takes twice the time.
 cd /usr/lib/wine
-export WINEDEBUG=-all,err+all,trace+msi,trace+process,trace+loaddll,trace+seh
+export WINEDEBUG=-all,err+all,${ACAD_DEBUG:-warn+msi}
 ./wine64 /home/AutoCAD_setup.exe 2>&1 | awk '
     /Handling custom action|MSI_ProcessMessageVerbatim|licRegister/ && /licRegister/ { n = 60000 }
     n > 0 {

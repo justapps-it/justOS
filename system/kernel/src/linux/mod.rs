@@ -32,6 +32,7 @@ mod drm_vm;
 pub mod i915;
 pub mod calls;
 pub mod fd;
+mod fifo;
 mod inotify;
 mod itimer;
 mod locks;
@@ -96,6 +97,7 @@ pub mod err {
     pub const EACCES: i64 = 13;
     pub const EFAULT: i64 = 14;
     pub const EBUSY: i64 = 16;
+    pub const ENXIO: i64 = 6;
     pub const EEXIST: i64 = 17;
     pub const ENOTDIR: i64 = 20;
     pub const EISDIR: i64 = 21;
@@ -1123,9 +1125,9 @@ fn may_wait(n: u64) -> bool {
 /// The file name a call is about, for the trace (` "/usr/lib/…"`).
 fn traced_path(n: u64, a: &[u64; 6]) -> String {
     let ptr = match n {
-        2 | 4 | 6 | 21 | 59 | 80 | 82 | 83 | 84 | 85 | 87 | 89 | 90 => a[0],
+        2 | 4 | 6 | 21 | 59 | 80 | 82 | 83 | 84 | 85 | 87 | 89 | 90 | 133 => a[0],
         188 | 189 | 191 | 192 | 194 | 195 | 197 | 198 => a[0],
-        257 | 258 | 262 | 263 | 264 | 267 | 268 | 269 | 316 | 332 | 439 | 452 => a[1],
+        257 | 258 | 259 | 262 | 263 | 264 | 267 | 268 | 269 | 316 | 332 | 439 | 452 => a[1],
         266 => a[2],
         _ => return String::new(),
     };
@@ -1308,6 +1310,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         80 => sys_chdir(a[0]),
         81 => sys_fchdir(fd0),
         82 => fd::sys_renameat(fd::AT_FDCWD, a[0], fd::AT_FDCWD, a[1]),
+        133 => fifo::sys_mknodat(fd::AT_FDCWD, a[0], a[1] as u32), // mknod
         83 => fd::sys_mkdirat(fd::AT_FDCWD, a[0], a[1] as u32),
         84 => fd::sys_unlinkat(fd::AT_FDCWD, a[0], true),
         87 => fd::sys_unlinkat(fd::AT_FDCWD, a[0], false),
@@ -1387,6 +1390,7 @@ fn dispatch(n: u64, a: [u64; 6]) -> i64 {
         233 => poll::sys_epoll_ctl(fd0, a[1] as u32, a[2] as i32, a[3]),
         234 => signal::sys_tgkill(a[0] as i32 as i64, a[1] as i32 as i64, a[2]),
         257 => fd::sys_openat(fd0, a[1], a[2] as u32, a[3] as u32),
+        259 => fifo::sys_mknodat(fd0, a[1], a[2] as u32),
         258 => fd::sys_mkdirat(fd0, a[1], a[2] as u32),
         262 => fd::sys_newfstatat(fd0, a[1], a[2], a[3]),
         263 => fd::sys_unlinkat(fd0, a[1], a[2] & 0x200 != 0), // AT_REMOVEDIR

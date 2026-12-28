@@ -37,7 +37,7 @@ PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); pr
 mkdir www && echo "hello from the host" > www/hello.txt
 (cd www && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) & PID=$!
 
-C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0; MX=0; JC=0; DG=0; NT=0; WK=0
+C=0; R=0; G=0; D=0; B=0; A=0; M=0; T=0; L=0; V=0; BM=0; PI=0; MR=0; PV=0; P2=0; MX=0; JC=0; DG=0; NT=0; WK=0; FF=0
 if command -v musl-gcc >/dev/null 2>&1 && musl-gcc -static -O2 -o ct "$HERE/linux/threads-net.c" -lpthread 2>/dev/null; then
     strip ct; put ct ct && C=1
 fi
@@ -83,6 +83,9 @@ fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o wk "$HERE/linux/wake-test.c" -lpthread 2>/dev/null; then
     strip wk; put wk wk && WK=1
 fi
+if command -v gcc >/dev/null 2>&1 && gcc -O2 -o ff "$HERE/linux/fifo-test.c" -lpthread 2>/dev/null; then
+    strip ff; put ff ff && FF=1
+fi
 if command -v gcc >/dev/null 2>&1 && gcc -O2 -o lc "$HERE/linux/locale-test.c" 2>/dev/null; then
     strip lc; put lc lc && L=1
 fi
@@ -127,6 +130,7 @@ fi
     [ $T = 1 ] && { echo "./ft"; echo '@sleep 3'; }
     [ $NT = 1 ] && { echo "./nt"; echo '@sleep 5'; }
     [ $WK = 1 ] && { echo "./wk"; echo '@sleep 3'; }
+    [ $FF = 1 ] && { echo "./ff"; echo '@sleep 4'; }
     [ $L = 1 ] && { echo "./lc"; echo '@sleep 2'; }
     [ $V = 1 ] && { echo "./av"; echo '@sleep 4'; }
     if [ -n "${EXTRA:-}" ]; then
@@ -203,6 +207,7 @@ fi
         'nt: late=-110 time=1 signal=-4 wall=110 time=1' \
         'nt: process=0 apart=-22 link=anon_inode:ntsync device=1 cloexec=1' 'nt: done rounds=1'
     [ $WK = 1 ] && echo 'wake:soon'
+    [ $FF = 1 ] && printf 'fifo: %s ok\n' names alone meeting ended killed
     # The image's Linux tree has the default English locale (LINUX_LOCALES),
     # so the program gets it; without it LANG would be C.UTF-8.
     [ $L = 1 ] && printf '%s\n' 'lc: LANG=en_US.UTF-8 set=en_US.UTF-8' 'lc: codeset=UTF-8 number=1,234,567.89' \
@@ -222,5 +227,5 @@ done < expect.txt
 grep -q "unimplemented syscall\|stopped:" out.txt && grep "unimplemented syscall\|stopped:" out.txt | sed 's/^/  /' | head -5
 [ $STATUS -ne 0 ] && { echo "  the kernel stopped"; FAILED=1; }
 [ "${VERBOSE:-0}" = 1 ] && cat out.txt
-[ $FAILED = 0 ] && echo "  ok    linux ($(grep -c . expect.txt) checks, c=$C rust=$R go=$G glibc=$D binder=$B ashmem=$A mapshared=$M timerfd=$T ntsync=$NT wake=$WK locale=$L avx=$V)"
+[ $FAILED = 0 ] && echo "  ok    linux ($(grep -c . expect.txt) checks, c=$C rust=$R go=$G glibc=$D binder=$B ashmem=$A mapshared=$M timerfd=$T ntsync=$NT wake=$WK fifo=$FF locale=$L avx=$V)"
 exit $FAILED
