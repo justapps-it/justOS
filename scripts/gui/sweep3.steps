@@ -1,0 +1,122 @@
+# Well known Windows programs, for the Internet and games: each installed by its own
+# installer with no questions, opened from its shortcut, photographed.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download operasetup.exe winget:Opera.Opera
+# download vivaldisetup.exe winget:Vivaldi.Vivaldi
+# download gogsetup.exe winget:GOG.Galaxy
+# download ubisoftsetup.exe winget:Ubisoft.Connect
+# download easetup.exe winget:ElectronicArts.EADesktop
+# download minecraftsetup.msi winget:Mojang.MinecraftLauncher
+# download prismsetup.exe winget:PrismLauncher.PrismLauncher
+# download filezillasetup.exe winget:TimKosse.FileZilla.Client
+# download winscpsetup.exe winget:WinSCP.WinSCP
+# download ideasetup.exe winget:JetBrains.IntelliJIDEA.Community
+# download sublimesetup.exe winget:SublimeHQ.SublimeText.4
+# download heroicsetup.exe winget:HeroicGamesLauncher.HeroicGamesLauncher
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh opera operasetup.exe /silent /allusers=1 /launchbrowser=0 /setdefaultbrowser=0
+until 760 opera-opened
+wait 45
+shot opera1
+wait 45
+shot opera2
+serial ./sh -c "grep -v 'fixme:' /home/opera.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh vivaldi vivaldisetup.exe --vivaldi-silent --do-not-launch-chrome --system-level
+until 760 vivaldi-opened
+wait 45
+shot vivaldi1
+wait 45
+shot vivaldi2
+serial ./sh -c "grep -v 'fixme:' /home/vivaldi.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
+until 760 gog-opened
+wait 45
+shot gog1
+wait 45
+shot gog2
+serial ./sh -c "grep -v 'fixme:' /home/gog.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh ubisoft ubisoftsetup.exe /S
+until 760 ubisoft-opened
+wait 45
+shot ubisoft1
+wait 45
+shot ubisoft2
+serial ./sh -c "grep -v 'fixme:' /home/ubisoft.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh ea easetup.exe /quiet /norestart
+until 760 ea-opened
+wait 45
+shot ea1
+wait 45
+shot ea2
+serial ./sh -c "grep -v 'fixme:' /home/ea.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh minecraft minecraftsetup.msi
+until 760 minecraft-opened
+wait 45
+shot minecraft1
+wait 45
+shot minecraft2
+serial ./sh -c "grep -v 'fixme:' /home/minecraft.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh prism prismsetup.exe /S
+until 760 prism-opened
+wait 45
+shot prism1
+wait 45
+shot prism2
+serial ./sh -c "grep -v 'fixme:' /home/prism.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh filezilla filezillasetup.exe /S
+until 760 filezilla-opened
+wait 45
+shot filezilla1
+wait 45
+shot filezilla2
+serial ./sh -c "grep -v 'fixme:' /home/filezilla.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh winscp winscpsetup.exe /VERYSILENT /ALLUSERS /NORESTART
+until 760 winscp-opened
+wait 45
+shot winscp1
+wait 45
+shot winscp2
+serial ./sh -c "grep -v 'fixme:' /home/winscp.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh idea ideasetup.exe /S
+until 760 idea-opened
+wait 45
+shot idea1
+wait 45
+shot idea2
+serial ./sh -c "grep -v 'fixme:' /home/idea.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh sublime sublimesetup.exe /VERYSILENT /NORESTART
+until 760 sublime-opened
+wait 45
+shot sublime1
+wait 45
+shot sublime2
+serial ./sh -c "grep -v 'fixme:' /home/sublime.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh heroic heroicsetup.exe /S
+until 760 heroic-opened
+wait 45
+shot heroic1
+wait 45
+shot heroic2
+serial ./sh -c "grep -v 'fixme:' /home/heroic.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20

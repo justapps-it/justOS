@@ -1,0 +1,122 @@
+# Well known Windows programs, for pictures, music, drawing and making things: each installed by its own
+# installer with no questions, opened from its shortcut, photographed.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download irfansetup.exe winget:IrfanSkiljan.IrfanView
+# download foobarsetup.exe winget:PeterPawlowski.foobar2000
+# download mpcsetup.exe winget:clsid2.mpc-hc
+# download blendersetup.msi winget:BlenderFoundation.Blender
+# download freecadsetup.exe winget:FreeCAD.FreeCAD
+# download arduinosetup.exe winget:ArduinoSA.IDE.stable
+# download figmasetup.exe winget:Figma.Figma
+# download curasetup.exe winget:Ultimaker.Cura
+# download prusasetup.exe winget:Prusa3D.PrusaSlicer
+# download musescoresetup.msi winget:Musescore.Musescore
+# download inkscapesetup.msi winget:Inkscape.Inkscape
+# download canvasetup.exe winget:Canva.Canva
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh irfan irfansetup.exe /silent /desktop=1 /group=1 /allusers=1
+until 760 irfan-opened
+wait 45
+shot irfan1
+wait 45
+shot irfan2
+serial ./sh -c "grep -v 'fixme:' /home/irfan.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh foobar foobarsetup.exe /S
+until 760 foobar-opened
+wait 45
+shot foobar1
+wait 45
+shot foobar2
+serial ./sh -c "grep -v 'fixme:' /home/foobar.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh mpc mpcsetup.exe /VERYSILENT /NORESTART
+until 760 mpc-opened
+wait 45
+shot mpc1
+wait 45
+shot mpc2
+serial ./sh -c "grep -v 'fixme:' /home/mpc.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh blender blendersetup.msi
+until 760 blender-opened
+wait 45
+shot blender1
+wait 45
+shot blender2
+serial ./sh -c "grep -v 'fixme:' /home/blender.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh freecad freecadsetup.exe /S
+until 760 freecad-opened
+wait 45
+shot freecad1
+wait 45
+shot freecad2
+serial ./sh -c "grep -v 'fixme:' /home/freecad.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh arduino arduinosetup.exe /S
+until 760 arduino-opened
+wait 45
+shot arduino1
+wait 45
+shot arduino2
+serial ./sh -c "grep -v 'fixme:' /home/arduino.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh figma figmasetup.exe /s
+until 760 figma-opened
+wait 45
+shot figma1
+wait 45
+shot figma2
+serial ./sh -c "grep -v 'fixme:' /home/figma.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh cura curasetup.exe /S
+until 760 cura-opened
+wait 45
+shot cura1
+wait 45
+shot cura2
+serial ./sh -c "grep -v 'fixme:' /home/cura.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh prusa prusasetup.exe /exenoui /qn
+until 760 prusa-opened
+wait 45
+shot prusa1
+wait 45
+shot prusa2
+serial ./sh -c "grep -v 'fixme:' /home/prusa.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh musescore musescoresetup.msi
+until 760 musescore-opened
+wait 45
+shot musescore1
+wait 45
+shot musescore2
+serial ./sh -c "grep -v 'fixme:' /home/musescore.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh inkscape inkscapesetup.msi
+until 760 inkscape-opened
+wait 45
+shot inkscape1
+wait 45
+shot inkscape2
+serial ./sh -c "grep -v 'fixme:' /home/inkscape.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh canva canvasetup.exe /S
+until 760 canva-opened
+wait 45
+shot canva1
+wait 45
+shot canva2
+serial ./sh -c "grep -v 'fixme:' /home/canva.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20

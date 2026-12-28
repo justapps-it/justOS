@@ -1,0 +1,39 @@
+#!/bin/sh
+# winsweep.sh NAME FILE [SWITCH...]: installs /home/FILE in Wine as an
+# unattended installer (an .msi by msiexec), then opens the shortcut it left
+# in the Start menu, or on the desktop. Says what it did on the serial port:
+# "NAME-installed <exit status>", "NAME-opened <shortcut>".
+name=$1 file=$2
+shift 2
+cd /usr/lib/wine || exit 1
+# This file is for "gui-test" only: the servers of the program before go away.
+./wineserver -k
+sleep 3
+links() {
+    find /home/.wine/drive_c/users /home/.wine/drive_c/ProgramData -name '*.lnk' 2>/dev/null | sort
+}
+links > /home/links.before
+export WINEDEBUG=err+all,fixme-all
+case $file in
+*.msi) timeout 700 ./wine64 msiexec /i "Z:\\home\\$file" /qn "$@" > "/home/$name.in" 2>&1 ;;
+*) timeout 700 ./wine64 "Z:\\home\\$file" "$@" > "/home/$name.in" 2>&1 ;;
+esac
+echo "$name-installed $?"
+sleep 10
+links > /home/links.after
+comm -13 /home/links.before /home/links.after > /home/links.new
+cat /home/links.new
+# Not its uninstaller, manuals or updater; the Start menu's before the desktop's.
+link=$(grep -v -i -E 'uninst|help|manual|readme|website|update|licen|release|config|repair|safe mode|disinst' /home/links.new | grep -i 'start menu' | head -n 1)
+[ -n "$link" ] || link=$(grep -v -i uninst /home/links.new | head -n 1)
+if [ -z "$link" ]; then
+    echo "$name-opened nothing"
+    grep -v 'winediag\|:fixme:' "/home/$name.in" | cut -c1-200 | tail -n 25
+    exit 1
+fi
+# What the installer opened by itself goes first.
+./wineserver -k
+sleep 3
+export WINEDEBUG=err+all,fixme-all,warn+combase
+./wine64 start /unix "$link" > "/home/$name.log" 2>&1 &
+echo "$name-opened $link"
