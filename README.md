@@ -100,13 +100,19 @@ package and photographed on justOS:
 </tr>
 </table>
 
-Also opened in our tests: Slack, Notion, Obsidian, Firefox, qBittorrent, WinMerge, UniGetUI, Rufus, 7-Zip, WinRAR, PuTTY, VLC, Git Bash,
-Everything, Chromium, PowerShell 7, Node.js, Java, FreeCAD, Inkscape,
-MuseScore, IrfanView, foobar2000, MPC-HC, SumatraPDF, ONLYOFFICE, GitHub
-Desktop, Prism Launcher, PeaZip, MediaInfo, VirtualDub, CrystalDiskInfo and
-CrystalDiskMark. IntelliJ IDEA opens at its licence and Figma at its login. Discord, Steam and OBS
-Studio start too: our pictures of them on this branch stop at the updater or at
-the first notice.
+Also opened in our tests: Word (it asks you to sign in with your Microsoft
+account), Slack, Notion, Obsidian, Firefox, qBittorrent, WinMerge, UniGetUI,
+Rufus, 7-Zip, WinRAR, PuTTY, VLC, Git Bash, Everything, Chromium, PowerShell
+7, Node.js, Java, FreeCAD, Inkscape, MuseScore, IrfanView, foobar2000, MPC-HC,
+SumatraPDF, ONLYOFFICE, GitHub Desktop, Prism Launcher, PeaZip, MediaInfo,
+VirtualDub, CrystalDiskInfo, CrystalDiskMark, KeePass, Ditto, KDiff3, Process
+Hacker, NAPS2, Pidgin, gnuplot, DOSBox, LibreCAD, SMPlayer, Dia, HomeBank,
+Money Manager EX, Qalculate!, Signal, Todoist, Bitwarden, Bruno, Insomnia,
+Calibre, DBeaver, Element, Plex, HWiNFO, CPU-Z, Cursor, Blender, RetroArch,
+PPSSPP, Tabby, Scribus, Kdenlive, Flow Launcher and ScreenToGif. IntelliJ IDEA
+opens at its licence and Figma at its login. Discord, Steam and OBS Studio
+start too: our pictures of them on this branch stop at the updater or at the
+first notice.
 
 "Opens" means that it installs and shows its window. We have not tried every
 function of every program.
@@ -147,7 +153,7 @@ function of every program.
 | Windows Terminal | does not open |
 | AutoCAD 2027 | the installer does not finish |
 | Autodesk Fusion | installs and opens at its sign-in page; we have not signed in |
-| Apple Music | its package installs and its licence window opens; it closed after "Agree", and the fix is being tested |
+| Apple Music | its package installs and its licence window opens; after "Agree" it still closes |
 | Epic Games Launcher | opens at its login page and updates itself; we have not logged in, so its shop and games are not tested |
 | Programs from the Microsoft Store (UWP) | not supported |
 
