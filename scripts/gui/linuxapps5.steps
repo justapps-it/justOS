@@ -1,0 +1,206 @@
+# More programs of Debian that also come for Windows; Kdenlive again, with
+# time to go past its splash. size=80G.
+serial cd sys:/usr/bin
+serial export M=ok
+serial deb get -y kdenlive
+serial ./sh -c "echo kdenlive-in-$M; ls /usr/share/applications | grep -i kde.kdenlive"
+until 900 kdenlive-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i kde.kdenlive | head -n 1) > /dev/justos/open"
+wait 110
+shot kdenlive
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y mixxx
+serial ./sh -c "echo mixxx-in-$M; ls /usr/share/applications | grep -i mixxx"
+until 900 mixxx-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i mixxx | head -n 1) > /dev/justos/open"
+wait 40
+shot mixxx
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y sigil
+serial ./sh -c "echo sigil-in-$M; ls /usr/share/applications | grep -i sigil"
+until 900 sigil-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i sigil | head -n 1) > /dev/justos/open"
+wait 40
+shot sigil
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y texstudio
+serial ./sh -c "echo texstudio-in-$M; ls /usr/share/applications | grep -i texstudio"
+until 900 texstudio-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i texstudio | head -n 1) > /dev/justos/open"
+wait 40
+shot texstudio
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y homebank
+serial ./sh -c "echo homebank-in-$M; ls /usr/share/applications | grep -i homebank"
+until 900 homebank-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i homebank | head -n 1) > /dev/justos/open"
+wait 40
+shot homebank
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y gramps
+serial ./sh -c "echo gramps-in-$M; ls /usr/share/applications | grep -i gramps"
+until 900 gramps-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i gramps | head -n 1) > /dev/justos/open"
+wait 40
+shot gramps
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y openttd
+serial ./sh -c "echo openttd-in-$M; ls /usr/share/applications | grep -i openttd"
+until 900 openttd-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i openttd | head -n 1) > /dev/justos/open"
+wait 40
+shot openttd
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y supertuxkart
+serial ./sh -c "echo supertuxkart-in-$M; ls /usr/share/applications | grep -i supertuxkart"
+until 900 supertuxkart-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i supertuxkart | head -n 1) > /dev/justos/open"
+wait 40
+shot supertuxkart
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y wesnoth
+serial ./sh -c "echo wesnoth-in-$M; ls /usr/share/applications | grep -i wesnoth"
+until 900 wesnoth-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i wesnoth | head -n 1) > /dev/justos/open"
+wait 40
+shot wesnoth
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y picard
+serial ./sh -c "echo picard-in-$M; ls /usr/share/applications | grep -i picard"
+until 900 picard-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i picard | head -n 1) > /dev/justos/open"
+wait 40
+shot picard
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y kid3-qt
+serial ./sh -c "echo kid3-qt-in-$M; ls /usr/share/applications | grep -i kid3"
+until 900 kid3-qt-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i kid3 | head -n 1) > /dev/justos/open"
+wait 40
+shot kid3-qt
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y hugin
+serial ./sh -c "echo hugin-in-$M; ls /usr/share/applications | grep -i hugin"
+until 900 hugin-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i hugin | head -n 1) > /dev/justos/open"
+wait 40
+shot hugin
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y ghostwriter
+serial ./sh -c "echo ghostwriter-in-$M; ls /usr/share/applications | grep -i ghostwriter"
+until 900 ghostwriter-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i ghostwriter | head -n 1) > /dev/justos/open"
+wait 40
+shot ghostwriter
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y smplayer
+serial ./sh -c "echo smplayer-in-$M; ls /usr/share/applications | grep -i smplayer"
+until 900 smplayer-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i smplayer | head -n 1) > /dev/justos/open"
+wait 40
+shot smplayer
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y sweethome3d
+serial ./sh -c "echo sweethome3d-in-$M; ls /usr/share/applications | grep -i sweethome"
+until 900 sweethome3d-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i sweethome | head -n 1) > /dev/justos/open"
+wait 40
+shot sweethome3d
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y avogadro
+serial ./sh -c "echo avogadro-in-$M; ls /usr/share/applications | grep -i avogadro"
+until 900 avogadro-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i avogadro | head -n 1) > /dev/justos/open"
+wait 40
+shot avogadro
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y qalculate-gtk
+serial ./sh -c "echo qalculate-gtk-in-$M; ls /usr/share/applications | grep -i qalculate"
+until 900 qalculate-gtk-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i qalculate | head -n 1) > /dev/justos/open"
+wait 40
+shot qalculate-gtk
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y codeblocks
+serial ./sh -c "echo codeblocks-in-$M; ls /usr/share/applications | grep -i codeblocks"
+until 900 codeblocks-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i codeblocks | head -n 1) > /dev/justos/open"
+wait 40
+shot codeblocks
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y doublecmd-qt
+serial ./sh -c "echo doublecmd-qt-in-$M; ls /usr/share/applications | grep -i doublecmd"
+until 900 doublecmd-qt-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i doublecmd | head -n 1) > /dev/justos/open"
+wait 40
+shot doublecmd-qt
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y pidgin
+serial ./sh -c "echo pidgin-in-$M; ls /usr/share/applications | grep -i pidgin"
+until 900 pidgin-in-ok
+serial ./sh -c "echo open /usr/share/applications/$(ls /usr/share/applications | grep -i pidgin | head -n 1) > /dev/justos/open"
+wait 40
+shot pidgin
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial shutdown
+wait 20

@@ -813,6 +813,127 @@
       "platform": "linux"
     },
     {
+      "id": "kate",
+      "name": "Kate",
+      "category": "Sviluppatori",
+      "developer": "KDE",
+      "license": "LGPL-2.0",
+      "about": "Scrive testi e codice.",
+      "details": "Kate apre molti file insieme in schede e pannelli, colora il codice di centinaia di linguaggi, e ha un terminale e i progetti Git. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#1D99F3",
+      "tags": [
+        "editor",
+        "testo",
+        "codice",
+        "notepad++"
+      ],
+      "deb": "kate",
+      "desktop": "org.kde.kate.desktop",
+      "size": "circa 420 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "okular",
+      "name": "Okular",
+      "category": "Ufficio",
+      "developer": "KDE",
+      "license": "GPL-2.0",
+      "about": "Legge PDF, libri e fumetti.",
+      "details": "Okular apre PDF, EPUB, DjVu, immagini e fumetti, con note, evidenziature e moduli da compilare. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#1D99F3",
+      "tags": [
+        "pdf",
+        "epub",
+        "lettore",
+        "note",
+        "acrobat"
+      ],
+      "deb": "okular",
+      "desktop": "org.kde.okular.desktop",
+      "size": "circa 490 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "rawtherapee",
+      "name": "RawTherapee",
+      "category": "Creatività",
+      "developer": "The RawTherapee Team",
+      "license": "GPL-3.0",
+      "about": "Sviluppa le foto RAW.",
+      "details": "RawTherapee elabora i file RAW delle fotocamere: esposizione, colore, rumore e nitidezza, senza toccare gli originali. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#D94F2B",
+      "tags": [
+        "foto",
+        "raw",
+        "lightroom",
+        "fotocamera"
+      ],
+      "deb": "rawtherapee",
+      "desktop": "rawtherapee.desktop",
+      "size": "circa 180 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "pdfarranger",
+      "name": "PDF Arranger",
+      "category": "Ufficio",
+      "developer": "Jérôme Robert",
+      "license": "GPL-3.0",
+      "about": "Unisce, divide e riordina i PDF.",
+      "details": "PDF Arranger mostra le pagine come miniature: si spostano, si ruotano, si ritagliano e si uniscono da più file. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#C6262E",
+      "tags": [
+        "pdf",
+        "unire",
+        "dividere",
+        "pagine"
+      ],
+      "deb": "pdfarranger",
+      "desktop": "com.github.jeromerobert.pdfarranger.desktop",
+      "size": "circa 90 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "meld",
+      "name": "Meld",
+      "category": "Sviluppatori",
+      "developer": "Kai Willadsen",
+      "license": "GPL-2.0",
+      "about": "Confronta file e cartelle.",
+      "details": "Meld mette due o tre file, o due cartelle, uno accanto all'altro: mostra le differenze e le copia da una parte all'altra. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#4E9A06",
+      "tags": [
+        "diff",
+        "confronto",
+        "winmerge",
+        "git"
+      ],
+      "deb": "meld",
+      "desktop": "org.gnome.Meld.desktop",
+      "size": "circa 50 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "scummvm",
+      "name": "ScummVM",
+      "category": "Giochi",
+      "developer": "The ScummVM Team",
+      "license": "GPL-3.0",
+      "about": "Fa girare le avventure di una volta.",
+      "details": "ScummVM esegue i giochi di avventura classici di LucasArts, Sierra e altri, dai loro file originali. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#CC6600",
+      "tags": [
+        "giochi",
+        "avventure",
+        "retro",
+        "lucasarts"
+      ],
+      "deb": "scummvm",
+      "desktop": "org.scummvm.scummvm.desktop",
+      "size": "circa 230 MB",
+      "platform": "linux"
+    },
+    {
       "id": "ristretto",
       "name": "Ristretto",
       "category": "Multimedia",
