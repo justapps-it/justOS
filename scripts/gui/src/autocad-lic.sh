@@ -33,16 +33,25 @@ timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
 
 P=$T/Autodesk_AutoCAD_Private_2027_install.log
 n=0
-until tr -d '\000' < $P 2>/dev/null | grep -aq UnpublishProduct; do
+until tr -d '\000' < $P 2>/dev/null | grep -aq licRegister; do
     n=$((n + 1)); [ $n -gt 900 ] && break; sleep 2
 done
+sleep 20
 echo "== private n=$n"
-tr -d '\000' < $P | sed -n '26,33p;70p;92,99p' | cut -c1-900
+tr -d '\000' < $P | grep -a -n -i -A12 licRegister | cut -c1-600
+echo "== traces of the custom action"
+wc -l /home/cust.txt
+grep -a -v -e get_library_for -e 'msi:MSI_RecordGetString' /home/cust.txt | cut -c1-330 | head -n 420
+echo "== the last of them"
+tail -n 60 /home/cust.txt | cut -c1-330
 echo "== helper after"
 timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
+timeout 60 ./wine64 "$H" register --help 2>&1 | head -n 40 | cut -c1-200
 ./wine64 tasklist | tr -d '\r' | grep -a -i -e licens -e adp -e msiexec
-find $D/ProgramData/Autodesk $D/users $D/windows/Temp -type f \( -iname '*licens*.log' -o -iname '*licens*.txt' -o -ipath '*licensing*log*' \) 2>/dev/null | while read -r f; do tail_of "$f" 40; done
-tail_of $T/AdskLicensing-install.log 40
+echo "== service"
+tr -d '\000' < $D/ProgramData/Autodesk/AdskLicensingService/Log/AdskLicensingService.log | grep -a -v 'bucket not found' | head -n 120 | cut -c1-260
+echo "== the packages"
+find $T/odis_download_dest -maxdepth 5 \( -iname '*private*' -o -iname '*.pit' \) | head -n 40
 } > $O 2>&1
 grep -a -v '^$' $O | tail -n 700
 echo lic-$(echo done)
