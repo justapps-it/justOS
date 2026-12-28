@@ -83,6 +83,15 @@ mod tests {
             ("gnucash-5.13-1.setup.exe", "GnuCash"),
             ("digiKam-8.7.0-Qt6-Win64.exe", "digiKam"),
             ("BleachBit-5.0.0-setup.exe", "BleachBit"),
+            ("smplayer-24.5.0-x64-qt6.exe", "SMPlayer"),
+            ("codeblocks-25.03mingw-setup.exe", "Code::Blocks"),
+            ("texstudio-4.8.7-win-qt6-signed.exe", "TeXstudio"),
+            ("Sigil-2.4.2-Windows-x64-Setup.exe", "Sigil"),
+            ("HomeBank-5.8.6-setup.exe", "HomeBank"),
+            ("qalculate-5.5.1-x64.msi", "Qalculate!"),
+            ("Avogadro2-1.100.0-win64.exe", "Avogadro"),
+            ("supertuxkart-1.4-installer-x86_64.exe", "SuperTuxKart"),
+            ("wesnoth-1.18.5-win64.exe", "Wesnoth"),
         ] {
             assert!(is_for(file, name), "{file} is {name}'s");
         }
