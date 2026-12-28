@@ -729,6 +729,90 @@
       "platform": "linux"
     },
     {
+      "id": "freecad",
+      "name": "FreeCAD",
+      "category": "Creatività",
+      "developer": "The FreeCAD Team",
+      "license": "LGPL-2.1",
+      "about": "Disegna pezzi meccanici in 3D.",
+      "details": "FreeCAD costruisce modelli 3D con misure esatte e modificabili, dai disegni ai pezzi e agli assiemi, e li esporta in STEP, STL e DXF. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#CB333B",
+      "tags": [
+        "cad",
+        "3d",
+        "autocad",
+        "fusion",
+        "solidworks",
+        "stampa 3d"
+      ],
+      "deb": "freecad",
+      "desktop": "org.freecad.FreeCAD.desktop",
+      "size": "circa 1,2 GB",
+      "platform": "linux"
+    },
+    {
+      "id": "gnucash",
+      "name": "GnuCash",
+      "category": "Ufficio",
+      "developer": "The GnuCash Project",
+      "license": "GPL-2.0",
+      "about": "Tiene i conti di casa e del lavoro.",
+      "details": "GnuCash registra entrate, spese, conti in banca, azioni e fatture, e ne fa rapporti e grafici. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#3E8E41",
+      "tags": [
+        "conti",
+        "contabilità",
+        "spese",
+        "banca",
+        "bilancio"
+      ],
+      "deb": "gnucash",
+      "desktop": "gnucash.desktop",
+      "size": "circa 380 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "digikam",
+      "name": "digiKam",
+      "category": "Creatività",
+      "developer": "digiKam developers",
+      "license": "GPL-2.0",
+      "about": "Ordina e corregge le tue foto.",
+      "details": "digiKam raccoglie le foto in album, le trova per data, luogo, persona ed etichetta, e le corregge, anche in RAW. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#2E7FC1",
+      "tags": [
+        "foto",
+        "album",
+        "raw",
+        "lightroom",
+        "etichette"
+      ],
+      "deb": "digikam",
+      "desktop": "org.kde.digikam.desktop",
+      "size": "circa 420 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "bleachbit",
+      "name": "BleachBit",
+      "category": "Strumenti",
+      "developer": "Andrew Ziem",
+      "license": "GPL-3.0",
+      "about": "Libera spazio e cancella le tracce.",
+      "details": "BleachBit elimina i file che i programmi lasciano indietro: cache, cookie, cronologie e file temporanei. Mostra prima che cosa cancellerà. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#4A90D9",
+      "tags": [
+        "pulizia",
+        "spazio",
+        "cache",
+        "ccleaner"
+      ],
+      "deb": "bleachbit",
+      "desktop": "org.bleachbit.BleachBit.desktop",
+      "size": "circa 10 MB",
+      "platform": "linux"
+    },
+    {
       "id": "ristretto",
       "name": "Ristretto",
       "category": "Multimedia",

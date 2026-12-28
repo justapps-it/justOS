@@ -33,6 +33,10 @@ Chromium) and converted to QOI with `tools/assets/qoi.py`:
 | nextcloud.qoi | nextcloud-desktop-common | Nextcloud (256) |
 | sqlitebrowser.qoi | sqlitebrowser | sqlitebrowser (256) |
 | strawberry.qoi | strawberry | strawberry (128) |
+| freecad.qoi | org.freecad.FreeCAD | freecad-common (svg) |
+| gnucash.qoi | gnucash-icon | gnucash-common (256) |
+| digikam.qoi | digikam | digikam-data (256) |
+| bleachbit.qoi | bleachbit | bleachbit |
 | calibre.qoi | calibre | calibre-gui (256) |
 | qbittorrent.qoi | qbittorrent | qbittorrent (128) |
 | transmission.qoi | transmission-common | transmission.svg |

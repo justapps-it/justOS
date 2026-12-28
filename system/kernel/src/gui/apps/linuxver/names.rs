@@ -75,6 +75,10 @@ mod tests {
             ("mumble_client-1.5.857.x64.msi", "Mumble"),
             ("OpenSCAD-2021.01-x86-64-Installer.exe", "OpenSCAD"),
             ("lmms-1.2.2-win64.exe", "LMMS"),
+            ("FreeCAD_1.0.2-conda-Windows-x86_64-installer-1.exe", "FreeCAD"),
+            ("gnucash-5.13-1.setup.exe", "GnuCash"),
+            ("digiKam-8.7.0-Qt6-Win64.exe", "digiKam"),
+            ("BleachBit-5.0.0-setup.exe", "BleachBit"),
         ] {
             assert!(is_for(file, name), "{file} is {name}'s");
         }
