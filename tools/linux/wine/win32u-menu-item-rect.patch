@@ -1,0 +1,40 @@
+win32u-menu-item-rect
+
+GetMenuItemRect and MenuItemFromPoint measured a menu bar while it was
+locked: with owner-drawn items (MPC-HC's dark menus) that sends messages to
+the program, which Wine stops with "holding USER lock". They measure it
+before they lock it.
+
+diff --git a/dlls/win32u/menu.c b/dlls/win32u/menu.c
+index 5cc6c94..bbab97a 100644
+--- a/dlls/win32u/menu.c
++++ b/dlls/win32u/menu.c
+@@ -844,6 +844,9 @@ BOOL WINAPI NtUserGetMenuItemRect( HWND hwnd, HMENU handle, UINT item, RECT *rec
+     if (!rect)
+         return FALSE;
+ 
++    /* this sends messages for the owner-drawn items, before the menu is locked */
++    if ((menu = unsafe_menu_ptr( handle ))) update_invalid_menu_bar_layout( menu, menu->hWnd );
++
+     if (!(menu = find_menu_item( handle, item, MF_BYPOSITION, &pos )))
+         return FALSE;
+ 
+@@ -854,8 +857,6 @@ BOOL WINAPI NtUserGetMenuItemRect( HWND hwnd, HMENU handle, UINT item, RECT *rec
+         return FALSE;
+     }
+ 
+-    update_invalid_menu_bar_layout( menu, menu->hWnd );
+-
+     *rect = menu->items[pos].rect;
+     OffsetRect( rect, menu->items_rect.left, menu->items_rect.top );
+ 
+@@ -1600,6 +1601,9 @@ INT WINAPI NtUserMenuItemFromPoint( HWND hwnd, HMENU handle, int x, int y )
+     struct menu *menu;
+     UINT pos;
+ 
++    /* this sends messages for the owner-drawn items, before the menu is locked */
++    if ((menu = unsafe_menu_ptr( handle ))) update_invalid_menu_bar_layout( menu, menu->hWnd );
++
+     if (!(menu = grab_menu_ptr(handle))) return -1;
+     if (find_item_by_coords( menu, pt, &pos ) != ht_item) pos = -1;
+     release_menu_ptr(menu);

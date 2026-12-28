@@ -26,13 +26,13 @@ Chromium) and converted to QOI with `tools/assets/qoi.py`:
 | shotcut.qoi | shotcut | org.shotcut.Shotcut (128) |
 | handbrake.qoi | handbrake | fr.handbrake.ghb.svg |
 | darktable.qoi | darktable | darktable (256) |
-| stellarium.qoi | Stellarium | stellarium (256) |
-| openscad.qoi | OpenSCAD | openscad (256) |
-| lmms.qoi | LMMS | lmms-common (svg) |
-| mumble.qoi | Mumble | mumble (256) |
-| nextcloud.qoi | Nextcloud | nextcloud-desktop-common (256) |
-| sqlitebrowser.qoi | DB Browser for SQLite | sqlitebrowser (256) |
-| strawberry.qoi | Strawberry | strawberry (128) |
+| stellarium.qoi | stellarium | stellarium (256) |
+| openscad.qoi | openscad | openscad (256) |
+| lmms.qoi | lmms-common | lmms.svg |
+| mumble.qoi | mumble | mumble (256) |
+| nextcloud.qoi | nextcloud-desktop-common | Nextcloud (256) |
+| sqlitebrowser.qoi | sqlitebrowser | sqlitebrowser (256) |
+| strawberry.qoi | strawberry | strawberry (128) |
 | calibre.qoi | calibre | calibre-gui (256) |
 | qbittorrent.qoi | qbittorrent | qbittorrent (128) |
 | transmission.qoi | transmission-common | transmission.svg |

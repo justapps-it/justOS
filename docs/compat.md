@@ -1054,7 +1054,7 @@ nella barra) torna sul desktop.
 | OBS Studio 31 | mostra "Rilevato Wine" (OBS lo dice da sé); "Avvia comunque" va avanti |
 | iTunes 12.13 (64 bit) | `iTunes64Setup.exe /quiet` si ferma (-1): estratto (`cabextract`), `iTunes64.msi` si installa da solo (`AppleMobileDeviceSupport64.msi` no: 1603, sono driver di dispositivo) e iTunes si apre sulla licenza |
 | Epic Games Launcher | si installa; senza rete verso i server di Epic resta sulla finestra iniziale |
-| Autodesk Fusion | con WebView2 installato prima (offline: l'installatore completo lancia quello di Edge, che fallisce con 0x80040c01) si installa; parte e mostra «Inizializzazione – Autodesk Fusion» con la barra. Usa la sua ICU (`icuuc.dll` con le funzioni C++: Wine ora preferisce quella del programma) e `bcp47langs.GetUserLanguages` (`bcp47langs-user-languages.patch`); poi la finestra si chiude durante l'inizializzazione |
+| Autodesk Fusion | con WebView2 installato prima (offline: l'installatore completo lancia quello di Edge, che fallisce con 0x80040c01) si installa; parte. Usa la sua ICU (`icuuc.dll` con le funzioni C++: Wine ora preferisce quella del programma) e `bcp47langs.GetUserLanguages` (`bcp47langs-user-languages.patch`); arriva a «Welcome to Fusion» col pulsante per accedere, che porta al browser (con Wine 11 e l'installatore per amministratori, `--quiet`); oltre l'accesso non è provato |
 | Windows Terminal | esce subito: vuole XAML di WinRT |
 | PowerToys 0.103 | si installa, parte, mette le sue icone nel dock; Accesso rapido e le impostazioni si aprono complete e rispondono ai clic. I singoli strumenti non sono provati; la Tavolozza dei comandi no (è un pacchetto con identità, che Wine non ha) (`scripts/gui/winapps53.steps`: l'installatore non va chiamato `powertoys.exe`, il nome dei programmi che lui stesso chiude) |
 | Mica e sfondi trasparenti di WinUI 3 | la finestra ha il colore pieno di Mica (chiaro o scuro): il velo dello sfondo del desktop non c'è; lo sfondo che un programma mette da sé (`SystemBackdrop`) si vede (`winui3-windows-zz-t-backdrop.patch`, `scripts/gui/winuicomp.steps`) |
@@ -1108,6 +1108,12 @@ sempre sì, e l'installatore aspettava che si chiudesse e poi rinunciava.
 Con `powershell-questions` risponde no. Quelli dei browser fatti con Chromium
 (Vivaldi) si chiudevano perché a `wofutil` mancava `WofSetFileDataLocation`
 (`wofutil-unsupported`).
+
+**Due errori di Wine trovati provando le app.** MPC-HC si chiudeva mentre
+misurava il suo menu disegnato da sé (`win32u-menu-item-rect`: Wine mandava
+messaggi al programma tenendo un proprio blocco). Blender si chiudeva alla
+prima domanda sulla memoria della scheda video (`win32u-vulkan-maintenance4`:
+chi chiede Vulkan 1.2 ha quella funzione solo col nome dell'estensione).
 
 **Password dei programmi WinRT.** `Windows.Security.Credentials.PasswordVault`
 è in `zz-z-vault`, sopra le credenziali di `advapi32` (cifrate nel
