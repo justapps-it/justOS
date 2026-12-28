@@ -1,0 +1,5 @@
+# The documentation of packages stays out, but for the licences: nothing on
+# justOS shows it, and a package with COPYRIGHT and copyright side by side
+# (python3-mechanize) can't be unpacked where the two are one name.
+path-exclude=/usr/share/doc/*
+path-include=/usr/share/doc/*/copyright

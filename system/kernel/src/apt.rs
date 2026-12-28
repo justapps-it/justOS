@@ -355,8 +355,13 @@ pub fn plan_in(mut wanted: Vec<Pkg>, idx: &Index, sources: Vec<Source>) -> Resul
 
 /// (a package, what comes with it): Qt draws on justOS through Wayland
 /// (QT_QPA_PLATFORM, see linux), whose plugin Debian only recommends: without
-/// it a Qt program (VLC) has no window.
-const COMPANIONS: &[(&str, &str)] = &[("libqt5gui5", "qtwayland5"), ("libqt5gui5t64", "qtwayland5"), ("libqt6gui6", "qt6-wayland")];
+/// it a Qt program (VLC) has no window. LibreOffice alone wants an X server.
+const COMPANIONS: &[(&str, &str)] = &[
+    ("libqt5gui5", "qtwayland5"),
+    ("libqt5gui5t64", "qtwayland5"),
+    ("libqt6gui6", "qt6-wayland"),
+    ("libreoffice-core", "libreoffice-gtk3"),
+];
 
 /// The archive's package for a name (`deb get <name>`).
 pub fn find(idx: &Index, name: &str) -> Result<Pkg, String> {

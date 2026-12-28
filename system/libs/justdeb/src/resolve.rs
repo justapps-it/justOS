@@ -5,8 +5,9 @@
 //! chosen) does not meet is met by the first alternative that can be, with
 //! the newest version of a package that fits, or else with a package that
 //! provides it. A package whose newer version is needed replaces the
-//! installed one, once the packages that depend on the old one are still
-//! content with the new one. Conflicts and Breaks, either way between a new
+//! installed one; the packages that depend on the old one (those made from
+//! the same source often want just that version) are upgraded with it.
+//! Conflicts and Breaks, either way between a new
 //! package and the system, stop the plan: nothing is removed to make room.
 //!
 //! The order is dpkg's to work out within one `dpkg -i` call (it unpacks
@@ -216,6 +217,27 @@ impl Solver<'_> {
         None
     }
 
+    /// Chooses a version of the package an upgrade breaks that goes with it.
+    /// It is chosen once: a plan has only so many packages.
+    fn upgrade_too(&mut self, problem: Problem) -> Result<(), Problem> {
+        let Problem::Upgrade { installed, .. } = &problem else { return Err(problem) };
+        let fits = |p: &Pkg| {
+            let content = |g: &Group| {
+                // Its own dependencies on what the plan has decided.
+                let decided = g.iter().any(|d| self.by_name.contains_key(&d.name));
+                !decided || self.met(g)
+            };
+            native_arch(&p.arch) && self.clash(p).is_none() && p.all_depends().all(|(g, _)| content(g))
+        };
+        match self.index.versions(installed).into_iter().find(fits) {
+            Some(p) => {
+                self.choose(p);
+                Ok(())
+            }
+            None => Err(problem),
+        }
+    }
+
     /// The chosen packages, each after the chosen ones it depends on
     /// (cycles are cut where they close: dpkg sorts those out itself).
     fn order(&self) -> Vec<usize> {
@@ -272,15 +294,16 @@ pub fn plan(installed: &[Pkg], index: &Index, wanted: Vec<Pkg>) -> Result<Plan, 
         s.choose(p);
     }
     s.close()?;
+    while let Some(problem) = s.broken_by_upgrades() {
+        s.upgrade_too(problem)?;
+        s.close()?;
+    }
     // A later choice may clash with an earlier one: checked once more on
     // the whole.
     for p in &s.chosen {
         if let Some(c) = s.clash(p) {
             return Err(c);
         }
-    }
-    if let Some(problem) = s.broken_by_upgrades() {
-        return Err(problem);
     }
     let order = s.order();
     // Batches: a package that pre-depends on one of the current batch
