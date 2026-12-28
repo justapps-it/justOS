@@ -1,0 +1,72 @@
+zz-zz-classes-registered
+
+Five libraries named their WinRT classes in classes.idl without the file
+that defines them, so widl wrote an empty registration: their classes were
+found only by the programs that look for a library after the class's name
+when the registry has none.
+
+diff --git a/dlls/windows.graphics.imaging/classes.idl b/dlls/windows.graphics.imaging/classes.idl
+index 399e6b5..df85aea 100644
+--- a/dlls/windows.graphics.imaging/classes.idl
++++ b/dlls/windows.graphics.imaging/classes.idl
+@@ -26,6 +26,8 @@ import "windowscontracts.idl";
+ import "windows.foundation.idl";
+ import "windows.storage.streams.idl";
+ import "windows.graphics.imaging.idl";
++/* the classes themselves: without them nothing is registered */
++import "imaging_private.idl";
+ 
+ namespace Windows.Graphics.Imaging {
+     runtimeclass BitmapDecoder;
+diff --git a/dlls/windows.security.credentials/classes.idl b/dlls/windows.security.credentials/classes.idl
+index 9df81c5..5cfde3f 100644
+--- a/dlls/windows.security.credentials/classes.idl
++++ b/dlls/windows.security.credentials/classes.idl
+@@ -24,6 +24,8 @@ import "asyncinfo.idl";
+ import "eventtoken.idl";
+ import "windowscontracts.idl";
+ import "windows.foundation.idl";
++/* the classes themselves: without them nothing is registered */
++import "vault_private.idl";
+ 
+ namespace Windows.Security.Credentials {
+     runtimeclass PasswordCredential;
+diff --git a/dlls/windows.storage.pickers/classes.idl b/dlls/windows.storage.pickers/classes.idl
+index 35f26bf..d87b8b5 100644
+--- a/dlls/windows.storage.pickers/classes.idl
++++ b/dlls/windows.storage.pickers/classes.idl
+@@ -25,6 +25,8 @@ import "eventtoken.idl";
+ import "windowscontracts.idl";
+ import "windows.foundation.idl";
+ import "windows.storage.idl";
++/* the classes themselves: without them nothing is registered */
++import "pickers_private.idl";
+ 
+ namespace Windows.Storage.Pickers {
+     runtimeclass FileOpenPicker;
+diff --git a/dlls/windows.system.launcher/classes.idl b/dlls/windows.system.launcher/classes.idl
+index 4c0d7ad..96fed52 100644
+--- a/dlls/windows.system.launcher/classes.idl
++++ b/dlls/windows.system.launcher/classes.idl
+@@ -27,6 +27,8 @@ import "windows.foundation.idl";
+ import "windows.storage.idl";
+ import "windows.storage.streams.idl";
+ import "windows.system.idl";
++/* the classes themselves: without them nothing is registered */
++import "launcher_private.idl";
+ 
+ namespace Windows.System {
+     runtimeclass FolderLauncherOptions;
+diff --git a/dlls/windows.web.http/classes.idl b/dlls/windows.web.http/classes.idl
+index 1e5e937..c605a36 100644
+--- a/dlls/windows.web.http/classes.idl
++++ b/dlls/windows.web.http/classes.idl
+@@ -28,6 +28,8 @@ import "windows.globalization.idl";
+ import "windows.networking.idl";
+ import "windows.storage.streams.idl";
+ import "windows.system.idl";
++/* the classes themselves: without them nothing is registered */
++import "http_private.idl";
+ 
+ namespace Windows.Web.Http {
+     runtimeclass HttpBufferContent;
