@@ -64,6 +64,16 @@ tr -d '\000' < "$L" | grep -a -v -e 'bucket not found' -e 'GetFeatures' |
 timeout 60 ./wine64 "$H" list 2>&1 | head -n 5 | cut -c1-300
 echo "== and what it said then"
 tr -d '\000' < "$L" | grep -a -v -e 'bucket not found' -e 'GetFeatures' | tail -n 30 | cut -c1-280
+echo "== the agent's logs"
+for f in $(find $D/users $D/ProgramData -iname '*agent*.log' -newer $T 2>/dev/null; find $D/users $D/ProgramData -path '*Licensing*' -iname '*.log' ! -name AdskLicensingService.log 2>/dev/null) ; do echo "-- $f"; tr -d '\000' < "$f" | cut -c1-280 | tail -n 40; done
+echo "== the agent on its own"
+A=$(ls "$I"/*/AdskLicensingAgent/AdskLicensingAgent.exe | head -n 1)
+WINEDEBUG=err+all,warn+seh,trace+seh timeout 60 ./wine64 "$A" -i securesite-test > /home/agent.log 2>&1
+echo "agent ended $?"
+grep -a -i -e 'err:' -e 'unhandled' -e 'code=c' -e 'e06d7363' /home/agent.log | cut -c1-200 | sort | uniq -c | sort -rn | head -n 30
+tail -n 20 /home/agent.log | cut -c1-200
+# the package has to fail and be rolled back first
+sleep 900
 echo "== the first action that failed, in every log"
 for f in $(ls -tr $T/*.log 2>/dev/null); do
     n=$(tr -d '\000' < $f | grep -a -n -m1 'return value 3\|Error 1603\|error 1603' | cut -d: -f1)
