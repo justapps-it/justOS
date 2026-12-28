@@ -936,10 +936,10 @@ index 369a0c8..2a64add 100644
      static inline impl_type *impl_from( iface_type *iface )                                        \
 diff --git a/dlls/windows.applicationmodel/resourcemanager.c b/dlls/windows.applicationmodel/resourcemanager.c
 new file mode 100644
-index 0000000..7c2d1de
+index 0000000..61b1b1e
 --- /dev/null
 +++ b/dlls/windows.applicationmodel/resourcemanager.c
-@@ -0,0 +1,1789 @@
+@@ -0,0 +1,2036 @@
 +/* WinRT Windows.ApplicationModel.Resources Implementation
 + *
 + * This library is free software; you can redistribute it and/or
@@ -2248,6 +2248,254 @@ index 0000000..7c2d1de
 +    return S_OK;
 +}
 +
++/* The maps there are, by name. Only the program's own package has one here. */
++static UINT32 maps_count(void)
++{
++    return get_main_pri() ? 1 : 0;
++}
++
++struct map_pair
++{
++    IKeyValuePair_HSTRING_ResourceMap IKeyValuePair_HSTRING_ResourceMap_iface;
++    LONG ref;
++};
++
++DEFINE_OBJECT( map_pair, IKeyValuePair_HSTRING_ResourceMap, struct map_pair, L"Windows.Foundation.Collections.IKeyValuePair`2" )
++
++static HRESULT WINAPI map_pair_QueryInterface( IKeyValuePair_HSTRING_ResourceMap *iface, REFIID iid, void **out )
++{
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IKeyValuePair_HSTRING_ResourceMap ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI map_pair_Release( IKeyValuePair_HSTRING_ResourceMap *iface )
++{
++    struct map_pair *impl = impl_from_IKeyValuePair_HSTRING_ResourceMap( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI map_pair_get_Key( IKeyValuePair_HSTRING_ResourceMap *iface, HSTRING *value )
++{
++    return create_string( pri_name( get_main_pri() ), value );
++}
++
++static HRESULT WINAPI map_pair_get_Value( IKeyValuePair_HSTRING_ResourceMap *iface, IResourceMap **value )
++{
++    return map_create( 0, value );
++}
++
++static const struct IKeyValuePair_HSTRING_ResourceMapVtbl map_pair_vtbl =
++{
++    map_pair_QueryInterface,
++    map_pair_AddRef,
++    map_pair_Release,
++    /* IInspectable methods */
++    map_pair_GetIids,
++    map_pair_GetRuntimeClassName,
++    map_pair_GetTrustLevel,
++    /* IKeyValuePair<HSTRING, ResourceMap *> methods */
++    map_pair_get_Key,
++    map_pair_get_Value,
++};
++
++struct maps_iterator
++{
++    IIterator_IKeyValuePair_HSTRING_ResourceMap IIterator_IKeyValuePair_HSTRING_ResourceMap_iface;
++    UINT32 index;
++    LONG ref;
++};
++
++DEFINE_OBJECT( maps_iterator, IIterator_IKeyValuePair_HSTRING_ResourceMap, struct maps_iterator, L"Windows.Foundation.Collections.IIterator`1" )
++
++static HRESULT WINAPI maps_iterator_QueryInterface( IIterator_IKeyValuePair_HSTRING_ResourceMap *iface, REFIID iid, void **out )
++{
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IIterator_IKeyValuePair_HSTRING_ResourceMap ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI maps_iterator_Release( IIterator_IKeyValuePair_HSTRING_ResourceMap *iface )
++{
++    struct maps_iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_ResourceMap( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI maps_iterator_get_Current( IIterator_IKeyValuePair_HSTRING_ResourceMap *iface, IKeyValuePair_HSTRING_ResourceMap **value )
++{
++    struct maps_iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_ResourceMap( iface );
++    struct map_pair *pair;
++
++    *value = NULL;
++    if (impl->index >= maps_count()) return E_BOUNDS;
++    if (!(pair = calloc( 1, sizeof(*pair) ))) return E_OUTOFMEMORY;
++    pair->IKeyValuePair_HSTRING_ResourceMap_iface.lpVtbl = &map_pair_vtbl;
++    pair->ref = 1;
++    *value = &pair->IKeyValuePair_HSTRING_ResourceMap_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI maps_iterator_get_HasCurrent( IIterator_IKeyValuePair_HSTRING_ResourceMap *iface, boolean *value )
++{
++    *value = impl_from_IIterator_IKeyValuePair_HSTRING_ResourceMap( iface )->index < maps_count();
++    return S_OK;
++}
++
++static HRESULT WINAPI maps_iterator_MoveNext( IIterator_IKeyValuePair_HSTRING_ResourceMap *iface, boolean *value )
++{
++    struct maps_iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_ResourceMap( iface );
++
++    if (impl->index < maps_count()) impl->index++;
++    return maps_iterator_get_HasCurrent( iface, value );
++}
++
++static HRESULT WINAPI maps_iterator_GetMany( IIterator_IKeyValuePair_HSTRING_ResourceMap *iface, UINT32 size,
++                                             IKeyValuePair_HSTRING_ResourceMap **items, UINT32 *count )
++{
++    boolean current;
++    HRESULT hr;
++
++    *count = 0;
++    maps_iterator_get_HasCurrent( iface, &current );
++    while (current && *count < size)
++    {
++        if (FAILED(hr = maps_iterator_get_Current( iface, &items[*count] ))) return hr;
++        ++*count;
++        maps_iterator_MoveNext( iface, &current );
++    }
++    return S_OK;
++}
++
++static const struct IIterator_IKeyValuePair_HSTRING_ResourceMapVtbl maps_iterator_vtbl =
++{
++    maps_iterator_QueryInterface,
++    maps_iterator_AddRef,
++    maps_iterator_Release,
++    /* IInspectable methods */
++    maps_iterator_GetIids,
++    maps_iterator_GetRuntimeClassName,
++    maps_iterator_GetTrustLevel,
++    /* IIterator<IKeyValuePair<HSTRING, ResourceMap *> *> methods */
++    maps_iterator_get_Current,
++    maps_iterator_get_HasCurrent,
++    maps_iterator_MoveNext,
++    maps_iterator_GetMany,
++};
++
++struct maps
++{
++    IMapView_HSTRING_ResourceMap IMapView_HSTRING_ResourceMap_iface;
++    IIterable_IKeyValuePair_HSTRING_ResourceMap IIterable_IKeyValuePair_HSTRING_ResourceMap_iface;
++    LONG ref;
++};
++
++DEFINE_OBJECT( maps, IMapView_HSTRING_ResourceMap, struct maps, L"Windows.Foundation.Collections.IMapView`2" )
++
++static HRESULT WINAPI maps_QueryInterface( IMapView_HSTRING_ResourceMap *iface, REFIID iid, void **out )
++{
++    struct maps *impl = impl_from_IMapView_HSTRING_ResourceMap( iface );
++
++    if (IsEqualGUID( iid, &IID_IIterable_IKeyValuePair_HSTRING_ResourceMap ))
++        return query_result( &impl->IIterable_IKeyValuePair_HSTRING_ResourceMap_iface, iid, out );
++    return query_result( is_base_iid( iid ) || IsEqualGUID( iid, &IID_IMapView_HSTRING_ResourceMap ) ? iface : NULL, iid, out );
++}
++
++static ULONG WINAPI maps_Release( IMapView_HSTRING_ResourceMap *iface )
++{
++    struct maps *impl = impl_from_IMapView_HSTRING_ResourceMap( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI maps_HasKey( IMapView_HSTRING_ResourceMap *iface, HSTRING key, boolean *value )
++{
++    TRACE( "iface %p, key %s, value %p.\n", iface, debugstr_hstring( key ), value );
++    *value = maps_count() && !wcsicmp( WindowsGetStringRawBuffer( key, NULL ), pri_name( get_main_pri() ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI maps_Lookup( IMapView_HSTRING_ResourceMap *iface, HSTRING key, IResourceMap **value )
++{
++    boolean found;
++
++    *value = NULL;
++    maps_HasKey( iface, key, &found );
++    return found ? map_create( 0, value ) : E_BOUNDS;
++}
++
++static HRESULT WINAPI maps_get_Size( IMapView_HSTRING_ResourceMap *iface, UINT32 *value )
++{
++    *value = maps_count();
++    return S_OK;
++}
++
++static HRESULT WINAPI maps_Split( IMapView_HSTRING_ResourceMap *iface, IMapView_HSTRING_ResourceMap **first,
++                                  IMapView_HSTRING_ResourceMap **second )
++{
++    *first = *second = NULL;
++    return S_OK;
++}
++
++static const struct IMapView_HSTRING_ResourceMapVtbl maps_vtbl =
++{
++    maps_QueryInterface,
++    maps_AddRef,
++    maps_Release,
++    /* IInspectable methods */
++    maps_GetIids,
++    maps_GetRuntimeClassName,
++    maps_GetTrustLevel,
++    /* IMapView<HSTRING, ResourceMap *> methods */
++    maps_Lookup,
++    maps_get_Size,
++    maps_HasKey,
++    maps_Split,
++};
++
++DEFINE_IINSPECTABLE( maps_iterable, IIterable_IKeyValuePair_HSTRING_ResourceMap, struct maps, IMapView_HSTRING_ResourceMap_iface )
++
++static HRESULT WINAPI maps_iterable_First( IIterable_IKeyValuePair_HSTRING_ResourceMap *iface, IIterator_IKeyValuePair_HSTRING_ResourceMap **value )
++{
++    struct maps_iterator *impl;
++
++    *value = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IIterator_IKeyValuePair_HSTRING_ResourceMap_iface.lpVtbl = &maps_iterator_vtbl;
++    impl->ref = 1;
++    *value = &impl->IIterator_IKeyValuePair_HSTRING_ResourceMap_iface;
++    return S_OK;
++}
++
++static const struct IIterable_IKeyValuePair_HSTRING_ResourceMapVtbl maps_iterable_vtbl =
++{
++    maps_iterable_QueryInterface,
++    maps_iterable_AddRef,
++    maps_iterable_Release,
++    /* IInspectable methods */
++    maps_iterable_GetIids,
++    maps_iterable_GetRuntimeClassName,
++    maps_iterable_GetTrustLevel,
++    /* IIterable<IKeyValuePair<HSTRING, ResourceMap *> *> methods */
++    maps_iterable_First,
++};
++
++static HRESULT maps_create( IMapView_HSTRING_ResourceMap **out )
++{
++    struct maps *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IMapView_HSTRING_ResourceMap_iface.lpVtbl = &maps_vtbl;
++    impl->IIterable_IKeyValuePair_HSTRING_ResourceMap_iface.lpVtbl = &maps_iterable_vtbl;
++    impl->ref = 1;
++    *out = &impl->IMapView_HSTRING_ResourceMap_iface;
++    return S_OK;
++}
++
 +/* There is one manager only, for the whole program. */
 +struct manager_statics
 +{
@@ -2350,9 +2598,8 @@ index 0000000..7c2d1de
 +
 +static HRESULT WINAPI manager_get_AllResourceMaps( IResourceManager *iface, IMapView_HSTRING_ResourceMap **value )
 +{
-+    FIXME( "iface %p, value %p stub!\n", iface, value );
-+    *value = NULL;
-+    return E_NOTIMPL;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return maps_create( value );
 +}
 +
 +static HRESULT WINAPI manager_get_DefaultContext( IResourceManager *iface, IResourceContext **value )
