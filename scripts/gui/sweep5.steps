@@ -1,0 +1,95 @@
+# Windows programs that did not open in sweep2 and sweep3, after what was
+# corrected for them. size=60G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download mpcsetup.exe winget:clsid2.mpc-hc
+# download blendersetup.msi winget:BlenderFoundation.Blender
+# download arduinosetup.exe winget:ArduinoSA.IDE.stable
+# download canvasetup.exe winget:Canva.Canva
+# download curasetup.exe winget:Ultimaker.Cura
+# download postmansetup.exe winget:Postman.Postman
+# download winscpsetup.exe winget:WinSCP.WinSCP
+# download zoterosetup.exe winget:DigitalScholar.Zotero
+# download gogsetup.exe winget:GOG.Galaxy
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh mpc mpcsetup.exe /VERYSILENT /NORESTART
+until 760 mpc-opened
+wait 45
+shot mpc1
+wait 45
+shot mpc2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/mpc.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh blender blendersetup.msi
+until 760 blender-opened
+wait 60
+shot blender1
+wait 45
+shot blender2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/blender.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh arduino arduinosetup.exe /S
+until 760 arduino-opened
+wait 60
+shot arduino1
+wait 45
+shot arduino2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/arduino.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh canva canvasetup.exe /S
+until 760 canva-opened
+wait 60
+shot canva1
+wait 45
+shot canva2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/canva.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh cura curasetup.exe /S
+until 760 cura-opened
+wait 150
+shot cura1
+wait 45
+shot cura2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/cura.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh postman postmansetup.exe --silent
+until 760 postman-opened
+wait 60
+shot postman1
+wait 45
+shot postman2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/postman.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh winscp winscpsetup.exe /VERYSILENT /NORESTART /ALLUSERS
+until 760 winscp-opened
+wait 45
+shot winscp1
+wait 45
+shot winscp2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/winscp.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
+until 760 zotero-opened
+wait 60
+shot zotero1
+wait 45
+shot zotero2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/zotero.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
+until 760 gog-opened
+wait 60
+shot gog1
+wait 45
+shot gog2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/gog.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20

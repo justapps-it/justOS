@@ -1,0 +1,113 @@
+# More well known Windows programs, installed by their own installers with no
+# questions, opened from their shortcuts, photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download anydesksetup.exe winget:AnyDeskSoftwareGmbH.AnyDesk
+# download cpuzsetup.exe winget:CPUID.CPU-Z
+# download hwinfosetup.exe winget:REALiX.HWiNFO
+# download unityhubsetup.exe winget:Unity.UnityHub
+# download dbeaversetup.exe winget:DBeaver.DBeaver.Community
+# download cursorsetup.exe winget:Anysphere.Cursor
+# download calibresetup.msi winget:calibre.calibre
+# download greenshotsetup.exe winget:Greenshot.Greenshot
+# download elementsetup.exe winget:Element.Element
+# download brunosetup.exe winget:Bruno.Bruno
+# download plexsetup.exe winget:Plex.Plex
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh anydesk anydesksetup.exe --install C:/AnyDesk --silent --create-shortcuts
+until 760 anydesk-opened
+wait 45
+shot anydesk1
+wait 45
+shot anydesk2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/anydesk.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh cpuz cpuzsetup.exe /VERYSILENT /NORESTART
+until 760 cpuz-opened
+wait 45
+shot cpuz1
+wait 45
+shot cpuz2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/cpuz.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh hwinfo hwinfosetup.exe /VERYSILENT /NORESTART
+until 760 hwinfo-opened
+wait 45
+shot hwinfo1
+wait 45
+shot hwinfo2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/hwinfo.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh unityhub unityhubsetup.exe /S
+until 760 unityhub-opened
+wait 60
+shot unityhub1
+wait 45
+shot unityhub2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/unityhub.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh dbeaver dbeaversetup.exe /S /allusers
+until 760 dbeaver-opened
+wait 70
+shot dbeaver1
+wait 45
+shot dbeaver2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/dbeaver.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh cursor cursorsetup.exe /VERYSILENT /NORESTART /MERGETASKS=!runcode
+until 760 cursor-opened
+wait 60
+shot cursor1
+wait 45
+shot cursor2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/cursor.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh calibre calibresetup.msi
+until 760 calibre-opened
+wait 60
+shot calibre1
+wait 45
+shot calibre2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/calibre.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh greenshot greenshotsetup.exe /VERYSILENT /NORESTART
+until 760 greenshot-opened
+wait 45
+shot greenshot1
+wait 45
+shot greenshot2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/greenshot.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh element elementsetup.exe --silent
+until 760 element-opened
+wait 60
+shot element1
+wait 45
+shot element2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/element.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh bruno brunosetup.exe /S
+until 760 bruno-opened
+wait 60
+shot bruno1
+wait 45
+shot bruno2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/bruno.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh plex plexsetup.exe /S
+until 760 plex-opened
+wait 60
+shot plex1
+wait 45
+shot plex2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/plex.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20
