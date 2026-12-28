@@ -1,4 +1,4 @@
-# download lic.sh repo:scripts/gui/src/autocad-wait.sh
+# download lic.sh repo:scripts/gui/src/autocad-lic.sh
 # download run.sh repo:scripts/gui/src/autocad-run.sh
 # Why AutoCAD 2027's installer rolls back: autocad.steps up to the package
 # that registers the licence, with lic.sh watching. AutoCAD 2027's web installer (the file /home/AutoCAD_setup.exe, which
@@ -42,11 +42,11 @@ wait 60
 shot inst0
 serial cd sys:/usr/bin
 serial ./sh /home/lic.sh &
-until 2400 install-waited
+until 2400 lic-done
 shot mid1
-until 3600 install-waited
+until 3600 lic-done
 shot mid2
-until 8400 install-waited
+until 8400 lic-done
 shot lic
 wait 60
 shot end1

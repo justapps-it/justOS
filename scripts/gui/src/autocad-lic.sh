@@ -79,6 +79,11 @@ for f in $(ls -tr $T/*.log 2>/dev/null); do
 done | head -n 150
 echo "== the packages"
 find $T/odis_download_dest -maxdepth 5 \( -iname '*private*' -o -iname '*.pit' \) | head -n 40
+echo "== the installer's own errors"
+for f in $(find $D/users/root/AppData/Local/Autodesk/ODIS $T -maxdepth 1 -iname '*.log' ! -name '*_install.log' 2>/dev/null); do
+    n=$(tr -d '\000' < "$f" | grep -a -c -i -e '1603' -e '\[error\]' -e '<error>')
+    [ "$n" -gt 0 ] && { echo "-- $f $n"; tr -d '\000' < "$f" | grep -a -i -B3 -e '1603' -e '\[error\]' -e '<error>' | cut -c1-280 | head -n 60; }
+done
 } > $O 2>&1
 grep -a -v '^$' $O | tail -n 800
 echo lic-$(echo done)
