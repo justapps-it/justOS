@@ -44,6 +44,8 @@ serial ./sh -c "echo frames; grep -a -E 'unwind:.* type .* rva|dispatch_exceptio
 wait 10
 serial ./sh -c "echo loaded; grep -a 'trace:loaddll' /home/am.log | grep -v -i system32 | cut -c1-200 | tail -n 60"
 wait 5
+serial ./sh -c "echo web; grep -a ':http:' /home/am.log | sed 's/fixme/fxm/' | cut -c1-200 | tail -n 200"
+wait 5
 serial ./sh -c "echo rest; grep -a -v -E 'winediag|init_peb|warn:module|trace:|compositor_log|Etw' /home/am.log | sed 's/fixme/fxm/' | cut -c1-240 | tail -n 300"
 wait 20
 serial cd sys:/usr/lib/wine
