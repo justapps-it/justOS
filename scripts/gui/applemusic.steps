@@ -22,7 +22,7 @@ until 120 wanted-exit
 # The libraries its own files name, and that neither it nor Wine has.
 serial ./sh -c "cd '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*; export LC_ALL=C; cat *.dll *.exe | grep -a -o -i -E '[a-z0-9_.-]{2,60}[.]dll' | tr A-Z a-z | sort -u > /home/libs.txt; { ls; ls /home/.wine/drive_c/windows/system32; } | tr A-Z a-z | sort -u > /home/have.txt; comm -23 /home/libs.txt /home/have.txt | grep -v api-ms-win | tr '\n' ' '; echo; echo libs-$M"
 until 120 libs-exit
-serial export WINEDEBUG=err+all,fixme+all,trace+loaddll,warn+module,warn+combase,trace+process,trace+seh,trace+unwind,trace+twinapi
+serial export WINEDEBUG=err+all,fixme+all,trace+loaddll,warn+module,warn+combase,trace+process,trace+seh,trace+unwind,trace+twinapi,trace+http,warn+http
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am.log 2>&1; echo am-$M=$?" &
 wait 90
 shot music-early

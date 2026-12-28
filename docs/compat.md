@@ -1102,6 +1102,15 @@ GIF si aprono, si girano, si tagliano, si ridimensionano e si salvano.
 Mancano i metadati, le miniature e le immagini fatte da una superficie
 Direct3D.
 
+**Internet dei programmi WinRT.** `Windows.Web.Http` (`HttpClient`, i
+messaggi, i contenuti, le intestazioni, `HttpBaseProtocolFilter`) è in
+`zz-z-w-web-http`, sopra `winhttp` e con i cookie di `wininet`: Apple Music si
+chiudeva subito perché mancava. I redirect li segue la libreria, mai da https
+a http, e la password non va a un altro server. Un certificato non valido si
+rifiuta sempre, tranne per gli errori che il programma dichiara di ignorare.
+Mancano la cache, il certificato del client e la verifica fatta dal programma
+(`ServerCustomValidationRequested`, che non viene chiamata).
+
 **Installatori di electron-builder.** Signal, Todoist, Heroic e molti altri
 chiedono a PowerShell se il programma è aperto: quello di Wine rispondeva
 sempre sì, e l'installatore aspettava che si chiudesse e poi rinunciava.
