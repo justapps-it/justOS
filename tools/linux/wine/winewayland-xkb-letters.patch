@@ -1,0 +1,63 @@
+winewayland-xkb-letters
+
+The keys of the layout that no Windows keyboard has (è, ç, £ and every
+other character justOS gives a key of its own) had a made up scan code and
+no virtual key: programs got nothing. They get the character, as from an
+on-screen keyboard (KEYEVENTF_UNICODE).
+
+diff --git a/dlls/winewayland.drv/wayland_keyboard.c b/dlls/winewayland.drv/wayland_keyboard.c
+index 5bfa5a1..b41a1d6 100644
+--- a/dlls/winewayland.drv/wayland_keyboard.c
++++ b/dlls/winewayland.drv/wayland_keyboard.c
+@@ -879,6 +879,42 @@ static void send_right_control(HWND hwnd, uint32_t state)
+     NtUserSendHardwareInput(hwnd, 0, &input, 0);
+ }
+ 
++/***********************************************************************
++ *           send_character
++ *
++ * A key no Windows keyboard has (its scan code is made up, see key2scan, and
++ * has no virtual key) but that the layout has a character for: the program
++ * gets the character, as from an on-screen keyboard.
++ */
++static BOOL send_character(HWND hwnd, uint32_t key, uint32_t state)
++{
++    struct wayland_keyboard *keyboard = &process_wayland.keyboard;
++    INPUT input = {.type = INPUT_KEYBOARD};
++    uint32_t character = 0;
++
++    pthread_mutex_lock(&keyboard->mutex);
++    if (keyboard->xkb_state &&
++        xkb_state_mod_name_is_active(keyboard->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) <= 0 &&
++        xkb_state_mod_name_is_active(keyboard->xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) <= 0)
++        character = xkb_state_key_get_utf32(keyboard->xkb_state, key + 8);
++    pthread_mutex_unlock(&keyboard->mutex);
++
++    if (character < ' ' || character == 0x7f) return FALSE;
++    TRACE_(key)("hwnd=%p key=%d character=%#x state=%#x\n", hwnd, key, character, state);
++
++    input.ki.dwFlags = KEYEVENTF_UNICODE;
++    if (state == WL_KEYBOARD_KEY_STATE_RELEASED) input.ki.dwFlags |= KEYEVENTF_KEYUP;
++    if (character >= 0x10000)
++    {
++        input.ki.wScan = 0xd800 + ((character - 0x10000) >> 10);
++        NtUserSendHardwareInput(hwnd, 0, &input, 0);
++        character = 0xdc00 + ((character - 0x10000) & 0x3ff);
++    }
++    input.ki.wScan = character;
++    NtUserSendHardwareInput(hwnd, 0, &input, 0);
++    return TRUE;
++}
++
+ static void keyboard_handle_key(void *data, struct wl_keyboard *wl_keyboard,
+                                 uint32_t serial, uint32_t time, uint32_t key,
+                                 uint32_t state)
+@@ -899,6 +935,8 @@ static void keyboard_handle_key(void *data, struct wl_keyboard *wl_keyboard,
+         NtUserGetForegroundWindow() == NtUserGetDesktopWindow())
+         NtUserPostMessage(hwnd, WM_WAYLAND_SET_FOREGROUND, 0, 0);
+ 
++    if ((scan & 0x200) && scan != key2scan(KEY_PAUSE) && send_character(hwnd, key, state)) return;
++
+     /* NOTE: Windows normally sends VK_CONTROL + VK_MENU only if the layout has KLLF_ALTGR */
+     if (key == KEY_RIGHTALT) send_right_control(hwnd, state);
+ 

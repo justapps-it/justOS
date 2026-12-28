@@ -4,8 +4,9 @@
 //! justOS turns key presses into characters itself, with the user's
 //! layout. Clients get a US-shaped keymap (so that shortcuts such as Ctrl+C
 //! sit where programs expect them), and every character that is not on it
-//! (è, €, ß...) gets a key of its own: Latin-1 at the key code equal to the
-//! character, others at spare codes, the keymap sent again when one is new.
+//! (è, €, ß...) gets a key of its own: the letters and signs of western
+//! Europe always the same, others what is left, the keymap sent again when
+//! one is new.
 //! The text is complete in itself (no `include`), so a client needs no XKB
 //! data files.
 
@@ -108,13 +109,31 @@ const SPECIAL: &[(u32, &str)] = &[
     (KEY_SUPER, "Super_L"),
 ];
 
-/// Codes for characters beyond Latin-1, given out as they are typed.
-const SPARE: core::ops::Range<u32> = 120..133;
+/// Key codes that are no key to a program: Wine makes some of the others
+/// keys of their own whatever the keymap says (evdev's KEY_CANCEL closes a
+/// dialog, KEY_MAIL opens the mail), and of these it keeps seven bits only,
+/// so no two here have the same.
+const FREE: [u32; 90] = [
+    93, 97, 98, 99, 100, 101, 102, 103, 120, 125, 129, 130, 131, 132, 137, 138, 139, 140,
+    141, 143, 145, 148, 149, 151, 152, 153, 154, 155, 158, 159, 160, 161, 162, 168, 169, 170,
+    175, 176, 177, 178, 179, 183, 184, 185, 186, 187, 188, 189, 190, 203, 204, 205, 206, 207,
+    208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 219, 220, 222, 223, 224, 232, 233, 235,
+    236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 249, 250, 251, 252, 254, 255,
+];
 
-/// The keymap one client has: the characters given spare codes so far.
-#[derive(Default)]
+/// The characters off the US layout that always have a key: the first codes
+/// of [`FREE`], in this order. The rest go to others, as they are typed.
+const ALWAYS: &str = "àáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿßÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ€£§°«»¿¡´¨·µªº";
+
+/// The keymap one client has: the characters with a code of [`FREE`] so far.
 pub struct Keymap {
     extra: Vec<char>,
+}
+
+impl Default for Keymap {
+    fn default() -> Keymap {
+        Keymap { extra: ALWAYS.chars().collect() }
+    }
 }
 
 /// Where a key is: its code and whether Shift makes it.
@@ -155,28 +174,24 @@ impl Keymap {
             return Some((Press { code, shift: c != lo }, false));
         }
         let u = c as u32;
-        if (0xa0..=0xff).contains(&u) {
-            return Some((Press { code: u, shift: false }, false));
-        }
         if u < 0x20 || u == 0x7f {
             return None;
         }
         if let Some(i) = self.extra.iter().position(|&e| e == c) {
-            return Some((Press { code: SPARE.start + i as u32, shift: false }, false));
+            return Some((Press { code: FREE[i], shift: false }, false));
         }
-        // A new one: the oldest spare code goes to it when all are taken.
-        if self.extra.len() == SPARE.len() {
-            self.extra.remove(0);
+        // A new one: the oldest of the others makes room when all are taken.
+        if self.extra.len() == FREE.len() {
+            self.extra.remove(ALWAYS.chars().count());
         }
         self.extra.push(c);
-        let i = self.extra.len() - 1;
-        Some((Press { code: SPARE.start + i as u32, shift: false }, true))
+        Some((Press { code: FREE[self.extra.len() - 1], shift: false }, true))
     }
 
     /// The keymap in XKB's text format, ending with a zero byte.
     pub fn text(&self) -> Vec<u8> {
-        let mut codes: Vec<u32> = US.iter().map(|k| k.0).chain(SPECIAL.iter().map(|k| k.0)).chain(0xa0..=0xff).collect();
-        codes.extend((0..self.extra.len() as u32).map(|i| SPARE.start + i));
+        let mut codes: Vec<u32> = US.iter().map(|k| k.0).chain(SPECIAL.iter().map(|k| k.0)).collect();
+        codes.extend(&FREE[..self.extra.len()]);
         codes.sort_unstable();
         let mut t = String::new();
         t.push_str("xkb_keymap {\nxkb_keycodes \"justos\" {\n    minimum = 8;\n    maximum = 255;\n");
@@ -211,12 +226,8 @@ impl Keymap {
         for &(code, name) in SPECIAL {
             let _ = writeln!(t, "    key <K{code}> {{ type = \"ONE_LEVEL\", [ {name} ] }};");
         }
-        for u in 0xa0..=0xffu32 {
-            let c = char::from_u32(u).unwrap_or(' ');
-            let _ = writeln!(t, "    key <K{u}> {{ type = \"ONE_LEVEL\", [ {} ] }};", sym(c));
-        }
-        for (i, &c) in self.extra.iter().enumerate() {
-            let _ = writeln!(t, "    key <K{}> {{ type = \"ONE_LEVEL\", [ {} ] }};", SPARE.start + i as u32, sym(c));
+        for (&c, code) in self.extra.iter().zip(FREE) {
+            let _ = writeln!(t, "    key <K{code}> {{ type = \"ONE_LEVEL\", [ {} ] }};", sym(c));
         }
         let _ = writeln!(t, "    modifier_map Shift {{ <K{KEY_SHIFT}> }};");
         let _ = writeln!(t, "    modifier_map Control {{ <K{KEY_CTRL}> }};");
@@ -247,12 +258,29 @@ mod tests {
     #[test]
     fn keymap_grows_for_new_characters() {
         let mut m = Keymap::default();
-        let (p, grew) = m.press(Key::Char('€')).unwrap();
-        assert!(grew && p.code >= 120);
-        let (_, grew) = m.press(Key::Char('€')).unwrap();
+        assert!(!m.press(Key::Char('€')).unwrap().1);
+        let (p, grew) = m.press(Key::Char('ж')).unwrap();
+        assert!(grew && FREE.contains(&p.code));
+        let (_, grew) = m.press(Key::Char('ж')).unwrap();
         assert!(!grew);
         let (p, _) = m.press(Key::Char('A')).unwrap();
         assert!(p.shift && p.code == 38);
         assert!(m.text().ends_with(&[0]));
+        // Many of them: the letters of western Europe keep their keys.
+        let e = m.press(Key::Char('è')).unwrap().0.code;
+        for c in 'а'..='я' {
+            assert!(!ALWAYS.contains(c) && FREE.contains(&m.press(Key::Char(c)).unwrap().0.code));
+        }
+        assert_eq!((m.press(Key::Char('è')).unwrap().0.code, m.extra.len()), (e, FREE.len()));
+    }
+
+    /// No code twice, not even in the seven bits Wine keeps of them, and
+    /// none that is a key already.
+    #[test]
+    fn characters_have_codes_of_their_own() {
+        for (i, &c) in FREE.iter().enumerate() {
+            assert!(FREE[..i].iter().all(|&d| (c - 8) & 0x7f != (d - 8) & 0x7f), "{c}");
+            assert!(US.iter().all(|k| k.0 != c) && SPECIAL.iter().all(|k| k.0 != c), "{c}");
+        }
     }
 }

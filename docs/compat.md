@@ -1086,6 +1086,19 @@ Wine non ha: la patch `zz-z-data-transfer` lo aggiunge sopra gli stessi appunti
 degli altri programmi, con testo, HTML, RTF, link, immagini, file e formati
 propri, nei due sensi. La prova è `scripts/gui/src/clipboard-winrt.c`.
 
+**Apri e Salva dei programmi WinRT.** `Windows.Storage.Pickers`
+(`FileOpenPicker`, `FileSavePicker`, `FolderPicker`) è in `zz-z-pickers`: mostra
+le finestre di `comdlg32`, in un thread suo, con i tipi di file e la cartella
+che il programma propone. La prova è `scripts/gui/src/pickers-winrt.c`.
+
+**Lettere accentate nei programmi Windows.** justOS manda ai programmi una
+tastiera americana più un tasto per ogni carattere che non c'è (è, ç, £, €).
+Wine non sapeva che farsene e non scriveva niente; peggio, alcuni di quei codici
+per lui erano altri tasti (ç era «Annulla» e chiudeva le finestre). Ora justwl
+usa solo codici che non sono tasti di nessuno (`keymap.rs`, `FREE`), e con
+`winewayland-xkb-letters` il programma riceve il carattere, come da una tastiera
+su schermo.
+
 **Un wineserver solo.** I programmi aperti dalla scrivania girano come utente
 (uid 1000), quelli del terminale, gli installatori `.msi` e la preparazione
 del prefisso come root. Wine metteva l'uid nella cartella del suo server
