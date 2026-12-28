@@ -1,0 +1,782 @@
+zz-y-user-classes
+
+HKEY_CLASSES_ROOT shows the classes of the user as well as those of the
+machine, as on Windows. Programs that are installed for the user alone
+(Discord, Slack, Spotify, Visual Studio Code, ...) register their kinds of
+files, their links ("slack://", that the browser gives back to them after the
+login) and their COM classes there, and nothing found them. The tests of
+advapi32 for this, that were marked as failing, pass.
+
+diff --git a/dlls/advapi32/tests/registry.c b/dlls/advapi32/tests/registry.c
+index cc9c0bf..c109ee0 100644
+--- a/dlls/advapi32/tests/registry.c
++++ b/dlls/advapi32/tests/registry.c
+@@ -3406,7 +3406,7 @@ static void test_classesroot(void)
+     /* try to open that key in hkcr */
+     res = RegOpenKeyExA( HKEY_CLASSES_ROOT, "WineTestCls", 0,
+                          KEY_QUERY_VALUE|KEY_SET_VALUE, &hkcr );
+-    todo_wine ok(res == ERROR_SUCCESS ||
++    ok(res == ERROR_SUCCESS ||
+                  broken(res == ERROR_FILE_NOT_FOUND /* WinNT */),
+                  "test key not found in hkcr: %ld\n", res);
+     if (res)
+@@ -3417,7 +3417,7 @@ static void test_classesroot(void)
+         return;
+     }
+ 
+-    todo_wine ok(IS_HKCR(hkcr), "hkcr mask not set in %p\n", hkcr);
++    ok(IS_HKCR(hkcr), "hkcr mask not set in %p\n", hkcr);
+ 
+     /* set a value in user's classes */
+     res = RegSetValueExA(hkey, "val1", 0, REG_SZ, (const BYTE *)"user", sizeof("user"));
+@@ -3702,7 +3702,7 @@ static void test_classesroot_enum(void)
+     }
+ 
+     res = RegOpenKeyA( HKEY_CLASSES_ROOT, "WineTestCls", &hkcr );
+-    todo_wine ok(res == ERROR_SUCCESS ||
++    ok(res == ERROR_SUCCESS ||
+                  broken(res == ERROR_FILE_NOT_FOUND /* WinNT */),
+                  "test key not found in hkcr: %ld\n", res);
+     if (res)
+@@ -3863,7 +3863,7 @@ static void test_classesroot_mask(void)
+ 
+     res = RegOpenKeyA( HKEY_CLASSES_ROOT, "CLSID", &hkey );
+     ok(res == ERROR_SUCCESS, "RegOpenKeyA failed: %ld\n", res);
+-    todo_wine ok(IS_HKCR(hkey) || broken(!IS_HKCR(hkey)) /* WinNT */,
++    ok(IS_HKCR(hkey) || broken(!IS_HKCR(hkey)) /* WinNT */,
+                  "hkcr mask not set in %p\n", hkey);
+     RegCloseKey( hkey );
+ 
+diff --git a/dlls/combase/combase.c b/dlls/combase/combase.c
+index 2dafb54..936aec3 100644
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -284,7 +284,7 @@ static HKEY get_classes_root_hkey(HKEY hkey, REGSAM access)
+     return ret;
+ }
+ 
+-static LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey)
++static LSTATUS open_machine_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey)
+ {
+     OBJECT_ATTRIBUTES attr;
+     UNICODE_STRING nameW;
+@@ -303,6 +303,25 @@ static LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKE
+     return RtlNtStatusToDosError(NtOpenKey((HANDLE *)retkey, access, &attr));
+ }
+ 
++/* what the user has registered comes first */
++static LSTATUS open_user_classes_key(const WCHAR *name, REGSAM access, HKEY *retkey)
++{
++    LSTATUS ret;
++    HKEY key;
++
++    access &= ~(KEY_WOW64_32KEY | KEY_WOW64_64KEY);
++    if ((ret = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes", 0, MAXIMUM_ALLOWED, &key))) return ret;
++    ret = RegOpenKeyExW(key, name, 0, access, retkey);
++    RegCloseKey(key);
++    return ret;
++}
++
++static LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey)
++{
++    if (hkey == HKEY_CLASSES_ROOT && !open_user_classes_key(name, access, retkey)) return ERROR_SUCCESS;
++    return open_machine_classes_key(hkey, name, access, retkey);
++}
++
+ HRESULT open_key_for_clsid(REFCLSID clsid, const WCHAR *keyname, REGSAM access, HKEY *subkey)
+ {
+     static const WCHAR clsidW[] = L"CLSID\\";
+@@ -312,7 +331,18 @@ HRESULT open_key_for_clsid(REFCLSID clsid, const WCHAR *keyname, REGSAM access,
+ 
+     lstrcpyW(path, clsidW);
+     StringFromGUID2(clsid, path + lstrlenW(clsidW), CHARS_IN_GUID);
+-    res = open_classes_key(HKEY_CLASSES_ROOT, path, access, &key);
++    if (!open_user_classes_key(path, access, &key))
++    {
++        if (!keyname)
++        {
++            *subkey = key;
++            return S_OK;
++        }
++        res = open_machine_classes_key(key, keyname, access, subkey);
++        RegCloseKey(key);
++        if (!res) return S_OK;
++    }
++    res = open_machine_classes_key(HKEY_CLASSES_ROOT, path, access, &key);
+     if (res == ERROR_FILE_NOT_FOUND)
+         return REGDB_E_CLASSNOTREG;
+     else if (res != ERROR_SUCCESS)
+@@ -324,7 +354,7 @@ HRESULT open_key_for_clsid(REFCLSID clsid, const WCHAR *keyname, REGSAM access,
+         return S_OK;
+     }
+ 
+-    res = open_classes_key(key, keyname, access, subkey);
++    res = open_machine_classes_key(key, keyname, access, subkey);
+     RegCloseKey(key);
+     if (res == ERROR_FILE_NOT_FOUND)
+         return REGDB_E_KEYMISSING;
+diff --git a/dlls/kernelbase/registry.c b/dlls/kernelbase/registry.c
+index 246a4eb..d972f10 100644
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -444,6 +444,416 @@ static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG
+     return status;
+ }
+ 
++/* HKEY_CLASSES_ROOT is a view of two keys, "Software\\Classes" of the machine
++ * and the one of the user. What the user has comes first, new keys are created
++ * for the machine. The handles of the keys under it have the second bit set, as
++ * on Windows (the server looks at neither of the lowest two), and are of one of
++ * the two; the other is looked for at every use. */
++
++#define HKEY_CLASSES_FLAG 2
++
++static inline BOOL is_class_key( HKEY hkey )
++{
++    return ((ULONG_PTR)hkey & HKEY_CLASSES_FLAG) && HandleToUlong( hkey ) < HandleToUlong( HKEY_SPECIAL_ROOT_FIRST );
++}
++
++static inline HKEY set_class_key( HKEY hkey )
++{
++    if (!hkey || HandleToUlong( hkey ) >= HandleToUlong( HKEY_SPECIAL_ROOT_FIRST )) return hkey;
++    return (HKEY)((ULONG_PTR)hkey | HKEY_CLASSES_FLAG);
++}
++
++struct class_halves
++{
++    HKEY key;       /* the one the handle is of */
++    HKEY user;
++    HKEY machine;
++};
++
++static const UNICODE_STRING *get_user_classes_path(void)
++{
++    static const WCHAR classesW[] = L"\\Software\\Classes";
++    static UNICODE_STRING *cache;
++    UNICODE_STRING *path, user;
++
++    if (cache) return cache;
++    if (RtlFormatCurrentUserKeyPath( &user )) return NULL;
++    if ((path = HeapAlloc( GetProcessHeap(), 0, sizeof(*path) + user.Length + sizeof(classesW) )))
++    {
++        path->Buffer = (WCHAR *)(path + 1);
++        path->Length = user.Length + sizeof(classesW) - sizeof(WCHAR);
++        path->MaximumLength = path->Length + sizeof(WCHAR);
++        memcpy( path->Buffer, user.Buffer, user.Length );
++        memcpy( path->Buffer + user.Length / sizeof(WCHAR), classesW, sizeof(classesW) );
++        if (InterlockedCompareExchangePointer( (void **)&cache, path, NULL )) HeapFree( GetProcessHeap(), 0, path );
++    }
++    RtlFreeUnicodeString( &user );
++    return cache;
++}
++
++/* gives what follows a path in the name of a key */
++static BOOL skip_key_path( const UNICODE_STRING *path, const KEY_NAME_INFORMATION *info, UNICODE_STRING *left )
++{
++    unsigned int len = path->Length / sizeof(WCHAR), name_len = info->NameLength / sizeof(WCHAR);
++
++    if (name_len < len || wcsnicmp( info->Name, path->Buffer, len )) return FALSE;
++    if (name_len > len && info->Name[len] != '\\') return FALSE;
++    left->Buffer = (WCHAR *)info->Name + len;
++    left->Length = left->MaximumLength = (name_len - len) * sizeof(WCHAR);
++    return TRUE;
++}
++
++static HKEY open_class_half( const UNICODE_STRING *root, const UNICODE_STRING *name )
++{
++    unsigned int len = root->Length + name->Length;
++    OBJECT_ATTRIBUTES attr;
++    UNICODE_STRING path;
++    HANDLE ret = 0;
++
++    if (len > 0xfffe || !(path.Buffer = HeapAlloc( GetProcessHeap(), 0, len + sizeof(WCHAR) ))) return 0;
++    path.Length = path.MaximumLength = len;
++    memcpy( path.Buffer, root->Buffer, root->Length );
++    memcpy( path.Buffer + root->Length / sizeof(WCHAR), name->Buffer, name->Length );
++    InitializeObjectAttributes( &attr, &path, 0, 0, NULL );
++    if (NtOpenKeyEx( &ret, MAXIMUM_ALLOWED, &attr, 0 )) ret = 0;
++    HeapFree( GetProcessHeap(), 0, path.Buffer );
++    return ret;
++}
++
++static NTSTATUS get_class_halves( HKEY hkey, struct class_halves *halves )
++{
++    static const WCHAR wow6432nodeW[] = L"\\Wow6432Node";
++    const unsigned int wow_len = ARRAY_SIZE( wow6432nodeW ) - 1;
++    const UNICODE_STRING *user = get_user_classes_path();
++    UNICODE_STRING machine, name;
++    char buffer[512], *buf_ptr = buffer;
++    DWORD len = sizeof(buffer);
++    NTSTATUS status;
++
++    halves->key = (HKEY)((ULONG_PTR)hkey & ~(ULONG_PTR)3);
++    halves->user = halves->machine = 0;
++
++    while ((status = NtQueryKey( halves->key, KeyNameInformation, buf_ptr, len, &len )) == STATUS_BUFFER_OVERFLOW)
++    {
++        if (buf_ptr != buffer) HeapFree( GetProcessHeap(), 0, buf_ptr );
++        if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, len ))) return STATUS_NO_MEMORY;
++    }
++    if (!status)
++    {
++        KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buf_ptr;
++
++        RtlInitUnicodeString( &machine, root_key_names[0] );
++        if (user && skip_key_path( user, info, &name ))
++        {
++            halves->user = halves->key;
++            halves->machine = open_class_half( &machine, &name );
++        }
++        else
++        {
++            halves->machine = halves->key;
++            if (user && skip_key_path( &machine, info, &name ))
++            {
++                halves->user = open_class_half( user, &name );
++                /* there is no redirection in the classes of the user */
++                if (!halves->user && name.Length >= wow_len * sizeof(WCHAR) &&
++                    !wcsnicmp( name.Buffer, wow6432nodeW, wow_len ) &&
++                    (name.Length == wow_len * sizeof(WCHAR) || name.Buffer[wow_len] == '\\'))
++                {
++                    name.Buffer += wow_len;
++                    name.Length -= wow_len * sizeof(WCHAR);
++                    halves->user = open_class_half( user, &name );
++                }
++            }
++        }
++    }
++    if (buf_ptr != buffer) HeapFree( GetProcessHeap(), 0, buf_ptr );
++    return status;
++}
++
++static void close_class_halves( struct class_halves *halves )
++{
++    if (halves->user && halves->user != halves->key) NtClose( halves->user );
++    if (halves->machine && halves->machine != halves->key) NtClose( halves->machine );
++}
++
++/* RegOpenKeyEx for any key */
++static NTSTATUS open_any_key( HKEY *retkey, HKEY root, const UNICODE_STRING *name, DWORD options, ACCESS_MASK access )
++{
++    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
++    struct class_halves halves;
++    UNICODE_STRING str = *name;
++
++    if (!is_class_key( root )) return open_key( retkey, root, &str, options, access, FALSE );
++
++    *retkey = NULL;
++    if ((status = get_class_halves( root, &halves ))) return status;
++    status = STATUS_OBJECT_NAME_NOT_FOUND;
++    if (halves.user) status = open_key( retkey, halves.user, &str, options, access, FALSE );
++    if (status && halves.machine)
++    {
++        str = *name;
++        status = open_key( retkey, halves.machine, &str, options, access, FALSE );
++    }
++    close_class_halves( &halves );
++    if (!status) *retkey = set_class_key( *retkey );
++    return status;
++}
++
++/* RegCreateKeyEx for any key */
++static NTSTATUS create_any_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG options, ACCESS_MASK access,
++                                const UNICODE_STRING *class, PULONG dispos )
++{
++    NTSTATUS status = STATUS_OBJECT_NAME_NOT_FOUND;
++    struct class_halves halves;
++
++    if (!is_class_key( root )) return create_key( retkey, root, name, options, access, class, dispos );
++
++    *retkey = NULL;
++    if ((status = get_class_halves( root, &halves ))) return status;
++    status = STATUS_OBJECT_NAME_NOT_FOUND;
++    if (halves.user && halves.machine && !(options & REG_OPTION_CREATE_LINK))
++    {
++        UNICODE_STRING str = name;
++
++        status = open_key( retkey, halves.user, &str, options & REG_OPTION_OPEN_LINK, access, FALSE );
++        if (!status && dispos) *dispos = REG_OPENED_EXISTING_KEY;
++    }
++    if (status) status = create_key( retkey, halves.machine ? halves.machine : halves.user, name, options, access, class, dispos );
++    close_class_halves( &halves );
++    if (!status) *retkey = set_class_key( *retkey );
++    return status;
++}
++
++static NTSTATUS query_value( HKEY hkey, const UNICODE_STRING *name, KEY_VALUE_INFORMATION_CLASS class,
++                             void *info, DWORD size, DWORD *ret_size )
++{
++    struct class_halves halves;
++    NTSTATUS status;
++
++    if (!is_class_key( hkey )) return NtQueryValueKey( hkey, name, class, info, size, ret_size );
++
++    if ((status = get_class_halves( hkey, &halves ))) return status;
++    status = STATUS_OBJECT_NAME_NOT_FOUND;
++    if (halves.user) status = NtQueryValueKey( halves.user, name, class, info, size, ret_size );
++    if (halves.machine && status == STATUS_OBJECT_NAME_NOT_FOUND)
++        status = NtQueryValueKey( halves.machine, name, class, info, size, ret_size );
++    close_class_halves( &halves );
++    return status;
++}
++
++static NTSTATUS set_value( HKEY hkey, const UNICODE_STRING *name, ULONG type, const void *data, ULONG count )
++{
++    struct class_halves halves;
++    NTSTATUS status;
++
++    if (!is_class_key( hkey )) return NtSetValueKey( hkey, name, 0, type, data, count );
++
++    if ((status = get_class_halves( hkey, &halves ))) return status;
++    status = NtSetValueKey( halves.user ? halves.user : halves.machine, name, 0, type, data, count );
++    close_class_halves( &halves );
++    return status;
++}
++
++static NTSTATUS delete_value( HKEY hkey, const UNICODE_STRING *name )
++{
++    struct class_halves halves;
++    NTSTATUS status;
++
++    if (!is_class_key( hkey )) return NtDeleteValueKey( hkey, name );
++
++    if ((status = get_class_halves( hkey, &halves ))) return status;
++    status = STATUS_OBJECT_NAME_NOT_FOUND;
++    if (halves.user) status = NtDeleteValueKey( halves.user, name );
++    if (halves.machine && status == STATUS_OBJECT_NAME_NOT_FOUND) status = NtDeleteValueKey( halves.machine, name );
++    close_class_halves( &halves );
++    return status;
++}
++
++static NTSTATUS query_full_info( HKEY hkey, KEY_FULL_INFORMATION *info )
++{
++    char buffer[sizeof(*info) + 128];
++    DWORD size;
++    NTSTATUS status = NtQueryKey( hkey, KeyFullInformation, buffer, sizeof(buffer), &size );
++
++    if (status && status != STATUS_BUFFER_OVERFLOW) return status;
++    memcpy( info, buffer, sizeof(*info) );
++    return STATUS_SUCCESS;
++}
++
++struct subkey_info
++{
++    KEY_BASIC_INFORMATION info;
++    WCHAR name[256];
++};
++
++static BOOL enum_subkey_name( HKEY hkey, ULONG index, struct subkey_info *info, UNICODE_STRING *name )
++{
++    DWORD size;
++
++    if (NtEnumerateKey( hkey, index, KeyBasicInformation, info, sizeof(*info), &size )) return FALSE;
++    name->Buffer = info->info.Name;
++    name->Length = name->MaximumLength = info->info.NameLength;
++    return TRUE;
++}
++
++static BOOL has_subkey( HKEY hkey, const UNICODE_STRING *name )
++{
++    OBJECT_ATTRIBUTES attr;
++    HANDLE subkey;
++
++    InitializeObjectAttributes( &attr, (UNICODE_STRING *)name, 0, hkey, NULL );
++    if (NtOpenKeyEx( &subkey, KEY_QUERY_VALUE, &attr, REG_OPTION_OPEN_LINK )) return FALSE;
++    NtClose( subkey );
++    return TRUE;
++}
++
++/* the subkeys are sorted by their names in lower case */
++static BOOL find_subkey_index( HKEY hkey, DWORD count, const UNICODE_STRING *name, DWORD *index )
++{
++    DWORD min = 0, max = count, pos, i, len;
++    struct subkey_info info;
++    UNICODE_STRING str;
++    int res;
++
++    while (min < max)
++    {
++        pos = (min + max) / 2;
++        if (!enum_subkey_name( hkey, pos, &info, &str )) return FALSE;
++        len = min( name->Length, str.Length ) / sizeof(WCHAR);
++        for (i = res = 0; !res && i < len; i++)
++            res = RtlDowncaseUnicodeChar( name->Buffer[i] ) - RtlDowncaseUnicodeChar( str.Buffer[i] );
++        if (!res) res = name->Length - str.Length;
++        if (!res)
++        {
++            *index = pos;
++            return TRUE;
++        }
++        if (res < 0) max = pos;
++        else min = pos + 1;
++    }
++    return FALSE;
++}
++
++static BOOL enum_value_name( HKEY hkey, ULONG index, char *buffer, DWORD size, UNICODE_STRING *name )
++{
++    KEY_VALUE_BASIC_INFORMATION *info = (KEY_VALUE_BASIC_INFORMATION *)buffer;
++
++    if (NtEnumerateValueKey( hkey, index, KeyValueBasicInformation, info, size, &size )) return FALSE;
++    name->Buffer = info->Name;
++    name->Length = name->MaximumLength = info->NameLength;
++    return TRUE;
++}
++
++static BOOL has_value( HKEY hkey, const UNICODE_STRING *name )
++{
++    char buffer[64];
++    DWORD size;
++    NTSTATUS status = NtQueryValueKey( hkey, name, KeyValuePartialInformation, buffer, sizeof(buffer), &size );
++
++    return !status || status == STATUS_BUFFER_OVERFLOW;
++}
++
++/* The subkeys of the user, then those that only the machine has. */
++static NTSTATUS enumerate_key( HKEY hkey, ULONG index, KEY_INFORMATION_CLASS class, void *info, DWORD size, DWORD *ret_size )
++{
++    KEY_FULL_INFORMATION user, machine;
++    struct class_halves halves;
++    struct subkey_info subkey;
++    UNICODE_STRING name;
++    NTSTATUS status;
++    DWORD i, pos;
++
++    if (!is_class_key( hkey )) return NtEnumerateKey( hkey, index, class, info, size, ret_size );
++
++    if ((status = get_class_halves( hkey, &halves ))) return status;
++    if (!halves.user || !halves.machine) hkey = halves.key;
++    else if (!(status = query_full_info( halves.user, &user )) && !(status = query_full_info( halves.machine, &machine )))
++    {
++        if (index < user.SubKeys) hkey = halves.user;
++        else
++        {
++            hkey = halves.machine;
++            index -= user.SubKeys;
++            /* both are in the same order */
++            for (i = 0; i < user.SubKeys; i++)
++            {
++                if (!enum_subkey_name( halves.user, i, &subkey, &name )) break;
++                if (!has_subkey( halves.machine, &name )) continue;
++                if (!find_subkey_index( halves.machine, machine.SubKeys, &name, &pos )) continue;
++                if (pos > index) break;
++                index++;
++            }
++        }
++    }
++    if (!status) status = NtEnumerateKey( hkey, index, class, info, size, ret_size );
++    close_class_halves( &halves );
++    return status;
++}
++
++static NTSTATUS enumerate_value( HKEY hkey, ULONG index, KEY_VALUE_INFORMATION_CLASS class, void *info, DWORD size, DWORD *ret_size )
++{
++    struct class_halves halves;
++    KEY_FULL_INFORMATION user;
++    UNICODE_STRING name;
++    NTSTATUS status;
++    char buffer[1024];
++    DWORD i;
++
++    if (!is_class_key( hkey )) return NtEnumerateValueKey( hkey, index, class, info, size, ret_size );
++
++    if ((status = get_class_halves( hkey, &halves ))) return status;
++    if (!halves.user || !halves.machine) hkey = halves.key;
++    else if (!(status = query_full_info( halves.user, &user )))
++    {
++        if (index < user.Values) hkey = halves.user;
++        else
++        {
++            hkey = halves.machine;
++            index -= user.Values;
++            for (i = 0; i <= index; i++)
++                if (enum_value_name( halves.machine, i, buffer, sizeof(buffer), &name ) && has_value( halves.user, &name ))
++                    index++;
++        }
++    }
++    if (!status) status = NtEnumerateValueKey( hkey, index, class, info, size, ret_size );
++    close_class_halves( &halves );
++    return status;
++}
++
++/* NtQueryKey(KeyFullInformation) with the numbers of both */
++static NTSTATUS query_key_info( HKEY hkey, KEY_FULL_INFORMATION *info, DWORD size, DWORD *ret_size )
++{
++    KEY_FULL_INFORMATION other, user;
++    struct class_halves halves;
++    struct subkey_info subkey;
++    UNICODE_STRING name;
++    NTSTATUS status, ret;
++    char buffer[1024];
++    DWORD i;
++
++    if (!is_class_key( hkey )) return NtQueryKey( hkey, KeyFullInformation, info, size, ret_size );
++
++    if ((status = get_class_halves( hkey, &halves ))) return status;
++    ret = NtQueryKey( halves.key, KeyFullInformation, info, size, ret_size );
++    if ((!ret || ret == STATUS_BUFFER_OVERFLOW) && halves.user && halves.machine &&
++        !query_full_info( halves.key == halves.user ? halves.machine : halves.user, &other ))
++    {
++        user = halves.key == halves.user ? *info : other;
++        info->SubKeys += other.SubKeys;
++        info->Values += other.Values;
++        for (i = 0; i < user.SubKeys; i++)
++            if (enum_subkey_name( halves.user, i, &subkey, &name ) && has_subkey( halves.machine, &name )) info->SubKeys--;
++        for (i = 0; i < user.Values; i++)
++            if (enum_value_name( halves.user, i, buffer, sizeof(buffer), &name ) && has_value( halves.machine, &name )) info->Values--;
++        info->MaxNameLen = max( info->MaxNameLen, other.MaxNameLen );
++        info->MaxClassLen = max( info->MaxClassLen, other.MaxClassLen );
++        info->MaxValueNameLen = max( info->MaxValueNameLen, other.MaxValueNameLen );
++        info->MaxValueDataLen = max( info->MaxValueDataLen, other.MaxValueDataLen );
++    }
++    close_class_halves( &halves );
++    return ret;
++}
++
+ /* create one of the HKEY_* special root keys */
+ static HKEY create_special_root_hkey( HKEY hkey, DWORD access )
+ {
+@@ -461,6 +871,7 @@ static HKEY create_special_root_hkey( HKEY hkey, DWORD access )
+ 
+         RtlInitUnicodeString( &name, root_key_names[idx] );
+         if (create_key( &hkey, 0, name, 0, access, NULL, NULL )) return 0;
++        if (!idx) hkey = set_class_key( hkey );
+         TRACE( "%s -> %p\n", debugstr_w(name.Buffer), hkey );
+     }
+ 
+@@ -576,7 +987,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExW( HKEY hkey, LPCWSTR name, DWORD
+     RtlInitUnicodeString( &nameW, name );
+     RtlInitUnicodeString( &classW, class );
+ 
+-    return RtlNtStatusToDosError( create_key( retkey, hkey, nameW, options, access, &classW, dispos ) );
++    return RtlNtStatusToDosError( create_any_key( retkey, hkey, nameW, options, access, &classW, dispos ) );
+ }
+ 
+ 
+@@ -628,7 +1039,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExA( HKEY hkey, LPCSTR name, DWORD
+     {
+         if (!(status = RtlAnsiStringToUnicodeString( &classW, &classA, TRUE )))
+         {
+-            status = create_key( retkey, hkey, NtCurrentTeb()->StaticUnicodeString, options, access, &classW, dispos );
++            status = create_any_key( retkey, hkey, NtCurrentTeb()->StaticUnicodeString, options, access, &classW, dispos );
+             RtlFreeUnicodeString( &classW );
+         }
+     }
+@@ -661,7 +1072,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD o
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
+     RtlInitUnicodeString( &nameW, name );
+-    return RtlNtStatusToDosError( open_key( retkey, hkey, &nameW, options, access, FALSE ) );
++    return RtlNtStatusToDosError( open_any_key( retkey, hkey, &nameW, options, access ) );
+ }
+ 
+ 
+@@ -712,7 +1123,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExA( HKEY hkey, LPCSTR name, DWORD op
+                                                  &nameA, FALSE )))
+     {
+         UNICODE_STRING nameW = NtCurrentTeb()->StaticUnicodeString;
+-        status = open_key( retkey, hkey, &nameW, options, access, FALSE );
++        status = open_any_key( retkey, hkey, &nameW, options, access );
+     }
+     return RtlNtStatusToDosError( status );
+ }
+@@ -812,7 +1223,7 @@ LSTATUS WINAPI RegEnumKeyExW( HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_
+     if (reserved) return ERROR_INVALID_PARAMETER;
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
+-    status = NtEnumerateKey( hkey, index, KeyNodeInformation,
++    status = enumerate_key( hkey, index, KeyNodeInformation,
+                              buffer, sizeof(buffer), &total_size );
+ 
+     while (status == STATUS_BUFFER_OVERFLOW)
+@@ -822,7 +1233,7 @@ LSTATUS WINAPI RegEnumKeyExW( HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_
+         if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
+             return ERROR_NOT_ENOUGH_MEMORY;
+         info = (KEY_NODE_INFORMATION *)buf_ptr;
+-        status = NtEnumerateKey( hkey, index, KeyNodeInformation,
++        status = enumerate_key( hkey, index, KeyNodeInformation,
+                                  buf_ptr, total_size, &total_size );
+     }
+ 
+@@ -876,7 +1287,7 @@ LSTATUS WINAPI RegEnumKeyExA( HKEY hkey, DWORD index, LPSTR name, LPDWORD name_l
+     if (reserved) return ERROR_INVALID_PARAMETER;
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
+-    status = NtEnumerateKey( hkey, index, KeyNodeInformation,
++    status = enumerate_key( hkey, index, KeyNodeInformation,
+                              buffer, sizeof(buffer), &total_size );
+ 
+     while (status == STATUS_BUFFER_OVERFLOW)
+@@ -886,7 +1297,7 @@ LSTATUS WINAPI RegEnumKeyExA( HKEY hkey, DWORD index, LPSTR name, LPDWORD name_l
+         if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
+             return ERROR_NOT_ENOUGH_MEMORY;
+         info = (KEY_NODE_INFORMATION *)buf_ptr;
+-        status = NtEnumerateKey( hkey, index, KeyNodeInformation,
++        status = enumerate_key( hkey, index, KeyNodeInformation,
+                                  buf_ptr, total_size, &total_size );
+     }
+ 
+@@ -970,7 +1381,7 @@ LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPD
+     if (class && !class_len && is_version_nt()) return ERROR_INVALID_PARAMETER;
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
+-    status = NtQueryKey( hkey, KeyFullInformation, buffer, sizeof(buffer), &total_size );
++    status = query_key_info( hkey, info, sizeof(buffer), &total_size );
+     if (status && status != STATUS_BUFFER_OVERFLOW) goto done;
+ 
+     if (class && class_len && *class_len)
+@@ -982,7 +1393,7 @@ LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPD
+             if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
+                 return ERROR_NOT_ENOUGH_MEMORY;
+             info = (KEY_FULL_INFORMATION *)buf_ptr;
+-            status = NtQueryKey( hkey, KeyFullInformation, buf_ptr, total_size, &total_size );
++            status = query_key_info( hkey, info, total_size, &total_size );
+         }
+ 
+         if (status) goto done;
+@@ -1060,7 +1471,7 @@ LSTATUS WINAPI RegQueryInfoKeyA( HKEY hkey, LPSTR class, LPDWORD class_len, LPDW
+     if (class && !class_len && is_version_nt()) return ERROR_INVALID_PARAMETER;
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
+-    status = NtQueryKey( hkey, KeyFullInformation, buffer, sizeof(buffer), &total_size );
++    status = query_key_info( hkey, info, sizeof(buffer), &total_size );
+     if (status && status != STATUS_BUFFER_OVERFLOW) goto done;
+ 
+     if (class || class_len)
+@@ -1072,7 +1483,7 @@ LSTATUS WINAPI RegQueryInfoKeyA( HKEY hkey, LPSTR class, LPDWORD class_len, LPDW
+             if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
+                 return ERROR_NOT_ENOUGH_MEMORY;
+             info = (KEY_FULL_INFORMATION *)buf_ptr;
+-            status = NtQueryKey( hkey, KeyFullInformation, buf_ptr, total_size, &total_size );
++            status = query_key_info( hkey, info, total_size, &total_size );
+         }
+ 
+         if (status) goto done;
+@@ -1225,7 +1636,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExW( HKEY hkey, LPCWSTR name, DWORD
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
+     RtlInitUnicodeString( &nameW, name );
+-    return RtlNtStatusToDosError( NtSetValueKey( hkey, &nameW, 0, type, data, count ) );
++    return RtlNtStatusToDosError( set_value( hkey, &nameW, type, data, count ) );
+ }
+ 
+ 
+@@ -1275,7 +1686,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExA( HKEY hkey, LPCSTR name, DWORD r
+     RtlInitAnsiString( &nameA, name );
+     if (!(status = RtlAnsiStringToUnicodeString( &nameW, &nameA, TRUE )))
+     {
+-        status = NtSetValueKey( hkey, &nameW, 0, type, data, count );
++        status = set_value( hkey, &nameW, type, data, count );
+         RtlFreeUnicodeString( &nameW );
+     }
+     HeapFree( GetProcessHeap(), 0, dataW );
+@@ -1663,7 +2074,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExW( HKEY hkey, LPCWSTR name, LPDW
+         if (count) *count = 0;
+     }
+ 
+-    status = NtQueryValueKey( hkey, &name_str, KeyValuePartialInformation,
++    status = query_value( hkey, &name_str, KeyValuePartialInformation,
+                               buffer, total_size, &total_size );
+     if (status && status != STATUS_BUFFER_OVERFLOW) goto done;
+ 
+@@ -1676,7 +2087,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExW( HKEY hkey, LPCWSTR name, LPDW
+             if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
+                 return ERROR_NOT_ENOUGH_MEMORY;
+             info = (KEY_VALUE_PARTIAL_INFORMATION *)buf_ptr;
+-            status = NtQueryValueKey( hkey, &name_str, KeyValuePartialInformation,
++            status = query_value( hkey, &name_str, KeyValuePartialInformation,
+                                       buf_ptr, total_size, &total_size );
+         }
+ 
+@@ -1762,7 +2173,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExA( HKEY hkey, LPCSTR name, LPDWO
+         return ret;
+     }
+ 
+-    status = NtQueryValueKey( hkey, &nameW, KeyValuePartialInformation,
++    status = query_value( hkey, &nameW, KeyValuePartialInformation,
+                               buffer, sizeof(buffer), &total_size );
+     if (status && status != STATUS_BUFFER_OVERFLOW) goto done;
+ 
+@@ -1780,7 +2191,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExA( HKEY hkey, LPCSTR name, LPDWO
+                 goto done;
+             }
+             info = (KEY_VALUE_PARTIAL_INFORMATION *)buf_ptr;
+-            status = NtQueryValueKey( hkey, &nameW, KeyValuePartialInformation,
++            status = query_value( hkey, &nameW, KeyValuePartialInformation,
+                                       buf_ptr, total_size, &total_size );
+         }
+ 
+@@ -2161,7 +2572,7 @@ LSTATUS WINAPI RegEnumValueW( HKEY hkey, DWORD index, LPWSTR value, LPDWORD val_
+     if (data) total_size += *count;
+     total_size = min( sizeof(buffer), total_size );
+ 
+-    status = NtEnumerateValueKey( hkey, index, KeyValueFullInformation,
++    status = enumerate_value( hkey, index, KeyValueFullInformation,
+                                   buffer, total_size, &total_size );
+ 
+     /* retry with a dynamically allocated buffer */
+@@ -2171,7 +2582,7 @@ LSTATUS WINAPI RegEnumValueW( HKEY hkey, DWORD index, LPWSTR value, LPDWORD val_
+         if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
+             return ERROR_NOT_ENOUGH_MEMORY;
+         info = (KEY_VALUE_FULL_INFORMATION *)buf_ptr;
+-        status = NtEnumerateValueKey( hkey, index, KeyValueFullInformation,
++        status = enumerate_value( hkey, index, KeyValueFullInformation,
+                                       buf_ptr, total_size, &total_size );
+     }
+ 
+@@ -2238,7 +2649,7 @@ LSTATUS WINAPI RegEnumValueA( HKEY hkey, DWORD index, LPSTR value, LPDWORD val_c
+     if (data) total_size += *count;
+     total_size = min( sizeof(buffer), total_size );
+ 
+-    status = NtEnumerateValueKey( hkey, index, KeyValueFullInformation,
++    status = enumerate_value( hkey, index, KeyValueFullInformation,
+                                   buffer, total_size, &total_size );
+ 
+     /* we need to fetch the contents for a string type even if not requested,
+@@ -2251,7 +2662,7 @@ LSTATUS WINAPI RegEnumValueA( HKEY hkey, DWORD index, LPSTR value, LPDWORD val_c
+         if (!(buf_ptr = HeapAlloc( GetProcessHeap(), 0, total_size )))
+             return ERROR_NOT_ENOUGH_MEMORY;
+         info = (KEY_VALUE_FULL_INFORMATION *)buf_ptr;
+-        status = NtEnumerateValueKey( hkey, index, KeyValueFullInformation,
++        status = enumerate_value( hkey, index, KeyValueFullInformation,
+                                       buf_ptr, total_size, &total_size );
+     }
+ 
+@@ -2360,7 +2771,7 @@ LONG WINAPI RegDeleteKeyValueW( HKEY hkey, LPCWSTR subkey, LPCWSTR name )
+     }
+ 
+     RtlInitUnicodeString( &nameW, name );
+-    ret = RtlNtStatusToDosError( NtDeleteValueKey( hkey, &nameW ) );
++    ret = RtlNtStatusToDosError( delete_value( hkey, &nameW ) );
+     if (hsubkey) RegCloseKey( hsubkey );
+     return ret;
+ }
+@@ -2388,7 +2799,7 @@ LONG WINAPI RegDeleteKeyValueA( HKEY hkey, LPCSTR subkey, LPCSTR name )
+     RtlInitAnsiString( &nameA, name );
+     if (!(status = RtlAnsiStringToUnicodeString( &nameW, &nameA, TRUE )))
+     {
+-        status = NtDeleteValueKey( hkey, &nameW );
++        status = delete_value( hkey, &nameW );
+         RtlFreeUnicodeString( &nameW );
+     }
+ 
+@@ -3379,6 +3790,19 @@ LSTATUS WINAPI RegDeleteTreeW( HKEY hkey, const WCHAR *subkey )
+ 
+     TRACE( "(%p, %s)\n", hkey, debugstr_w(subkey) );
+ 
++    if (is_class_key( get_special_root_hkey( hkey )))
++    {
++        struct class_halves halves;
++        LONG ret_user = ERROR_FILE_NOT_FOUND;
++
++        if ((ret = RtlNtStatusToDosError( get_class_halves( get_special_root_hkey( hkey ), &halves )))) return ret;
++        ret = ERROR_FILE_NOT_FOUND;
++        if (halves.user) ret_user = RegDeleteTreeW( halves.user, subkey );
++        if (halves.machine) ret = RegDeleteTreeW( halves.machine, subkey );
++        close_class_halves( &halves );
++        return ret == ERROR_FILE_NOT_FOUND ? ret_user : ret;
++    }
++
+     if (subkey && *subkey)
+     {
+         ret = RegOpenKeyExW( hkey, subkey, 0, KEY_READ, &hkey );
