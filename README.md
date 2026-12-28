@@ -109,7 +109,8 @@ VirtualDub, CrystalDiskInfo, CrystalDiskMark, KeePass, Ditto, KDiff3, Process
 Hacker, NAPS2, Pidgin, gnuplot, DOSBox, LibreCAD, SMPlayer, Dia, HomeBank,
 Money Manager EX, Qalculate!, Signal, Todoist, Bitwarden, Bruno, Insomnia,
 Calibre, DBeaver, Element, Plex, HWiNFO, CPU-Z, Cursor, Blender, RetroArch,
-PPSSPP, Tabby, Scribus, Kdenlive, Flow Launcher and ScreenToGif. IntelliJ IDEA
+PPSSPP, Tabby, Scribus, Kdenlive, Flow Launcher, ScreenToGif, Logseq,
+Mattermost and MKVToolNix. IntelliJ IDEA
 opens at its licence and Figma at its login. Discord, Steam and OBS Studio
 start too: our pictures of them on this branch stop at the updater or at the
 first notice.
