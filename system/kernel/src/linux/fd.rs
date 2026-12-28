@@ -662,6 +662,40 @@ fn machine_id() -> String {
     alloc::format!("{id}\n")
 }
 
+/// The users or the groups (`text` is /etc/passwd or /etc/group), written to
+/// the volume when it doesn't have the file yet; given back when it can't be
+/// written. Root and the user that programs started from the desktop run as
+/// (see ns::as_user), both with /home, then the ones every Debian has
+/// (base-passwd's) and D-Bus's, whose package came with the system unpacked,
+/// without the script that adds it.
+fn accounts(text: &str) -> Option<String> {
+    let path = linux_path(text).ok()?;
+    if fs::stat(&path).is_ok() {
+        return None;
+    }
+    let users = text == "/etc/passwd";
+    let id = super::ns::USER_ID;
+    let mut out = if users {
+        alloc::format!("root:x:0:0:root:/home:/bin/sh\nuser:x:{id}:{id}:User:/home:/bin/sh\n")
+    } else {
+        alloc::format!("root:x:0:\nuser:x:{id}:\n")
+    };
+    let master = linux_path(if users { "/usr/share/base-passwd/passwd.master" } else { "/usr/share/base-passwd/group.master" });
+    let master = master.ok().and_then(|p| fs::read_file(&p).ok()).unwrap_or_default();
+    for line in String::from_utf8_lossy(&master).lines().filter(|l| l.contains(':') && !l.starts_with("root:")) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(if users { "messagebus:x:101:101:System Message Bus:/nonexistent:/usr/sbin/nologin\n" } else { "messagebus:x:101:\n" });
+    match fs::write_file(&path, out.as_bytes()) {
+        Ok(()) => {
+            let _ = fs::set_mode(&path, 0o644);
+            None
+        }
+        Err(_) => Some(out),
+    }
+}
+
 /// Contents of the virtual files, by Linux path.
 fn virtual_file(text: &str) -> Option<Kind> {
     let data = |s: String| Some(Kind::Virtual { data: s.into_bytes(), pos: IrqLock::new(0), sink: None });
@@ -700,10 +734,9 @@ fn virtual_file(text: &str) -> Option<Kind> {
         "/proc/sys/fs/inotify/max_queued_events" => data(String::from("16384\n")),
         "/etc/hostname" | "/proc/sys/kernel/hostname" => data(alloc::format!("{}\n", super::ns::names().0)),
         "/proc/sys/kernel/domainname" => data(alloc::format!("{}\n", super::ns::names().1)),
-        // Root, and the user that programs started from the desktop run as
-        // (see ns::as_user); both have /home.
-        "/etc/passwd" => data(alloc::format!("root:x:0:0:root:/home:/bin/sh\nuser:x:{0}:{0}:User:/home:/bin/sh\n", super::ns::USER_ID)),
-        "/etc/group" => data(alloc::format!("root:x:0:\nuser:x:{0}:\n", super::ns::USER_ID)),
+        // Files of the volume, that packages add their users to; made here
+        // the first time.
+        "/etc/passwd" | "/etc/group" => accounts(text).and_then(data),
         // The zone of Settings: tzdata's file for it, or one made from its
         // rule when that is missing.
         "/etc/localtime" => {
@@ -1387,7 +1420,8 @@ fn stat_info(path: &Path, st: Result<fs::Stat, justfs::Error>) -> Result<StatInf
     let st = st.map_err(|e| -errno(user::fs_error(e)))?;
     // The permissions a program gave; without them, names without an
     // extension are programs (Linux ones are), and the shared libraries'
-    // names (libc.so.6) look like programs too.
+    // names (libc.so.6) look like programs too, and so does all there is in
+    // a folder of programs (update-rc.d).
     let given = (st.mode & justfs::MODE_SET != 0).then_some((st.mode & 0o7777) as u32);
     let mode = if st.kind == justfs::Kind::Dir {
         0o040000 | given.unwrap_or(0o755)
@@ -1395,7 +1429,7 @@ fn stat_info(path: &Path, st: Result<fs::Stat, justfs::Error>) -> Result<StatInf
         0o120777
     } else if let Some(bits) = given {
         0o100000 | bits
-    } else if path.name().contains(".so") {
+    } else if path.name().contains(".so") || matches!(path.parent().name(), "bin" | "sbin") {
         0o100755
     } else if path.name().contains('.') {
         0o100644
@@ -1407,7 +1441,22 @@ fn stat_info(path: &Path, st: Result<fs::Stat, justfs::Error>) -> Result<StatInf
     // expects when it checks whether a library is already loaded).
     let vol = path.volume.to_ascii_lowercase().bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64));
     let ino = (vol << 32) | st.node as u64;
-    Ok(StatInfo { mode, size: st.size, time: st.modified + super::UNIX_2000, ino, rdev: 0, nlink: 1 })
+    Ok(StatInfo { mode, size: st.size, time: st.modified + super::UNIX_2000, ino, rdev: 0, nlink: names_of(path) })
+}
+
+/// The last files that link() made and what they are copies of.
+static LINKED: IrqLock<Vec<(Path, Path)>> = IrqLock::new(Vec::new());
+
+/// How many names a file has: 2 for a file and the copy link() made of it,
+/// while both are there. Programs that lock a file so look whether they got
+/// it (useradd's /etc/passwd.lock).
+fn names_of(path: &Path) -> u32 {
+    let other = LINKED.lock().iter().rev().find_map(|(a, b)| match () {
+        _ if a == path => Some(b.clone()),
+        _ if b == path => Some(a.clone()),
+        _ => None,
+    });
+    1 + other.is_some_and(|p| fs::lstat(&p).is_ok()) as u32
 }
 
 /// The device numbers of the binder devices (a misc device, major 10).
@@ -1832,6 +1881,11 @@ pub fn sys_linkat(olddir: i32, old: u64, newdir: i32, new: u64) -> i64 {
             if st.mode != 0 {
                 let _ = fs::set_mode(&to, st.mode & 0o7777);
             }
+            let mut linked = LINKED.lock();
+            if linked.len() >= 32 {
+                linked.remove(0);
+            }
+            linked.push((from, to));
             0
         }
         Err(e) => -errno(user::fs_error(e)),

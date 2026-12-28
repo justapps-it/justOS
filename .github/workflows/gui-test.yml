@@ -165,11 +165,13 @@ jobs:
                     [ -n "$url" ] || gh api "repos/$repo/releases/latest" --jq '"  assets of " + .tag_name + ": " + ([.assets[].name] | join(" "))'
                     [ -n "$url" ] && curl -fsSL --retry 3 -o "build/dl/$name" "$url" ;;
               # winget:<PackageIdentifier>: the installer of the package's
-              # newest version in Microsoft's winget manifests (the x64 one, else the first).
+              # newest version in Microsoft's winget manifests (one with the name's
+              # extension if there is, the x64 one, else the first).
               winget:*) id=${src#winget:}; first=$(printf %s "${id:0:1}" | tr A-Z a-z)
                     mp="manifests/$first/${id//.//}"
                     ver=$(gh api "repos/microsoft/winget-pkgs/contents/$mp" --jq '.[] | select(.type == "dir") | .name | select(test("^v?[0-9]"))' | sort -V | tail -1)
-                    url=$(curl -fsSL "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/$mp/$ver/$id.installer.yaml" | tr -d "'\"\r" | awk '/Architecture: *x64/ {x=1} /InstallerUrl:/ {u=$2; if (!f) f=u; if (x && !g) g=u; x=0} END {print (g ? g : f)}')
+                    ext=${name##*.}
+                    url=$(curl -fsSL "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/$mp/$ver/$id.installer.yaml" | tr -d "'\"\r" | awk -v ext="$ext" '/Architecture:/ {x = $NF == "x64"} /InstallerUrl:/ {n = 1 + 2 * (tolower($2) ~ ("[.]" ext "$")) + x; if (n > best) {best = n; u = $2}} END {print u}')
                     echo "winget $id $ver: $url"
                     [ -n "$url" ] && curl -fsSL --retry 3 -o "build/dl/$name" "$url" ;;
               # store:<product>: a free program's package from the Microsoft Store.

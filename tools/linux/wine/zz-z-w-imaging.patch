@@ -1,0 +1,3454 @@
+zz-z-w-imaging
+
+windows.graphics.imaging: Implement, over the Windows Imaging Component.
+
+BitmapDecoder, BitmapEncoder, BitmapTransform, SoftwareBitmap and
+BitmapTypedValue: what programs from the Store and with WinUI open, turn,
+cut, scale and save pictures with. The pixels' memory is lent through
+IMemoryBufferByteAccess, whose header is new. Metadata and thumbnails are
+not read or written, and bitmaps are not made of Direct3D's surfaces.
+
+diff --git a/configure b/configure
+index 2aa555b..524c3cc 100755
+--- a/configure
++++ b/configure
+@@ -1595,6 +1595,7 @@ enable_windows_gaming_input
+ enable_windows_gaming_ui_gamebar
+ enable_windows_globalization
+ enable_windows_graphics
++enable_windows_graphics_imaging
+ enable_windows_media_devices
+ enable_windows_media_mediacontrol
+ enable_windows_media_playback_backgroundmediaplayer
+@@ -22948,6 +22949,7 @@ wine_fn_config_makefile dlls/windows.gaming.ui.gamebar/tests enable_tests
+ wine_fn_config_makefile dlls/windows.globalization enable_windows_globalization
+ wine_fn_config_makefile dlls/windows.globalization/tests enable_tests
+ wine_fn_config_makefile dlls/windows.graphics enable_windows_graphics
++wine_fn_config_makefile dlls/windows.graphics.imaging enable_windows_graphics_imaging
+ wine_fn_config_makefile dlls/windows.graphics/tests enable_tests
+ wine_fn_config_makefile dlls/windows.media.devices enable_windows_media_devices
+ wine_fn_config_makefile dlls/windows.media.devices/tests enable_tests
+diff --git a/configure.ac b/configure.ac
+index 53cc9a5..79df70a 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3296,6 +3296,7 @@ WINE_CONFIG_MAKEFILE(dlls/windows.gaming.ui.gamebar/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.globalization)
+ WINE_CONFIG_MAKEFILE(dlls/windows.globalization/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.graphics)
++WINE_CONFIG_MAKEFILE(dlls/windows.graphics.imaging)
+ WINE_CONFIG_MAKEFILE(dlls/windows.graphics/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.media.devices)
+ WINE_CONFIG_MAKEFILE(dlls/windows.media.devices/tests)
+diff --git a/dlls/windows.graphics.imaging/Makefile.in b/dlls/windows.graphics.imaging/Makefile.in
+new file mode 100644
+index 0000000..50ec1a9
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/Makefile.in
+@@ -0,0 +1,16 @@
++MODULE    = windows.graphics.imaging.dll
++IMPORTS   = windowscodecs shcore oleaut32 ole32 combase kernelbase uuid
++PARENTSRC = ../windows.storage
++
++SOURCES = \
++	async_private.idl \
++	bitmap.c \
++	classes.idl \
++	codecinfo.c \
++	completed.c \
++	decoder.c \
++	encoder.c \
++	imaging_private.idl \
++	main.c \
++	vector.c \
++	vector_hstring.c
+diff --git a/dlls/windows.graphics.imaging/bitmap.c b/dlls/windows.graphics.imaging/bitmap.c
+new file mode 100644
+index 0000000..c74426f
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/bitmap.c
+@@ -0,0 +1,808 @@
++/*
++ * WinRT Windows.Graphics.Imaging.SoftwareBitmap
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The pixels are a bitmap of WIC's, which converts them and lends them. The
++ * formats of films (Nv12, P010, Yuy2) are not WIC's and not made here. */
++
++#include "imaging.h"
++#include "memorybuffer.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(imaging);
++
++static const struct
++{
++    BitmapPixelFormat format;
++    UINT32 size;
++    const GUID *guids[3]; /* by alpha mode */
++}
++formats[] =
++{
++    {BitmapPixelFormat_Bgra8, 4, {&GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGR}},
++    {BitmapPixelFormat_Rgba8, 4, {&GUID_WICPixelFormat32bppPRGBA, &GUID_WICPixelFormat32bppRGBA, &GUID_WICPixelFormat32bppRGB}},
++    {BitmapPixelFormat_Rgba16, 8, {&GUID_WICPixelFormat64bppPRGBA, &GUID_WICPixelFormat64bppRGBA, &GUID_WICPixelFormat64bppRGB}},
++    {BitmapPixelFormat_Gray8, 1, {&GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray}},
++    {BitmapPixelFormat_Gray16, 2, {&GUID_WICPixelFormat16bppGray, &GUID_WICPixelFormat16bppGray, &GUID_WICPixelFormat16bppGray}},
++};
++
++const GUID *wic_format( BitmapPixelFormat format, BitmapAlphaMode alpha )
++{
++    UINT i;
++    for (i = 0; i < ARRAY_SIZE(formats); i++)
++        if (formats[i].format == format && (UINT)alpha < ARRAY_SIZE(formats[i].guids)) return formats[i].guids[alpha];
++    FIXME( "no pixels of format %d, alpha mode %d.\n", format, alpha );
++    return NULL;
++}
++
++UINT32 pixel_size( BitmapPixelFormat format )
++{
++    UINT i;
++    for (i = 0; i < ARRAY_SIZE(formats); i++) if (formats[i].format == format) return formats[i].size;
++    return 0;
++}
++
++void nearest_format( IWICImagingFactory *factory, const GUID *guid, BitmapPixelFormat *format, BitmapAlphaMode *alpha )
++{
++    WICPixelFormatNumericRepresentation representation;
++    IWICPixelFormatInfo2 *info;
++    IWICComponentInfo *component;
++    UINT i, j, bits = 32, channels = 4;
++    BOOL transparency = FALSE;
++
++    for (i = 0; i < ARRAY_SIZE(formats); i++)
++    {
++        /* the last first: what is gray has no alpha */
++        for (j = ARRAY_SIZE(formats[i].guids); j--;)
++        {
++            if (!IsEqualGUID( formats[i].guids[j], guid )) continue;
++            *format = formats[i].format;
++            *alpha = j;
++            return;
++        }
++    }
++
++    *format = BitmapPixelFormat_Bgra8;
++    *alpha = BitmapAlphaMode_Ignore;
++    if (FAILED(IWICImagingFactory_CreateComponentInfo( factory, guid, &component ))) return;
++    if (SUCCEEDED(IWICComponentInfo_QueryInterface( component, &IID_IWICPixelFormatInfo2, (void **)&info )))
++    {
++        IWICPixelFormatInfo2_GetBitsPerPixel( info, &bits );
++        IWICPixelFormatInfo2_GetChannelCount( info, &channels );
++        IWICPixelFormatInfo2_SupportsTransparency( info, &transparency );
++        if (FAILED(IWICPixelFormatInfo2_GetNumericRepresentation( info, &representation )))
++            representation = WICPixelFormatNumericRepresentationUnspecified;
++        if (representation == WICPixelFormatNumericRepresentationIndexed) channels = 4;
++        else if (channels && bits / channels > 8) *format = BitmapPixelFormat_Rgba16;
++        if (channels == 1) *format = bits > 8 ? BitmapPixelFormat_Gray16 : BitmapPixelFormat_Gray8;
++        if (transparency) *alpha = BitmapAlphaMode_Straight;
++        IWICPixelFormatInfo2_Release( info );
++    }
++    IWICComponentInfo_Release( component );
++}
++
++HRESULT get_wic_factory( IWICImagingFactory **out )
++{
++    /* a program that hasn't set COM up has its multithreaded apartment here, as every class of Windows' own has */
++    return CoCreateInstance( &CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)out );
++}
++
++/* ---- what LockBuffer gives, and the reference to its memory */
++
++struct bitmap_buffer
++{
++    IBitmapBuffer IBitmapBuffer_iface;
++    IMemoryBuffer IMemoryBuffer_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++
++    IWICBitmapLock *lock;
++    INT32 width, height;
++};
++
++struct buffer_reference
++{
++    IMemoryBufferReference IMemoryBufferReference_iface;
++    IMemoryBufferByteAccess IMemoryBufferByteAccess_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++
++    IWICBitmapLock *lock;
++};
++
++static void *reference_get_interface( struct buffer_reference *impl, REFIID iid )
++{
++    if (IsEqualGUID( iid, &IID_IMemoryBufferByteAccess )) return &impl->IMemoryBufferByteAccess_iface;
++    if (IsEqualGUID( iid, &IID_IClosable )) return &impl->IClosable_iface;
++    return NULL;
++}
++
++static void reference_destroy( struct buffer_reference *impl )
++{
++    if (impl->lock) IWICBitmapLock_Release( impl->lock );
++    free( impl );
++}
++
++DEFINE_OBJECT( reference, IMemoryBufferReference, struct buffer_reference, L"Windows.Foundation.IMemoryBufferReference" )
++
++static HRESULT WINAPI reference_get_Capacity( IMemoryBufferReference *iface, UINT32 *value )
++{
++    struct buffer_reference *impl = impl_from_IMemoryBufferReference( iface );
++    BYTE *data;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = 0;
++    return impl->lock ? IWICBitmapLock_GetDataPointer( impl->lock, value, &data ) : S_OK;
++}
++
++static HRESULT WINAPI reference_add_Closed( IMemoryBufferReference *iface, ITypedEventHandler_IMemoryBufferReference_IInspectable *handler,
++                                            EventRegistrationToken *token )
++{
++    FIXME( "iface %p, handler %p, token %p stub!\n", iface, handler, token );
++    token->value = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI reference_remove_Closed( IMemoryBufferReference *iface, EventRegistrationToken token )
++{
++    TRACE( "iface %p, token %#I64x.\n", iface, token.value );
++    return S_OK;
++}
++
++static const struct IMemoryBufferReferenceVtbl reference_vtbl =
++{
++    INSPECTABLE_METHODS( reference ),
++    /* IMemoryBufferReference methods */
++    reference_get_Capacity,
++    reference_add_Closed,
++    reference_remove_Closed,
++};
++
++static inline struct buffer_reference *impl_from_IMemoryBufferByteAccess( IMemoryBufferByteAccess *iface )
++{
++    return CONTAINING_RECORD( iface, struct buffer_reference, IMemoryBufferByteAccess_iface );
++}
++
++static HRESULT WINAPI byte_access_QueryInterface( IMemoryBufferByteAccess *iface, REFIID iid, void **out )
++{
++    return IMemoryBufferReference_QueryInterface( &impl_from_IMemoryBufferByteAccess( iface )->IMemoryBufferReference_iface, iid, out );
++}
++
++static ULONG WINAPI byte_access_AddRef( IMemoryBufferByteAccess *iface )
++{
++    return IMemoryBufferReference_AddRef( &impl_from_IMemoryBufferByteAccess( iface )->IMemoryBufferReference_iface );
++}
++
++static ULONG WINAPI byte_access_Release( IMemoryBufferByteAccess *iface )
++{
++    return IMemoryBufferReference_Release( &impl_from_IMemoryBufferByteAccess( iface )->IMemoryBufferReference_iface );
++}
++
++static HRESULT WINAPI byte_access_GetBuffer( IMemoryBufferByteAccess *iface, BYTE **value, UINT32 *capacity )
++{
++    struct buffer_reference *impl = impl_from_IMemoryBufferByteAccess( iface );
++
++    TRACE( "iface %p, value %p, capacity %p.\n", iface, value, capacity );
++
++    *value = NULL;
++    *capacity = 0;
++    return impl->lock ? IWICBitmapLock_GetDataPointer( impl->lock, capacity, value ) : RO_E_CLOSED;
++}
++
++static const struct IMemoryBufferByteAccessVtbl byte_access_vtbl =
++{
++    byte_access_QueryInterface,
++    byte_access_AddRef,
++    byte_access_Release,
++    byte_access_GetBuffer,
++};
++
++DEFINE_IINSPECTABLE_( reference_closable, IClosable, struct buffer_reference, reference_from_IClosable, IClosable_iface, &impl->IMemoryBufferReference_iface )
++
++static void close_lock( IWICBitmapLock **lock )
++{
++    IWICBitmapLock *old = InterlockedExchangePointer( (void **)lock, NULL );
++    if (old) IWICBitmapLock_Release( old );
++}
++
++static HRESULT WINAPI reference_closable_Close( IClosable *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    close_lock( &reference_from_IClosable( iface )->lock );
++    return S_OK;
++}
++
++static const struct IClosableVtbl reference_closable_vtbl =
++{
++    INSPECTABLE_METHODS( reference_closable ),
++    /* IClosable methods */
++    reference_closable_Close,
++};
++
++static void *buffer_get_interface( struct bitmap_buffer *impl, REFIID iid )
++{
++    if (IsEqualGUID( iid, &IID_IMemoryBuffer )) return &impl->IMemoryBuffer_iface;
++    if (IsEqualGUID( iid, &IID_IClosable )) return &impl->IClosable_iface;
++    return NULL;
++}
++
++static void buffer_destroy( struct bitmap_buffer *impl )
++{
++    if (impl->lock) IWICBitmapLock_Release( impl->lock );
++    free( impl );
++}
++
++DEFINE_OBJECT( buffer, IBitmapBuffer, struct bitmap_buffer, RuntimeClass_Windows_Graphics_Imaging_BitmapBuffer )
++
++static HRESULT WINAPI buffer_GetPlaneCount( IBitmapBuffer *iface, INT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI buffer_GetPlaneDescription( IBitmapBuffer *iface, INT32 index, BitmapPlaneDescription *value )
++{
++    struct bitmap_buffer *impl = impl_from_IBitmapBuffer( iface );
++    UINT stride;
++    HRESULT hr;
++
++    TRACE( "iface %p, index %d, value %p.\n", iface, index, value );
++
++    if (index) return E_INVALIDARG;
++    if (!impl->lock) return RO_E_CLOSED;
++    if (FAILED(hr = IWICBitmapLock_GetStride( impl->lock, &stride ))) return hr;
++    value->StartIndex = 0;
++    value->Width = impl->width;
++    value->Height = impl->height;
++    value->Stride = stride;
++    return S_OK;
++}
++
++static const struct IBitmapBufferVtbl buffer_vtbl =
++{
++    INSPECTABLE_METHODS( buffer ),
++    /* IBitmapBuffer methods */
++    buffer_GetPlaneCount,
++    buffer_GetPlaneDescription,
++};
++
++DEFINE_IINSPECTABLE( memory_buffer, IMemoryBuffer, struct bitmap_buffer, IBitmapBuffer_iface )
++
++static HRESULT WINAPI memory_buffer_CreateReference( IMemoryBuffer *iface, IMemoryBufferReference **value )
++{
++    struct bitmap_buffer *impl = impl_from_IMemoryBuffer( iface );
++    struct buffer_reference *reference;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!impl->lock) return RO_E_CLOSED;
++    if (!(reference = calloc( 1, sizeof(*reference) ))) return E_OUTOFMEMORY;
++    reference->IMemoryBufferReference_iface.lpVtbl = &reference_vtbl;
++    reference->IMemoryBufferByteAccess_iface.lpVtbl = &byte_access_vtbl;
++    reference->IClosable_iface.lpVtbl = &reference_closable_vtbl;
++    reference->ref = 1;
++    IWICBitmapLock_AddRef( (reference->lock = impl->lock) );
++    *value = &reference->IMemoryBufferReference_iface;
++    return S_OK;
++}
++
++static const struct IMemoryBufferVtbl memory_buffer_vtbl =
++{
++    INSPECTABLE_METHODS( memory_buffer ),
++    /* IMemoryBuffer methods */
++    memory_buffer_CreateReference,
++};
++
++DEFINE_IINSPECTABLE_( buffer_closable, IClosable, struct bitmap_buffer, buffer_from_IClosable, IClosable_iface, &impl->IBitmapBuffer_iface )
++
++static HRESULT WINAPI buffer_closable_Close( IClosable *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    close_lock( &buffer_from_IClosable( iface )->lock );
++    return S_OK;
++}
++
++static const struct IClosableVtbl buffer_closable_vtbl =
++{
++    INSPECTABLE_METHODS( buffer_closable ),
++    /* IClosable methods */
++    buffer_closable_Close,
++};
++
++/* ---- SoftwareBitmap */
++
++struct software_bitmap
++{
++    ISoftwareBitmap ISoftwareBitmap_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++
++    BitmapPixelFormat format;
++    BitmapAlphaMode alpha;
++    INT32 width, height;
++    BOOL readonly;
++    double dpi_x, dpi_y;
++    IWICBitmap *bitmap;
++};
++
++static void *bitmap_get_interface( struct software_bitmap *impl, REFIID iid )
++{
++    return IsEqualGUID( iid, &IID_IClosable ) ? &impl->IClosable_iface : NULL;
++}
++
++static void bitmap_destroy( struct software_bitmap *impl )
++{
++    if (impl->bitmap) IWICBitmap_Release( impl->bitmap );
++    free( impl );
++}
++
++DEFINE_OBJECT( bitmap, ISoftwareBitmap, struct software_bitmap, RuntimeClass_Windows_Graphics_Imaging_SoftwareBitmap )
++
++static HRESULT WINAPI bitmap_get_BitmapPixelFormat( ISoftwareBitmap *iface, BitmapPixelFormat *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ISoftwareBitmap( iface )->format;
++    return S_OK;
++}
++
++static HRESULT WINAPI bitmap_get_BitmapAlphaMode( ISoftwareBitmap *iface, BitmapAlphaMode *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ISoftwareBitmap( iface )->alpha;
++    return S_OK;
++}
++
++static HRESULT WINAPI bitmap_get_PixelWidth( ISoftwareBitmap *iface, INT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ISoftwareBitmap( iface )->width;
++    return S_OK;
++}
++
++static HRESULT WINAPI bitmap_get_PixelHeight( ISoftwareBitmap *iface, INT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ISoftwareBitmap( iface )->height;
++    return S_OK;
++}
++
++static HRESULT WINAPI bitmap_get_IsReadOnly( ISoftwareBitmap *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ISoftwareBitmap( iface )->readonly;
++    return S_OK;
++}
++
++static HRESULT set_dpi( struct software_bitmap *impl, double *field, double value )
++{
++    if (impl->readonly) return E_ACCESSDENIED;
++    if (!(value >= 0)) return E_INVALIDARG;
++    *field = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI bitmap_put_DpiX( ISoftwareBitmap *iface, DOUBLE value )
++{
++    struct software_bitmap *impl = impl_from_ISoftwareBitmap( iface );
++    TRACE( "iface %p, value %f.\n", iface, value );
++    return set_dpi( impl, &impl->dpi_x, value );
++}
++
++static HRESULT WINAPI bitmap_get_DpiX( ISoftwareBitmap *iface, DOUBLE *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ISoftwareBitmap( iface )->dpi_x;
++    return S_OK;
++}
++
++static HRESULT WINAPI bitmap_put_DpiY( ISoftwareBitmap *iface, DOUBLE value )
++{
++    struct software_bitmap *impl = impl_from_ISoftwareBitmap( iface );
++    TRACE( "iface %p, value %f.\n", iface, value );
++    return set_dpi( impl, &impl->dpi_y, value );
++}
++
++static HRESULT WINAPI bitmap_get_DpiY( ISoftwareBitmap *iface, DOUBLE *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ISoftwareBitmap( iface )->dpi_y;
++    return S_OK;
++}
++
++static HRESULT WINAPI bitmap_LockBuffer( ISoftwareBitmap *iface, BitmapBufferAccessMode mode, IBitmapBuffer **value )
++{
++    struct software_bitmap *impl = impl_from_ISoftwareBitmap( iface );
++    struct bitmap_buffer *buffer;
++    HRESULT hr;
++
++    TRACE( "iface %p, mode %d, value %p.\n", iface, mode, value );
++
++    *value = NULL;
++    if (!impl->bitmap) return RO_E_CLOSED;
++    if (impl->readonly && mode != BitmapBufferAccessMode_Read) return E_ACCESSDENIED;
++    if (!(buffer = calloc( 1, sizeof(*buffer) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = IWICBitmap_Lock( impl->bitmap, NULL, mode == BitmapBufferAccessMode_Read ? WICBitmapLockRead :
++                                     WICBitmapLockRead | WICBitmapLockWrite, &buffer->lock )))
++    {
++        free( buffer );
++        return hr;
++    }
++    buffer->IBitmapBuffer_iface.lpVtbl = &buffer_vtbl;
++    buffer->IMemoryBuffer_iface.lpVtbl = &memory_buffer_vtbl;
++    buffer->IClosable_iface.lpVtbl = &buffer_closable_vtbl;
++    buffer->ref = 1;
++    buffer->width = impl->width;
++    buffer->height = impl->height;
++    *value = &buffer->IBitmapBuffer_iface;
++    return S_OK;
++}
++
++/* the pixels to or from memory where lines have no padding */
++static HRESULT copy_pixels( struct software_bitmap *impl, BYTE *data, UINT32 size, BOOL write )
++{
++    UINT32 line = impl->width * pixel_size( impl->format );
++    WICRect rect = {0, 0, impl->width, impl->height};
++    IWICBitmapLock *lock;
++    UINT stride, length;
++    HRESULT hr;
++    BYTE *bits;
++    INT32 y;
++
++    if (!impl->bitmap) return RO_E_CLOSED;
++    if ((UINT64)line * impl->height > size) return E_INVALIDARG;
++    if (!write) return IWICBitmap_CopyPixels( impl->bitmap, &rect, line, size, data );
++    if (FAILED(hr = IWICBitmap_Lock( impl->bitmap, &rect, WICBitmapLockWrite, &lock ))) return hr;
++    if (SUCCEEDED(hr = IWICBitmapLock_GetStride( lock, &stride )) && SUCCEEDED(hr = IWICBitmapLock_GetDataPointer( lock, &length, &bits )))
++        for (y = 0; y < impl->height; y++) memcpy( bits + (SIZE_T)y * stride, data + (SIZE_T)y * line, line );
++    IWICBitmapLock_Release( lock );
++    return hr;
++}
++
++static HRESULT WINAPI bitmap_CopyTo( ISoftwareBitmap *iface, ISoftwareBitmap *bitmap )
++{
++    struct software_bitmap *impl = impl_from_ISoftwareBitmap( iface ), *target;
++    UINT32 size;
++    HRESULT hr;
++    BYTE *data;
++
++    TRACE( "iface %p, bitmap %p.\n", iface, bitmap );
++
++    if (!bitmap) return E_POINTER;
++    if (bitmap->lpVtbl != iface->lpVtbl) return E_INVALIDARG;
++    target = impl_from_ISoftwareBitmap( bitmap );
++    if (target->readonly) return E_ACCESSDENIED;
++    if (target->format != impl->format || target->width != impl->width || target->height != impl->height) return E_INVALIDARG;
++    size = impl->width * pixel_size( impl->format ) * impl->height;
++    if (!(data = malloc( size ))) return E_OUTOFMEMORY;
++    if (SUCCEEDED(hr = copy_pixels( impl, data, size, FALSE ))) hr = copy_pixels( target, data, size, TRUE );
++    if (SUCCEEDED(hr))
++    {
++        target->alpha = impl->alpha;
++        target->dpi_x = impl->dpi_x;
++        target->dpi_y = impl->dpi_y;
++    }
++    free( data );
++    return hr;
++}
++
++/* the memory of a program's buffer */
++static HRESULT buffer_bytes( IBuffer *buffer, BYTE **data )
++{
++    IBufferByteAccess *access;
++    HRESULT hr;
++
++    if (!buffer) return E_POINTER;
++    if (FAILED(hr = IBuffer_QueryInterface( buffer, &IID_IBufferByteAccess, (void **)&access ))) return hr;
++    hr = IBufferByteAccess_Buffer( access, data );
++    IBufferByteAccess_Release( access );
++    return hr;
++}
++
++static HRESULT WINAPI bitmap_CopyFromBuffer( ISoftwareBitmap *iface, IBuffer *buffer )
++{
++    struct software_bitmap *impl = impl_from_ISoftwareBitmap( iface );
++    UINT32 length;
++    HRESULT hr;
++    BYTE *data;
++
++    TRACE( "iface %p, buffer %p.\n", iface, buffer );
++
++    if (impl->readonly) return E_ACCESSDENIED;
++    if (FAILED(hr = buffer_bytes( buffer, &data ))) return hr;
++    if (FAILED(hr = IBuffer_get_Length( buffer, &length ))) return hr;
++    return copy_pixels( impl, data, length, TRUE );
++}
++
++static HRESULT WINAPI bitmap_CopyToBuffer( ISoftwareBitmap *iface, IBuffer *buffer )
++{
++    struct software_bitmap *impl = impl_from_ISoftwareBitmap( iface );
++    UINT32 capacity;
++    HRESULT hr;
++    BYTE *data;
++
++    TRACE( "iface %p, buffer %p.\n", iface, buffer );
++
++    if (FAILED(hr = buffer_bytes( buffer, &data ))) return hr;
++    if (FAILED(hr = IBuffer_get_Capacity( buffer, &capacity ))) return hr;
++    if (FAILED(hr = copy_pixels( impl, data, capacity, FALSE ))) return hr;
++    return IBuffer_put_Length( buffer, impl->width * pixel_size( impl->format ) * impl->height );
++}
++
++static HRESULT bitmap_create( IWICBitmap *bitmap, BitmapPixelFormat format, BitmapAlphaMode alpha, BOOL readonly, ISoftwareBitmap **out );
++
++static HRESULT WINAPI bitmap_GetReadOnlyView( ISoftwareBitmap *iface, ISoftwareBitmap **value )
++{
++    struct software_bitmap *impl = impl_from_ISoftwareBitmap( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!impl->bitmap) return RO_E_CLOSED;
++    if (SUCCEEDED(hr = bitmap_create( impl->bitmap, impl->format, impl->alpha, TRUE, value )))
++    {
++        impl_from_ISoftwareBitmap( *value )->dpi_x = impl->dpi_x;
++        impl_from_ISoftwareBitmap( *value )->dpi_y = impl->dpi_y;
++    }
++    return hr;
++}
++
++static const struct ISoftwareBitmapVtbl bitmap_vtbl =
++{
++    INSPECTABLE_METHODS( bitmap ),
++    /* ISoftwareBitmap methods */
++    bitmap_get_BitmapPixelFormat,
++    bitmap_get_BitmapAlphaMode,
++    bitmap_get_PixelWidth,
++    bitmap_get_PixelHeight,
++    bitmap_get_IsReadOnly,
++    bitmap_put_DpiX,
++    bitmap_get_DpiX,
++    bitmap_put_DpiY,
++    bitmap_get_DpiY,
++    bitmap_LockBuffer,
++    bitmap_CopyTo,
++    bitmap_CopyFromBuffer,
++    bitmap_CopyToBuffer,
++    bitmap_GetReadOnlyView,
++};
++
++DEFINE_IINSPECTABLE_( bitmap_closable, IClosable, struct software_bitmap, bitmap_from_IClosable, IClosable_iface, &impl->ISoftwareBitmap_iface )
++
++static HRESULT WINAPI bitmap_closable_Close( IClosable *iface )
++{
++    struct software_bitmap *impl = bitmap_from_IClosable( iface );
++    IWICBitmap *bitmap = InterlockedExchangePointer( (void **)&impl->bitmap, NULL );
++
++    TRACE( "iface %p.\n", iface );
++
++    if (bitmap) IWICBitmap_Release( bitmap );
++    return S_OK;
++}
++
++static const struct IClosableVtbl bitmap_closable_vtbl =
++{
++    INSPECTABLE_METHODS( bitmap_closable ),
++    /* IClosable methods */
++    bitmap_closable_Close,
++};
++
++static HRESULT bitmap_create( IWICBitmap *bitmap, BitmapPixelFormat format, BitmapAlphaMode alpha, BOOL readonly, ISoftwareBitmap **out )
++{
++    struct software_bitmap *impl;
++    UINT width, height;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = IWICBitmap_GetSize( bitmap, &width, &height ))) return hr;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ISoftwareBitmap_iface.lpVtbl = &bitmap_vtbl;
++    impl->IClosable_iface.lpVtbl = &bitmap_closable_vtbl;
++    impl->ref = 1;
++    impl->format = format;
++    impl->alpha = alpha;
++    impl->width = width;
++    impl->height = height;
++    impl->readonly = readonly;
++    IWICBitmap_AddRef( (impl->bitmap = bitmap) );
++    *out = &impl->ISoftwareBitmap_iface;
++    return S_OK;
++}
++
++static HRESULT bitmap_create_empty( BitmapPixelFormat format, INT32 width, INT32 height, BitmapAlphaMode alpha, ISoftwareBitmap **out )
++{
++    const GUID *guid = wic_format( format, alpha );
++    IWICImagingFactory *factory;
++    IWICBitmap *bitmap;
++    HRESULT hr;
++
++    *out = NULL;
++    if (width <= 0 || height <= 0) return E_INVALIDARG;
++    if (!guid) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
++    if (FAILED(hr = get_wic_factory( &factory ))) return hr;
++    if (SUCCEEDED(hr = IWICImagingFactory_CreateBitmap( factory, width, height, guid, WICBitmapCacheOnLoad, &bitmap )))
++    {
++        hr = bitmap_create( bitmap, format, alpha, FALSE, out );
++        IWICBitmap_Release( bitmap );
++    }
++    IWICImagingFactory_Release( factory );
++    return hr;
++}
++
++HRESULT software_bitmap_from_source( IWICBitmapSource *source, BitmapPixelFormat format, BitmapAlphaMode alpha, ISoftwareBitmap **out )
++{
++    const GUID *guid = wic_format( format, alpha );
++    IWICBitmapSource *converted = NULL;
++    IWICImagingFactory *factory;
++    IWICBitmap *bitmap;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!guid) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
++    if (FAILED(hr = get_wic_factory( &factory ))) return hr;
++    if (SUCCEEDED(hr = WICConvertBitmapSource( guid, source, &converted )) &&
++        SUCCEEDED(hr = IWICImagingFactory_CreateBitmapFromSource( factory, converted, WICBitmapCacheOnLoad, &bitmap )))
++    {
++        hr = bitmap_create( bitmap, format, alpha, FALSE, out );
++        IWICBitmap_Release( bitmap );
++    }
++    if (converted) IWICBitmapSource_Release( converted );
++    IWICImagingFactory_Release( factory );
++    return hr;
++}
++
++HRESULT software_bitmap_get_source( ISoftwareBitmap *iface, IWICBitmapSource **out )
++{
++    struct software_bitmap *impl;
++
++    *out = NULL;
++    if (!iface) return E_POINTER;
++    if (iface->lpVtbl != &bitmap_vtbl) return E_INVALIDARG;
++    impl = impl_from_ISoftwareBitmap( iface );
++    if (!impl->bitmap) return RO_E_CLOSED;
++    IWICBitmap_AddRef( impl->bitmap );
++    *out = (IWICBitmapSource *)impl->bitmap;
++    return S_OK;
++}
++
++/* the static methods and the constructors; the class's IActivationFactory is in main.c */
++
++struct software_bitmap_factory
++{
++    ISoftwareBitmapFactory ISoftwareBitmapFactory_iface;
++    ISoftwareBitmapStatics ISoftwareBitmapStatics_iface;
++};
++
++extern IActivationFactory *software_bitmap_activation_factory;
++#undef DEFINE_IINSPECTABLE_STATIC
++#define DEFINE_IINSPECTABLE_STATIC( pfx, iface_type ) \
++    DEFINE_IINSPECTABLE_( pfx, iface_type, struct software_bitmap_factory, impl_from_##iface_type, iface_type##_iface, \
++                          impl ? software_bitmap_activation_factory : NULL )
++
++DEFINE_IINSPECTABLE_STATIC( constructor, ISoftwareBitmapFactory )
++
++static HRESULT WINAPI constructor_CreateWithAlpha( ISoftwareBitmapFactory *iface, BitmapPixelFormat format, INT32 width, INT32 height,
++                                                   BitmapAlphaMode alpha, ISoftwareBitmap **value )
++{
++    TRACE( "iface %p, format %d, width %d, height %d, alpha %d, value %p.\n", iface, format, width, height, alpha, value );
++    return bitmap_create_empty( format, width, height, alpha, value );
++}
++
++static HRESULT WINAPI constructor_Create( ISoftwareBitmapFactory *iface, BitmapPixelFormat format, INT32 width, INT32 height, ISoftwareBitmap **value )
++{
++    BOOL gray = format == BitmapPixelFormat_Gray8 || format == BitmapPixelFormat_Gray16;
++    return constructor_CreateWithAlpha( iface, format, width, height, gray ? BitmapAlphaMode_Ignore : BitmapAlphaMode_Premultiplied, value );
++}
++
++static const struct ISoftwareBitmapFactoryVtbl constructor_vtbl =
++{
++    INSPECTABLE_METHODS( constructor ),
++    /* ISoftwareBitmapFactory methods */
++    constructor_Create,
++    constructor_CreateWithAlpha,
++};
++
++DEFINE_IINSPECTABLE_STATIC( statics, ISoftwareBitmapStatics )
++
++static HRESULT WINAPI statics_ConvertWithAlpha( ISoftwareBitmapStatics *iface, ISoftwareBitmap *source, BitmapPixelFormat format,
++                                                BitmapAlphaMode alpha, ISoftwareBitmap **value )
++{
++    IWICBitmapSource *pixels;
++    HRESULT hr;
++
++    TRACE( "iface %p, source %p, format %d, alpha %d, value %p.\n", iface, source, format, alpha, value );
++
++    *value = NULL;
++    if (FAILED(hr = software_bitmap_get_source( source, &pixels ))) return hr;
++    if (SUCCEEDED(hr = software_bitmap_from_source( pixels, format, alpha, value )))
++    {
++        impl_from_ISoftwareBitmap( *value )->dpi_x = impl_from_ISoftwareBitmap( source )->dpi_x;
++        impl_from_ISoftwareBitmap( *value )->dpi_y = impl_from_ISoftwareBitmap( source )->dpi_y;
++    }
++    IWICBitmapSource_Release( pixels );
++    return hr;
++}
++
++static HRESULT WINAPI statics_Copy( ISoftwareBitmapStatics *iface, ISoftwareBitmap *source, ISoftwareBitmap **value )
++{
++    if (!source) return E_POINTER;
++    if (source->lpVtbl != &bitmap_vtbl) return E_INVALIDARG;
++    return statics_ConvertWithAlpha( iface, source, impl_from_ISoftwareBitmap( source )->format, impl_from_ISoftwareBitmap( source )->alpha, value );
++}
++
++static HRESULT WINAPI statics_Convert( ISoftwareBitmapStatics *iface, ISoftwareBitmap *source, BitmapPixelFormat format, ISoftwareBitmap **value )
++{
++    if (!source) return E_POINTER;
++    if (source->lpVtbl != &bitmap_vtbl) return E_INVALIDARG;
++    return statics_ConvertWithAlpha( iface, source, format, impl_from_ISoftwareBitmap( source )->alpha, value );
++}
++
++static HRESULT WINAPI statics_CreateCopyWithAlphaFromBuffer( ISoftwareBitmapStatics *iface, IBuffer *source, BitmapPixelFormat format,
++                                                             INT32 width, INT32 height, BitmapAlphaMode alpha, ISoftwareBitmap **value )
++{
++    HRESULT hr;
++
++    TRACE( "iface %p, source %p, format %d, width %d, height %d, alpha %d, value %p.\n", iface, source, format, width, height, alpha, value );
++
++    if (FAILED(hr = bitmap_create_empty( format, width, height, alpha, value ))) return hr;
++    if (FAILED(hr = ISoftwareBitmap_CopyFromBuffer( *value, source )))
++    {
++        ISoftwareBitmap_Release( *value );
++        *value = NULL;
++    }
++    return hr;
++}
++
++static HRESULT WINAPI statics_CreateCopyFromBuffer( ISoftwareBitmapStatics *iface, IBuffer *source, BitmapPixelFormat format,
++                                                    INT32 width, INT32 height, ISoftwareBitmap **value )
++{
++    BOOL gray = format == BitmapPixelFormat_Gray8 || format == BitmapPixelFormat_Gray16;
++    return statics_CreateCopyWithAlphaFromBuffer( iface, source, format, width, height,
++                                                  gray ? BitmapAlphaMode_Ignore : BitmapAlphaMode_Premultiplied, value );
++}
++
++static HRESULT WINAPI statics_CreateCopyWithAlphaFromSurfaceAsync( ISoftwareBitmapStatics *iface, __x_ABI_CWindows_CGraphics_CDirectX_CDirect3D11_CIDirect3DSurface *surface, BitmapAlphaMode alpha,
++                                                                   IAsyncOperation_SoftwareBitmap **value )
++{
++    FIXME( "iface %p, surface %p, alpha %d, value %p stub!\n", iface, surface, alpha, value );
++    return completed_object( &IID_IAsyncOperation_SoftwareBitmap, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>",
++                             E_NOTIMPL, NULL, (void **)value );
++}
++
++static HRESULT WINAPI statics_CreateCopyFromSurfaceAsync( ISoftwareBitmapStatics *iface, __x_ABI_CWindows_CGraphics_CDirectX_CDirect3D11_CIDirect3DSurface *surface, IAsyncOperation_SoftwareBitmap **value )
++{
++    return statics_CreateCopyWithAlphaFromSurfaceAsync( iface, surface, BitmapAlphaMode_Premultiplied, value );
++}
++
++static const struct ISoftwareBitmapStaticsVtbl statics_vtbl =
++{
++    INSPECTABLE_METHODS( statics ),
++    /* ISoftwareBitmapStatics methods */
++    statics_Copy,
++    statics_Convert,
++    statics_ConvertWithAlpha,
++    statics_CreateCopyFromBuffer,
++    statics_CreateCopyWithAlphaFromBuffer,
++    statics_CreateCopyFromSurfaceAsync,
++    statics_CreateCopyWithAlphaFromSurfaceAsync,
++};
++
++static struct software_bitmap_factory factory = {{&constructor_vtbl}, {&statics_vtbl}};
++ISoftwareBitmapFactory *software_bitmap_constructor = &factory.ISoftwareBitmapFactory_iface;
++ISoftwareBitmapStatics *software_bitmap_statics = &factory.ISoftwareBitmapStatics_iface;
+diff --git a/dlls/windows.graphics.imaging/classes.idl b/dlls/windows.graphics.imaging/classes.idl
+new file mode 100644
+index 0000000..399e6b5
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/classes.idl
+@@ -0,0 +1,36 @@
++/*
++ * Runtime Classes for windows.graphics.imaging.dll
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep register
++#pragma winrt ns_prefix
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.storage.streams.idl";
++import "windows.graphics.imaging.idl";
++
++namespace Windows.Graphics.Imaging {
++    runtimeclass BitmapDecoder;
++    runtimeclass BitmapEncoder;
++    runtimeclass BitmapTransform;
++    runtimeclass BitmapTypedValue;
++    runtimeclass SoftwareBitmap;
++}
+diff --git a/dlls/windows.graphics.imaging/codecinfo.c b/dlls/windows.graphics.imaging/codecinfo.c
+new file mode 100644
+index 0000000..814a31f
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/codecinfo.c
+@@ -0,0 +1,498 @@
++/*
++ * WinRT Windows.Graphics.Imaging.BitmapCodecInformation and BitmapTransform
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "imaging.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(imaging);
++
++/* ---- BitmapCodecInformation */
++
++struct codec_information
++{
++    IBitmapCodecInformation IBitmapCodecInformation_iface;
++    LONG ref;
++
++    GUID codec;
++    IWICBitmapCodecInfo *info;
++};
++
++static void *information_get_interface( struct codec_information *impl, REFIID iid )
++{
++    return NULL;
++}
++
++static void information_destroy( struct codec_information *impl )
++{
++    IWICBitmapCodecInfo_Release( impl->info );
++    free( impl );
++}
++
++DEFINE_OBJECT( information, IBitmapCodecInformation, struct codec_information, RuntimeClass_Windows_Graphics_Imaging_BitmapCodecInformation )
++
++static HRESULT WINAPI information_get_CodecId( IBitmapCodecInformation *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapCodecInformation( iface )->codec;
++    return S_OK;
++}
++
++/* WIC's lists have commas between their items */
++static HRESULT string_list( WCHAR *str, IVectorView_HSTRING **out )
++{
++    IVector_HSTRING *vector;
++    WCHAR *item, *next;
++    HSTRING string;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = vector_hstring_create( &vector ))) return hr;
++    for (item = str; SUCCEEDED(hr) && item && *item; item = next)
++    {
++        if ((next = wcschr( item, ',' ))) *next++ = 0;
++        if (FAILED(hr = WindowsCreateString( item, wcslen( item ), &string ))) break;
++        hr = IVector_HSTRING_Append( vector, string );
++        WindowsDeleteString( string );
++    }
++    if (SUCCEEDED(hr)) hr = IVector_HSTRING_GetView( vector, out );
++    IVector_HSTRING_Release( vector );
++    return hr;
++}
++
++static HRESULT WINAPI information_get_FileExtensions( IBitmapCodecInformation *iface, IVectorView_HSTRING **value )
++{
++    struct codec_information *impl = impl_from_IBitmapCodecInformation( iface );
++    WCHAR buffer[256] = L"";
++    UINT len;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    IWICBitmapCodecInfo_GetFileExtensions( impl->info, ARRAY_SIZE(buffer), buffer, &len );
++    return string_list( buffer, value );
++}
++
++static HRESULT WINAPI information_get_FriendlyName( IBitmapCodecInformation *iface, HSTRING *value )
++{
++    struct codec_information *impl = impl_from_IBitmapCodecInformation( iface );
++    WCHAR buffer[256] = L"";
++    UINT len;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    IWICBitmapCodecInfo_GetFriendlyName( impl->info, ARRAY_SIZE(buffer), buffer, &len );
++    return WindowsCreateString( buffer, wcslen( buffer ), value );
++}
++
++static HRESULT WINAPI information_get_MimeTypes( IBitmapCodecInformation *iface, IVectorView_HSTRING **value )
++{
++    struct codec_information *impl = impl_from_IBitmapCodecInformation( iface );
++    WCHAR buffer[256] = L"";
++    UINT len;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    IWICBitmapCodecInfo_GetMimeTypes( impl->info, ARRAY_SIZE(buffer), buffer, &len );
++    return string_list( buffer, value );
++}
++
++static const struct IBitmapCodecInformationVtbl information_vtbl =
++{
++    INSPECTABLE_METHODS( information ),
++    /* IBitmapCodecInformation methods */
++    information_get_CodecId,
++    information_get_FileExtensions,
++    information_get_FriendlyName,
++    information_get_MimeTypes,
++};
++
++HRESULT codec_information_create( const GUID *codec, IBitmapCodecInformation **out )
++{
++    struct codec_information *impl;
++    IWICImagingFactory *factory;
++    IWICComponentInfo *info;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = get_wic_factory( &factory ))) return hr;
++    if (SUCCEEDED(hr = IWICImagingFactory_CreateComponentInfo( factory, codec, &info )))
++    {
++        if (!(impl = calloc( 1, sizeof(*impl) ))) hr = E_OUTOFMEMORY;
++        else if (FAILED(hr = IWICComponentInfo_QueryInterface( info, &IID_IWICBitmapCodecInfo, (void **)&impl->info ))) free( impl );
++        else
++        {
++            impl->IBitmapCodecInformation_iface.lpVtbl = &information_vtbl;
++            impl->ref = 1;
++            impl->codec = *codec;
++            *out = &impl->IBitmapCodecInformation_iface;
++        }
++        IWICComponentInfo_Release( info );
++    }
++    IWICImagingFactory_Release( factory );
++    return hr;
++}
++
++HRESULT codec_information_list( DWORD type, IVectorView_BitmapCodecInformation **out )
++{
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVector_IInspectable, .view = &IID_IVectorView_BitmapCodecInformation,
++        .iterable = &IID_IIterable_BitmapCodecInformation, .iterator = &IID_IIterator_BitmapCodecInformation,
++    };
++    IBitmapCodecInformation *information;
++    IWICImagingFactory *factory;
++    IVector_IInspectable *vector;
++    IWICComponentInfo *info;
++    IEnumUnknown *enumerator;
++    IUnknown *unknown;
++    CLSID clsid;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = vector_create( &iids, (void **)&vector ))) return hr;
++    if (SUCCEEDED(hr = get_wic_factory( &factory )))
++    {
++        if (SUCCEEDED(hr = IWICImagingFactory_CreateComponentEnumerator( factory, type, WICComponentEnumerateDefault, &enumerator )))
++        {
++            while (IEnumUnknown_Next( enumerator, 1, &unknown, NULL ) == S_OK)
++            {
++                if (SUCCEEDED(IUnknown_QueryInterface( unknown, &IID_IWICComponentInfo, (void **)&info )))
++                {
++                    if (SUCCEEDED(IWICComponentInfo_GetCLSID( info, &clsid )) && SUCCEEDED(codec_information_create( &clsid, &information )))
++                    {
++                        IVector_IInspectable_Append( vector, (IInspectable *)information );
++                        IBitmapCodecInformation_Release( information );
++                    }
++                    IWICComponentInfo_Release( info );
++                }
++                IUnknown_Release( unknown );
++            }
++            IEnumUnknown_Release( enumerator );
++        }
++        IWICImagingFactory_Release( factory );
++    }
++    if (SUCCEEDED(hr)) hr = IVector_IInspectable_GetView( vector, (IVectorView_IInspectable **)out );
++    IVector_IInspectable_Release( vector );
++    return hr;
++}
++
++HRESULT container_format( IWICImagingFactory *factory, const GUID *codec, GUID *format )
++{
++    IWICBitmapCodecInfo *codec_info;
++    IWICComponentInfo *info;
++    HRESULT hr;
++
++    if (FAILED(hr = IWICImagingFactory_CreateComponentInfo( factory, codec, &info ))) return hr;
++    if (SUCCEEDED(hr = IWICComponentInfo_QueryInterface( info, &IID_IWICBitmapCodecInfo, (void **)&codec_info )))
++    {
++        hr = IWICBitmapCodecInfo_GetContainerFormat( codec_info, format );
++        IWICBitmapCodecInfo_Release( codec_info );
++    }
++    IWICComponentInfo_Release( info );
++    return hr;
++}
++
++/* ---- BitmapTransform */
++
++struct transform
++{
++    IBitmapTransform IBitmapTransform_iface;
++    LONG ref;
++
++    UINT32 scaled_width, scaled_height;
++    BitmapInterpolationMode interpolation;
++    BitmapFlip flip;
++    BitmapRotation rotation;
++    BitmapBounds bounds;
++};
++
++static void *transform_get_interface( struct transform *impl, REFIID iid )
++{
++    return NULL;
++}
++
++static void transform_destroy( struct transform *impl )
++{
++    free( impl );
++}
++
++DEFINE_OBJECT( transform, IBitmapTransform, struct transform, RuntimeClass_Windows_Graphics_Imaging_BitmapTransform )
++
++static HRESULT WINAPI transform_get_ScaledWidth( IBitmapTransform *iface, UINT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapTransform( iface )->scaled_width;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_put_ScaledWidth( IBitmapTransform *iface, UINT32 value )
++{
++    TRACE( "iface %p.\n", iface );
++    impl_from_IBitmapTransform( iface )->scaled_width = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_get_ScaledHeight( IBitmapTransform *iface, UINT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapTransform( iface )->scaled_height;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_put_ScaledHeight( IBitmapTransform *iface, UINT32 value )
++{
++    TRACE( "iface %p.\n", iface );
++    impl_from_IBitmapTransform( iface )->scaled_height = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_get_InterpolationMode( IBitmapTransform *iface, BitmapInterpolationMode *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapTransform( iface )->interpolation;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_put_InterpolationMode( IBitmapTransform *iface, BitmapInterpolationMode value )
++{
++    TRACE( "iface %p.\n", iface );
++    impl_from_IBitmapTransform( iface )->interpolation = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_get_Flip( IBitmapTransform *iface, BitmapFlip *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapTransform( iface )->flip;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_put_Flip( IBitmapTransform *iface, BitmapFlip value )
++{
++    TRACE( "iface %p.\n", iface );
++    impl_from_IBitmapTransform( iface )->flip = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_get_Rotation( IBitmapTransform *iface, BitmapRotation *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapTransform( iface )->rotation;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_put_Rotation( IBitmapTransform *iface, BitmapRotation value )
++{
++    TRACE( "iface %p.\n", iface );
++    impl_from_IBitmapTransform( iface )->rotation = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_get_Bounds( IBitmapTransform *iface, BitmapBounds *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapTransform( iface )->bounds;
++    return S_OK;
++}
++
++static HRESULT WINAPI transform_put_Bounds( IBitmapTransform *iface, BitmapBounds value )
++{
++    TRACE( "iface %p.\n", iface );
++    impl_from_IBitmapTransform( iface )->bounds = value;
++    return S_OK;
++}
++
++static const struct IBitmapTransformVtbl transform_vtbl =
++{
++    INSPECTABLE_METHODS( transform ),
++    /* IBitmapTransform methods */
++    transform_get_ScaledWidth,
++    transform_put_ScaledWidth,
++    transform_get_ScaledHeight,
++    transform_put_ScaledHeight,
++    transform_get_InterpolationMode,
++    transform_put_InterpolationMode,
++    transform_get_Flip,
++    transform_put_Flip,
++    transform_get_Rotation,
++    transform_put_Rotation,
++    transform_get_Bounds,
++    transform_put_Bounds,
++};
++
++HRESULT transform_create( IBitmapTransform **out )
++{
++    struct transform *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IBitmapTransform_iface.lpVtbl = &transform_vtbl;
++    impl->ref = 1;
++    *out = &impl->IBitmapTransform_iface;
++    return S_OK;
++}
++
++/* replaces the source with it turned */
++static HRESULT turn( IWICImagingFactory *factory, IWICBitmapSource **source, WICBitmapTransformOptions options )
++{
++    IWICBitmapFlipRotator *rotator;
++    IWICBitmapSource *pixels;
++    IWICBitmap *bitmap;
++    HRESULT hr;
++
++    if (options == WICBitmapTransformRotate0) return S_OK;
++    /* it reads lines and columns in any order, which a decoder is slow at */
++    if (FAILED(hr = WICConvertBitmapSource( &GUID_WICPixelFormat32bppPBGRA, *source, &pixels ))) return hr;
++    hr = IWICImagingFactory_CreateBitmapFromSource( factory, pixels, WICBitmapCacheOnLoad, &bitmap );
++    IWICBitmapSource_Release( pixels );
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(hr = IWICImagingFactory_CreateBitmapFlipRotator( factory, &rotator )))
++    {
++        if (SUCCEEDED(hr = IWICBitmapFlipRotator_Initialize( rotator, (IWICBitmapSource *)bitmap, options )))
++        {
++            IWICBitmapSource_Release( *source );
++            *source = (IWICBitmapSource *)rotator;
++        }
++        else IWICBitmapFlipRotator_Release( rotator );
++    }
++    IWICBitmap_Release( bitmap );
++    return hr;
++}
++
++/* scaled, then turned upright, flipped, rotated and cut */
++HRESULT transform_source( IWICImagingFactory *factory, IWICBitmapSource *source, IBitmapTransform *transform,
++                          UINT32 orientation, IWICBitmapSource **out )
++{
++    /* what undoes EXIF's orientations: a flip, then a rotation */
++    static const struct { WICBitmapTransformOptions flip, rotation; } upright[] =
++    {
++        {0, 0}, {WICBitmapTransformFlipHorizontal, 0}, {0, WICBitmapTransformRotate180}, {WICBitmapTransformFlipVertical, 0},
++        {WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate270}, {0, WICBitmapTransformRotate90},
++        {WICBitmapTransformFlipHorizontal, WICBitmapTransformRotate90}, {0, WICBitmapTransformRotate270},
++    };
++    static const WICBitmapInterpolationMode modes[] =
++    {
++        WICBitmapInterpolationModeNearestNeighbor, WICBitmapInterpolationModeLinear,
++        WICBitmapInterpolationModeCubic, WICBitmapInterpolationModeFant,
++    };
++    struct transform *impl = transform ? impl_from_IBitmapTransform( transform ) : NULL;
++    IWICBitmapClipper *clipper;
++    IWICBitmapScaler *scaler;
++    UINT width, height;
++    HRESULT hr = S_OK;
++
++    *out = NULL;
++    if (transform && transform->lpVtbl != &transform_vtbl) return E_INVALIDARG;
++    IWICBitmapSource_AddRef( source );
++
++    if (impl && (impl->scaled_width || impl->scaled_height) && SUCCEEDED(hr = IWICBitmapSource_GetSize( source, &width, &height )))
++    {
++        UINT scaled_width = impl->scaled_width ? impl->scaled_width : width, scaled_height = impl->scaled_height ? impl->scaled_height : height;
++        if ((scaled_width != width || scaled_height != height) && SUCCEEDED(hr = IWICImagingFactory_CreateBitmapScaler( factory, &scaler )))
++        {
++            if (SUCCEEDED(hr = IWICBitmapScaler_Initialize( scaler, source, scaled_width, scaled_height, modes[impl->interpolation & 3] )))
++            {
++                IWICBitmapSource_Release( source );
++                source = (IWICBitmapSource *)scaler;
++            }
++            else IWICBitmapScaler_Release( scaler );
++        }
++    }
++    if (SUCCEEDED(hr) && orientation > 1 && orientation <= ARRAY_SIZE(upright) &&
++        SUCCEEDED(hr = turn( factory, &source, upright[orientation - 1].flip )))
++        hr = turn( factory, &source, upright[orientation - 1].rotation );
++    if (SUCCEEDED(hr) && impl)
++    {
++        if (impl->flip == BitmapFlip_Horizontal) hr = turn( factory, &source, WICBitmapTransformFlipHorizontal );
++        else if (impl->flip == BitmapFlip_Vertical) hr = turn( factory, &source, WICBitmapTransformFlipVertical );
++        if (SUCCEEDED(hr)) hr = turn( factory, &source, impl->rotation & 3 );
++    }
++    if (SUCCEEDED(hr) && impl && impl->bounds.Width && impl->bounds.Height &&
++        SUCCEEDED(hr = IWICImagingFactory_CreateBitmapClipper( factory, &clipper )))
++    {
++        WICRect rect = {impl->bounds.X, impl->bounds.Y, impl->bounds.Width, impl->bounds.Height};
++        if (SUCCEEDED(hr = IWICBitmapClipper_Initialize( clipper, source, &rect )))
++        {
++            IWICBitmapSource_Release( source );
++            source = (IWICBitmapSource *)clipper;
++        }
++        else IWICBitmapClipper_Release( clipper );
++    }
++
++    if (SUCCEEDED(hr)) *out = source;
++    else IWICBitmapSource_Release( source );
++    return hr;
++}
++
++/* ---- BitmapTypedValue */
++
++struct typed_value
++{
++    IBitmapTypedValue IBitmapTypedValue_iface;
++    LONG ref;
++
++    IInspectable *value;
++    PropertyType type;
++};
++
++static void *typed_value_get_interface( struct typed_value *impl, REFIID iid )
++{
++    return NULL;
++}
++
++static void typed_value_destroy( struct typed_value *impl )
++{
++    if (impl->value) IInspectable_Release( impl->value );
++    free( impl );
++}
++
++DEFINE_OBJECT( typed_value, IBitmapTypedValue, struct typed_value, RuntimeClass_Windows_Graphics_Imaging_BitmapTypedValue )
++
++static HRESULT WINAPI typed_value_get_Value( IBitmapTypedValue *iface, IInspectable **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    if ((*value = impl_from_IBitmapTypedValue( iface )->value)) IInspectable_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT WINAPI typed_value_get_Type( IBitmapTypedValue *iface, PropertyType *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapTypedValue( iface )->type;
++    return S_OK;
++}
++
++static const struct IBitmapTypedValueVtbl typed_value_vtbl =
++{
++    INSPECTABLE_METHODS( typed_value ),
++    /* IBitmapTypedValue methods */
++    typed_value_get_Value,
++    typed_value_get_Type,
++};
++
++HRESULT typed_value_create( IInspectable *value, PropertyType type, IBitmapTypedValue **out )
++{
++    struct typed_value *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IBitmapTypedValue_iface.lpVtbl = &typed_value_vtbl;
++    impl->ref = 1;
++    impl->type = type;
++    if ((impl->value = value)) IInspectable_AddRef( value );
++    *out = &impl->IBitmapTypedValue_iface;
++    return S_OK;
++}
+diff --git a/dlls/windows.graphics.imaging/decoder.c b/dlls/windows.graphics.imaging/decoder.c
+new file mode 100644
+index 0000000..8cb4d4b
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/decoder.c
+@@ -0,0 +1,498 @@
++/*
++ * WinRT Windows.Graphics.Imaging.BitmapDecoder
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* A decoder is its first frame too, so both are the same object here. */
++
++#include "imaging.h"
++#include "shcore.h"
++#include "propvarutil.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(imaging);
++
++/* ---- PixelDataProvider */
++
++struct pixel_data
++{
++    IPixelDataProvider IPixelDataProvider_iface;
++    LONG ref;
++
++    UINT32 size;
++    BYTE *data;
++};
++
++static void *pixels_get_interface( struct pixel_data *impl, REFIID iid )
++{
++    return NULL;
++}
++
++static void pixels_destroy( struct pixel_data *impl )
++{
++    CoTaskMemFree( impl->data );
++    free( impl );
++}
++
++DEFINE_OBJECT( pixels, IPixelDataProvider, struct pixel_data, RuntimeClass_Windows_Graphics_Imaging_PixelDataProvider )
++
++/* the data is given once */
++static HRESULT WINAPI pixels_DetachPixelData( IPixelDataProvider *iface, UINT32 *size, BYTE **data )
++{
++    struct pixel_data *impl = impl_from_IPixelDataProvider( iface );
++
++    TRACE( "iface %p, size %p, data %p.\n", iface, size, data );
++
++    *size = 0;
++    if (!(*data = InterlockedExchangePointer( (void **)&impl->data, NULL ))) return E_ILLEGAL_METHOD_CALL;
++    *size = impl->size;
++    return S_OK;
++}
++
++static const struct IPixelDataProviderVtbl pixels_vtbl =
++{
++    INSPECTABLE_METHODS( pixels ),
++    /* IPixelDataProvider methods */
++    pixels_DetachPixelData,
++};
++
++static HRESULT pixels_from_source( IWICBitmapSource *source, BitmapPixelFormat format, BitmapAlphaMode alpha, IPixelDataProvider **out )
++{
++    const GUID *guid = wic_format( format, alpha );
++    IWICBitmapSource *converted;
++    struct pixel_data *impl;
++    UINT width, height;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!guid) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
++    if (FAILED(hr = WICConvertBitmapSource( guid, source, &converted ))) return hr;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) hr = E_OUTOFMEMORY;
++    if (SUCCEEDED(hr)) hr = IWICBitmapSource_GetSize( converted, &width, &height );
++    if (SUCCEEDED(hr))
++    {
++        UINT32 stride = width * pixel_size( format );
++        impl->IPixelDataProvider_iface.lpVtbl = &pixels_vtbl;
++        impl->ref = 1;
++        if ((UINT64)stride * height > INT_MAX || !(impl->data = CoTaskMemAlloc( (impl->size = stride * height) ))) hr = E_OUTOFMEMORY;
++        else hr = IWICBitmapSource_CopyPixels( converted, NULL, stride, impl->size, impl->data );
++    }
++    IWICBitmapSource_Release( converted );
++    if (SUCCEEDED(hr)) *out = &impl->IPixelDataProvider_iface;
++    else if (impl)
++    {
++        CoTaskMemFree( impl->data );
++        free( impl );
++    }
++    return hr;
++}
++
++/* ---- BitmapPropertiesView: the metadata, by WIC's query language */
++
++struct properties
++{
++    IBitmapPropertiesView IBitmapPropertiesView_iface;
++    LONG ref;
++};
++
++static void *properties_get_interface( struct properties *impl, REFIID iid )
++{
++    return NULL;
++}
++
++static void properties_destroy( struct properties *impl )
++{
++    free( impl );
++}
++
++DEFINE_OBJECT( properties, IBitmapPropertiesView, struct properties, RuntimeClass_Windows_Graphics_Imaging_BitmapPropertiesView )
++
++static HRESULT WINAPI properties_GetPropertiesAsync( IBitmapPropertiesView *iface, IIterable_HSTRING *names, IAsyncOperation_BitmapPropertySet **value )
++{
++    FIXME( "iface %p, names %p, value %p: no metadata is read.\n", iface, names, value );
++    return completed_object( &IID_IAsyncOperation_BitmapPropertySet, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapPropertySet>", WINCODEC_ERR_PROPERTYNOTFOUND, NULL, (void **)value );
++}
++
++static const struct IBitmapPropertiesViewVtbl properties_vtbl =
++{
++    INSPECTABLE_METHODS( properties ),
++    /* IBitmapPropertiesView methods */
++    properties_GetPropertiesAsync,
++};
++
++static HRESULT properties_create( IBitmapPropertiesView **out )
++{
++    struct properties *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IBitmapPropertiesView_iface.lpVtbl = &properties_vtbl;
++    impl->ref = 1;
++    *out = &impl->IBitmapPropertiesView_iface;
++    return S_OK;
++}
++
++/* ---- BitmapFrame and BitmapDecoder */
++
++struct frame
++{
++    IBitmapFrame IBitmapFrame_iface;
++    IBitmapFrameWithSoftwareBitmap IBitmapFrameWithSoftwareBitmap_iface;
++    IBitmapDecoder IBitmapDecoder_iface;
++    LONG ref;
++
++    BOOL is_decoder;
++    IWICImagingFactory *factory;
++    IWICBitmapDecoder *decoder;
++    IWICBitmapFrameDecode *frame;
++    UINT32 orientation; /* EXIF's, 1 to 8 */
++    BitmapPixelFormat format;
++    BitmapAlphaMode alpha;
++};
++
++static void *frame_get_interface( struct frame *impl, REFIID iid )
++{
++    if (IsEqualGUID( iid, &IID_IBitmapFrameWithSoftwareBitmap )) return &impl->IBitmapFrameWithSoftwareBitmap_iface;
++    if (impl->is_decoder && IsEqualGUID( iid, &IID_IBitmapDecoder )) return &impl->IBitmapDecoder_iface;
++    return NULL;
++}
++
++static void frame_destroy( struct frame *impl )
++{
++    if (impl->frame) IWICBitmapFrameDecode_Release( impl->frame );
++    IWICBitmapDecoder_Release( impl->decoder );
++    IWICImagingFactory_Release( impl->factory );
++    free( impl );
++}
++
++static const WCHAR *frame_name( IBitmapFrame *iface )
++{
++    return CONTAINING_RECORD( iface, struct frame, IBitmapFrame_iface )->is_decoder ? RuntimeClass_Windows_Graphics_Imaging_BitmapDecoder
++                                                                                    : RuntimeClass_Windows_Graphics_Imaging_BitmapFrame;
++}
++
++DEFINE_OBJECT( frame, IBitmapFrame, struct frame, frame_name( iface ) )
++
++static HRESULT WINAPI frame_GetThumbnailAsync( IBitmapFrame *iface, IAsyncOperation_ImageStream **value )
++{
++    FIXME( "iface %p, value %p: no thumbnail.\n", iface, value );
++    return completed_object( &IID_IAsyncOperation_ImageStream, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>", WINCODEC_ERR_CODECNOTHUMBNAIL, NULL, (void **)value );
++}
++
++static HRESULT WINAPI frame_get_BitmapProperties( IBitmapFrame *iface, IBitmapPropertiesView **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return properties_create( value );
++}
++
++static HRESULT WINAPI frame_get_BitmapPixelFormat( IBitmapFrame *iface, BitmapPixelFormat *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapFrame( iface )->format;
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_get_BitmapAlphaMode( IBitmapFrame *iface, BitmapAlphaMode *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapFrame( iface )->alpha;
++    return S_OK;
++}
++
++static HRESULT WINAPI frame_get_DpiX( IBitmapFrame *iface, DOUBLE *value )
++{
++    double other;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return IWICBitmapFrameDecode_GetResolution( impl_from_IBitmapFrame( iface )->frame, value, &other );
++}
++
++static HRESULT WINAPI frame_get_DpiY( IBitmapFrame *iface, DOUBLE *value )
++{
++    double other;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return IWICBitmapFrameDecode_GetResolution( impl_from_IBitmapFrame( iface )->frame, &other, value );
++}
++
++static HRESULT WINAPI frame_get_PixelWidth( IBitmapFrame *iface, UINT32 *value )
++{
++    UINT other;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return IWICBitmapFrameDecode_GetSize( impl_from_IBitmapFrame( iface )->frame, value, &other );
++}
++
++static HRESULT WINAPI frame_get_PixelHeight( IBitmapFrame *iface, UINT32 *value )
++{
++    UINT other;
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return IWICBitmapFrameDecode_GetSize( impl_from_IBitmapFrame( iface )->frame, &other, value );
++}
++
++static HRESULT WINAPI frame_get_OrientedPixelWidth( IBitmapFrame *iface, UINT32 *value )
++{
++    if (impl_from_IBitmapFrame( iface )->orientation > 4) return frame_get_PixelHeight( iface, value );
++    return frame_get_PixelWidth( iface, value );
++}
++
++static HRESULT WINAPI frame_get_OrientedPixelHeight( IBitmapFrame *iface, UINT32 *value )
++{
++    if (impl_from_IBitmapFrame( iface )->orientation > 4) return frame_get_PixelWidth( iface, value );
++    return frame_get_PixelHeight( iface, value );
++}
++
++/* the frame's pixels as the program wants them turned, cut and scaled */
++static HRESULT frame_source( struct frame *impl, IBitmapTransform *transform, ExifOrientationMode exif, IWICBitmapSource **out )
++{
++    return transform_source( impl->factory, (IWICBitmapSource *)impl->frame, transform,
++                             exif == ExifOrientationMode_RespectExifOrientation ? impl->orientation : 1, out );
++}
++
++static HRESULT WINAPI frame_GetPixelDataTransformedAsync( IBitmapFrame *iface, BitmapPixelFormat format, BitmapAlphaMode alpha,
++                                                          IBitmapTransform *transform, ExifOrientationMode exif,
++                                                          ColorManagementMode color, IAsyncOperation_PixelDataProvider **value )
++{
++    struct frame *impl = impl_from_IBitmapFrame( iface );
++    IPixelDataProvider *pixels = NULL;
++    IWICBitmapSource *source;
++    HRESULT hr;
++
++    TRACE( "iface %p, format %d, alpha %d, transform %p, exif %d, color %d, value %p.\n", iface, format, alpha, transform, exif, color, value );
++
++    if (SUCCEEDED(hr = frame_source( impl, transform, exif, &source )))
++    {
++        hr = pixels_from_source( source, format, alpha, &pixels );
++        IWICBitmapSource_Release( source );
++    }
++    return completed_object( &IID_IAsyncOperation_PixelDataProvider, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.PixelDataProvider>", hr, pixels, (void **)value );
++}
++
++static HRESULT WINAPI frame_GetPixelDataAsync( IBitmapFrame *iface, IAsyncOperation_PixelDataProvider **value )
++{
++    struct frame *impl = impl_from_IBitmapFrame( iface );
++    return frame_GetPixelDataTransformedAsync( iface, impl->format, impl->alpha, NULL, ExifOrientationMode_IgnoreExifOrientation,
++                                               ColorManagementMode_DoNotColorManage, value );
++}
++
++static const struct IBitmapFrameVtbl frame_vtbl =
++{
++    INSPECTABLE_METHODS( frame ),
++    /* IBitmapFrame methods */
++    frame_GetThumbnailAsync,
++    frame_get_BitmapProperties,
++    frame_get_BitmapPixelFormat,
++    frame_get_BitmapAlphaMode,
++    frame_get_DpiX,
++    frame_get_DpiY,
++    frame_get_PixelWidth,
++    frame_get_PixelHeight,
++    frame_get_OrientedPixelWidth,
++    frame_get_OrientedPixelHeight,
++    frame_GetPixelDataAsync,
++    frame_GetPixelDataTransformedAsync,
++};
++
++DEFINE_IINSPECTABLE( frame_bitmap, IBitmapFrameWithSoftwareBitmap, struct frame, IBitmapFrame_iface )
++
++static HRESULT WINAPI frame_bitmap_GetSoftwareBitmapTransformedAsync( IBitmapFrameWithSoftwareBitmap *iface, BitmapPixelFormat format, BitmapAlphaMode alpha,
++                                                                      IBitmapTransform *transform, ExifOrientationMode exif,
++                                                                      ColorManagementMode color, IAsyncOperation_SoftwareBitmap **value )
++{
++    struct frame *impl = impl_from_IBitmapFrameWithSoftwareBitmap( iface );
++    ISoftwareBitmap *bitmap = NULL;
++    IWICBitmapSource *source;
++    double x, y;
++    HRESULT hr;
++
++    TRACE( "iface %p, format %d, alpha %d, transform %p, exif %d, color %d, value %p.\n", iface, format, alpha, transform, exif, color, value );
++
++    if (SUCCEEDED(hr = frame_source( impl, transform, exif, &source )))
++    {
++        hr = software_bitmap_from_source( source, format, alpha, &bitmap );
++        IWICBitmapSource_Release( source );
++    }
++    if (SUCCEEDED(hr) && SUCCEEDED(IWICBitmapFrameDecode_GetResolution( impl->frame, &x, &y )))
++    {
++        ISoftwareBitmap_put_DpiX( bitmap, x );
++        ISoftwareBitmap_put_DpiY( bitmap, y );
++    }
++    return completed_object( &IID_IAsyncOperation_SoftwareBitmap, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.SoftwareBitmap>", hr, bitmap, (void **)value );
++}
++
++static HRESULT WINAPI frame_bitmap_GetSoftwareBitmapConvertedAsync( IBitmapFrameWithSoftwareBitmap *iface, BitmapPixelFormat format,
++                                                                    BitmapAlphaMode alpha, IAsyncOperation_SoftwareBitmap **value )
++{
++    return frame_bitmap_GetSoftwareBitmapTransformedAsync( iface, format, alpha, NULL, ExifOrientationMode_IgnoreExifOrientation,
++                                                           ColorManagementMode_DoNotColorManage, value );
++}
++
++static HRESULT WINAPI frame_bitmap_GetSoftwareBitmapAsync( IBitmapFrameWithSoftwareBitmap *iface, IAsyncOperation_SoftwareBitmap **value )
++{
++    struct frame *impl = impl_from_IBitmapFrameWithSoftwareBitmap( iface );
++    return frame_bitmap_GetSoftwareBitmapConvertedAsync( iface, impl->format, impl->alpha, value );
++}
++
++static const struct IBitmapFrameWithSoftwareBitmapVtbl frame_bitmap_vtbl =
++{
++    INSPECTABLE_METHODS( frame_bitmap ),
++    /* IBitmapFrameWithSoftwareBitmap methods */
++    frame_bitmap_GetSoftwareBitmapAsync,
++    frame_bitmap_GetSoftwareBitmapConvertedAsync,
++    frame_bitmap_GetSoftwareBitmapTransformedAsync,
++};
++
++DEFINE_IINSPECTABLE( decoder, IBitmapDecoder, struct frame, IBitmapFrame_iface )
++
++static HRESULT frame_create( IWICImagingFactory *factory, IWICBitmapDecoder *decoder, UINT32 index, BOOL is_decoder, struct frame **out );
++
++static HRESULT WINAPI decoder_get_BitmapContainerProperties( IBitmapDecoder *iface, IBitmapPropertiesView **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return properties_create( value );
++}
++
++static HRESULT WINAPI decoder_get_DecoderInformation( IBitmapDecoder *iface, IBitmapCodecInformation **value )
++{
++    struct frame *impl = impl_from_IBitmapDecoder( iface );
++    IWICBitmapDecoderInfo *info;
++    CLSID clsid;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (FAILED(hr = IWICBitmapDecoder_GetDecoderInfo( impl->decoder, &info ))) return hr;
++    if (SUCCEEDED(hr = IWICBitmapDecoderInfo_GetCLSID( info, &clsid ))) hr = codec_information_create( &clsid, value );
++    IWICBitmapDecoderInfo_Release( info );
++    return hr;
++}
++
++static HRESULT WINAPI decoder_get_FrameCount( IBitmapDecoder *iface, UINT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return IWICBitmapDecoder_GetFrameCount( impl_from_IBitmapDecoder( iface )->decoder, value );
++}
++
++static HRESULT WINAPI decoder_GetPreviewAsync( IBitmapDecoder *iface, IAsyncOperation_ImageStream **value )
++{
++    FIXME( "iface %p, value %p: no preview.\n", iface, value );
++    return completed_object( &IID_IAsyncOperation_ImageStream, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.ImageStream>", WINCODEC_ERR_CODECNOTHUMBNAIL, NULL, (void **)value );
++}
++
++static HRESULT WINAPI decoder_GetFrameAsync( IBitmapDecoder *iface, UINT32 index, IAsyncOperation_BitmapFrame **value )
++{
++    struct frame *impl = impl_from_IBitmapDecoder( iface ), *frame;
++    HRESULT hr;
++
++    TRACE( "iface %p, index %u, value %p.\n", iface, index, value );
++
++    hr = frame_create( impl->factory, impl->decoder, index, FALSE, &frame );
++    return completed_object( &IID_IAsyncOperation_BitmapFrame, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapFrame>", hr,
++                             SUCCEEDED(hr) ? &frame->IBitmapFrame_iface : NULL, (void **)value );
++}
++
++static const struct IBitmapDecoderVtbl decoder_vtbl =
++{
++    INSPECTABLE_METHODS( decoder ),
++    /* IBitmapDecoder methods */
++    decoder_get_BitmapContainerProperties,
++    decoder_get_DecoderInformation,
++    decoder_get_FrameCount,
++    decoder_GetPreviewAsync,
++    decoder_GetFrameAsync,
++};
++
++/* how the camera was held */
++static UINT32 frame_orientation( IWICBitmapFrameDecode *frame )
++{
++    static const WCHAR *queries[] = {L"/app1/ifd/{ushort=274}", L"/ifd/{ushort=274}"};
++    IWICMetadataQueryReader *reader;
++    UINT32 value = 1, i;
++    PROPVARIANT var;
++
++    if (FAILED(IWICBitmapFrameDecode_GetMetadataQueryReader( frame, &reader ))) return 1;
++    for (i = 0; i < ARRAY_SIZE(queries); i++)
++    {
++        PropVariantInit( &var );
++        if (FAILED(IWICMetadataQueryReader_GetMetadataByName( reader, queries[i], &var ))) continue;
++        if (var.vt == VT_UI2 && var.uiVal >= 1 && var.uiVal <= 8) value = var.uiVal;
++        PropVariantClear( &var );
++        break;
++    }
++    IWICMetadataQueryReader_Release( reader );
++    return value;
++}
++
++static HRESULT frame_create( IWICImagingFactory *factory, IWICBitmapDecoder *decoder, UINT32 index, BOOL is_decoder, struct frame **out )
++{
++    WICPixelFormatGUID format;
++    struct frame *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IBitmapFrame_iface.lpVtbl = &frame_vtbl;
++    impl->IBitmapFrameWithSoftwareBitmap_iface.lpVtbl = &frame_bitmap_vtbl;
++    impl->IBitmapDecoder_iface.lpVtbl = &decoder_vtbl;
++    impl->ref = 1;
++    impl->is_decoder = is_decoder;
++    IWICImagingFactory_AddRef( (impl->factory = factory) );
++    IWICBitmapDecoder_AddRef( (impl->decoder = decoder) );
++
++    if (FAILED(hr = IWICBitmapDecoder_GetFrame( decoder, index, &impl->frame )) ||
++        FAILED(hr = IWICBitmapFrameDecode_GetPixelFormat( impl->frame, &format )))
++    {
++        frame_destroy( impl );
++        return hr;
++    }
++    nearest_format( factory, &format, &impl->format, &impl->alpha );
++    impl->orientation = frame_orientation( impl->frame );
++    *out = impl;
++    return S_OK;
++}
++
++HRESULT decoder_create( const GUID *codec, IRandomAccessStream *stream, IBitmapDecoder **out )
++{
++    IWICBitmapDecoder *decoder = NULL;
++    IWICImagingFactory *factory;
++    struct frame *impl;
++    IStream *istream;
++    GUID format;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!stream) return E_POINTER;
++    if (FAILED(hr = get_wic_factory( &factory ))) return hr;
++    if (SUCCEEDED(hr = CreateStreamOverRandomAccessStream( (IUnknown *)stream, &IID_IStream, (void **)&istream )))
++    {
++        if (!codec)
++            hr = IWICImagingFactory_CreateDecoderFromStream( factory, istream, NULL, WICDecodeMetadataCacheOnDemand, &decoder );
++        else if (SUCCEEDED(hr = container_format( factory, codec, &format )) &&
++                 SUCCEEDED(hr = IWICImagingFactory_CreateDecoder( factory, &format, NULL, &decoder )))
++            hr = IWICBitmapDecoder_Initialize( decoder, istream, WICDecodeMetadataCacheOnDemand );
++        IStream_Release( istream );
++    }
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = frame_create( factory, decoder, 0, TRUE, &impl ))) *out = &impl->IBitmapDecoder_iface;
++    if (decoder) IWICBitmapDecoder_Release( decoder );
++    IWICImagingFactory_Release( factory );
++    return hr;
++}
++
++HRESULT decoder_get_wic( IBitmapDecoder *iface, IWICBitmapDecoder **out )
++{
++    *out = NULL;
++    if (!iface) return E_POINTER;
++    if (iface->lpVtbl != &decoder_vtbl) return E_INVALIDARG;
++    IWICBitmapDecoder_AddRef( (*out = impl_from_IBitmapDecoder( iface )->decoder) );
++    return S_OK;
++}
+diff --git a/dlls/windows.graphics.imaging/encoder.c b/dlls/windows.graphics.imaging/encoder.c
+new file mode 100644
+index 0000000..7c74512
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/encoder.c
+@@ -0,0 +1,421 @@
++/*
++ * WinRT Windows.Graphics.Imaging.BitmapEncoder
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The frame is written when the program says it is complete (FlushAsync or
++ * GoToNextFrameAsync): until then its pixels and how to turn them are kept. */
++
++#include "imaging.h"
++#include "shcore.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(imaging);
++
++struct encoder
++{
++    IBitmapEncoder IBitmapEncoder_iface;
++    IBitmapEncoderWithSoftwareBitmap IBitmapEncoderWithSoftwareBitmap_iface;
++    LONG ref;
++
++    GUID codec;
++    IWICImagingFactory *factory;
++    IWICBitmapEncoder *encoder;
++    IIterable_IKeyValuePair_HSTRING_BitmapTypedValue *options;
++    IBitmapTransform *transform;
++    IWICBitmapSource *source;
++    double dpi_x, dpi_y;
++    boolean thumbnail;
++    UINT32 thumbnail_width, thumbnail_height;
++};
++
++static void *encoder_get_interface( struct encoder *impl, REFIID iid )
++{
++    return IsEqualGUID( iid, &IID_IBitmapEncoderWithSoftwareBitmap ) ? &impl->IBitmapEncoderWithSoftwareBitmap_iface : NULL;
++}
++
++static void encoder_destroy( struct encoder *impl )
++{
++    if (impl->source) IWICBitmapSource_Release( impl->source );
++    if (impl->options) IIterable_IKeyValuePair_HSTRING_BitmapTypedValue_Release( impl->options );
++    if (impl->transform) IBitmapTransform_Release( impl->transform );
++    if (impl->encoder) IWICBitmapEncoder_Release( impl->encoder );
++    IWICImagingFactory_Release( impl->factory );
++    free( impl );
++}
++
++DEFINE_OBJECT( encoder, IBitmapEncoder, struct encoder, RuntimeClass_Windows_Graphics_Imaging_BitmapEncoder )
++
++static HRESULT WINAPI encoder_get_EncoderInformation( IBitmapEncoder *iface, IBitmapCodecInformation **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return codec_information_create( &impl_from_IBitmapEncoder( iface )->codec, value );
++}
++
++static HRESULT WINAPI encoder_get_BitmapProperties( IBitmapEncoder *iface, IBitmapProperties **value )
++{
++    FIXME( "iface %p, value %p: no metadata is written.\n", iface, value );
++    *value = NULL;
++    return WINCODEC_ERR_UNSUPPORTEDOPERATION;
++}
++
++static HRESULT WINAPI encoder_get_BitmapContainerProperties( IBitmapEncoder *iface, IBitmapProperties **value )
++{
++    return encoder_get_BitmapProperties( iface, value );
++}
++
++static HRESULT WINAPI encoder_get_IsThumbnailGenerated( IBitmapEncoder *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapEncoder( iface )->thumbnail;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_put_IsThumbnailGenerated( IBitmapEncoder *iface, boolean value )
++{
++    TRACE( "iface %p, value %u.\n", iface, value );
++    impl_from_IBitmapEncoder( iface )->thumbnail = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_GeneratedThumbnailWidth( IBitmapEncoder *iface, UINT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapEncoder( iface )->thumbnail_width;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_put_GeneratedThumbnailWidth( IBitmapEncoder *iface, UINT32 value )
++{
++    TRACE( "iface %p, value %u.\n", iface, value );
++    impl_from_IBitmapEncoder( iface )->thumbnail_width = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_GeneratedThumbnailHeight( IBitmapEncoder *iface, UINT32 *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IBitmapEncoder( iface )->thumbnail_height;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_put_GeneratedThumbnailHeight( IBitmapEncoder *iface, UINT32 value )
++{
++    TRACE( "iface %p, value %u.\n", iface, value );
++    impl_from_IBitmapEncoder( iface )->thumbnail_height = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_BitmapTransform( IBitmapEncoder *iface, IBitmapTransform **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IBitmapTransform_AddRef( (*value = impl_from_IBitmapEncoder( iface )->transform) );
++    return S_OK;
++}
++
++static void set_source( struct encoder *impl, IWICBitmapSource *source, double x, double y )
++{
++    if (impl->source) IWICBitmapSource_Release( impl->source );
++    impl->source = source;
++    impl->dpi_x = x;
++    impl->dpi_y = y;
++}
++
++static HRESULT WINAPI encoder_SetPixelData( IBitmapEncoder *iface, BitmapPixelFormat format, BitmapAlphaMode alpha, UINT32 width, UINT32 height,
++                                            DOUBLE x, DOUBLE y, UINT32 size, BYTE *pixels )
++{
++    struct encoder *impl = impl_from_IBitmapEncoder( iface );
++    const GUID *guid = wic_format( format, alpha );
++    UINT32 stride = width * pixel_size( format );
++    IWICBitmap *bitmap;
++    HRESULT hr;
++
++    TRACE( "iface %p, format %d, alpha %d, width %u, height %u, x %f, y %f, size %u, pixels %p.\n", iface, format, alpha, width, height, x, y, size, pixels );
++
++    if (!guid) return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
++    if (!width || !height || (UINT64)stride * height > size) return E_INVALIDARG;
++    if (FAILED(hr = IWICImagingFactory_CreateBitmapFromMemory( impl->factory, width, height, guid, stride, size, pixels, &bitmap ))) return hr;
++    set_source( impl, (IWICBitmapSource *)bitmap, x, y );
++    return S_OK;
++}
++
++/* the options of the file format, "ImageQuality" of JPEG's for one */
++static void write_options( struct encoder *impl, IPropertyBag2 *bag )
++{
++    IIterator_IKeyValuePair_HSTRING_BitmapTypedValue *iterator;
++    IKeyValuePair_HSTRING_BitmapTypedValue *pair;
++    IBitmapTypedValue *typed;
++    IPropertyValue *property;
++    IInspectable *value;
++    boolean valid;
++    HRESULT hr;
++
++    if (!impl->options || !bag) return;
++    if (FAILED(IIterable_IKeyValuePair_HSTRING_BitmapTypedValue_First( impl->options, &iterator ))) return;
++    hr = IIterator_IKeyValuePair_HSTRING_BitmapTypedValue_get_HasCurrent( iterator, &valid );
++    while (SUCCEEDED(hr) && valid)
++    {
++        if (SUCCEEDED(IIterator_IKeyValuePair_HSTRING_BitmapTypedValue_get_Current( iterator, &pair )))
++        {
++            HSTRING name = NULL;
++            VARIANT var;
++
++            VariantInit( &var );
++            IKeyValuePair_HSTRING_BitmapTypedValue_get_Key( pair, &name );
++            if (SUCCEEDED(IKeyValuePair_HSTRING_BitmapTypedValue_get_Value( pair, &typed )) && typed)
++            {
++                if (SUCCEEDED(IBitmapTypedValue_get_Value( typed, &value )) && value)
++                {
++                    if (SUCCEEDED(IInspectable_QueryInterface( value, &IID_IPropertyValue, (void **)&property )))
++                    {
++                        PropertyType type = PropertyType_Empty;
++                        DOUBLE number;
++                        boolean b;
++                        BYTE byte;
++
++                        IPropertyValue_get_Type( property, &type );
++                        if ((type == PropertyType_Single || type == PropertyType_Double) && SUCCEEDED(IPropertyValue_GetDouble( property, &number )))
++                        {
++                            V_VT( &var ) = VT_R4;
++                            V_R4( &var ) = number;
++                        }
++                        else if (type == PropertyType_Boolean && SUCCEEDED(IPropertyValue_GetBoolean( property, &b )))
++                        {
++                            V_VT( &var ) = VT_BOOL;
++                            V_BOOL( &var ) = b ? VARIANT_TRUE : VARIANT_FALSE;
++                        }
++                        else if (type == PropertyType_UInt8 && SUCCEEDED(IPropertyValue_GetUInt8( property, &byte )))
++                        {
++                            V_VT( &var ) = VT_UI1;
++                            V_UI1( &var ) = byte;
++                        }
++                        IPropertyValue_Release( property );
++                    }
++                    IInspectable_Release( value );
++                }
++                IBitmapTypedValue_Release( typed );
++            }
++            if (V_VT( &var ) != VT_EMPTY)
++            {
++                PROPBAG2 option = {.pstrName = (WCHAR *)WindowsGetStringRawBuffer( name, NULL )};
++                if (FAILED(hr = IPropertyBag2_Write( bag, 1, &option, &var ))) WARN( "option %s: %#lx.\n", debugstr_hstring( name ), hr );
++            }
++            else FIXME( "option %s is of an unexpected type.\n", debugstr_hstring( name ) );
++            WindowsDeleteString( name );
++            IKeyValuePair_HSTRING_BitmapTypedValue_Release( pair );
++        }
++        hr = IIterator_IKeyValuePair_HSTRING_BitmapTypedValue_MoveNext( iterator, &valid );
++    }
++    IIterator_IKeyValuePair_HSTRING_BitmapTypedValue_Release( iterator );
++}
++
++static HRESULT write_frame( struct encoder *impl )
++{
++    IWICBitmapSource *source, *converted;
++    IWICBitmapFrameEncode *frame;
++    WICPixelFormatGUID format;
++    IPropertyBag2 *bag = NULL;
++    UINT width, height;
++    HRESULT hr;
++
++    if (!impl->encoder) return RO_E_CLOSED;
++    if (!impl->source) return WINCODEC_ERR_FRAMEMISSING;
++    if (FAILED(hr = transform_source( impl->factory, impl->source, impl->transform, 1, &source ))) return hr;
++    if (SUCCEEDED(hr = IWICBitmapSource_GetSize( source, &width, &height )) &&
++        SUCCEEDED(hr = IWICBitmapSource_GetPixelFormat( source, &format )) &&
++        SUCCEEDED(hr = IWICBitmapEncoder_CreateNewFrame( impl->encoder, &frame, &bag )))
++    {
++        write_options( impl, bag );
++        if (SUCCEEDED(hr = IWICBitmapFrameEncode_Initialize( frame, bag )) &&
++            SUCCEEDED(hr = IWICBitmapFrameEncode_SetSize( frame, width, height )) &&
++            SUCCEEDED(hr = IWICBitmapFrameEncode_SetPixelFormat( frame, &format )))
++        {
++            if (impl->dpi_x > 0 && impl->dpi_y > 0) IWICBitmapFrameEncode_SetResolution( frame, impl->dpi_x, impl->dpi_y );
++            /* the file's format may not have the pixels', and says which it has */
++            if (SUCCEEDED(hr = WICConvertBitmapSource( &format, source, &converted )))
++            {
++                if (SUCCEEDED(hr = IWICBitmapFrameEncode_WriteSource( frame, converted, NULL ))) hr = IWICBitmapFrameEncode_Commit( frame );
++                IWICBitmapSource_Release( converted );
++            }
++        }
++        if (bag) IPropertyBag2_Release( bag );
++        IWICBitmapFrameEncode_Release( frame );
++    }
++    IWICBitmapSource_Release( source );
++    if (SUCCEEDED(hr)) set_source( impl, NULL, 0, 0 );
++    return hr;
++}
++
++static HRESULT WINAPI encoder_GoToNextFrameWithEncodingOptionsAsync( IBitmapEncoder *iface, IIterable_IKeyValuePair_HSTRING_BitmapTypedValue *options,
++                                                                     IAsyncAction **value )
++{
++    struct encoder *impl = impl_from_IBitmapEncoder( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, options %p, value %p.\n", iface, options, value );
++
++    if (SUCCEEDED(hr = write_frame( impl )))
++    {
++        if (options) IIterable_IKeyValuePair_HSTRING_BitmapTypedValue_AddRef( options );
++        if (impl->options) IIterable_IKeyValuePair_HSTRING_BitmapTypedValue_Release( impl->options );
++        impl->options = options;
++        IBitmapTransform_Release( impl->transform );
++        hr = transform_create( &impl->transform );
++    }
++    return completed_action( hr, value );
++}
++
++static HRESULT WINAPI encoder_GoToNextFrameAsync( IBitmapEncoder *iface, IAsyncAction **value )
++{
++    return encoder_GoToNextFrameWithEncodingOptionsAsync( iface, NULL, value );
++}
++
++static HRESULT WINAPI encoder_FlushAsync( IBitmapEncoder *iface, IAsyncAction **value )
++{
++    struct encoder *impl = impl_from_IBitmapEncoder( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (SUCCEEDED(hr = write_frame( impl )) && SUCCEEDED(hr = IWICBitmapEncoder_Commit( impl->encoder )))
++    {
++        IWICBitmapEncoder_Release( impl->encoder );
++        impl->encoder = NULL;
++    }
++    return completed_action( hr, value );
++}
++
++static const struct IBitmapEncoderVtbl encoder_vtbl =
++{
++    INSPECTABLE_METHODS( encoder ),
++    /* IBitmapEncoder methods */
++    encoder_get_EncoderInformation,
++    encoder_get_BitmapProperties,
++    encoder_get_BitmapContainerProperties,
++    encoder_get_IsThumbnailGenerated,
++    encoder_put_IsThumbnailGenerated,
++    encoder_get_GeneratedThumbnailWidth,
++    encoder_put_GeneratedThumbnailWidth,
++    encoder_get_GeneratedThumbnailHeight,
++    encoder_put_GeneratedThumbnailHeight,
++    encoder_get_BitmapTransform,
++    encoder_SetPixelData,
++    encoder_GoToNextFrameAsync,
++    encoder_GoToNextFrameWithEncodingOptionsAsync,
++    encoder_FlushAsync,
++};
++
++DEFINE_IINSPECTABLE( encoder_bitmap, IBitmapEncoderWithSoftwareBitmap, struct encoder, IBitmapEncoder_iface )
++
++static HRESULT WINAPI encoder_bitmap_SetSoftwareBitmap( IBitmapEncoderWithSoftwareBitmap *iface, ISoftwareBitmap *bitmap )
++{
++    struct encoder *impl = impl_from_IBitmapEncoderWithSoftwareBitmap( iface );
++    IWICBitmapSource *source;
++    double x = 0, y = 0;
++    HRESULT hr;
++
++    TRACE( "iface %p, bitmap %p.\n", iface, bitmap );
++
++    if (FAILED(hr = software_bitmap_get_source( bitmap, &source ))) return hr;
++    ISoftwareBitmap_get_DpiX( bitmap, &x );
++    ISoftwareBitmap_get_DpiY( bitmap, &y );
++    set_source( impl, source, x, y );
++    return S_OK;
++}
++
++static const struct IBitmapEncoderWithSoftwareBitmapVtbl encoder_bitmap_vtbl =
++{
++    INSPECTABLE_METHODS( encoder_bitmap ),
++    /* IBitmapEncoderWithSoftwareBitmap methods */
++    encoder_bitmap_SetSoftwareBitmap,
++};
++
++HRESULT encoder_create( const GUID *codec, IRandomAccessStream *stream,
++                        IIterable_IKeyValuePair_HSTRING_BitmapTypedValue *options, IBitmapEncoder **out )
++{
++    struct encoder *impl;
++    IStream *istream;
++    GUID format;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!stream) return E_POINTER;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = get_wic_factory( &impl->factory )))
++    {
++        free( impl );
++        return hr;
++    }
++    impl->IBitmapEncoder_iface.lpVtbl = &encoder_vtbl;
++    impl->IBitmapEncoderWithSoftwareBitmap_iface.lpVtbl = &encoder_bitmap_vtbl;
++    impl->ref = 1;
++    impl->codec = *codec;
++    if ((impl->options = options)) IIterable_IKeyValuePair_HSTRING_BitmapTypedValue_AddRef( options );
++
++    if (SUCCEEDED(hr = transform_create( &impl->transform )) && SUCCEEDED(hr = container_format( impl->factory, codec, &format )) &&
++        SUCCEEDED(hr = IWICImagingFactory_CreateEncoder( impl->factory, &format, NULL, &impl->encoder )) &&
++        SUCCEEDED(hr = CreateStreamOverRandomAccessStream( (IUnknown *)stream, &IID_IStream, (void **)&istream )))
++    {
++        hr = IWICBitmapEncoder_Initialize( impl->encoder, istream, WICBitmapEncoderNoCache );
++        IStream_Release( istream );
++    }
++    if (SUCCEEDED(hr)) *out = &impl->IBitmapEncoder_iface;
++    else encoder_destroy( impl );
++    return hr;
++}
++
++/* the same kind of file as the decoder's, with its pixels until the program gives others */
++HRESULT encoder_from_decoder( IRandomAccessStream *stream, IBitmapDecoder *decoder, IBitmapEncoder **out )
++{
++    IWICBitmapEncoderInfo *info;
++    IWICBitmapFrameDecode *frame;
++    IWICImagingFactory *factory;
++    IWICBitmapEncoder *encoder;
++    IWICBitmapDecoder *wic;
++    GUID format, codec;
++    double x = 0, y = 0;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = decoder_get_wic( decoder, &wic ))) return hr;
++    if (SUCCEEDED(hr = IWICBitmapDecoder_GetContainerFormat( wic, &format )) && SUCCEEDED(hr = get_wic_factory( &factory )))
++    {
++        if (SUCCEEDED(hr = IWICImagingFactory_CreateEncoder( factory, &format, NULL, &encoder )))
++        {
++            if (SUCCEEDED(hr = IWICBitmapEncoder_GetEncoderInfo( encoder, &info )))
++            {
++                hr = IWICBitmapEncoderInfo_GetCLSID( info, &codec );
++                IWICBitmapEncoderInfo_Release( info );
++            }
++            IWICBitmapEncoder_Release( encoder );
++        }
++        IWICImagingFactory_Release( factory );
++    }
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = encoder_create( &codec, stream, NULL, out )))
++    {
++        if (SUCCEEDED(hr = IWICBitmapDecoder_GetFrame( wic, 0, &frame )))
++        {
++            IWICBitmapFrameDecode_GetResolution( frame, &x, &y );
++            set_source( impl_from_IBitmapEncoder( *out ), (IWICBitmapSource *)frame, x, y );
++        }
++        else
++        {
++            IBitmapEncoder_Release( *out );
++            *out = NULL;
++        }
++    }
++    IWICBitmapDecoder_Release( wic );
++    return hr;
++}
+diff --git a/dlls/windows.graphics.imaging/imaging.h b/dlls/windows.graphics.imaging/imaging.h
+new file mode 100644
+index 0000000..cae13d7
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/imaging.h
+@@ -0,0 +1,118 @@
++/*
++ * WinRT Windows.Graphics.Imaging
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_WINDOWS_GRAPHICS_IMAGING_H
++#define __WINE_WINDOWS_GRAPHICS_IMAGING_H
++
++#define WIDL_using_Windows_Graphics_Imaging
++#include "private.h"
++#include "wincodec.h"
++#include "imaging_private.h"
++
++extern HRESULT get_wic_factory( IWICImagingFactory **out );
++
++/* the format of the pixels, NULL if WIC hasn't it */
++extern const GUID *wic_format( BitmapPixelFormat format, BitmapAlphaMode alpha );
++/* the nearest format the class has for one of WIC's */
++extern void nearest_format( IWICImagingFactory *factory, const GUID *guid, BitmapPixelFormat *format, BitmapAlphaMode *alpha );
++extern UINT32 pixel_size( BitmapPixelFormat format );
++
++/* a bitmap with a copy of the source's pixels, converted if they aren't in the format */
++extern HRESULT software_bitmap_from_source( IWICBitmapSource *source, BitmapPixelFormat format, BitmapAlphaMode alpha,
++                                            ISoftwareBitmap **out );
++extern HRESULT software_bitmap_get_source( ISoftwareBitmap *bitmap, IWICBitmapSource **out );
++
++extern HRESULT transform_create( IBitmapTransform **out );
++extern HRESULT transform_source( IWICImagingFactory *factory, IWICBitmapSource *source, IBitmapTransform *transform,
++                                 UINT32 orientation, IWICBitmapSource **out );
++
++extern HRESULT codec_information_create( const GUID *codec, IBitmapCodecInformation **out );
++extern HRESULT codec_information_list( DWORD type, IVectorView_BitmapCodecInformation **out );
++/* the container format of one of the class's codec ids, which are WIC's CLSIDs */
++extern HRESULT container_format( IWICImagingFactory *factory, const GUID *codec, GUID *format );
++
++extern HRESULT typed_value_create( IInspectable *value, PropertyType type, IBitmapTypedValue **out );
++extern HRESULT decoder_create( const GUID *codec, IRandomAccessStream *stream, IBitmapDecoder **out );
++extern HRESULT decoder_get_wic( IBitmapDecoder *decoder, IWICBitmapDecoder **out );
++extern HRESULT encoder_create( const GUID *codec, IRandomAccessStream *stream,
++                               IIterable_IKeyValuePair_HSTRING_BitmapTypedValue *options, IBitmapEncoder **out );
++extern HRESULT encoder_from_decoder( IRandomAccessStream *stream, IBitmapDecoder *decoder, IBitmapEncoder **out );
++
++extern ISoftwareBitmapFactory *software_bitmap_constructor;
++extern ISoftwareBitmapStatics *software_bitmap_statics;
++extern IActivationFactory *software_bitmap_activation_factory;
++
++#define DEFINE_INSPECTABLE_REST( pfx, iface_type, name )                                           \
++    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *iid_count, IID **iids )         \
++    {                                                                                              \
++        FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );                \
++        return E_NOTIMPL;                                                                          \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *class_name )      \
++    {                                                                                              \
++        TRACE( "iface %p, class_name %p.\n", iface, class_name );                                  \
++        return WindowsCreateString( name, wcslen( name ), class_name );                            \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *trust_level )        \
++    {                                                                                              \
++        TRACE( "iface %p, trust_level %p.\n", iface, trust_level );                                \
++        *trust_level = BaseTrust;                                                                  \
++        return S_OK;                                                                               \
++    }
++
++/* An object's first interface; pfx_get_interface( impl, iid ) gives the others, pfx_destroy( impl ) frees it. */
++#define DEFINE_OBJECT( pfx, iface_type, impl_type, name )                                          \
++    static inline impl_type *impl_from_##iface_type( iface_type *iface )                           \
++    {                                                                                              \
++        return CONTAINING_RECORD( iface, impl_type, iface_type##_iface );                          \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_QueryInterface( iface_type *iface, REFIID iid, void **out )        \
++    {                                                                                              \
++        TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );                  \
++        if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||          \
++            IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_##iface_type ))        \
++            *out = iface;                                                                          \
++        else if (!(*out = pfx##_get_interface( impl_from_##iface_type( iface ), iid )))            \
++        {                                                                                          \
++            FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );       \
++            return E_NOINTERFACE;                                                                  \
++        }                                                                                          \
++        IUnknown_AddRef( (IUnknown *)*out );                                                       \
++        return S_OK;                                                                               \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                          \
++    {                                                                                              \
++        ULONG ref = InterlockedIncrement( &impl_from_##iface_type( iface )->ref );                 \
++        TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );                             \
++        return ref;                                                                                \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_Release( iface_type *iface )                                         \
++    {                                                                                              \
++        impl_type *impl = impl_from_##iface_type( iface );                                         \
++        ULONG ref = InterlockedDecrement( &impl->ref );                                            \
++        TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );                             \
++        if (!ref) pfx##_destroy( impl );                                                           \
++        return ref;                                                                                \
++    }                                                                                              \
++    DEFINE_INSPECTABLE_REST( pfx, iface_type, name )
++
++#define INSPECTABLE_METHODS( pfx )                                                                 \
++    pfx##_QueryInterface, pfx##_AddRef, pfx##_Release,                                             \
++    pfx##_GetIids, pfx##_GetRuntimeClassName, pfx##_GetTrustLevel
++
++#endif
+diff --git a/dlls/windows.graphics.imaging/imaging_private.idl b/dlls/windows.graphics.imaging/imaging_private.idl
+new file mode 100644
+index 0000000..5a06927
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/imaging_private.idl
+@@ -0,0 +1,475 @@
++/*
++ * WinRT Windows.Graphics.Imaging classes
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep header
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.storage.streams.idl";
++import "windows.graphics.imaging.idl";
++
++namespace Windows.Graphics.Imaging {
++    typedef enum BitmapFlip BitmapFlip;
++    typedef enum BitmapInterpolationMode BitmapInterpolationMode;
++    typedef enum BitmapRotation BitmapRotation;
++    typedef enum ColorManagementMode ColorManagementMode;
++    typedef enum ExifOrientationMode ExifOrientationMode;
++
++    interface IBitmapCodecInformation;
++    interface IBitmapDecoder;
++    interface IBitmapDecoderStatics;
++    interface IBitmapDecoderStatics2;
++    interface IBitmapEncoder;
++    interface IBitmapEncoderStatics;
++    interface IBitmapEncoderStatics2;
++    interface IBitmapEncoderWithSoftwareBitmap;
++    interface IBitmapFrame;
++    interface IBitmapFrameWithSoftwareBitmap;
++    interface IBitmapProperties;
++    interface IBitmapPropertiesView;
++    interface IBitmapTransform;
++    interface IBitmapTypedValue;
++    interface IBitmapTypedValueFactory;
++    interface IPixelDataProvider;
++
++    runtimeclass BitmapCodecInformation;
++    runtimeclass BitmapDecoder;
++    runtimeclass BitmapEncoder;
++    runtimeclass BitmapFrame;
++    runtimeclass BitmapProperties;
++    runtimeclass BitmapPropertiesView;
++    runtimeclass BitmapTransform;
++    runtimeclass BitmapTypedValue;
++    runtimeclass ImageStream;
++    runtimeclass PixelDataProvider;
++    runtimeclass BitmapPropertySet;
++
++    declare
++    {
++        interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *> *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *> *>;
++        interface Windows.Foundation.Collections.IMapView<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *>;
++        interface Windows.Foundation.Collections.IMap<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Graphics.Imaging.BitmapCodecInformation *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Graphics.Imaging.BitmapCodecInformation *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.Graphics.Imaging.BitmapCodecInformation *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Graphics.Imaging.BitmapDecoder *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapDecoder *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Graphics.Imaging.BitmapEncoder *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapEncoder *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Graphics.Imaging.BitmapFrame *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapFrame *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Graphics.Imaging.BitmapPropertySet *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapPropertySet *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Graphics.Imaging.ImageStream *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.ImageStream *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.Graphics.Imaging.PixelDataProvider *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.PixelDataProvider *>;
++    }
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum BitmapFlip
++    {
++        None = 0,
++        Horizontal = 1,
++        Vertical = 2,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum BitmapInterpolationMode
++    {
++        NearestNeighbor = 0,
++        Linear = 1,
++        Cubic = 2,
++        Fant = 3,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum BitmapRotation
++    {
++        None = 0,
++        Clockwise90Degrees = 1,
++        Clockwise180Degrees = 2,
++        Clockwise270Degrees = 3,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum ColorManagementMode
++    {
++        DoNotColorManage = 0,
++        ColorManageToSRgb = 1,
++    };
++
++    [contract(Windows.Foundation.UniversalApiContract, 1.0)]
++    enum ExifOrientationMode
++    {
++        IgnoreExifOrientation = 0,
++        RespectExifOrientation = 1,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapCodecInformation),
++        uuid(400caaf2-c4b0-4392-a3b0-6f6f9ba95cb4)
++    ]
++    interface IBitmapCodecInformation : IInspectable
++    {
++        [propget] HRESULT CodecId([out, retval] GUID *value);
++        [propget] HRESULT FileExtensions([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> **value);
++        [propget] HRESULT FriendlyName([out, retval] HSTRING *value);
++        [propget] HRESULT MimeTypes([out, retval] Windows.Foundation.Collections.IVectorView<HSTRING> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapDecoder),
++        uuid(acef22ba-1d74-4c91-9dfc-9620745233e6)
++    ]
++    interface IBitmapDecoder : IInspectable
++    {
++        [propget] HRESULT BitmapContainerProperties([out, retval] Windows.Graphics.Imaging.BitmapPropertiesView **value);
++        [propget] HRESULT DecoderInformation([out, retval] Windows.Graphics.Imaging.BitmapCodecInformation **value);
++        [propget] HRESULT FrameCount([out, retval] UINT32 *value);
++        HRESULT GetPreviewAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.ImageStream *> **value);
++        HRESULT GetFrameAsync([in] UINT32 index, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapFrame *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapDecoder),
++        uuid(438ccb26-bcef-4e95-bad6-23a822e58d01)
++    ]
++    interface IBitmapDecoderStatics : IInspectable
++    {
++        [propget] HRESULT BmpDecoderId([out, retval] GUID *value);
++        [propget] HRESULT JpegDecoderId([out, retval] GUID *value);
++        [propget] HRESULT PngDecoderId([out, retval] GUID *value);
++        [propget] HRESULT TiffDecoderId([out, retval] GUID *value);
++        [propget] HRESULT GifDecoderId([out, retval] GUID *value);
++        [propget] HRESULT JpegXRDecoderId([out, retval] GUID *value);
++        [propget] HRESULT IcoDecoderId([out, retval] GUID *value);
++        HRESULT GetDecoderInformationEnumerator([out, retval] Windows.Foundation.Collections.IVectorView<Windows.Graphics.Imaging.BitmapCodecInformation *> **value);
++        HRESULT CreateAsync([in] Windows.Storage.Streams.IRandomAccessStream *stream, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapDecoder *> **value);
++        HRESULT CreateWithIdAsync([in] GUID decoderId, [in] Windows.Storage.Streams.IRandomAccessStream *stream, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapDecoder *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapDecoder),
++        uuid(50ba68ea-99a1-40c4-80d9-aef0dafa6c3f)
++    ]
++    interface IBitmapDecoderStatics2 : IInspectable
++    {
++        [propget] HRESULT HeifDecoderId([out, retval] GUID *value);
++        [propget] HRESULT WebpDecoderId([out, retval] GUID *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapEncoder),
++        uuid(2bc468e3-e1f8-4b54-95e8-32919551ce62)
++    ]
++    interface IBitmapEncoder : IInspectable
++    {
++        [propget] HRESULT EncoderInformation([out, retval] Windows.Graphics.Imaging.BitmapCodecInformation **value);
++        [propget] HRESULT BitmapProperties([out, retval] Windows.Graphics.Imaging.BitmapProperties **value);
++        [propget] HRESULT BitmapContainerProperties([out, retval] Windows.Graphics.Imaging.BitmapProperties **value);
++        [propget] HRESULT IsThumbnailGenerated([out, retval] boolean *value);
++        [propput] HRESULT IsThumbnailGenerated([in] boolean value);
++        [propget] HRESULT GeneratedThumbnailWidth([out, retval] UINT32 *value);
++        [propput] HRESULT GeneratedThumbnailWidth([in] UINT32 value);
++        [propget] HRESULT GeneratedThumbnailHeight([out, retval] UINT32 *value);
++        [propput] HRESULT GeneratedThumbnailHeight([in] UINT32 value);
++        [propget] HRESULT BitmapTransform([out, retval] Windows.Graphics.Imaging.BitmapTransform **value);
++        HRESULT SetPixelData([in] Windows.Graphics.Imaging.BitmapPixelFormat pixelFormat, [in] Windows.Graphics.Imaging.BitmapAlphaMode alphaMode, [in] UINT32 width, [in] UINT32 height, [in] DOUBLE dpiX, [in] DOUBLE dpiY, [in] UINT32 size, [in, size_is(size)] BYTE *pixels);
++        HRESULT GoToNextFrameAsync([out, retval] Windows.Foundation.IAsyncAction **value);
++        HRESULT GoToNextFrameWithEncodingOptionsAsync([in] Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *> *> *encodingOptions, [out, retval] Windows.Foundation.IAsyncAction **value);
++        HRESULT FlushAsync([out, retval] Windows.Foundation.IAsyncAction **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapEncoder),
++        uuid(a74356a7-a4e4-4eb9-8e40-564de7e1ccb2)
++    ]
++    interface IBitmapEncoderStatics : IInspectable
++    {
++        [propget] HRESULT BmpEncoderId([out, retval] GUID *value);
++        [propget] HRESULT JpegEncoderId([out, retval] GUID *value);
++        [propget] HRESULT PngEncoderId([out, retval] GUID *value);
++        [propget] HRESULT TiffEncoderId([out, retval] GUID *value);
++        [propget] HRESULT GifEncoderId([out, retval] GUID *value);
++        [propget] HRESULT JpegXREncoderId([out, retval] GUID *value);
++        HRESULT GetEncoderInformationEnumerator([out, retval] Windows.Foundation.Collections.IVectorView<Windows.Graphics.Imaging.BitmapCodecInformation *> **value);
++        HRESULT CreateAsync([in] GUID encoderId, [in] Windows.Storage.Streams.IRandomAccessStream *stream, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapEncoder *> **value);
++        HRESULT CreateWithEncodingOptionsAsync([in] GUID encoderId, [in] Windows.Storage.Streams.IRandomAccessStream *stream, [in] Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *> *> *encodingOptions, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapEncoder *> **value);
++        HRESULT CreateForTranscodingAsync([in] Windows.Storage.Streams.IRandomAccessStream *stream, [in] Windows.Graphics.Imaging.BitmapDecoder *bitmapDecoder, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapEncoder *> **value);
++        HRESULT CreateForInPlacePropertyEncodingAsync([in] Windows.Graphics.Imaging.BitmapDecoder *bitmapDecoder, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapEncoder *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapEncoder),
++        uuid(33cbc259-fe31-41b1-b812-086d21e87e16)
++    ]
++    interface IBitmapEncoderStatics2 : IInspectable
++    {
++        [propget] HRESULT HeifEncoderId([out, retval] GUID *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapEncoder),
++        uuid(686cd241-4330-4c77-ace4-0334968b1768)
++    ]
++    interface IBitmapEncoderWithSoftwareBitmap : IInspectable
++    {
++        HRESULT SetSoftwareBitmap([in] Windows.Graphics.Imaging.SoftwareBitmap *bitmap);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapFrame),
++        uuid(72a49a1c-8081-438d-91bc-94ecfc8185c6)
++    ]
++    interface IBitmapFrame : IInspectable
++    {
++        HRESULT GetThumbnailAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.ImageStream *> **value);
++        [propget] HRESULT BitmapProperties([out, retval] Windows.Graphics.Imaging.BitmapPropertiesView **value);
++        [propget] HRESULT BitmapPixelFormat([out, retval] Windows.Graphics.Imaging.BitmapPixelFormat *value);
++        [propget] HRESULT BitmapAlphaMode([out, retval] Windows.Graphics.Imaging.BitmapAlphaMode *value);
++        [propget] HRESULT DpiX([out, retval] DOUBLE *value);
++        [propget] HRESULT DpiY([out, retval] DOUBLE *value);
++        [propget] HRESULT PixelWidth([out, retval] UINT32 *value);
++        [propget] HRESULT PixelHeight([out, retval] UINT32 *value);
++        [propget] HRESULT OrientedPixelWidth([out, retval] UINT32 *value);
++        [propget] HRESULT OrientedPixelHeight([out, retval] UINT32 *value);
++        HRESULT GetPixelDataAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.PixelDataProvider *> **value);
++        HRESULT GetPixelDataTransformedAsync([in] Windows.Graphics.Imaging.BitmapPixelFormat pixelFormat, [in] Windows.Graphics.Imaging.BitmapAlphaMode alphaMode, [in] Windows.Graphics.Imaging.BitmapTransform *transform, [in] Windows.Graphics.Imaging.ExifOrientationMode exifOrientationMode, [in] Windows.Graphics.Imaging.ColorManagementMode colorManagementMode, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.PixelDataProvider *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapFrame),
++        uuid(fe287c9a-420c-4963-87ad-691436e08383)
++    ]
++    interface IBitmapFrameWithSoftwareBitmap : IInspectable
++        requires Windows.Graphics.Imaging.IBitmapFrame
++    {
++        HRESULT GetSoftwareBitmapAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.SoftwareBitmap *> **value);
++        HRESULT GetSoftwareBitmapConvertedAsync([in] Windows.Graphics.Imaging.BitmapPixelFormat pixelFormat, [in] Windows.Graphics.Imaging.BitmapAlphaMode alphaMode, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.SoftwareBitmap *> **value);
++        HRESULT GetSoftwareBitmapTransformedAsync([in] Windows.Graphics.Imaging.BitmapPixelFormat pixelFormat, [in] Windows.Graphics.Imaging.BitmapAlphaMode alphaMode, [in] Windows.Graphics.Imaging.BitmapTransform *transform, [in] Windows.Graphics.Imaging.ExifOrientationMode exifOrientationMode, [in] Windows.Graphics.Imaging.ColorManagementMode colorManagementMode, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.SoftwareBitmap *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapProperties),
++        uuid(ea9f4f1b-b505-4450-a4d1-e8ca94529d8d)
++    ]
++    interface IBitmapProperties : IInspectable
++        requires Windows.Graphics.Imaging.IBitmapPropertiesView
++    {
++        HRESULT SetPropertiesAsync([in] Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *> *> *propertiesToSet, [out, retval] Windows.Foundation.IAsyncAction **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapProperties),
++        uuid(7e0fe87a-3a70-48f8-9c55-196cf5a545f5)
++    ]
++    interface IBitmapPropertiesView : IInspectable
++    {
++        HRESULT GetPropertiesAsync([in] Windows.Foundation.Collections.IIterable<HSTRING> *propertiesToRetrieve, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Graphics.Imaging.BitmapPropertySet *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapTransform),
++        uuid(ae755344-e268-4d35-adcf-e995d31a8d34)
++    ]
++    interface IBitmapTransform : IInspectable
++    {
++        [propget] HRESULT ScaledWidth([out, retval] UINT32 *value);
++        [propput] HRESULT ScaledWidth([in] UINT32 value);
++        [propget] HRESULT ScaledHeight([out, retval] UINT32 *value);
++        [propput] HRESULT ScaledHeight([in] UINT32 value);
++        [propget] HRESULT InterpolationMode([out, retval] Windows.Graphics.Imaging.BitmapInterpolationMode *value);
++        [propput] HRESULT InterpolationMode([in] Windows.Graphics.Imaging.BitmapInterpolationMode value);
++        [propget] HRESULT Flip([out, retval] Windows.Graphics.Imaging.BitmapFlip *value);
++        [propput] HRESULT Flip([in] Windows.Graphics.Imaging.BitmapFlip value);
++        [propget] HRESULT Rotation([out, retval] Windows.Graphics.Imaging.BitmapRotation *value);
++        [propput] HRESULT Rotation([in] Windows.Graphics.Imaging.BitmapRotation value);
++        [propget] HRESULT Bounds([out, retval] Windows.Graphics.Imaging.BitmapBounds *value);
++        [propput] HRESULT Bounds([in] Windows.Graphics.Imaging.BitmapBounds value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapTypedValue),
++        uuid(cd8044a9-2443-4000-b0cd-79316c56f589)
++    ]
++    interface IBitmapTypedValue : IInspectable
++    {
++        [propget] HRESULT Value([out, retval] IInspectable **value);
++        [propget] HRESULT Type([out, retval] Windows.Foundation.PropertyType *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.BitmapTypedValue),
++        uuid(92dbb599-ce13-46bb-9545-cb3a3f63eb8b)
++    ]
++    interface IBitmapTypedValueFactory : IInspectable
++    {
++        HRESULT Create([in] IInspectable *value, [in] Windows.Foundation.PropertyType type, [out, retval] Windows.Graphics.Imaging.BitmapTypedValue **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Graphics.Imaging.PixelDataProvider),
++        uuid(dd831f25-185c-4595-9fb9-ccbe6ec18a6f)
++    ]
++    interface IPixelDataProvider : IInspectable
++    {
++        HRESULT DetachPixelData([out] UINT32 *size, [out, size_is(, *size), retval] BYTE **pixels);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapCodecInformation
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapCodecInformation;
++    }
++
++    [
++        static(Windows.Graphics.Imaging.IBitmapDecoderStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Graphics.Imaging.IBitmapDecoderStatics2, Windows.Foundation.UniversalApiContract, 8.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapDecoder
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapDecoder;
++        interface Windows.Graphics.Imaging.IBitmapFrame;
++        interface Windows.Graphics.Imaging.IBitmapFrameWithSoftwareBitmap;
++    }
++
++    [
++        static(Windows.Graphics.Imaging.IBitmapEncoderStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.Graphics.Imaging.IBitmapEncoderStatics2, Windows.Foundation.UniversalApiContract, 6.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapEncoder
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapEncoder;
++        interface Windows.Graphics.Imaging.IBitmapEncoderWithSoftwareBitmap;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapFrame
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapFrame;
++        interface Windows.Graphics.Imaging.IBitmapFrameWithSoftwareBitmap;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapProperties
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapProperties;
++        interface Windows.Graphics.Imaging.IBitmapPropertiesView;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapPropertiesView
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapPropertiesView;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapPropertySet
++    {
++        [default] interface Windows.Foundation.Collections.IMap<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Graphics.Imaging.BitmapTypedValue *> *>;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapTransform
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapTransform;
++    }
++
++    [
++        activatable(Windows.Graphics.Imaging.IBitmapTypedValueFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass BitmapTypedValue
++    {
++        [default] interface Windows.Graphics.Imaging.IBitmapTypedValue;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass ImageStream
++    {
++        [default] interface Windows.Storage.Streams.IRandomAccessStreamWithContentType;
++        interface Windows.Storage.Streams.IContentTypeProvider;
++        interface Windows.Storage.Streams.IRandomAccessStream;
++        interface Windows.Storage.Streams.IOutputStream;
++        interface Windows.Foundation.IClosable;
++        interface Windows.Storage.Streams.IInputStream;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass PixelDataProvider
++    {
++        [default] interface Windows.Graphics.Imaging.IPixelDataProvider;
++    }
++}
+diff --git a/dlls/windows.graphics.imaging/main.c b/dlls/windows.graphics.imaging/main.c
+new file mode 100644
+index 0000000..c340431
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/main.c
+@@ -0,0 +1,424 @@
++/*
++ * WinRT Windows.Graphics.Imaging
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++/* The classes for pictures of programs from the Store and with WinUI, over
++ * the Windows Imaging Component, which knows the file formats. */
++
++#include "initguid.h"
++#include "imaging.h"
++#include "memorybuffer.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(imaging);
++
++/* The classes' objects for their static methods. */
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IInspectable *extra[3]; /* its other interfaces, that extra_iids names */
++    const WCHAR *name;
++    const GUID *extra_iids[3];
++    HRESULT (*activate)( IInspectable **out );
++};
++
++static inline struct factory *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = impl_from_IActivationFactory( iface );
++    UINT i;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    for (i = 0; i < ARRAY_SIZE(impl->extra); i++)
++        if (impl->extra[i] && IsEqualGUID( iid, impl->extra_iids[i] )) *out = impl->extra[i];
++    if (*out) return S_OK;
++
++    FIXME( "%s of %s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ), debugstr_w( impl->name ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++DEFINE_INSPECTABLE_REST( factory, IActivationFactory, impl_from_IActivationFactory( iface )->name )
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    struct factory *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    *instance = NULL;
++    return impl->activate ? impl->activate( instance ) : E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    INSPECTABLE_METHODS( factory ),
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++static struct factory decoder_factory, encoder_factory, value_factory, transform_factory, bitmap_factory;
++IActivationFactory *software_bitmap_activation_factory = &bitmap_factory.IActivationFactory_iface;
++
++/* an interface of FACTORY, of which there's one */
++#define DEFINE_STATICS( pfx, iface_type, factory )                                                 \
++    static HRESULT WINAPI pfx##_QueryInterface( iface_type *iface, REFIID iid, void **out )        \
++    {                                                                                              \
++        return IActivationFactory_QueryInterface( &factory.IActivationFactory_iface, iid, out );   \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                          \
++    {                                                                                              \
++        return 2;                                                                                  \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_Release( iface_type *iface )                                         \
++    {                                                                                              \
++        return 1;                                                                                  \
++    }                                                                                              \
++    DEFINE_INSPECTABLE_REST( pfx, iface_type, factory.name )
++
++/* ---- BitmapDecoder */
++
++DEFINE_STATICS( decoder, IBitmapDecoderStatics, decoder_factory )
++
++static HRESULT WINAPI decoder_get_BmpDecoderId( IBitmapDecoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICBmpDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_get_JpegDecoderId( IBitmapDecoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICJpegDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_get_PngDecoderId( IBitmapDecoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICPngDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_get_TiffDecoderId( IBitmapDecoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICTiffDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_get_GifDecoderId( IBitmapDecoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICGifDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_get_JpegXRDecoderId( IBitmapDecoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICWmpDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_get_IcoDecoderId( IBitmapDecoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICIcoDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder_GetDecoderInformationEnumerator( IBitmapDecoderStatics *iface, IVectorView_BitmapCodecInformation **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return codec_information_list( WICDecoder, value );
++}
++
++static HRESULT decoder_operation( const GUID *codec, IRandomAccessStream *stream, IAsyncOperation_BitmapDecoder **value )
++{
++    IBitmapDecoder *decoder;
++    HRESULT hr = decoder_create( codec, stream, &decoder );
++    return completed_object( &IID_IAsyncOperation_BitmapDecoder, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapDecoder>", hr, decoder, (void **)value );
++}
++
++static HRESULT WINAPI decoder_CreateAsync( IBitmapDecoderStatics *iface, IRandomAccessStream *stream, IAsyncOperation_BitmapDecoder **value )
++{
++    TRACE( "iface %p, stream %p, value %p.\n", iface, stream, value );
++    return decoder_operation( NULL, stream, value );
++}
++
++static HRESULT WINAPI decoder_CreateWithIdAsync( IBitmapDecoderStatics *iface, GUID codec, IRandomAccessStream *stream, IAsyncOperation_BitmapDecoder **value )
++{
++    TRACE( "iface %p, codec %s, stream %p, value %p.\n", iface, debugstr_guid( &codec ), stream, value );
++    return decoder_operation( &codec, stream, value );
++}
++
++static const struct IBitmapDecoderStaticsVtbl decoder_vtbl =
++{
++    INSPECTABLE_METHODS( decoder ),
++    /* IBitmapDecoderStatics methods */
++    decoder_get_BmpDecoderId,
++    decoder_get_JpegDecoderId,
++    decoder_get_PngDecoderId,
++    decoder_get_TiffDecoderId,
++    decoder_get_GifDecoderId,
++    decoder_get_JpegXRDecoderId,
++    decoder_get_IcoDecoderId,
++    decoder_GetDecoderInformationEnumerator,
++    decoder_CreateAsync,
++    decoder_CreateWithIdAsync,
++};
++
++DEFINE_STATICS( decoder2, IBitmapDecoderStatics2, decoder_factory )
++
++static HRESULT WINAPI decoder2_get_HeifDecoderId( IBitmapDecoderStatics2 *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICHeifDecoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI decoder2_get_WebpDecoderId( IBitmapDecoderStatics2 *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICWebpDecoder;
++    return S_OK;
++}
++
++static const struct IBitmapDecoderStatics2Vtbl decoder2_vtbl =
++{
++    INSPECTABLE_METHODS( decoder2 ),
++    /* IBitmapDecoderStatics2 methods */
++    decoder2_get_HeifDecoderId,
++    decoder2_get_WebpDecoderId,
++};
++
++static IBitmapDecoderStatics decoder_statics = {&decoder_vtbl};
++static IBitmapDecoderStatics2 decoder_statics2 = {&decoder2_vtbl};
++
++/* ---- BitmapEncoder */
++
++DEFINE_STATICS( encoder, IBitmapEncoderStatics, encoder_factory )
++
++static HRESULT WINAPI encoder_get_BmpEncoderId( IBitmapEncoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICBmpEncoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_JpegEncoderId( IBitmapEncoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICJpegEncoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_PngEncoderId( IBitmapEncoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICPngEncoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_TiffEncoderId( IBitmapEncoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICTiffEncoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_GifEncoderId( IBitmapEncoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICGifEncoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_get_JpegXREncoderId( IBitmapEncoderStatics *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICWmpEncoder;
++    return S_OK;
++}
++
++static HRESULT WINAPI encoder_GetEncoderInformationEnumerator( IBitmapEncoderStatics *iface, IVectorView_BitmapCodecInformation **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return codec_information_list( WICEncoder, value );
++}
++
++static HRESULT WINAPI encoder_CreateWithEncodingOptionsAsync( IBitmapEncoderStatics *iface, GUID codec, IRandomAccessStream *stream,
++                                                              IIterable_IKeyValuePair_HSTRING_BitmapTypedValue *options,
++                                                              IAsyncOperation_BitmapEncoder **value )
++{
++    IBitmapEncoder *encoder;
++    HRESULT hr;
++
++    TRACE( "iface %p, codec %s, stream %p, options %p, value %p.\n", iface, debugstr_guid( &codec ), stream, options, value );
++
++    hr = encoder_create( &codec, stream, options, &encoder );
++    return completed_object( &IID_IAsyncOperation_BitmapEncoder, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>", hr, encoder, (void **)value );
++}
++
++static HRESULT WINAPI encoder_CreateAsync( IBitmapEncoderStatics *iface, GUID codec, IRandomAccessStream *stream, IAsyncOperation_BitmapEncoder **value )
++{
++    return encoder_CreateWithEncodingOptionsAsync( iface, codec, stream, NULL, value );
++}
++
++static HRESULT WINAPI encoder_CreateForTranscodingAsync( IBitmapEncoderStatics *iface, IRandomAccessStream *stream, IBitmapDecoder *decoder,
++                                                         IAsyncOperation_BitmapEncoder **value )
++{
++    IBitmapEncoder *encoder;
++    HRESULT hr;
++
++    TRACE( "iface %p, stream %p, decoder %p, value %p.\n", iface, stream, decoder, value );
++
++    hr = encoder_from_decoder( stream, decoder, &encoder );
++    return completed_object( &IID_IAsyncOperation_BitmapEncoder, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>", hr, encoder, (void **)value );
++}
++
++static HRESULT WINAPI encoder_CreateForInPlacePropertyEncodingAsync( IBitmapEncoderStatics *iface, IBitmapDecoder *decoder, IAsyncOperation_BitmapEncoder **value )
++{
++    FIXME( "iface %p, decoder %p, value %p: no metadata is written.\n", iface, decoder, value );
++    return completed_object( &IID_IAsyncOperation_BitmapEncoder, L"Windows.Foundation.IAsyncOperation`1<Windows.Graphics.Imaging.BitmapEncoder>",
++                             WINCODEC_ERR_UNSUPPORTEDOPERATION, NULL, (void **)value );
++}
++
++static const struct IBitmapEncoderStaticsVtbl encoder_vtbl =
++{
++    INSPECTABLE_METHODS( encoder ),
++    /* IBitmapEncoderStatics methods */
++    encoder_get_BmpEncoderId,
++    encoder_get_JpegEncoderId,
++    encoder_get_PngEncoderId,
++    encoder_get_TiffEncoderId,
++    encoder_get_GifEncoderId,
++    encoder_get_JpegXREncoderId,
++    encoder_GetEncoderInformationEnumerator,
++    encoder_CreateAsync,
++    encoder_CreateWithEncodingOptionsAsync,
++    encoder_CreateForTranscodingAsync,
++    encoder_CreateForInPlacePropertyEncodingAsync,
++};
++
++DEFINE_STATICS( encoder2, IBitmapEncoderStatics2, encoder_factory )
++
++static HRESULT WINAPI encoder2_get_HeifEncoderId( IBitmapEncoderStatics2 *iface, GUID *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = CLSID_WICHeifEncoder;
++    return S_OK;
++}
++
++static const struct IBitmapEncoderStatics2Vtbl encoder2_vtbl =
++{
++    INSPECTABLE_METHODS( encoder2 ),
++    /* IBitmapEncoderStatics2 methods */
++    encoder2_get_HeifEncoderId,
++};
++
++static IBitmapEncoderStatics encoder_statics = {&encoder_vtbl};
++static IBitmapEncoderStatics2 encoder_statics2 = {&encoder2_vtbl};
++
++/* ---- BitmapTypedValue */
++
++DEFINE_STATICS( value, IBitmapTypedValueFactory, value_factory )
++
++static HRESULT WINAPI value_Create( IBitmapTypedValueFactory *iface, IInspectable *value, PropertyType type, IBitmapTypedValue **out )
++{
++    TRACE( "iface %p, value %p, type %d, out %p.\n", iface, value, type, out );
++    return typed_value_create( value, type, out );
++}
++
++static const struct IBitmapTypedValueFactoryVtbl value_vtbl =
++{
++    INSPECTABLE_METHODS( value ),
++    /* IBitmapTypedValueFactory methods */
++    value_Create,
++};
++
++static IBitmapTypedValueFactory value_statics = {&value_vtbl};
++
++static struct factory decoder_factory =
++{
++    {&factory_vtbl}, {(IInspectable *)&decoder_statics, (IInspectable *)&decoder_statics2}, RuntimeClass_Windows_Graphics_Imaging_BitmapDecoder,
++    {&IID_IBitmapDecoderStatics, &IID_IBitmapDecoderStatics2},
++};
++static struct factory encoder_factory =
++{
++    {&factory_vtbl}, {(IInspectable *)&encoder_statics, (IInspectable *)&encoder_statics2}, RuntimeClass_Windows_Graphics_Imaging_BitmapEncoder,
++    {&IID_IBitmapEncoderStatics, &IID_IBitmapEncoderStatics2},
++};
++static struct factory value_factory =
++{
++    {&factory_vtbl}, {(IInspectable *)&value_statics}, RuntimeClass_Windows_Graphics_Imaging_BitmapTypedValue, {&IID_IBitmapTypedValueFactory},
++};
++
++static HRESULT transform_activate( IInspectable **out )
++{
++    return transform_create( (IBitmapTransform **)out );
++}
++
++static struct factory transform_factory =
++{
++    {&factory_vtbl}, {NULL}, RuntimeClass_Windows_Graphics_Imaging_BitmapTransform, {NULL}, transform_activate,
++};
++static struct factory bitmap_factory =
++{
++    {&factory_vtbl}, {NULL}, RuntimeClass_Windows_Graphics_Imaging_SoftwareBitmap, {&IID_ISoftwareBitmapFactory, &IID_ISoftwareBitmapStatics},
++};
++
++HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
++{
++    FIXME( "clsid %s, riid %s, out %p stub!\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
++
++HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
++{
++    static struct factory *factories[] = {&decoder_factory, &encoder_factory, &value_factory, &transform_factory, &bitmap_factory};
++    const WCHAR *name = WindowsGetStringRawBuffer( classid, NULL );
++    UINT i;
++
++    TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
++
++    bitmap_factory.extra[0] = (IInspectable *)software_bitmap_constructor;
++    bitmap_factory.extra[1] = (IInspectable *)software_bitmap_statics;
++    *factory = NULL;
++    for (i = 0; i < ARRAY_SIZE(factories); i++)
++        if (!wcscmp( name, factories[i]->name )) *factory = &factories[i]->IActivationFactory_iface;
++    return *factory ? S_OK : CLASS_E_CLASSNOTAVAILABLE;
++}
+diff --git a/dlls/windows.graphics.imaging/windows.graphics.imaging.spec b/dlls/windows.graphics.imaging/windows.graphics.imaging.spec
+new file mode 100644
+index 0000000..31a5eaf
+--- /dev/null
++++ b/dlls/windows.graphics.imaging/windows.graphics.imaging.spec
+@@ -0,0 +1,3 @@
++@ stdcall -private DllGetActivationFactory(ptr ptr)
++@ stdcall -private DllCanUnloadNow()
++@ stdcall -private DllGetClassObject(ptr ptr ptr)
+diff --git a/include/Makefile.in b/include/Makefile.in
+index 7b196a9..c4f129a 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -465,6 +465,7 @@ SOURCES = \
+ 	mediaobj.idl \
+ 	medparam.idl \
+ 	memoryapi.h \
++	memorybuffer.idl \
+ 	metahost.idl \
+ 	mfapi.h \
+ 	mfd3d12.idl \
+diff --git a/include/memorybuffer.idl b/include/memorybuffer.idl
+new file mode 100644
+index 0000000..1c45e4c
+--- /dev/null
++++ b/include/memorybuffer.idl
+@@ -0,0 +1,37 @@
++/*
++ * The memory of a Windows.Foundation.IMemoryBufferReference
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "objidl.idl";
++
++namespace Windows.Foundation {
++    interface IMemoryBufferByteAccess;
++
++    [
++        local,
++        object,
++        uuid(5b0d3235-4dba-4d44-865e-8f1d0e4fd04d)
++    ]
++    interface IMemoryBufferByteAccess : IUnknown
++    {
++        HRESULT GetBuffer([out] BYTE **value, [out, retval] UINT32 *capacity);
++    }
++}

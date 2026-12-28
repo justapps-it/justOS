@@ -1,0 +1,67 @@
+# Linux programs from Debian with packages that add their own users to the
+# system (dbus, systemd): they were not installed before /etc/passwd was a
+# file. size=60G.
+serial cd sys:/usr/bin
+serial export M=ok
+serial deb get -y kdenlive
+serial ./sh -c "echo kdenlive-in-$M; ls /usr/share/applications | grep -i kdenlive"
+until 900 kdenlive-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.kde.kdenlive.desktop > /dev/justos/open"
+wait 45
+shot kdenlive
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y freecad
+serial ./sh -c "echo freecad-in-$M; ls /usr/share/applications | grep -i freecad"
+until 900 freecad-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.freecad.FreeCAD.desktop > /dev/justos/open"
+wait 45
+shot freecad
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y scribus
+serial ./sh -c "echo scribus-in-$M; ls /usr/share/applications | grep -i scribus"
+until 900 scribus-in-ok
+serial ./sh -c "echo open /usr/share/applications/scribus.desktop > /dev/justos/open"
+wait 45
+shot scribus
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y gnucash
+serial ./sh -c "echo gnucash-in-$M; ls /usr/share/applications | grep -i gnucash"
+until 900 gnucash-in-ok
+serial ./sh -c "echo open /usr/share/applications/gnucash.desktop > /dev/justos/open"
+wait 45
+shot gnucash
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y digikam
+serial ./sh -c "echo digikam-in-$M; ls /usr/share/applications | grep -i digikam"
+until 900 digikam-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.kde.digikam.desktop > /dev/justos/open"
+wait 45
+shot digikam
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y bleachbit
+serial ./sh -c "echo bleachbit-in-$M; ls /usr/share/applications | grep -i bleachbit"
+until 900 bleachbit-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.bleachbit.BleachBit.desktop > /dev/justos/open"
+wait 45
+shot bleachbit
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial shutdown
+wait 20

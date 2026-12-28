@@ -1,0 +1,40 @@
+powershell-questions
+
+powershell: Say no to a question asked by exit status.
+
+Installers made with electron-builder (Signal, Todoist, Heroic) ask
+PowerShell whether it's there and whether the program they install is
+running. The stub's 0 said yes to both, and they gave up waiting for it to
+close.
+
+diff --git a/programs/powershell/main.c b/programs/powershell/main.c
+index 25a4d13..ad89d5b 100644
+--- a/programs/powershell/main.c
++++ b/programs/powershell/main.c
+@@ -22,12 +22,18 @@ WINE_DEFAULT_DEBUG_CHANNEL(powershell);
+ 
+ int __cdecl wmain(int argc, WCHAR *argv[])
+ {
+-    int i;
++    int i, ret = 0;
+ 
+     WINE_FIXME("stub.\n");
+     for (i = 0; i < argc; i++)
+     {
+         WINE_FIXME("argv[%d] %s\n", i, wine_dbgstr_w(argv[i]));
++        /* A question whose answer is the exit status: "if (...) { exit 0 }
++         * else { exit 1 }". 0 is a yes that nobody has checked: installers
++         * made with electron-builder ask so whether there's a PowerShell
++         * that knows what they need, then whether the program they install
++         * is running, and wait for it to end. With no they use tasklist. */
++        if (wcsstr(argv[i], L"exit 0") && wcsstr(argv[i], L"exit 1")) ret = 1;
+         if (!wcsicmp(argv[i], L"-command") && i < argc - 1 && !wcscmp(argv[i + 1], L"-"))
+         {
+             char command[4096], *p;
+@@ -44,5 +50,5 @@ int __cdecl wmain(int argc, WCHAR *argv[])
+             }
+         }
+     }
+-    return 0;
++    return ret;
+ }
