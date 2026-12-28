@@ -1,0 +1,85 @@
+zz-y-what-crashed
+
+The log of a program that ends on a page fault says which code and which
+objects it was about: the callers on the stack and the methods of the objects
+in the registers. A call to nothing is mostly a method that a class of
+Windows doesn't have here yet, and there is no debugger to ask (justOS has
+none, and Microsoft's own programs come without symbols).
+
+diff --git a/dlls/kernelbase/debug.c b/dlls/kernelbase/debug.c
+index 3ba8f9f..34d152b 100644
+--- a/dlls/kernelbase/debug.c
++++ b/dlls/kernelbase/debug.c
+@@ -506,6 +506,64 @@ static void format_exception_msg( const EXCEPTION_POINTERS *ptr, char *buffer, i
+ }
+ 
+ 
++#ifdef __x86_64__
++static BOOL read_pointer( ULONG_PTR addr, ULONG_PTR *value )
++{
++    SIZE_T size;
++
++    *value = 0;
++    return !NtReadVirtualMemory( GetCurrentProcess(), (void *)addr, value, sizeof(*value), &size );
++}
++
++static BOOL find_module( ULONG_PTR addr, WCHAR *name, ULONG_PTR *offset )
++{
++    WCHAR path[MAX_PATH], *p;
++    void *module;
++
++    if (!RtlPcToFileHeader( (void *)addr, &module )) return FALSE;
++    if (!GetModuleFileNameW( module, path, ARRAY_SIZE(path) )) return FALSE;
++    p = wcsrchr( path, '\\' );
++    lstrcpynW( name, p ? p + 1 : path, 64 );
++    *offset = addr - (ULONG_PTR)module;
++    return TRUE;
++}
++#endif
++
++/* Which code and which objects a crash was about, for a log without a
++ * debugger: the caller, and the methods of the object the call was for. */
++static void show_objects( const CONTEXT *context )
++{
++#ifdef __x86_64__
++    const struct { const char *name; ULONG_PTR value; } regs[] =
++    {
++        { "rcx", context->Rcx }, { "rdx", context->Rdx }, { "rbx", context->Rbx },
++        { "rsi", context->Rsi }, { "rdi", context->Rdi }, { "rax", context->Rax },
++    };
++    ULONG_PTR value, vtable, offset;
++    WCHAR name[64];
++    unsigned int i, j;
++
++    for (i = j = 0; i < 64 && j < 8; i++)
++    {
++        if (!read_pointer( context->Rsp + i * sizeof(value), &value )) break;
++        if (!find_module( value, name, &offset )) continue;
++        ERR( "stack[%u] %s+%#Ix\n", i, debugstr_w(name), offset );
++        j++;
++    }
++    for (i = 0; i < ARRAY_SIZE(regs); i++)
++    {
++        if (!read_pointer( regs[i].value, &vtable ) || !find_module( vtable, name, &offset )) continue;
++        ERR( "%s %#Ix is an object of %s+%#Ix\n", regs[i].name, regs[i].value, debugstr_w(name), offset );
++        for (j = 0; j < 48; j++)
++        {
++            if (!read_pointer( vtable + j * sizeof(value), &value )) break;
++            if (value && !find_module( value, name, &offset )) break;
++            ERR( "  %u: %s+%#Ix\n", j, value ? debugstr_w(name) : "nothing", value ? offset : 0 );
++        }
++    }
++#endif
++}
++
+ /******************************************************************
+  *		start_debugger
+  *
+@@ -525,6 +583,7 @@ static BOOL start_debugger( EXCEPTION_POINTERS *epointers, HANDLE event )
+ 
+     format_exception_msg( epointers, buffer, sizeof(buffer) );
+     MESSAGE( "wine: %s (thread %04lx), starting debugger...\n", buffer, GetCurrentThreadId() );
++    if (epointers->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) show_objects( epointers->ContextRecord );
+ 
+     InitializeObjectAttributes( &attr, &nameW, 0, 0, NULL );
+     if (!NtOpenKey( &dbg_key, KEY_READ, &attr ))
