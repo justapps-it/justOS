@@ -1051,6 +1051,12 @@ fn find_linux_program(name: &str) -> Option<String> {
 /// A .desktop file: its program (Exec, in the terminal with Terminal=true,
 /// in its folder with Path=), or the address of a link (Type=Link).
 fn desktop_file(path: &str) -> Opener {
+    desktop_entry(path, None)
+}
+
+/// The same with something to open (`target`: an address, or the Linux path
+/// of a file), after the program's own arguments.
+fn desktop_entry(path: &str, target: Option<&str>) -> Opener {
     let Some(data) = fs::abs(path).ok().and_then(|p| fs::read_file(&p).ok()) else { return Opener::None };
     let text = String::from_utf8_lossy(&data);
     let (mut name, mut name_it, mut exec, mut url, mut dir) = (None, None, None, None, None);
@@ -1091,7 +1097,7 @@ fn desktop_file(path: &str) -> Opener {
     let Some(found) = find_linux_program(program) else {
         return tell(path, &alloc::format!("Il programma «{program}» non è in questo sistema."), "file");
     };
-    let args: Vec<String> = words[1..].iter().map(|w| quote(w)).collect();
+    let args: Vec<String> = words[1..].iter().map(|w| w.as_str()).chain(target).map(quote).collect();
     let file = found.rsplit('/').next().unwrap_or(&found);
     let cwd = dir.map(|d| alloc::format!("sys:{d}")).filter(|d| fs::abs(d).is_ok_and(|p| fs::is_dir(&p))).unwrap_or_else(|| String::from(HOME));
     // A script's windows are its interpreter's or another program's: which
@@ -1162,11 +1168,69 @@ fn windowed_exe(path: &str) -> bool {
     fs::read_at(&p, pe + 92, &mut sub).ok() == Some(2) && u16::from_le_bytes(sub) == 2
 }
 
-/// How a file (or a web address) opens.
+/// Where the packages' desktop files are, and the index
+/// `update-desktop-database` makes of what each opens.
+const APPLICATIONS: &str = "sys:/usr/share/applications";
+
+/// The Linux program registered for links like `scheme`:.
+fn link_program(scheme: &str) -> Option<String> {
+    let index = fs::abs(&alloc::format!("{APPLICATIONS}/mimeinfo.cache")).ok().and_then(|p| fs::read_file(&p).ok())?;
+    let index = String::from_utf8_lossy(&index);
+    let key = alloc::format!("x-scheme-handler/{scheme}");
+    let files = index.lines().find_map(|l| l.split_once('=').filter(|(k, _)| *k == key))?.1;
+    files.split(';').map(|f| alloc::format!("{APPLICATIONS}/{}", f.trim())).find(|f| f.ends_with(".desktop") && is_file(f))
+}
+
+/// The link of an app ("slack://...", what a web page gives back to it
+/// after the login): the Linux program for it, or the Windows one.
+fn open_link(link: &str, scheme: &str) -> Opener {
+    if let Some(file) = link_program(scheme) {
+        return desktop_entry(&file, Some(link));
+    }
+    if has_wine() && winprep::needed().is_none() {
+        if let Some(s) = winapps::opener(scheme, true) {
+            return Opener::Start(with_wine(alloc::format!("start {}", quote(link)), link, s));
+        }
+    }
+    Opener::Tell(alloc::format!("{scheme}:"), String::from("Nessuna app installata apre questo tipo di link."), String::from("window"))
+}
+
+/// A document of a Windows program ("docx" when Word is installed).
+fn wine_document(path: &str, ext: &str) -> Option<Opener> {
+    if !has_wine() || winprep::needed().is_some() {
+        return None;
+    }
+    let p = fs::abs(path).ok().filter(|p| p.volume == "sys")?;
+    let name = winapps::opener(ext, false)?;
+    Some(Opener::Start(with_wine(alloc::format!("start /unix {}", quote(&p.inner)), path, name)))
+}
+
+/// Wine doing `args` for the program called `name`.
+fn with_wine(args: String, key: &str, name: String) -> Start {
+    wine_theme(false);
+    Start {
+        program: String::from(WINE),
+        args,
+        cwd: String::from(HOME),
+        terminal: false,
+        key: String::from(key),
+        name,
+        icon: Some(super::window::icon_for("wine64")),
+        note: Some(String::from("Si avvia con Wine…")),
+        fail: Some(String::from("Wine non è riuscito ad aprirlo.")),
+        slow: false,
+        env: wine_env(),
+    }
+}
+
+/// How a file (or a web address, or an app's link) opens.
 pub fn for_file(path: &str) -> Opener {
     let lower = path.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return open_url(path);
+    }
+    if let Some(scheme) = crate::linux::opener::scheme(path).filter(|_| path.split(':').next().and_then(fs::volume).is_none()) {
+        return open_link(path, &scheme);
     }
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
@@ -1243,6 +1307,8 @@ pub fn for_file(path: &str) -> Opener {
                 tell(path, MAC, "file")
             } else if ext.is_empty() && !h.is_empty() && text_like(&h) {
                 Opener::App(Box::new(textedit::TextEdit::new(Some(path))))
+            } else if let Some(o) = wine_document(path, ext) {
+                o
             } else {
                 Opener::None
             }

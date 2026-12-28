@@ -3,7 +3,7 @@
 # (gui/apps/linuxver.rs). size=40G.
 serial cd sys:/usr/bin
 serial export M=ok
-serial deb get qbittorrent
+serial deb get -y qbittorrent
 serial ./sh -c "echo qbittorrent-in-$M; ls /usr/share/applications | grep -i qbittorrent"
 until 900 qbittorrent-in-ok
 serial ./sh -c "echo open /usr/share/applications/org.qbittorrent.qBittorrent.desktop > /dev/justos/open"
@@ -13,7 +13,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get keepassxc
+serial deb get -y keepassxc
 serial ./sh -c "echo keepassxc-in-$M; ls /usr/share/applications | grep -i keepassxc"
 until 900 keepassxc-in-ok
 serial ./sh -c "echo open /usr/share/applications/org.keepassxc.KeePassXC.desktop > /dev/justos/open"
@@ -23,7 +23,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get vlc
+serial deb get -y vlc
 serial ./sh -c "echo vlc-in-$M; ls /usr/share/applications | grep -i vlc"
 until 900 vlc-in-ok
 serial ./sh -c "echo open /usr/share/applications/vlc.desktop > /dev/justos/open"
@@ -33,7 +33,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get telegram-desktop
+serial deb get -y telegram-desktop
 serial ./sh -c "echo telegram-desktop-in-$M; ls /usr/share/applications | grep -i telegram"
 until 900 telegram-desktop-in-ok
 serial ./sh -c "echo open /usr/share/applications/org.telegram.desktop.desktop > /dev/justos/open"
@@ -43,7 +43,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get obs-studio
+serial deb get -y obs-studio
 serial ./sh -c "echo obs-studio-in-$M; ls /usr/share/applications | grep -i obs"
 until 900 obs-studio-in-ok
 serial ./sh -c "echo open /usr/share/applications/com.obsproject.Studio.desktop > /dev/justos/open"
@@ -53,7 +53,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get handbrake
+serial deb get -y handbrake
 serial ./sh -c "echo handbrake-in-$M; ls /usr/share/applications | grep -i handbrake"
 until 900 handbrake-in-ok
 serial ./sh -c "echo open /usr/share/applications/fr.handbrake.ghb.desktop > /dev/justos/open"
@@ -63,7 +63,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get krita
+serial deb get -y krita
 serial ./sh -c "echo krita-in-$M; ls /usr/share/applications | grep -i krita"
 until 900 krita-in-ok
 serial ./sh -c "echo open /usr/share/applications/org.kde.krita.desktop > /dev/justos/open"
@@ -73,7 +73,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get kdenlive
+serial deb get -y kdenlive
 serial ./sh -c "echo kdenlive-in-$M; ls /usr/share/applications | grep -i kdenlive"
 until 900 kdenlive-in-ok
 serial ./sh -c "echo open /usr/share/applications/org.kde.kdenlive.desktop > /dev/justos/open"
@@ -83,7 +83,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get calibre
+serial deb get -y calibre
 serial ./sh -c "echo calibre-in-$M; ls /usr/share/applications | grep -i calibre"
 until 900 calibre-in-ok
 serial ./sh -c "echo open /usr/share/applications/calibre-gui.desktop > /dev/justos/open"
@@ -93,7 +93,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get libreoffice-calc
+serial deb get -y libreoffice-calc
 serial ./sh -c "echo libreoffice-calc-in-$M; ls /usr/share/applications | grep -i libreoffice"
 until 900 libreoffice-calc-in-ok
 serial ./sh -c "echo open /usr/share/applications/libreoffice-calc.desktop > /dev/justos/open"
@@ -103,7 +103,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get putty
+serial deb get -y putty
 serial ./sh -c "echo putty-in-$M; ls /usr/share/applications | grep -i putty"
 until 900 putty-in-ok
 serial ./sh -c "echo open /usr/share/applications/putty.desktop > /dev/justos/open"
@@ -113,7 +113,7 @@ key meta_l-q
 wait 3
 key ret
 wait 2
-serial deb get wireshark
+serial deb get -y wireshark
 serial ./sh -c "echo wireshark-in-$M; ls /usr/share/applications | grep -i wireshark"
 until 900 wireshark-in-ok
 serial ./sh -c "echo open /usr/share/applications/org.wireshark.Wireshark.desktop > /dev/justos/open"

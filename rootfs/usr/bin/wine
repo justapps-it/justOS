@@ -1,0 +1,6 @@
+#!/bin/sh
+# Wine for the programs that start it by name (what Wine itself writes for
+# the files and the links its programs open), as the desktop starts it.
+: "${WINEDEBUG=-all}" "${WINEDLLOVERRIDES=winedbg.exe=d}" "${WINE_MSI_KEEP_UNPATCHED=1}"
+export WINEDEBUG WINEDLLOVERRIDES WINE_MSI_KEEP_UNPATCHED
+exec /usr/lib/wine/wine64 "$@"

@@ -12,7 +12,8 @@ fi
 for f in "$@"; do
     case "$f" in
         file://* | http://* | https://* | /*) t=$f ;;
-        mailto:* | tel:* | ftp://* ) continue ;;
+        # The link of an app ("slack://..."), unless it is a file's name.
+        [A-Za-z][A-Za-z0-9]*:*) if [ -e "$f" ]; then t=$PWD/$f; else t=$f; fi ;;
         *) t=$PWD/$f ;;
     esac
     echo "$mode $t" > /dev/justos/open
