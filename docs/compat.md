@@ -68,9 +68,9 @@ busybox ls -la             un programma installato (vedi "Installare programmi")
 | debug | `ptrace` quanto basta al server di Wine: `PTRACE_ATTACH` (al processo che l'ha chiesto con `prctl(PR_SET_PTRACER)`, o al proprio figlio, della stessa app), `wait4` che vede la fermata, `PEEKDATA` e `POKEDATA` sulla memoria dell'altro (anche sulle pagine in sola lettura, copiandole come Linux), `DETACH`; il processo non si ferma davvero |
 | rete | socket TCP e UDP, `poll`, `select`, `epoll` (anche edge-triggered: un descrittore pronto torna solo quando gli succede qualcosa di nuovo, come su Linux, non a ogni attesa) |
 | socket locali | `AF_UNIX` di tipo stream, datagram e seqpacket: `socketpair`, `bind`, `listen`, `connect`, `accept`, nomi su un percorso o astratti, descrittori passati con `SCM_RIGHTS`, `SO_PEERCRED`, le credenziali di chi ha scritto con `SO_PASSCRED` (`SCM_CREDENTIALS`, come il server di Wine impara il pid dei suoi processi), `shutdown` (anche `SHUT_RD`, che sveglia chi aspetta in lettura sullo stesso socket); il nome su un percorso non è un file del volume, ma `stat`, `access` e `unlink` lo vedono |
-| collegamenti simbolici | `symlink`, `readlink`, `lstat`; i collegamenti fisici (`link`, `linkat`) sono copie del file, perché JustFS non li ha |
+| collegamenti simbolici | `symlink`, `readlink`, `lstat`; i collegamenti fisici (`link`, `linkat`) sono copie del file, perché JustFS non li ha: finché ci sono tutti e due, `stat` dice due nomi, come vuole chi blocca un file così (`useradd`) |
 | finestre | Wayland: `WAYLAND_DISPLAY=wayland-0` in `XDG_RUNTIME_DIR=/home/tmp`, servito da `justwl` (vedi sotto) |
-| utenti | tutto gira come `root` |
+| utenti | dal Terminale tutto gira come `root`, dalla scrivania come `user` (1000); `/etc/passwd` e `/etc/group` sono file veri, fatti la prima volta che servono con gli utenti di base di Debian, e i pacchetti ci aggiungono i loro (`adduser`, `systemd-sysusers`: dbus, systemd) |
 | nome del computer | `uname -n`, `gethostname`, `/etc/hostname`, `/proc/sys/kernel/hostname` e `/etc/hosts` danno il nome del dispositivo scelto al primo avvio o in Impostazioni (in minuscolo, "justos-pc" finché non ne scegli uno); un processo in un nuovo spazio UTS parte con lo stesso nome e `sethostname` lo cambia solo per quello spazio |
 | processi nuovi | `fork` (il figlio vede la memoria del padre com'era; le pagine restano in comune finché uno dei due non ci scrive, e solo allora quella pagina si copia: un processo grande si sdoppia anche quando la memoria non basterebbe per due), `vfork` e `posix_spawn` (il figlio usa la memoria del padre finché non chiama `execve`), `execve` (anche degli script che iniziano con `#!`, di `/proc/self/exe` e da un programma con più thread: gli altri thread finiscono, come su Linux), `wait4`, `waitid`, `getppid`; i descrittori aperti passano al figlio, quelli con `O_CLOEXEC` si chiudono con `execve` |
 | segnali | gestori con `sigaction` (`SA_SIGINFO`, `SA_RESTART`, `SA_ONSTACK`, `SA_RESETHAND`, `SA_NODEFER`) e `sigaltstack`, maschere per thread, `kill`, `tgkill`, `sigpending`, `sigtimedwait`, `sigsuspend`, `pause`, `SIGCHLD` quando un figlio finisce; `signalfd`, che legge i segnali bloccati (anche `SIGCHLD` con lo stato del figlio) come fanno l'init di Android e systemd; un'attesa interrotta da un gestore risponde `EINTR` o riparte da sola con `SA_RESTART`; un accesso non valido diventa `SIGSEGV` (e `SIGBUS`, `SIGILL`, `SIGFPE`) per chi ha un gestore; Ctrl+C manda `SIGINT` ai programmi che lo gestiscono; scrivere su una pipe o un socket che nessuno legge manda `SIGPIPE`; `SIGSTOP` (e `SIGTSTP`, `SIGTTIN`, `SIGTTOU` se non gestiti) ferma tutti i thread del processo fino a `SIGCONT` o `SIGKILL`, e il genitore lo vede con `SIGCHLD` (`CLD_STOPPED`, `CLD_CONTINUED`), `wait4` con `WUNTRACED`/`WCONTINUED` e `waitid` con `WSTOPPED`; nel Terminale Ctrl+Z sospende il programma Linux in primo piano (`SIGTSTP`), `jobs` elenca quelli sospesi, `fg` lo riprende e `bg` lo fa ripartire senza aspettarlo; i gruppi di processi del terminale ci sono: `setpgid`, `getpgid`, `setsid`, `getsid`, `tcsetpgrp`/`tcgetpgrp` (quello che serve a una shell con il controllo dei lavori per spostare il terminale tra i suoi lavori), `kill(-pgid)` e `kill(0)` arrivano a tutto il gruppo, Ctrl+C e Ctrl+Z al gruppo in primo piano, e chi legge il terminale da un gruppo dietro riceve `SIGTTIN` (o `EIO` se lo ignora) |
@@ -1094,6 +1094,20 @@ che il programma propone. La prova è `scripts/gui/src/pickers-winrt.c`.
 **Lingue di un pacchetto.** `ApplicationLanguages.ManifestLanguages` dice le
 lingue scritte nell'`AppxManifest.xml` del programma (`zz-z-manifest-languages`):
 Apple Music le chiede dopo la licenza, e senza risposta si chiudeva.
+
+**Immagini dei programmi WinRT.** `Windows.Graphics.Imaging`
+(`BitmapDecoder`, `BitmapEncoder`, `BitmapTransform`, `SoftwareBitmap`) è in
+`zz-z-w-imaging`, sopra i formati di `windowscodecs`: PNG, JPEG, BMP, TIFF e
+GIF si aprono, si girano, si tagliano, si ridimensionano e si salvano.
+Mancano i metadati, le miniature e le immagini fatte da una superficie
+Direct3D.
+
+**Installatori di electron-builder.** Signal, Todoist, Heroic e molti altri
+chiedono a PowerShell se il programma è aperto: quello di Wine rispondeva
+sempre sì, e l'installatore aspettava che si chiudesse e poi rinunciava.
+Con `powershell-questions` risponde no. Quelli dei browser fatti con Chromium
+(Vivaldi) si chiudevano perché a `wofutil` mancava `WofSetFileDataLocation`
+(`wofutil-unsupported`).
 
 **Password dei programmi WinRT.** `Windows.Security.Credentials.PasswordVault`
 è in `zz-z-vault`, sopra le credenziali di `advapi32` (cifrate nel

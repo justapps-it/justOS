@@ -1,0 +1,77 @@
+wofutil-unsupported
+
+wofutil: Answer as on a volume without the overlay filter.
+
+The installers of browsers made with Chromium (Vivaldi) compress their files
+with WofSetFileDataLocation, whose missing function closed them.
+
+diff --git a/dlls/wofutil/main.c b/dlls/wofutil/main.c
+index edb5fec..5461d12 100644
+--- a/dlls/wofutil/main.c
++++ b/dlls/wofutil/main.c
+@@ -37,3 +37,32 @@ BOOL WINAPI WofShouldCompressBinaries( const WCHAR *volume, ULONG *alg )
+     FIXME( "%s, %p\n", debugstr_w(volume), alg );
+     return FALSE;
+ }
++
++/* What follows answers as on a volume without the Windows Overlay Filter, a
++ * FAT one for example: programs' installers compress their files with it if
++ * they can and go on when they can't. */
++
++HRESULT WINAPI WofSetFileDataLocation( HANDLE file, ULONG provider, void *info, ULONG length )
++{
++    TRACE( "%p, %lu, %p, %lu\n", file, provider, info, length );
++    return HRESULT_FROM_WIN32( ERROR_INVALID_FUNCTION );
++}
++
++HRESULT WINAPI WofGetDriverVersion( HANDLE volume, ULONG provider, ULONG *version )
++{
++    TRACE( "%p, %lu, %p\n", volume, provider, version );
++    if (version) *version = 0;
++    return HRESULT_FROM_WIN32( ERROR_INVALID_FUNCTION );
++}
++
++HRESULT WINAPI WofEnumEntries( const WCHAR *volume, ULONG provider, WofEnumEntryProc proc, void *data )
++{
++    TRACE( "%s, %lu, %p, %p\n", debugstr_w(volume), provider, proc, data );
++    return HRESULT_FROM_WIN32( ERROR_INVALID_FUNCTION );
++}
++
++HRESULT WINAPI WofFileEnumFiles( const WCHAR *volume, ULONG algorithm, WofEnumFilesProc proc, void *data )
++{
++    TRACE( "%s, %lu, %p, %p\n", debugstr_w(volume), algorithm, proc, data );
++    return HRESULT_FROM_WIN32( ERROR_INVALID_FUNCTION );
++}
+diff --git a/dlls/wofutil/wofutil.spec b/dlls/wofutil/wofutil.spec
+index 27a6ebd..1855a7b 100644
+--- a/dlls/wofutil/wofutil.spec
++++ b/dlls/wofutil/wofutil.spec
+@@ -1,8 +1,8 @@
+-@ stub WofEnumEntries
+-@ stub WofFileEnumFiles
+-@ stub WofGetDriverVersion
++@ stdcall WofEnumEntries(wstr long ptr ptr)
++@ stdcall WofFileEnumFiles(wstr long ptr ptr)
++@ stdcall WofGetDriverVersion(ptr long ptr)
+ @ stdcall WofIsExternalFile(wstr ptr ptr ptr ptr)
+-@ stub WofSetFileDataLocation
++@ stdcall WofSetFileDataLocation(ptr long ptr long)
+ @ stdcall WofShouldCompressBinaries(wstr ptr)
+ @ stub WofWimAddEntry
+ @ stub WofWimEnumFiles
+diff --git a/include/wofapi.h b/include/wofapi.h
+index 8d678dc..6c91a0e 100644
+--- a/include/wofapi.h
++++ b/include/wofapi.h
+@@ -16,4 +16,11 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++typedef BOOL (CALLBACK *WofEnumEntryProc)(const void *, void *);
++typedef BOOL (CALLBACK *WofEnumFilesProc)(const WCHAR *, void *, void *);
++
++HRESULT WINAPI WofEnumEntries(const WCHAR *, ULONG, WofEnumEntryProc, void *);
++HRESULT WINAPI WofFileEnumFiles(const WCHAR *, ULONG, WofEnumFilesProc, void *);
++HRESULT WINAPI WofGetDriverVersion(HANDLE, ULONG, ULONG *);
++HRESULT WINAPI WofSetFileDataLocation(HANDLE, ULONG, void *, ULONG);
+ BOOL WINAPI WofShouldCompressBinaries(const WCHAR *, ULONG *);

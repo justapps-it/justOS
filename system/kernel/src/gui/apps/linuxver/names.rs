@@ -68,6 +68,13 @@ mod tests {
             ("xournalpp-1.2.7-windows-setup-x86_64.exe", "Xournalpp"),
             ("OBS-Studio-31.0.3-Windows-x64-Installer.exe", "OBS Studio"),
             ("MuseScore-3.6.2.548021803-x86_64.msi", "MuseScore 3"),
+            ("DB.Browser.for.SQLite-v3.13.1-win64.msi", "DB Browser for SQLite"),
+            ("StrawberrySetup-1.2.13-msvc-x64.exe", "Strawberry"),
+            ("Nextcloud-3.17.2-x64.msi", "Nextcloud"),
+            ("stellarium-25.3-qt6-win64.exe", "Stellarium"),
+            ("mumble_client-1.5.857.x64.msi", "Mumble"),
+            ("OpenSCAD-2021.01-x86-64-Installer.exe", "OpenSCAD"),
+            ("lmms-1.2.2-win64.exe", "LMMS"),
         ] {
             assert!(is_for(file, name), "{file} is {name}'s");
         }

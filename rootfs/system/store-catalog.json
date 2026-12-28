@@ -587,6 +587,148 @@
       "platform": "linux"
     },
     {
+      "id": "stellarium",
+      "name": "Stellarium",
+      "category": "Strumenti",
+      "developer": "Stellarium developers",
+      "license": "GPL-2.0",
+      "about": "Il cielo stellato, come da un planetario.",
+      "details": "Stellarium mostra il cielo in tre dimensioni come lo si vede a occhio nudo, col binocolo o col telescopio: stelle, pianeti, costellazioni e nebulose, in qualsiasi luogo e momento. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#1B2A5C",
+      "tags": [
+        "astronomia",
+        "stelle",
+        "pianeti",
+        "planetario"
+      ],
+      "deb": "stellarium",
+      "desktop": "org.stellarium.Stellarium.desktop",
+      "size": "circa 400 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "openscad",
+      "name": "OpenSCAD",
+      "category": "Creatività",
+      "developer": "OpenSCAD developers",
+      "license": "GPL-2.0",
+      "about": "Disegna pezzi in 3D scrivendoli.",
+      "details": "OpenSCAD costruisce solidi per la stampa 3D da una descrizione scritta, con misure esatte e parametri, ed esporta in STL e 3MF. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#F9D72C",
+      "tags": [
+        "cad",
+        "3d",
+        "stampa 3d",
+        "stl"
+      ],
+      "deb": "openscad",
+      "desktop": "openscad.desktop",
+      "size": "circa 60 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "lmms",
+      "name": "LMMS",
+      "category": "Multimedia",
+      "developer": "LMMS developers",
+      "license": "GPL-2.0",
+      "about": "Compone musica.",
+      "details": "LMMS compone basi e canzoni con sintetizzatori, campioni, batterie e un editor delle note, come FL Studio. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#26C356",
+      "tags": [
+        "musica",
+        "beat",
+        "fl studio",
+        "midi",
+        "sintetizzatore"
+      ],
+      "deb": "lmms",
+      "desktop": "lmms.desktop",
+      "size": "circa 150 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "mumble",
+      "name": "Mumble",
+      "category": "Internet",
+      "developer": "Mumble VoIP Team",
+      "license": "BSD-3-Clause",
+      "about": "Parla con gli amici mentre giochi.",
+      "details": "Mumble è una chat vocale con poco ritardo e buona qualità, su server propri o pubblici. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#5A5A5A",
+      "tags": [
+        "voce",
+        "chat",
+        "giochi",
+        "voip"
+      ],
+      "deb": "mumble",
+      "desktop": "info.mumble.Mumble.desktop",
+      "size": "circa 50 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "nextcloud",
+      "name": "Nextcloud",
+      "category": "Internet",
+      "developer": "Nextcloud GmbH",
+      "license": "GPL-2.0",
+      "about": "Tiene uguali i file con il tuo Nextcloud.",
+      "details": "Il programma di Nextcloud copia i file tra il computer e il tuo server, e li tiene aggiornati. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#0082C9",
+      "tags": [
+        "cloud",
+        "sincronizzare",
+        "file",
+        "server"
+      ],
+      "deb": "nextcloud-desktop",
+      "desktop": "com.nextcloud.desktopclient.nextcloud.desktop",
+      "size": "circa 300 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "sqlitebrowser",
+      "name": "DB Browser for SQLite",
+      "category": "Sviluppatori",
+      "developer": "DB Browser for SQLite team",
+      "license": "MPL-2.0",
+      "about": "Apre e modifica i database SQLite.",
+      "details": "DB Browser for SQLite crea, apre e modifica i database SQLite: tabelle, dati, ricerche e comandi SQL. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#2F6FA8",
+      "tags": [
+        "database",
+        "sqlite",
+        "sql",
+        "tabelle"
+      ],
+      "deb": "sqlitebrowser",
+      "desktop": "sqlitebrowser.desktop",
+      "size": "circa 20 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "strawberry",
+      "name": "Strawberry",
+      "category": "Multimedia",
+      "developer": "Jonas Kvinge",
+      "license": "GPL-3.0",
+      "about": "Ascolta e ordina la tua musica.",
+      "details": "Strawberry suona la musica che hai sul computer, anche in alta qualità, la ordina, ne corregge i dati e cerca copertine e testi. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#D3222A",
+      "tags": [
+        "musica",
+        "lettore",
+        "mp3",
+        "flac",
+        "libreria"
+      ],
+      "deb": "strawberry",
+      "desktop": "org.strawberrymusicplayer.strawberry.desktop",
+      "size": "circa 60 MB",
+      "platform": "linux"
+    },
+    {
       "id": "ristretto",
       "name": "Ristretto",
       "category": "Multimedia",

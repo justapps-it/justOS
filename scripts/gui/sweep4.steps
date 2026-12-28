@@ -1,0 +1,174 @@
+# Well known Windows programs, the ones that did not open the first time: each installed by its own
+# installer with no questions, opened from its shortcut, photographed.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download signalsetup.exe winget:OpenWhisperSystems.Signal
+# download todoistsetup.exe winget:Doist.Todoist
+# download heroicsetup.exe winget:HeroicGamesLauncher.HeroicGamesLauncher
+# download vivaldisetup.exe winget:Vivaldi.Vivaldi
+# download operasetup.exe winget:Opera.Opera
+# download bitwardensetup.exe winget:Bitwarden.Bitwarden
+# download teamviewersetup.exe winget:TeamViewer.TeamViewer
+# download ankisetup.msi winget:Anki.Anki
+# download sublimesetup.exe https://download.sublimetext.com/sublime_text_build_4215_x64_setup.exe
+# download evernotesetup.exe winget:Evernote.Evernote
+# download foxitsetup.exe winget:Foxit.FoxitReader
+# download postmansetup.exe winget:Postman.Postman
+# download zoterosetup.exe winget:DigitalScholar.Zotero
+# download gogsetup.exe winget:GOG.Galaxy
+# download winscpsetup.exe winget:WinSCP.WinSCP
+# download easetup.exe winget:ElectronicArts.EADesktop
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh signal signalsetup.exe /S
+until 760 signal-opened
+wait 45
+shot signal1
+wait 45
+shot signal2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/signal.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh todoist todoistsetup.exe /S
+until 760 todoist-opened
+wait 45
+shot todoist1
+wait 45
+shot todoist2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/todoist.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh heroic heroicsetup.exe /S
+until 760 heroic-opened
+wait 45
+shot heroic1
+wait 45
+shot heroic2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/heroic.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh vivaldi vivaldisetup.exe --vivaldi-silent --do-not-launch-chrome --system-level
+until 760 vivaldi-opened
+wait 45
+shot vivaldi1
+wait 45
+shot vivaldi2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/vivaldi.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh opera operasetup.exe /silent /allusers=1 /launchbrowser=0 /setdefaultbrowser=0
+until 760 opera-opened
+wait 45
+shot opera1
+wait 45
+shot opera2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/opera.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh bitwarden bitwardensetup.exe /S
+until 760 bitwarden-opened
+wait 45
+shot bitwarden1
+wait 45
+shot bitwarden2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/bitwarden.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh teamviewer teamviewersetup.exe /S
+until 760 teamviewer-opened
+wait 45
+shot teamviewer1
+wait 45
+shot teamviewer2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/teamviewer.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh anki ankisetup.msi
+until 760 anki-opened
+wait 45
+shot anki1
+wait 45
+shot anki2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/anki.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh sublime sublimesetup.exe /VERYSILENT /NORESTART
+until 760 sublime-opened
+wait 45
+shot sublime1
+wait 45
+shot sublime2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/sublime.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh evernote evernotesetup.exe /S
+until 760 evernote-opened
+wait 45
+shot evernote1
+wait 45
+shot evernote2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/evernote.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh foxit foxitsetup.exe /quiet
+until 760 foxit-opened
+wait 45
+shot foxit1
+wait 45
+shot foxit2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/foxit.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial export SWEEP_DEBUG=trace+nsi,trace+iphlpapi,trace+dnsapi
+serial ./sh /home/sweep.sh postman postmansetup.exe --silent
+until 760 postman-opened
+wait 45
+shot postman1
+wait 45
+shot postman2
+serial ./sh -c "echo log-postman; grep -a -E 'nsi|iphlpapi|dnsapi' /home/postman.log | sed 's/^[0-9a-f]*://' | cut -c1-200 | uniq | head -n 90"
+wait 8
+serial export SWEEP_DEBUG=
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/postman.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial export SWEEP_DEBUG=trace+seh,trace+loaddll
+serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
+until 760 zotero-opened
+wait 45
+shot zotero1
+wait 45
+shot zotero2
+serial ./sh -c "echo log-zotero; n=$(grep -a -n -m 1 'nhandled' /home/zotero.log | cut -d: -f1); echo at-$n; head -n ${n:-100000} /home/zotero.log | grep -a -v 'free_modref\|Unloaded' | cut -c1-220 | tail -n 70"
+wait 8
+serial export SWEEP_DEBUG=
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/zotero.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial export SWEEP_DEBUG=trace+seh,trace+loaddll
+serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
+until 760 gog-opened
+wait 45
+shot gog1
+wait 45
+shot gog2
+serial ./sh -c "echo log-gog; n=$(grep -a -n -m 1 'nhandled' /home/gog.log | cut -d: -f1); echo at-$n; head -n ${n:-100000} /home/gog.log | grep -a -v 'free_modref\|Unloaded' | cut -c1-220 | tail -n 70"
+wait 8
+serial export SWEEP_DEBUG=
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/gog.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial export SWEEP_DEBUG=trace+seh,trace+loaddll
+serial ./sh /home/sweep.sh winscp winscpsetup.exe /VERYSILENT /ALLUSERS /NORESTART
+until 760 winscp-opened
+wait 45
+shot winscp1
+wait 45
+shot winscp2
+serial ./sh -c "echo log-winscp; n=$(grep -a -n -m 1 'nhandled' /home/winscp.log | cut -d: -f1); echo at-$n; head -n ${n:-100000} /home/winscp.log | grep -a -v 'free_modref\|Unloaded' | cut -c1-220 | tail -n 70"
+wait 8
+serial export SWEEP_DEBUG=
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/winscp.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh ea easetup.exe /quiet /norestart
+until 760 ea-opened
+wait 45
+shot ea1
+wait 45
+shot ea2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/ea.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20
