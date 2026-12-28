@@ -14,25 +14,25 @@ serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
 until 760 gog-opened
 wait 60
 shot gog1
-serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g0.log 2>&1 & sleep 100; echo run0-end"
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QT_QUICK_BACKEND=software; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g0.log 2>&1 & sleep 100; echo run0-end"
 wait 110
 shot gogf0
-serial ./sh -c "echo log-run0; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g0.log | cut -c1-220 | head -n 8; echo end-run0"
+serial ./sh -c "echo log-run0; grep -a -A2 -e skia_output -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g0.log | cut -c1-220 | head -n 8; wc -l < /home/g0.log; echo end-run0"
 wait 10
-serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --no-sandbox'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g1.log 2>&1 & sleep 100; echo run1-end"
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QSG_RHI_BACKEND=opengl; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g1.log 2>&1 & sleep 100; echo run1-end"
 wait 110
 shot gogf1
-serial ./sh -c "echo log-run1; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g1.log | cut -c1-220 | head -n 8; echo end-run1"
+serial ./sh -c "echo log-run1; grep -a -A2 -e skia_output -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g1.log | cut -c1-220 | head -n 8; wc -l < /home/g1.log; echo end-run1"
 wait 10
-serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --no-sandbox --disable-gpu'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g2.log 2>&1 & sleep 100; echo run2-end"
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --disable-gpu-compositing'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g2.log 2>&1 & sleep 100; echo run2-end"
 wait 110
 shot gogf2
-serial ./sh -c "echo log-run2; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g2.log | cut -c1-220 | head -n 8; echo end-run2"
+serial ./sh -c "echo log-run2; grep -a -A2 -e skia_output -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g2.log | cut -c1-220 | head -n 8; wc -l < /home/g2.log; echo end-run2"
 wait 10
-serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --no-sandbox --single-process'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g3.log 2>&1 & sleep 100; echo run3-end"
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --in-process-gpu'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g3.log 2>&1 & sleep 100; echo run3-end"
 wait 110
 shot gogf3
-serial ./sh -c "echo log-run3; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g3.log | cut -c1-220 | head -n 8; echo end-run3"
+serial ./sh -c "echo log-run3; grep -a -A2 -e skia_output -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g3.log | cut -c1-220 | head -n 8; wc -l < /home/g3.log; echo end-run3"
 wait 10
 wait 20
 serial cd sys:/usr/lib/wine
