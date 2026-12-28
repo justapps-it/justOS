@@ -1,0 +1,52 @@
+# Autodesk Fusion, from its offline installer (for administrators), with
+# the WebView2 it shows its pages in installed first; then what stops it.
+# download webview2.exe winget:Microsoft.EdgeWebView2Runtime
+# download fusion.exe https://dl.appstreaming.autodesk.com/production/installers/Fusion%20Admin%20Install.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export M=exit
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine; ./wine64 'Z:\home\webview2.exe' /silent /install; echo webview-$M=$?"
+until 900 webview-exit=
+serial export WINEDEBUG=err+all,fixme-all
+serial ./sh -c "cd /usr/lib/wine; ./wine64 'Z:\home\fusion.exe' --quiet > /home/fi.log 2>&1; echo fusion-$M=$?"
+until 2400 fusion-exit=
+shot installed
+serial ./sh -c "tail -n 30 /home/fi.log | cut -c1-230; find '/home/.wine/drive_c/Program Files/Autodesk/webdeploy' -maxdepth 3 -iname '*.exe' | head -n 30; du -sh '/home/.wine/drive_c/Program Files/Autodesk'"
+wait 15
+serial export WINEDEBUG=err+all,fixme+all,trace+loaddll,warn+module,warn+combase,trace+process,trace+seh,trace+unwind
+serial ./sh -c "IFS=,; p=$(find '/home/.wine/drive_c/Program Files/Autodesk/webdeploy/production' -name Fusion360.exe | head -n 1); echo fusion-at $p; cd /usr/lib/wine; ./wine64 $p 2>&1 | head -c 12000000000 > /home/fu.log; echo fu-$M" &
+wait 60
+shot fusion1
+wait 60
+shot fusion2
+wait 120
+shot fusion3
+wait 120
+shot fusion4
+serial ./sh -c "ls -l /home/fu.log; echo missing; grep -a -E 'import_dll|not found|Failed to find library|unimplemented|could not load|entry point|err:' /home/fu.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-230 | sort | uniq -c | sort -rn | head -n 120"
+wait 20
+serial ./sh -c "echo started; grep -a 'trace:process:CreateProcessInternalW' /home/fu.log | cut -c1-260 | tail -n 30"
+wait 10
+serial ./sh -c "echo faults; grep -a -n -E 'dispatch_exception code|unhandled|FailFast' /home/fu.log | grep -v -E '406d1388|e06d7363' | cut -c1-220 | tail -n 60"
+wait 10
+serial ./sh -c "echo stubs; grep -a 'fixme:' /home/fu.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 120"
+wait 10
+serial ./sh -c "echo logs; find /home/.wine/drive_c/users -path '*utodesk*' -name '*.log' -size +0 | while read f; do echo file-$f; tr -d '\000' < $f | tail -n 40 | cut -c1-300; done"
+wait 20
+# where it was when it ended, without the noise of the libraries
+serial ./sh -c "echo last; n=$(grep -a -n 'dispatch_exception code=c0' /home/fu.log | tail -n 1 | cut -d: -f1); echo at-$n; head -n ${n:-1} /home/fu.log | tail -n 60 | cut -c1-230; echo end; tail -n 80 /home/fu.log | cut -c1-230"
+wait 20
+serial cd sys:/usr/lib/wine
+serial export WINEDEBUG=-all
+serial ./wine64 tasklist
+wait 20
+shot fusion5
+serial shutdown
+wait 30
