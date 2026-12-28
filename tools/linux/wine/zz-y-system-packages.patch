@@ -1,0 +1,295 @@
+zz-y-system-packages
+
+The Find methods of Windows.Management.Deployment.PackageManager. Only the
+package of the program itself is found: the others are installed as any other
+program. Apple Music looks for iTunes when it starts, and ended at the
+"not implemented".
+
+diff --git a/dlls/appxdeploymentclient/Makefile.in b/dlls/appxdeploymentclient/Makefile.in
+index 315f501..a68a315 100644
+--- a/dlls/appxdeploymentclient/Makefile.in
++++ b/dlls/appxdeploymentclient/Makefile.in
+@@ -1,7 +1,10 @@
+-MODULE  = appxdeploymentclient.dll
+-IMPORTS = combase
++MODULE    = appxdeploymentclient.dll
++IMPORTS   = combase
++PARENTSRC = ../windows.storage
+ 
+ SOURCES = \
++	async_private.idl \
+ 	classes.idl \
+ 	main.c \
+-	package.c
++	package.c \
++	vector.c
+diff --git a/dlls/appxdeploymentclient/package.c b/dlls/appxdeploymentclient/package.c
+index 6e1d913..6c6271a 100644
+--- a/dlls/appxdeploymentclient/package.c
++++ b/dlls/appxdeploymentclient/package.c
+@@ -73,6 +73,104 @@ static inline struct package_manager *impl_from_IPackageManager( IPackageManager
+     return CONTAINING_RECORD( iface, struct package_manager, IPackageManager_iface );
+ }
+ 
++static BOOL package_matches( IPackage *package, HSTRING family, HSTRING name, HSTRING publisher )
++{
++    IPackageId *id;
++    HSTRING str;
++    BOOL ret = TRUE;
++    INT32 res;
++
++    if (FAILED(IPackage_get_Id( package, &id ))) return FALSE;
++    if (family && SUCCEEDED(IPackageId_get_FamilyName( id, &str )))
++    {
++        ret = ret && !wcsicmp( WindowsGetStringRawBuffer( str, NULL ), WindowsGetStringRawBuffer( family, NULL ) );
++        WindowsDeleteString( str );
++    }
++    if (name && SUCCEEDED(IPackageId_get_Name( id, &str )))
++    {
++        ret = ret && !wcsicmp( WindowsGetStringRawBuffer( str, NULL ), WindowsGetStringRawBuffer( name, NULL ) );
++        WindowsDeleteString( str );
++    }
++    if (publisher && SUCCEEDED(IPackageId_get_Publisher( id, &str )))
++    {
++        ret = ret && SUCCEEDED(WindowsCompareStringOrdinal( str, publisher, &res )) && !res;
++        WindowsDeleteString( str );
++    }
++    IPackageId_Release( id );
++    return ret;
++}
++
++/* A program knows of no package but its own: the others are installed as any
++ * other program is, and are none to Windows. */
++static HRESULT find_packages( HSTRING family, HSTRING name, HSTRING publisher, IIterable_Package **packages )
++{
++    static const WCHAR class_name[] = L"Windows.ApplicationModel.Package";
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVector_IInspectable, .view = &IID_IVectorView_Package,
++        .iterable = &IID_IIterable_Package, .iterator = &IID_IIterator_Package,
++    };
++    IVector_IInspectable *vector;
++    IPackageStatics *statics;
++    IPackage *package;
++    HSTRING str;
++    HRESULT hr;
++
++    *packages = NULL;
++    if (FAILED(hr = vector_create( &iids, (void **)&vector ))) return hr;
++    if (SUCCEEDED(WindowsCreateString( class_name, ARRAY_SIZE(class_name) - 1, &str )))
++    {
++        if (SUCCEEDED(RoGetActivationFactory( str, &IID_IPackageStatics, (void **)&statics )))
++        {
++            if (SUCCEEDED(IPackageStatics_get_Current( statics, &package )))
++            {
++                if (package_matches( package, family, name, publisher ))
++                    hr = IVector_IInspectable_Append( vector, (IInspectable *)package );
++                IPackage_Release( package );
++            }
++            IPackageStatics_Release( statics );
++        }
++        WindowsDeleteString( str );
++    }
++    if (SUCCEEDED(hr)) hr = IVector_IInspectable_QueryInterface( vector, &IID_IIterable_Package, (void **)packages );
++    IVector_IInspectable_Release( vector );
++    return hr;
++}
++
++static HRESULT find_package( HSTRING full_name, IPackage **package )
++{
++    IIterator_Package *iterator;
++    IIterable_Package *packages;
++    IPackageId *id;
++    boolean valid;
++    INT32 res = 1;
++    HSTRING str;
++    HRESULT hr;
++
++    *package = NULL;
++    if (FAILED(hr = find_packages( NULL, NULL, NULL, &packages ))) return hr;
++    hr = IIterable_Package_First( packages, &iterator );
++    IIterable_Package_Release( packages );
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(IIterator_Package_get_HasCurrent( iterator, &valid )) && valid &&
++        SUCCEEDED(IIterator_Package_get_Current( iterator, package )) && SUCCEEDED(IPackage_get_Id( *package, &id )))
++    {
++        if (SUCCEEDED(IPackageId_get_FullName( id, &str )))
++        {
++            WindowsCompareStringOrdinal( str, full_name, &res );
++            WindowsDeleteString( str );
++        }
++        IPackageId_Release( id );
++    }
++    IIterator_Package_Release( iterator );
++    if (res && *package)
++    {
++        IPackage_Release( *package );
++        *package = NULL;
++    }
++    return S_OK;
++}
++
+ static HRESULT WINAPI package_manager_QueryInterface( IPackageManager *iface, REFIID iid, void **out )
+ {
+     struct package_manager *impl = impl_from_IPackageManager( iface );
+@@ -182,29 +280,29 @@ static HRESULT WINAPI package_manager_RegisterPackageAsync( IPackageManager *ifa
+ 
+ static HRESULT WINAPI package_manager_FindPackages( IPackageManager *iface, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, packages %p stub!\n", iface, packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, packages %p.\n", iface, packages );
++    return find_packages( NULL, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager_FindPackagesByUserSecurityId( IPackageManager *iface, HSTRING sid, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, sid %s, packages %p stub!\n", iface, debugstr_hstring(sid), packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, sid %s, packages %p.\n", iface, debugstr_hstring(sid), packages );
++    return find_packages( NULL, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager_FindPackagesByNamePublisher( IPackageManager *iface, HSTRING name, HSTRING publisher, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, name %s, publisher %s, packages %p stub!\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), packages );
++    TRACE( "iface %p, name %s, publisher %s, packages %p.\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), packages );
+ 
+     if (!name || !publisher) return E_INVALIDARG;
+-    return E_NOTIMPL;
++    return find_packages( NULL, name, publisher, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager_FindPackagesByUserSecurityIdNamePublisher( IPackageManager *iface, HSTRING sid,
+     HSTRING name, HSTRING publisher, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, sid %s, name %s, publisher %s, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, sid %s, name %s, publisher %s, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), packages );
++    return find_packages( NULL, name, publisher, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager_FindUsers( IPackageManager *iface, HSTRING name, IIterable_PackageUserInformation **users )
+@@ -221,8 +319,8 @@ static HRESULT WINAPI package_manager_SetPackageState( IPackageManager *iface, H
+ 
+ static HRESULT WINAPI package_manager_FindPackageByPackageFullName( IPackageManager *iface, HSTRING name, IPackage **package )
+ {
+-    FIXME( "iface %p, name %s, package %p stub!\n", iface, debugstr_hstring(name), package );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, name %s, package %p.\n", iface, debugstr_hstring(name), package );
++    return find_package( name, package );
+ }
+ 
+ static HRESULT WINAPI package_manager_CleanupPackageForUserAsync( IPackageManager *iface, HSTRING name, HSTRING sid,
+@@ -235,21 +333,21 @@ static HRESULT WINAPI package_manager_CleanupPackageForUserAsync( IPackageManage
+ static HRESULT WINAPI package_manager_FindPackagesByPackageFamilyName( IPackageManager *iface, HSTRING family_name,
+     IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, family_name %s, packages %p stub!\n", iface, debugstr_hstring(family_name), packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, family_name %s, packages %p.\n", iface, debugstr_hstring(family_name), packages );
++    return find_packages( family_name, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager_FindPackagesByUserSecurityIdPackageFamilyName( IPackageManager *iface, HSTRING sid,
+     HSTRING family_name, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, sid %s, family_name %s, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, sid %s, family_name %s, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), packages );
++    return find_packages( family_name, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager_FindPackageByUserSecurityIdPackageFullName( IPackageManager *iface, HSTRING sid, HSTRING name, IPackage **package )
+ {
+-    FIXME( "iface %p, sid %s, name %s, package %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(name), package );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, sid %s, name %s, package %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(name), package );
++    return find_package( name, package );
+ }
+ 
+ static const struct IPackageManagerVtbl package_manager_vtbl =
+@@ -305,43 +403,43 @@ static HRESULT WINAPI package_manager2_RegisterPackageByFullNameAsync( IPackageM
+ 
+ static HRESULT WINAPI package_manager2_FindPackagesWithPackageTypes( IPackageManager2 *iface, PackageTypes types, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, types %d, packages %p stub!\n", iface, types, packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, types %d, packages %p.\n", iface, types, packages );
++    return find_packages( NULL, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager2_FindPackagesByUserSecurityIdWithPackageTypes( IPackageManager2 *iface, HSTRING sid,
+     PackageTypes types, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, sid %s, types %d, packages %p stub!\n", iface, debugstr_hstring(sid), types, packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, sid %s, types %d, packages %p.\n", iface, debugstr_hstring(sid), types, packages );
++    return find_packages( NULL, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager2_FindPackagesByNamePublisherWithPackageTypes( IPackageManager2 *iface, HSTRING name, HSTRING publisher,
+     PackageTypes types, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, name %s, publisher %s, types %d, packages %p stub!\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, name %s, publisher %s, types %d, packages %p.\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
++    return find_packages( NULL, name, publisher, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager2_FindPackagesByUserSecurityIdNamePublisherWithPackageTypes( IPackageManager2 *iface, HSTRING sid, HSTRING name,
+     HSTRING publisher, PackageTypes types, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, sid %s, name %s, publisher %s, types %d, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, sid %s, name %s, publisher %s, types %d, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(name), debugstr_hstring(publisher), types, packages );
++    return find_packages( NULL, name, publisher, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager2_FindPackagesByPackageFamilyNameWithPackageTypes( IPackageManager2 *iface, HSTRING family_name, PackageTypes types,
+    IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, family_name %s, types %d, packages %p stub!\n", iface, debugstr_hstring(family_name), types, packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, family_name %s, types %d, packages %p.\n", iface, debugstr_hstring(family_name), types, packages );
++    return find_packages( family_name, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager2_FindPackagesByUserSecurityIdPackageFamilyNameWithPackageTypes( IPackageManager2 *iface, HSTRING sid, HSTRING family_name,
+     PackageTypes types, IIterable_Package **packages )
+ {
+-    FIXME( "iface %p, sid %s, family_name %s, types %d, packages %p stub!\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), types, packages );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, sid %s, family_name %s, types %d, packages %p.\n", iface, debugstr_hstring(sid), debugstr_hstring(family_name), types, packages );
++    return find_packages( family_name, NULL, NULL, packages );
+ }
+ 
+ static HRESULT WINAPI package_manager2_StageUserDataAsync( IPackageManager2 *iface, HSTRING name,
+diff --git a/dlls/appxdeploymentclient/private.h b/dlls/appxdeploymentclient/private.h
+index cc35ab9..c09fa0a 100644
+--- a/dlls/appxdeploymentclient/private.h
++++ b/dlls/appxdeploymentclient/private.h
+@@ -28,6 +28,7 @@
+ #include "winstring.h"
+ 
+ #include "activation.h"
++#include "roapi.h"
+ 
+ #define WIDL_using_Windows_Foundation
+ #define WIDL_using_Windows_Foundation_Collections
+@@ -38,6 +39,15 @@
+ 
+ extern IActivationFactory *package_manager_factory;
+ 
++struct vector_iids
++{
++    const GUID *vector;
++    const GUID *view;
++    const GUID *iterable;
++    const GUID *iterator;
++};
++extern HRESULT vector_create( const struct vector_iids *iids, void **out );
++
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+     {                                                                                              \

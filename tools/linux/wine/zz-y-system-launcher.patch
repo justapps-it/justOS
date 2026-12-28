@@ -1,0 +1,1431 @@
+zz-y-system-launcher
+
+Windows.System.Launcher, that the programs made for the Store open web pages,
+documents and folders with, LauncherOptions and FolderLauncherOptions. As on
+Windows a program isn't started with it, neither as a file nor as a file URI.
+
+diff --git a/configure b/configure
+index bed3982..d545de2 100755
+--- a/configure
++++ b/configure
+@@ -22973,6 +22973,7 @@ wine_fn_config_makefile dlls/windows.storage.applicationdata enable_windows_stor
+ wine_fn_config_makefile dlls/windows.storage.applicationdata/tests enable_tests
+ wine_fn_config_makefile dlls/windows.storage enable_windows_storage
+ wine_fn_config_makefile dlls/windows.storage/tests enable_tests
++wine_fn_config_makefile dlls/windows.system.launcher enable_windows_system_launcher
+ wine_fn_config_makefile dlls/windows.system.profile.systemid enable_windows_system_profile_systemid
+ wine_fn_config_makefile dlls/windows.system.profile.systemid/tests enable_tests
+ wine_fn_config_makefile dlls/windows.system.profile.systemmanufacturers enable_windows_system_profile_systemmanufacturers
+diff --git a/configure.ac b/configure.ac
+index c54f9fb..e88ee54 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3323,6 +3323,7 @@ WINE_CONFIG_MAKEFILE(dlls/windows.storage.applicationdata)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage.applicationdata/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage/tests)
++WINE_CONFIG_MAKEFILE(dlls/windows.system.launcher)
+ WINE_CONFIG_MAKEFILE(dlls/windows.system.profile.systemid)
+ WINE_CONFIG_MAKEFILE(dlls/windows.system.profile.systemid/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.system.profile.systemmanufacturers)
+diff --git a/dlls/windows.system.launcher/Makefile.in b/dlls/windows.system.launcher/Makefile.in
+new file mode 100644
+index 0000000..68d3ed1
+--- /dev/null
++++ b/dlls/windows.system.launcher/Makefile.in
+@@ -0,0 +1,13 @@
++MODULE    = windows.system.launcher.dll
++IMPORTS   = shell32 shlwapi user32 advapi32 combase kernelbase
++PARENTSRC = ../windows.storage
++
++SOURCES = \
++	async_private.idl \
++	classes.idl \
++	completed.c \
++	launcher.c \
++	launcher_private.idl \
++	main.c \
++	options.c \
++	vector.c
+diff --git a/dlls/windows.system.launcher/classes.idl b/dlls/windows.system.launcher/classes.idl
+new file mode 100644
+index 0000000..4c0d7ad
+--- /dev/null
++++ b/dlls/windows.system.launcher/classes.idl
+@@ -0,0 +1,35 @@
++/*
++ * WinRT classes of windows.system.launcher.dll
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep register
++#pragma winrt ns_prefix
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.storage.idl";
++import "windows.storage.streams.idl";
++import "windows.system.idl";
++
++namespace Windows.System {
++    runtimeclass FolderLauncherOptions;
++    runtimeclass Launcher;
++    runtimeclass LauncherOptions;
++}
+diff --git a/dlls/windows.system.launcher/launcher.c b/dlls/windows.system.launcher/launcher.c
+new file mode 100644
+index 0000000..3b29e76
+--- /dev/null
++++ b/dlls/windows.system.launcher/launcher.c
+@@ -0,0 +1,418 @@
++/*
++ * WinRT Windows.System.Launcher
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "launcher_private.h"
++#include "shellapi.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(launcher);
++
++static HRESULT launched( boolean done, IAsyncOperation_boolean **operation )
++{
++    return completed_number( &IID_IAsyncOperation_boolean, L"Windows.Foundation.IAsyncOperation`1<Boolean>", COMPLETED_BOOLEAN,
++                             S_OK, done, (void **)operation );
++}
++
++static BOOL shell_open( const WCHAR *name )
++{
++    SHELLEXECUTEINFOW info = {.cbSize = sizeof(info), .fMask = SEE_MASK_FLAG_NO_UI, .lpFile = name, .nShow = SW_SHOWNORMAL};
++
++    if (ShellExecuteExW( &info )) return TRUE;
++    WARN( "failed to open %s, error %lu.\n", debugstr_w( name ), GetLastError() );
++    return FALSE;
++}
++
++static BOOL open_uri( IUriRuntimeClass *uri )
++{
++    HSTRING scheme, str;
++    BOOL ret = FALSE;
++
++    if (FAILED(IUriRuntimeClass_get_SchemeName( uri, &scheme ))) return FALSE;
++    /* programs would start with these, there is LaunchFileAsync for documents */
++    if (!wcsicmp( WindowsGetStringRawBuffer( scheme, NULL ), L"file" )) WARN( "not opening a file as a URI.\n" );
++    else if (SUCCEEDED(IUriRuntimeClass_get_AbsoluteUri( uri, &str )))
++    {
++        ret = shell_open( WindowsGetStringRawBuffer( str, NULL ) );
++        WindowsDeleteString( str );
++    }
++    WindowsDeleteString( scheme );
++    return ret;
++}
++
++static HRESULT launch_uri( IUriRuntimeClass *uri, ILauncherOptions *options, IAsyncOperation_boolean **operation )
++{
++    IUriRuntimeClass *fallback;
++    BOOL ret;
++
++    if (!uri) return E_INVALIDARG;
++    if (!(ret = open_uri( uri )) && options && SUCCEEDED(ILauncherOptions_get_FallbackUri( options, &fallback )) && fallback)
++    {
++        ret = open_uri( fallback );
++        IUriRuntimeClass_Release( fallback );
++    }
++    return launched( ret, operation );
++}
++
++static HRESULT item_path( IUnknown *unknown, HSTRING *path )
++{
++    IStorageItem *item;
++    HRESULT hr;
++
++    if (!unknown) return E_INVALIDARG;
++    if (FAILED(hr = IUnknown_QueryInterface( unknown, &IID_IStorageItem, (void **)&item ))) return hr;
++    hr = IStorageItem_get_Path( item, path );
++    IStorageItem_Release( item );
++    return hr;
++}
++
++static HRESULT launch_file( IStorageFile *file, IAsyncOperation_boolean **operation )
++{
++    /* a program isn't started this way, only documents are */
++    static const WCHAR *programs[] =
++    {
++        L".appref-ms", L".bat", L".cmd", L".com", L".cpl", L".exe", L".hta", L".js", L".jse", L".lnk", L".msi", L".msp", L".pif",
++        L".ps1", L".reg", L".scr", L".url", L".vbe", L".vbs", L".wsf", L".wsh",
++    };
++    const WCHAR *str, *ext;
++    HSTRING path;
++    BOOL ret;
++    HRESULT hr;
++    UINT i;
++
++    if (FAILED(hr = item_path( (IUnknown *)file, &path ))) return hr;
++    str = WindowsGetStringRawBuffer( path, NULL );
++    ret = !!*str;
++    if ((ext = wcsrchr( str, '.' )))
++        for (i = 0; i < ARRAY_SIZE(programs); i++) if (!wcsicmp( ext, programs[i] )) ret = FALSE;
++    if (!ret) WARN( "not opening %s.\n", debugstr_w( str ) );
++    else ret = shell_open( str );
++    WindowsDeleteString( path );
++    return launched( ret, operation );
++}
++
++static HRESULT launch_folder_path( HSTRING path, IAsyncOperation_boolean **operation )
++{
++    const WCHAR *str = WindowsGetStringRawBuffer( path, NULL );
++    DWORD attributes = GetFileAttributesW( str );
++
++    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) return launched( FALSE, operation );
++    return launched( shell_open( str ), operation );
++}
++
++static HRESULT launch_folder( IStorageFolder *folder, IAsyncOperation_boolean **operation )
++{
++    HSTRING path;
++    HRESULT hr;
++
++    if (FAILED(hr = item_path( (IUnknown *)folder, &path ))) return hr;
++    hr = launch_folder_path( path, operation );
++    WindowsDeleteString( path );
++    return hr;
++}
++
++static HRESULT support_status( LaunchQuerySupportStatus status, IAsyncOperation_LaunchQuerySupportStatus **operation )
++{
++    return completed_number( &IID_IAsyncOperation_LaunchQuerySupportStatus,
++                             L"Windows.Foundation.IAsyncOperation`1<Windows.System.LaunchQuerySupportStatus>", COMPLETED_UINT32,
++                             S_OK, status, (void **)operation );
++}
++
++static HRESULT query_uri( IUriRuntimeClass *uri, LaunchQuerySupportType type, HSTRING package,
++                          IAsyncOperation_LaunchQuerySupportStatus **operation )
++{
++    LaunchQuerySupportStatus status = LaunchQuerySupportStatus_NotSupported;
++    HSTRING scheme;
++    HRESULT hr;
++
++    if (!uri) return E_INVALIDARG;
++    if (package) status = LaunchQuerySupportStatus_AppNotInstalled;
++    else if (type == LaunchQuerySupportType_Uri)
++    {
++        if (FAILED(hr = IUriRuntimeClass_get_SchemeName( uri, &scheme ))) return hr;
++        if (!RegGetValueW( HKEY_CLASSES_ROOT, WindowsGetStringRawBuffer( scheme, NULL ), L"URL Protocol", RRF_RT_ANY, NULL, NULL, NULL ))
++            status = LaunchQuerySupportStatus_Available;
++        WindowsDeleteString( scheme );
++    }
++    return support_status( status, operation );
++}
++
++/* These are the programs of packages, and they have no identity here. */
++static HRESULT no_handlers( IAsyncOperation_IVectorView_AppInfo **operation )
++{
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVector_IInspectable, .view = &IID_IVectorView_AppInfo,
++        .iterable = &IID_IIterable_AppInfo, .iterator = &IID_IIterator_AppInfo,
++    };
++    IVectorView_IInspectable *view = NULL;
++    IVector_IInspectable *vector;
++    HRESULT hr;
++
++    if (FAILED(hr = vector_create( &iids, (void **)&vector ))) return hr;
++    hr = IVector_IInspectable_GetView( vector, &view );
++    IVector_IInspectable_Release( vector );
++    if (FAILED(hr)) return hr;
++    hr = completed_object( &IID_IAsyncOperation_IVectorView_AppInfo,
++                           L"Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<Windows.ApplicationModel.AppInfo>>",
++                           S_OK, view, (void **)operation );
++    IVectorView_IInspectable_Release( view );
++    return hr;
++}
++
++struct launcher_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    ILauncherStatics ILauncherStatics_iface;
++    ILauncherStatics2 ILauncherStatics2_iface;
++    ILauncherStatics3 ILauncherStatics3_iface;
++    ILauncherStatics5 ILauncherStatics5_iface;
++};
++
++static HRESULT WINAPI launcher_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct launcher_statics *impl = CONTAINING_RECORD( iface, struct launcher_statics, IActivationFactory_iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_ILauncherStatics )) *out = &impl->ILauncherStatics_iface;
++    else if (IsEqualGUID( iid, &IID_ILauncherStatics2 )) *out = &impl->ILauncherStatics2_iface;
++    else if (IsEqualGUID( iid, &IID_ILauncherStatics3 )) *out = &impl->ILauncherStatics3_iface;
++    else if (IsEqualGUID( iid, &IID_ILauncherStatics5 )) *out = &impl->ILauncherStatics5_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++DEFINE_FACTORY( launcher, RuntimeClass_Windows_System_Launcher );
++
++DEFINE_IINSPECTABLE( launcher, ILauncherStatics, struct launcher_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI launcher_LaunchFileAsync( ILauncherStatics *iface, IStorageFile *file, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, file %p, operation %p.\n", iface, file, operation );
++    return launch_file( file, operation );
++}
++
++static HRESULT WINAPI launcher_LaunchFileWithOptionsAsync( ILauncherStatics *iface, IStorageFile *file, ILauncherOptions *options, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, file %p, options %p, operation %p.\n", iface, file, options, operation );
++    return launch_file( file, operation );
++}
++
++static HRESULT WINAPI launcher_LaunchUriAsync( ILauncherStatics *iface, IUriRuntimeClass *uri, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, uri %p, operation %p.\n", iface, uri, operation );
++    return launch_uri( uri, NULL, operation );
++}
++
++static HRESULT WINAPI launcher_LaunchUriWithOptionsAsync( ILauncherStatics *iface, IUriRuntimeClass *uri, ILauncherOptions *options, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, uri %p, options %p, operation %p.\n", iface, uri, options, operation );
++    return launch_uri( uri, options, operation );
++}
++
++static const struct ILauncherStaticsVtbl launcher_vtbl =
++{
++    launcher_QueryInterface,
++    launcher_AddRef,
++    launcher_Release,
++    /* IInspectable methods */
++    launcher_GetIids,
++    launcher_GetRuntimeClassName,
++    launcher_GetTrustLevel,
++    /* ILauncherStatics methods */
++    launcher_LaunchFileAsync,
++    launcher_LaunchFileWithOptionsAsync,
++    launcher_LaunchUriAsync,
++    launcher_LaunchUriWithOptionsAsync,
++};
++
++DEFINE_IINSPECTABLE( launcher2, ILauncherStatics2, struct launcher_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI launcher2_LaunchUriForResultsAsync( ILauncherStatics2 *iface, IUriRuntimeClass *uri, ILauncherOptions *options, IAsyncOperation_LaunchUriResult **operation )
++{
++    FIXME( "iface %p, uri %p, options %p, operation %p stub!\n", iface, uri, options, operation );
++    return completed_object( &IID_IAsyncOperation_LaunchUriResult, L"Windows.Foundation.IAsyncOperation`1<Windows.System.LaunchUriResult>",
++                             E_NOTIMPL, NULL, (void **)operation );
++}
++
++static HRESULT WINAPI launcher2_LaunchUriForResultsWithDataAsync( ILauncherStatics2 *iface, IUriRuntimeClass *uri, ILauncherOptions *options, IPropertySet *data, IAsyncOperation_LaunchUriResult **operation )
++{
++    FIXME( "iface %p, uri %p, options %p, data %p, operation %p stub!\n", iface, uri, options, data, operation );
++    return completed_object( &IID_IAsyncOperation_LaunchUriResult, L"Windows.Foundation.IAsyncOperation`1<Windows.System.LaunchUriResult>",
++                             E_NOTIMPL, NULL, (void **)operation );
++}
++
++static HRESULT WINAPI launcher2_LaunchUriWithDataAsync( ILauncherStatics2 *iface, IUriRuntimeClass *uri, ILauncherOptions *options, IPropertySet *data, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, uri %p, options %p, data %p, operation %p.\n", iface, uri, options, data, operation );
++    /* the data is for programs of the Store, others start with the URI */
++    return launch_uri( uri, options, operation );
++}
++
++static HRESULT WINAPI launcher2_QueryUriSupportAsync( ILauncherStatics2 *iface, IUriRuntimeClass *uri, LaunchQuerySupportType type, IAsyncOperation_LaunchQuerySupportStatus **operation )
++{
++    TRACE( "iface %p, uri %p, type %d, operation %p.\n", iface, uri, type, operation );
++    return query_uri( uri, type, NULL, operation );
++}
++
++static HRESULT WINAPI launcher2_QueryUriSupportWithPackageFamilyNameAsync( ILauncherStatics2 *iface, IUriRuntimeClass *uri, LaunchQuerySupportType type, HSTRING package, IAsyncOperation_LaunchQuerySupportStatus **operation )
++{
++    TRACE( "iface %p, uri %p, type %d, package %s, operation %p.\n", iface, uri, type, debugstr_hstring( package ), operation );
++    return query_uri( uri, type, package, operation );
++}
++
++static HRESULT WINAPI launcher2_QueryFileSupportAsync( ILauncherStatics2 *iface, IStorageFile *file, IAsyncOperation_LaunchQuerySupportStatus **operation )
++{
++    TRACE( "iface %p, file %p, operation %p.\n", iface, file, operation );
++    return support_status( file ? LaunchQuerySupportStatus_Available : LaunchQuerySupportStatus_Unknown, operation );
++}
++
++static HRESULT WINAPI launcher2_QueryFileSupportWithPackageFamilyNameAsync( ILauncherStatics2 *iface, IStorageFile *file, HSTRING package, IAsyncOperation_LaunchQuerySupportStatus **operation )
++{
++    TRACE( "iface %p, file %p, package %s, operation %p.\n", iface, file, debugstr_hstring( package ), operation );
++    return support_status( LaunchQuerySupportStatus_AppNotInstalled, operation );
++}
++
++static HRESULT WINAPI launcher2_FindUriSchemeHandlersAsync( ILauncherStatics2 *iface, HSTRING scheme, IAsyncOperation_IVectorView_AppInfo **operation )
++{
++    TRACE( "iface %p, scheme %s, operation %p.\n", iface, debugstr_hstring( scheme ), operation );
++    return no_handlers( operation );
++}
++
++static HRESULT WINAPI launcher2_FindUriSchemeHandlersWithLaunchUriTypeAsync( ILauncherStatics2 *iface, HSTRING scheme, LaunchQuerySupportType type, IAsyncOperation_IVectorView_AppInfo **operation )
++{
++    TRACE( "iface %p, scheme %s, type %d, operation %p.\n", iface, debugstr_hstring( scheme ), type, operation );
++    return no_handlers( operation );
++}
++
++static HRESULT WINAPI launcher2_FindFileHandlersAsync( ILauncherStatics2 *iface, HSTRING extension, IAsyncOperation_IVectorView_AppInfo **operation )
++{
++    TRACE( "iface %p, extension %s, operation %p.\n", iface, debugstr_hstring( extension ), operation );
++    return no_handlers( operation );
++}
++
++static const struct ILauncherStatics2Vtbl launcher2_vtbl =
++{
++    launcher2_QueryInterface,
++    launcher2_AddRef,
++    launcher2_Release,
++    /* IInspectable methods */
++    launcher2_GetIids,
++    launcher2_GetRuntimeClassName,
++    launcher2_GetTrustLevel,
++    /* ILauncherStatics2 methods */
++    launcher2_LaunchUriForResultsAsync,
++    launcher2_LaunchUriForResultsWithDataAsync,
++    launcher2_LaunchUriWithDataAsync,
++    launcher2_QueryUriSupportAsync,
++    launcher2_QueryUriSupportWithPackageFamilyNameAsync,
++    launcher2_QueryFileSupportAsync,
++    launcher2_QueryFileSupportWithPackageFamilyNameAsync,
++    launcher2_FindUriSchemeHandlersAsync,
++    launcher2_FindUriSchemeHandlersWithLaunchUriTypeAsync,
++    launcher2_FindFileHandlersAsync,
++};
++
++DEFINE_IINSPECTABLE( launcher3, ILauncherStatics3, struct launcher_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI launcher3_LaunchFolderAsync( ILauncherStatics3 *iface, IStorageFolder *folder, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, folder %p, operation %p.\n", iface, folder, operation );
++    return launch_folder( folder, operation );
++}
++
++static HRESULT WINAPI launcher3_LaunchFolderWithOptionsAsync( ILauncherStatics3 *iface, IStorageFolder *folder, IFolderLauncherOptions *options, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, folder %p, options %p, operation %p.\n", iface, folder, options, operation );
++    return launch_folder( folder, operation );
++}
++
++static const struct ILauncherStatics3Vtbl launcher3_vtbl =
++{
++    launcher3_QueryInterface,
++    launcher3_AddRef,
++    launcher3_Release,
++    /* IInspectable methods */
++    launcher3_GetIids,
++    launcher3_GetRuntimeClassName,
++    launcher3_GetTrustLevel,
++    /* ILauncherStatics3 methods */
++    launcher3_LaunchFolderAsync,
++    launcher3_LaunchFolderWithOptionsAsync,
++};
++
++DEFINE_IINSPECTABLE( launcher5, ILauncherStatics5, struct launcher_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI launcher5_LaunchFolderPathAsync( ILauncherStatics5 *iface, HSTRING path, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, path %s, operation %p.\n", iface, debugstr_hstring( path ), operation );
++    return launch_folder_path( path, operation );
++}
++
++static HRESULT WINAPI launcher5_LaunchFolderPathWithOptionsAsync( ILauncherStatics5 *iface, HSTRING path, IFolderLauncherOptions *options, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, path %s, options %p, operation %p.\n", iface, debugstr_hstring( path ), options, operation );
++    return launch_folder_path( path, operation );
++}
++
++static HRESULT WINAPI launcher5_LaunchFolderPathForUserAsync( ILauncherStatics5 *iface, IUser *user, HSTRING path, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, user %p, path %s, operation %p.\n", iface, user, debugstr_hstring( path ), operation );
++    return launch_folder_path( path, operation );
++}
++
++static HRESULT WINAPI launcher5_LaunchFolderPathWithOptionsForUserAsync( ILauncherStatics5 *iface, IUser *user, HSTRING path, IFolderLauncherOptions *options, IAsyncOperation_boolean **operation )
++{
++    TRACE( "iface %p, user %p, path %s, options %p, operation %p.\n", iface, user, debugstr_hstring( path ), options, operation );
++    return launch_folder_path( path, operation );
++}
++
++static const struct ILauncherStatics5Vtbl launcher5_vtbl =
++{
++    launcher5_QueryInterface,
++    launcher5_AddRef,
++    launcher5_Release,
++    /* IInspectable methods */
++    launcher5_GetIids,
++    launcher5_GetRuntimeClassName,
++    launcher5_GetTrustLevel,
++    /* ILauncherStatics5 methods */
++    launcher5_LaunchFolderPathAsync,
++    launcher5_LaunchFolderPathWithOptionsAsync,
++    launcher5_LaunchFolderPathForUserAsync,
++    launcher5_LaunchFolderPathWithOptionsForUserAsync,
++};
++
++static struct launcher_statics launcher_statics =
++{
++    {&launcher_factory_vtbl},
++    {&launcher_vtbl},
++    {&launcher2_vtbl},
++    {&launcher3_vtbl},
++    {&launcher5_vtbl},
++};
++
++IActivationFactory *launcher_factory = &launcher_statics.IActivationFactory_iface;
+diff --git a/dlls/windows.system.launcher/launcher_private.idl b/dlls/windows.system.launcher/launcher_private.idl
+new file mode 100644
+index 0000000..e117280
+--- /dev/null
++++ b/dlls/windows.system.launcher/launcher_private.idl
+@@ -0,0 +1,261 @@
++/*
++ * The interfaces of Windows.System.Launcher
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep header
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.applicationmodel.idl";
++import "windows.storage.idl";
++import "windows.storage.streams.idl";
++import "windows.system.idl";
++
++namespace Windows.System {
++    typedef enum LaunchQuerySupportStatus LaunchQuerySupportStatus;
++    typedef enum LaunchQuerySupportType LaunchQuerySupportType;
++    typedef enum LaunchUriStatus LaunchUriStatus;
++
++    interface IFolderLauncherOptions;
++    interface ILauncherOptions;
++    interface ILauncherOptions2;
++    interface ILauncherOptions3;
++    interface ILauncherStatics;
++    interface ILauncherStatics2;
++    interface ILauncherStatics3;
++    interface ILauncherStatics5;
++    interface ILaunchUriResult;
++
++    runtimeclass FolderLauncherOptions;
++    runtimeclass LaunchUriResult;
++    runtimeclass Launcher;
++    runtimeclass LauncherOptions;
++
++    declare
++    {
++        interface Windows.Foundation.Collections.IVector<Windows.Storage.IStorageItem *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.System.LaunchQuerySupportStatus>;
++        interface Windows.Foundation.IAsyncOperation<Windows.System.LaunchQuerySupportStatus>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.System.LaunchUriResult *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.System.LaunchUriResult *>;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum LaunchQuerySupportStatus
++    {
++        Available       = 0,
++        AppNotInstalled = 1,
++        AppUnavailable  = 2,
++        NotSupported    = 3,
++        Unknown         = 4
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum LaunchQuerySupportType
++    {
++        Uri           = 0,
++        UriForResults = 1
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum LaunchUriStatus
++    {
++        Success             = 0,
++        AppUnavailable      = 1,
++        ProtocolUnavailable = 2,
++        Unknown             = 3
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.FolderLauncherOptions),
++        uuid(bb91c27d-6b87-432a-bd04-776c6f5fb2ab)
++    ]
++    interface IFolderLauncherOptions : IInspectable
++    {
++        [propget] HRESULT ItemsToSelect([out, retval] Windows.Foundation.Collections.IVector<Windows.Storage.IStorageItem *> **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.LauncherOptions),
++        uuid(bafa21d8-b071-4cd8-853e-341203e557d3)
++    ]
++    interface ILauncherOptions : IInspectable
++    {
++        [propget] HRESULT TreatAsUntrusted([out, retval] boolean *value);
++        [propput] HRESULT TreatAsUntrusted([in] boolean value);
++        [propget] HRESULT DisplayApplicationPicker([out, retval] boolean *value);
++        [propput] HRESULT DisplayApplicationPicker([in] boolean value);
++        [propget] HRESULT UI([out, retval] IInspectable **value);
++        [propget] HRESULT PreferredApplicationPackageFamilyName([out, retval] HSTRING *value);
++        [propput] HRESULT PreferredApplicationPackageFamilyName([in] HSTRING value);
++        [propget] HRESULT PreferredApplicationDisplayName([out, retval] HSTRING *value);
++        [propput] HRESULT PreferredApplicationDisplayName([in] HSTRING value);
++        [propget] HRESULT FallbackUri([out, retval] Windows.Foundation.Uri **value);
++        [propput] HRESULT FallbackUri([in] Windows.Foundation.Uri *value);
++        [propget] HRESULT ContentType([out, retval] HSTRING *value);
++        [propput] HRESULT ContentType([in] HSTRING value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.LauncherOptions),
++        uuid(3ba08eb4-6e40-4dce-a1a3-2f53950afb49)
++    ]
++    interface ILauncherOptions2 : IInspectable
++    {
++        [propget] HRESULT TargetApplicationPackageFamilyName([out, retval] HSTRING *value);
++        [propput] HRESULT TargetApplicationPackageFamilyName([in] HSTRING value);
++        [propget] HRESULT NeighboringFilesQuery([out, retval] IInspectable **value);
++        [propput] HRESULT NeighboringFilesQuery([in] IInspectable *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.LauncherOptions),
++        uuid(f0770655-4b63-4e3a-9107-4e687841923a)
++    ]
++    interface ILauncherOptions3 : IInspectable
++    {
++        [propget] HRESULT IgnoreAppUriHandlers([out, retval] boolean *value);
++        [propput] HRESULT IgnoreAppUriHandlers([in] boolean value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Launcher),
++        uuid(277151c3-9e3e-42f6-91a4-5dfdeb232451)
++    ]
++    interface ILauncherStatics : IInspectable
++    {
++        HRESULT LaunchFileAsync([in] Windows.Storage.IStorageFile *file, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT LaunchFileWithOptionsAsync([in] Windows.Storage.IStorageFile *file, [in] Windows.System.LauncherOptions *options, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT LaunchUriAsync([in] Windows.Foundation.Uri *uri, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT LaunchUriWithOptionsAsync([in] Windows.Foundation.Uri *uri, [in] Windows.System.LauncherOptions *options, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Launcher),
++        uuid(59ba2fbb-24cb-4c02-a4c4-8294569d54f1)
++    ]
++    interface ILauncherStatics2 : IInspectable
++    {
++        HRESULT LaunchUriForResultsAsync([in] Windows.Foundation.Uri *uri, [in] Windows.System.LauncherOptions *options, [out, retval] Windows.Foundation.IAsyncOperation<Windows.System.LaunchUriResult *> **operation);
++        HRESULT LaunchUriForResultsWithDataAsync([in] Windows.Foundation.Uri *uri, [in] Windows.System.LauncherOptions *options, [in] Windows.Foundation.Collections.ValueSet *input_data, [out, retval] Windows.Foundation.IAsyncOperation<Windows.System.LaunchUriResult *> **operation);
++        HRESULT LaunchUriWithDataAsync([in] Windows.Foundation.Uri *uri, [in] Windows.System.LauncherOptions *options, [in] Windows.Foundation.Collections.ValueSet *input_data, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT QueryUriSupportAsync([in] Windows.Foundation.Uri *uri, [in] Windows.System.LaunchQuerySupportType launch_query_support_type, [out, retval] Windows.Foundation.IAsyncOperation<Windows.System.LaunchQuerySupportStatus> **operation);
++        HRESULT QueryUriSupportWithPackageFamilyNameAsync([in] Windows.Foundation.Uri *uri, [in] Windows.System.LaunchQuerySupportType launch_query_support_type, [in] HSTRING package_family_name, [out, retval] Windows.Foundation.IAsyncOperation<Windows.System.LaunchQuerySupportStatus> **operation);
++        HRESULT QueryFileSupportAsync([in] Windows.Storage.StorageFile *file, [out, retval] Windows.Foundation.IAsyncOperation<Windows.System.LaunchQuerySupportStatus> **operation);
++        HRESULT QueryFileSupportWithPackageFamilyNameAsync([in] Windows.Storage.StorageFile *file, [in] HSTRING package_family_name, [out, retval] Windows.Foundation.IAsyncOperation<Windows.System.LaunchQuerySupportStatus> **operation);
++        HRESULT FindUriSchemeHandlersAsync([in] HSTRING scheme, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.AppInfo *> *> **operation);
++        HRESULT FindUriSchemeHandlersWithLaunchUriTypeAsync([in] HSTRING scheme, [in] Windows.System.LaunchQuerySupportType launch_query_support_type, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.AppInfo *> *> **operation);
++        HRESULT FindFileHandlersAsync([in] HSTRING extension, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.ApplicationModel.AppInfo *> *> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Launcher),
++        uuid(234261a8-9db3-4683-aa42-dc6f51d33847)
++    ]
++    interface ILauncherStatics3 : IInspectable
++    {
++        HRESULT LaunchFolderAsync([in] Windows.Storage.IStorageFolder *folder, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT LaunchFolderWithOptionsAsync([in] Windows.Storage.IStorageFolder *folder, [in] Windows.System.FolderLauncherOptions *options, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.Launcher),
++        uuid(5b24ef84-d895-5fea-9153-1ac49aed9ba9)
++    ]
++    interface ILauncherStatics5 : IInspectable
++    {
++        HRESULT LaunchFolderPathAsync([in] HSTRING path, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT LaunchFolderPathWithOptionsAsync([in] HSTRING path, [in] Windows.System.FolderLauncherOptions *options, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT LaunchFolderPathForUserAsync([in] Windows.System.User *user, [in] HSTRING path, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++        HRESULT LaunchFolderPathWithOptionsForUserAsync([in] Windows.System.User *user, [in] HSTRING path, [in] Windows.System.FolderLauncherOptions *options, [out, retval] Windows.Foundation.IAsyncOperation<boolean> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.System.LaunchUriResult),
++        uuid(ec27a8df-f6d5-45ca-913a-70a40c5c8221)
++    ]
++    interface ILaunchUriResult : IInspectable
++    {
++        [propget] HRESULT Status([out, retval] Windows.System.LaunchUriStatus *value);
++        [propget] HRESULT Result([out, retval] Windows.Foundation.Collections.ValueSet **value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        activatable(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass FolderLauncherOptions
++    {
++        [default] interface Windows.System.IFolderLauncherOptions;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass LaunchUriResult
++    {
++        [default] interface Windows.System.ILaunchUriResult;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.System.ILauncherStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.System.ILauncherStatics2, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.System.ILauncherStatics3, Windows.Foundation.UniversalApiContract, 1.0),
++        static(Windows.System.ILauncherStatics5, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass Launcher
++    {
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        activatable(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass LauncherOptions
++    {
++        [default] interface Windows.System.ILauncherOptions;
++        interface Windows.System.ILauncherOptions2;
++        interface Windows.System.ILauncherOptions3;
++    }
++}
+diff --git a/dlls/windows.system.launcher/main.c b/dlls/windows.system.launcher/main.c
+new file mode 100644
+index 0000000..36df142
+--- /dev/null
++++ b/dlls/windows.system.launcher/main.c
+@@ -0,0 +1,52 @@
++/*
++ * WinRT Windows.System.Launcher
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "initguid.h"
++#include "private.h"
++#include "launcher_private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(launcher);
++
++extern IActivationFactory *launcher_factory;
++extern IActivationFactory *launcher_options_factory;
++extern IActivationFactory *folder_launcher_options_factory;
++
++HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
++{
++    FIXME( "clsid %s, riid %s, out %p stub!\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
++
++HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
++{
++    const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
++
++    TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
++
++    *factory = NULL;
++
++    if (!wcscmp( buffer, RuntimeClass_Windows_System_Launcher ))
++        IActivationFactory_QueryInterface( launcher_factory, &IID_IActivationFactory, (void **)factory );
++    if (!wcscmp( buffer, RuntimeClass_Windows_System_LauncherOptions ))
++        IActivationFactory_QueryInterface( launcher_options_factory, &IID_IActivationFactory, (void **)factory );
++    if (!wcscmp( buffer, RuntimeClass_Windows_System_FolderLauncherOptions ))
++        IActivationFactory_QueryInterface( folder_launcher_options_factory, &IID_IActivationFactory, (void **)factory );
++
++    if (*factory) return S_OK;
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
+diff --git a/dlls/windows.system.launcher/options.c b/dlls/windows.system.launcher/options.c
+new file mode 100644
+index 0000000..c4c4cb7
+--- /dev/null
++++ b/dlls/windows.system.launcher/options.c
+@@ -0,0 +1,577 @@
++/*
++ * WinRT Windows.System.LauncherOptions, FolderLauncherOptions
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "launcher_private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(launcher);
++
++struct launcher_options
++{
++    ILauncherOptions ILauncherOptions_iface;
++    ILauncherOptions2 ILauncherOptions2_iface;
++    ILauncherOptions3 ILauncherOptions3_iface;
++    LONG ref;
++
++    boolean treat_as_untrusted;
++    boolean display_application_picker;
++    HSTRING preferred_application_package_family_name;
++    HSTRING preferred_application_display_name;
++    IUriRuntimeClass *fallback_uri;
++    HSTRING content_type;
++    HSTRING target_application_package_family_name;
++    IInspectable *neighboring_files_query;
++    boolean ignore_app_uri_handlers;
++};
++
++static inline struct launcher_options *impl_from_ILauncherOptions( ILauncherOptions *iface )
++{
++    return CONTAINING_RECORD( iface, struct launcher_options, ILauncherOptions_iface );
++}
++
++static HRESULT WINAPI options_QueryInterface( ILauncherOptions *iface, REFIID iid, void **out )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_ILauncherOptions ))
++        *out = &impl->ILauncherOptions_iface;
++    else if (IsEqualGUID( iid, &IID_ILauncherOptions2 )) *out = &impl->ILauncherOptions2_iface;
++    else if (IsEqualGUID( iid, &IID_ILauncherOptions3 )) *out = &impl->ILauncherOptions3_iface;
++    if (!*out)
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        return E_NOINTERFACE;
++    }
++    InterlockedIncrement( &impl->ref );
++    return S_OK;
++}
++
++static ULONG WINAPI options_AddRef( ILauncherOptions *iface )
++{
++    return InterlockedIncrement( &impl_from_ILauncherOptions( iface )->ref );
++}
++
++static ULONG WINAPI options_Release( ILauncherOptions *iface )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        WindowsDeleteString( impl->preferred_application_package_family_name );
++        WindowsDeleteString( impl->preferred_application_display_name );
++        if (impl->fallback_uri) IUnknown_Release( (IUnknown *)impl->fallback_uri );
++        WindowsDeleteString( impl->content_type );
++        WindowsDeleteString( impl->target_application_package_family_name );
++        if (impl->neighboring_files_query) IUnknown_Release( (IUnknown *)impl->neighboring_files_query );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI options_GetIids( ILauncherOptions *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI options_GetRuntimeClassName( ILauncherOptions *iface, HSTRING *name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_System_LauncherOptions, wcslen( RuntimeClass_Windows_System_LauncherOptions ), name );
++}
++
++static HRESULT WINAPI options_GetTrustLevel( ILauncherOptions *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_TreatAsUntrusted( ILauncherOptions *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ILauncherOptions( iface )->treat_as_untrusted;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_TreatAsUntrusted( ILauncherOptions *iface, boolean value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_ILauncherOptions( iface )->treat_as_untrusted = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_DisplayApplicationPicker( ILauncherOptions *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ILauncherOptions( iface )->display_application_picker;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_DisplayApplicationPicker( ILauncherOptions *iface, boolean value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_ILauncherOptions( iface )->display_application_picker = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_UI( ILauncherOptions *iface, IInspectable **value )
++{
++    FIXME( "iface %p, value %p stub!\n", iface, value );
++    *value = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI options_get_PreferredApplicationPackageFamilyName( ILauncherOptions *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_ILauncherOptions( iface )->preferred_application_package_family_name, value );
++}
++
++static HRESULT WINAPI options_put_PreferredApplicationPackageFamilyName( ILauncherOptions *iface, HSTRING value )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions( iface );
++    HSTRING copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( impl->preferred_application_package_family_name );
++    impl->preferred_application_package_family_name = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_PreferredApplicationDisplayName( ILauncherOptions *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_ILauncherOptions( iface )->preferred_application_display_name, value );
++}
++
++static HRESULT WINAPI options_put_PreferredApplicationDisplayName( ILauncherOptions *iface, HSTRING value )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions( iface );
++    HSTRING copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( impl->preferred_application_display_name );
++    impl->preferred_application_display_name = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_FallbackUri( ILauncherOptions *iface, IUriRuntimeClass **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    if ((*value = impl_from_ILauncherOptions( iface )->fallback_uri)) IUnknown_AddRef( (IUnknown *)*value );
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_FallbackUri( ILauncherOptions *iface, IUriRuntimeClass *value )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (value) IUnknown_AddRef( (IUnknown *)value );
++    if (impl->fallback_uri) IUnknown_Release( (IUnknown *)impl->fallback_uri );
++    impl->fallback_uri = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_ContentType( ILauncherOptions *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_ILauncherOptions( iface )->content_type, value );
++}
++
++static HRESULT WINAPI options_put_ContentType( ILauncherOptions *iface, HSTRING value )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions( iface );
++    HSTRING copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( impl->content_type );
++    impl->content_type = copy;
++    return S_OK;
++}
++
++static const struct ILauncherOptionsVtbl options_vtbl =
++{
++    options_QueryInterface,
++    options_AddRef,
++    options_Release,
++    /* IInspectable methods */
++    options_GetIids,
++    options_GetRuntimeClassName,
++    options_GetTrustLevel,
++    /* ILauncherOptions methods */
++    options_get_TreatAsUntrusted,
++    options_put_TreatAsUntrusted,
++    options_get_DisplayApplicationPicker,
++    options_put_DisplayApplicationPicker,
++    options_get_UI,
++    options_get_PreferredApplicationPackageFamilyName,
++    options_put_PreferredApplicationPackageFamilyName,
++    options_get_PreferredApplicationDisplayName,
++    options_put_PreferredApplicationDisplayName,
++    options_get_FallbackUri,
++    options_put_FallbackUri,
++    options_get_ContentType,
++    options_put_ContentType,
++};
++
++DEFINE_IINSPECTABLE( options2, ILauncherOptions2, struct launcher_options, ILauncherOptions_iface )
++
++static HRESULT WINAPI options2_get_TargetApplicationPackageFamilyName( ILauncherOptions2 *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_ILauncherOptions2( iface )->target_application_package_family_name, value );
++}
++
++static HRESULT WINAPI options2_put_TargetApplicationPackageFamilyName( ILauncherOptions2 *iface, HSTRING value )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions2( iface );
++    HSTRING copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( impl->target_application_package_family_name );
++    impl->target_application_package_family_name = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI options2_get_NeighboringFilesQuery( ILauncherOptions2 *iface, IInspectable **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    if ((*value = impl_from_ILauncherOptions2( iface )->neighboring_files_query)) IUnknown_AddRef( (IUnknown *)*value );
++    return S_OK;
++}
++
++static HRESULT WINAPI options2_put_NeighboringFilesQuery( ILauncherOptions2 *iface, IInspectable *value )
++{
++    struct launcher_options *impl = impl_from_ILauncherOptions2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (value) IUnknown_AddRef( (IUnknown *)value );
++    if (impl->neighboring_files_query) IUnknown_Release( (IUnknown *)impl->neighboring_files_query );
++    impl->neighboring_files_query = value;
++    return S_OK;
++}
++
++static const struct ILauncherOptions2Vtbl options2_vtbl =
++{
++    options2_QueryInterface,
++    options2_AddRef,
++    options2_Release,
++    /* IInspectable methods */
++    options2_GetIids,
++    options2_GetRuntimeClassName,
++    options2_GetTrustLevel,
++    /* ILauncherOptions2 methods */
++    options2_get_TargetApplicationPackageFamilyName,
++    options2_put_TargetApplicationPackageFamilyName,
++    options2_get_NeighboringFilesQuery,
++    options2_put_NeighboringFilesQuery,
++};
++
++DEFINE_IINSPECTABLE( options3, ILauncherOptions3, struct launcher_options, ILauncherOptions_iface )
++
++static HRESULT WINAPI options3_get_IgnoreAppUriHandlers( ILauncherOptions3 *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_ILauncherOptions3( iface )->ignore_app_uri_handlers;
++    return S_OK;
++}
++
++static HRESULT WINAPI options3_put_IgnoreAppUriHandlers( ILauncherOptions3 *iface, boolean value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_ILauncherOptions3( iface )->ignore_app_uri_handlers = value;
++    return S_OK;
++}
++
++static const struct ILauncherOptions3Vtbl options3_vtbl =
++{
++    options3_QueryInterface,
++    options3_AddRef,
++    options3_Release,
++    /* IInspectable methods */
++    options3_GetIids,
++    options3_GetRuntimeClassName,
++    options3_GetTrustLevel,
++    /* ILauncherOptions3 methods */
++    options3_get_IgnoreAppUriHandlers,
++    options3_put_IgnoreAppUriHandlers,
++};
++
++static HRESULT WINAPI options_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IActivationFactory ))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static HRESULT WINAPI options_factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    struct launcher_options *impl;
++
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    *instance = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->ILauncherOptions_iface.lpVtbl = &options_vtbl;
++    impl->ILauncherOptions2_iface.lpVtbl = &options2_vtbl;
++    impl->ILauncherOptions3_iface.lpVtbl = &options3_vtbl;
++    impl->ref = 1;
++    *instance = (IInspectable *)&impl->ILauncherOptions_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static ULONG WINAPI options_factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI options_factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI options_factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_System_LauncherOptions, wcslen( RuntimeClass_Windows_System_LauncherOptions ), name );
++}
++
++static HRESULT WINAPI options_factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static const struct IActivationFactoryVtbl options_factory_vtbl =
++{
++    options_factory_QueryInterface,
++    options_factory_AddRef,
++    options_factory_Release,
++    /* IInspectable methods */
++    options_factory_GetIids,
++    options_factory_GetRuntimeClassName,
++    options_factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    options_factory_ActivateInstance,
++};
++
++static IActivationFactory options_factory = {&options_factory_vtbl};
++
++IActivationFactory *launcher_options_factory = &options_factory;
++
++struct folder_options
++{
++    IFolderLauncherOptions IFolderLauncherOptions_iface;
++    IVector_IStorageItem *items;
++    LONG ref;
++};
++
++static inline struct folder_options *impl_from_IFolderLauncherOptions( IFolderLauncherOptions *iface )
++{
++    return CONTAINING_RECORD( iface, struct folder_options, IFolderLauncherOptions_iface );
++}
++
++static HRESULT WINAPI folder_options_QueryInterface( IFolderLauncherOptions *iface, REFIID iid, void **out )
++{
++    struct folder_options *impl = impl_from_IFolderLauncherOptions( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IFolderLauncherOptions ))
++        *out = &impl->IFolderLauncherOptions_iface;
++    if (!*out)
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        return E_NOINTERFACE;
++    }
++    InterlockedIncrement( &impl->ref );
++    return S_OK;
++}
++
++static ULONG WINAPI folder_options_AddRef( IFolderLauncherOptions *iface )
++{
++    return InterlockedIncrement( &impl_from_IFolderLauncherOptions( iface )->ref );
++}
++
++static ULONG WINAPI folder_options_Release( IFolderLauncherOptions *iface )
++{
++    struct folder_options *impl = impl_from_IFolderLauncherOptions( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        if (impl->items) IVector_IStorageItem_Release( impl->items );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI folder_options_GetIids( IFolderLauncherOptions *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI folder_options_GetRuntimeClassName( IFolderLauncherOptions *iface, HSTRING *name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_System_FolderLauncherOptions, wcslen( RuntimeClass_Windows_System_FolderLauncherOptions ), name );
++}
++
++static HRESULT WINAPI folder_options_GetTrustLevel( IFolderLauncherOptions *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI folder_options_get_ItemsToSelect( IFolderLauncherOptions *iface, IVector_IStorageItem **value )
++{
++    struct folder_options *impl = impl_from_IFolderLauncherOptions( iface );
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVector_IStorageItem, .view = &IID_IVectorView_IStorageItem,
++        .iterable = &IID_IIterable_IStorageItem, .iterator = &IID_IIterator_IStorageItem,
++    };
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!impl->items && FAILED(hr = vector_create( &iids, (void **)&impl->items ))) return hr;
++    IVector_IStorageItem_AddRef( (*value = impl->items) );
++    return S_OK;
++}
++
++static const struct IFolderLauncherOptionsVtbl folder_options_vtbl =
++{
++    folder_options_QueryInterface,
++    folder_options_AddRef,
++    folder_options_Release,
++    /* IInspectable methods */
++    folder_options_GetIids,
++    folder_options_GetRuntimeClassName,
++    folder_options_GetTrustLevel,
++    /* IFolderLauncherOptions methods */
++    folder_options_get_ItemsToSelect,
++};
++
++static HRESULT WINAPI folder_options_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IActivationFactory ))
++    {
++        *out = iface;
++        return S_OK;
++    }
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static HRESULT WINAPI folder_options_factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    struct folder_options *impl;
++
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    *instance = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IFolderLauncherOptions_iface.lpVtbl = &folder_options_vtbl;
++    impl->ref = 1;
++    *instance = (IInspectable *)&impl->IFolderLauncherOptions_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI folder_options_factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static ULONG WINAPI folder_options_factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI folder_options_factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI folder_options_factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *name )
++{
++    return WindowsCreateString( RuntimeClass_Windows_System_FolderLauncherOptions, wcslen( RuntimeClass_Windows_System_FolderLauncherOptions ), name );
++}
++
++static HRESULT WINAPI folder_options_factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *level )
++{
++    *level = BaseTrust;
++    return S_OK;
++}
++
++static const struct IActivationFactoryVtbl folder_options_factory_vtbl =
++{
++    folder_options_factory_QueryInterface,
++    folder_options_factory_AddRef,
++    folder_options_factory_Release,
++    /* IInspectable methods */
++    folder_options_factory_GetIids,
++    folder_options_factory_GetRuntimeClassName,
++    folder_options_factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    folder_options_factory_ActivateInstance,
++};
++
++static IActivationFactory folder_options_factory = {&folder_options_factory_vtbl};
++
++IActivationFactory *folder_launcher_options_factory = &folder_options_factory;
+diff --git a/dlls/windows.system.launcher/windows.system.launcher.spec b/dlls/windows.system.launcher/windows.system.launcher.spec
+new file mode 100644
+index 0000000..31a5eaf
+--- /dev/null
++++ b/dlls/windows.system.launcher/windows.system.launcher.spec
+@@ -0,0 +1,3 @@
++@ stdcall -private DllGetActivationFactory(ptr ptr)
++@ stdcall -private DllCanUnloadNow()
++@ stdcall -private DllGetClassObject(ptr ptr ptr)
