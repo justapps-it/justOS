@@ -1,0 +1,122 @@
+# Well known Windows programs, group 8: installed by their own installers with no
+# questions, opened from their shortcuts, photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download retroarchsetup.exe winget:Libretro.RetroArch
+# download ppssppsetup.exe winget:PPSSPPTeam.PPSSPP
+# download playnitesetup.exe winget:Playnite.Playnite
+# download tabbysetup.exe winget:Eugeny.Tabby
+# download weztermsetup.exe winget:wez.wezterm
+# download zedsetup.exe winget:Zed.Zed
+# download openshotsetup.exe winget:OpenShot.OpenShot
+# download kdenlivesetup.exe winget:KDE.Kdenlive
+# download scribussetup.exe winget:Scribus.Scribus
+# download gitextensionssetup.msi winget:GitExtensionsTeam.GitExtensions
+# download forksetup.exe winget:Fork.Fork
+# download typorasetup.exe winget:Typora.Typora
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh retroarch retroarchsetup.exe /S
+until 760 retroarch-opened
+wait 45
+shot retroarch1
+wait 40
+shot retroarch2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/retroarch.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh ppsspp ppssppsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 ppsspp-opened
+wait 45
+shot ppsspp1
+wait 40
+shot ppsspp2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/ppsspp.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh playnite playnitesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 playnite-opened
+wait 60
+shot playnite1
+wait 40
+shot playnite2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/playnite.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh tabby tabbysetup.exe /S
+until 760 tabby-opened
+wait 50
+shot tabby1
+wait 40
+shot tabby2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/tabby.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh wezterm weztermsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 wezterm-opened
+wait 45
+shot wezterm1
+wait 40
+shot wezterm2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/wezterm.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh zed zedsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 zed-opened
+wait 60
+shot zed1
+wait 40
+shot zed2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/zed.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh openshot openshotsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 openshot-opened
+wait 60
+shot openshot1
+wait 40
+shot openshot2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/openshot.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh kdenlive kdenlivesetup.exe /S
+until 760 kdenlive-opened
+wait 60
+shot kdenlive1
+wait 40
+shot kdenlive2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/kdenlive.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh scribus scribussetup.exe /S
+until 760 scribus-opened
+wait 60
+shot scribus1
+wait 40
+shot scribus2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/scribus.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh gitextensions gitextensionssetup.msi
+until 760 gitextensions-opened
+wait 45
+shot gitextensions1
+wait 40
+shot gitextensions2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/gitextensions.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh fork forksetup.exe --silent
+until 760 fork-opened
+wait 50
+shot fork1
+wait 40
+shot fork2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/fork.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh typora typorasetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 typora-opened
+wait 45
+shot typora1
+wait 40
+shot typora2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/typora.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20
