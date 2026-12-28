@@ -934,6 +934,250 @@
       "platform": "linux"
     },
     {
+      "id": "smplayer",
+      "name": "SMPlayer",
+      "category": "Multimedia",
+      "developer": "Ricardo Villalba",
+      "license": "GPL-2.0",
+      "about": "Riproduce video di ogni formato.",
+      "details": "SMPlayer riproduce film e musica senza altri codec, ricorda dove si era arrivati in ogni file e ha sottotitoli, filtri e playlist. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#3A6EA5",
+      "tags": [
+        "video",
+        "film",
+        "lettore",
+        "sottotitoli",
+        "mpv"
+      ],
+      "deb": "smplayer",
+      "desktop": "smplayer.desktop",
+      "size": "circa 270 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "kid3",
+      "name": "Kid3",
+      "category": "Multimedia",
+      "developer": "Urs Fleisch",
+      "license": "GPL-2.0",
+      "about": "Corregge titoli e copertine della musica.",
+      "details": "Kid3 modifica i dati dei file MP3, FLAC, Ogg e altri, anche molti insieme, e li prende da archivi in rete. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#1D99F3",
+      "tags": [
+        "mp3",
+        "musica",
+        "tag",
+        "copertine",
+        "mp3tag"
+      ],
+      "deb": "kid3-qt",
+      "desktop": "org.kde.kid3-qt.desktop",
+      "size": "circa 210 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "codeblocks",
+      "name": "Code::Blocks",
+      "category": "Sviluppatori",
+      "developer": "The Code::Blocks Team",
+      "license": "GPL-3.0",
+      "about": "Per programmare in C e C++.",
+      "details": "Code::Blocks scrive, compila e corregge programmi in C, C++ e Fortran, con progetti, schede e debugger. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#D9534F",
+      "tags": [
+        "c",
+        "c++",
+        "ide",
+        "programmare",
+        "compilatore"
+      ],
+      "deb": "codeblocks",
+      "desktop": "codeblocks.desktop",
+      "size": "circa 110 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "texstudio",
+      "name": "TeXstudio",
+      "category": "Ufficio",
+      "developer": "The TeXstudio Team",
+      "license": "GPL-2.0",
+      "about": "Scrive documenti in LaTeX.",
+      "details": "TeXstudio completa i comandi di LaTeX, controlla ortografia e riferimenti e mostra il PDF accanto al testo. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#5B2D8E",
+      "tags": [
+        "latex",
+        "tex",
+        "tesi",
+        "formule"
+      ],
+      "deb": "texstudio",
+      "desktop": "texstudio.desktop",
+      "size": "circa 250 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "ghostwriter",
+      "name": "ghostwriter",
+      "category": "Ufficio",
+      "developer": "KDE",
+      "license": "GPL-3.0",
+      "about": "Scrive in Markdown senza distrazioni.",
+      "details": "ghostwriter ha una finestra pulita per scrivere, con l'anteprima accanto, la struttura del testo e l'esportazione in altri formati. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#3B4252",
+      "tags": [
+        "markdown",
+        "scrivere",
+        "note",
+        "testo"
+      ],
+      "deb": "ghostwriter",
+      "desktop": "org.kde.ghostwriter.desktop",
+      "size": "circa 430 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "sigil",
+      "name": "Sigil",
+      "category": "Ufficio",
+      "developer": "Kevin Hendricks, Doug Massay",
+      "license": "GPL-3.0",
+      "about": "Crea e corregge libri EPUB.",
+      "details": "Sigil apre gli EPUB e ne modifica testo, stili, indice e copertina, con l'anteprima e il controllo degli errori. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#2E7D32",
+      "tags": [
+        "epub",
+        "ebook",
+        "libri",
+        "editor"
+      ],
+      "deb": "sigil",
+      "desktop": "sigil.desktop",
+      "size": "circa 420 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "homebank",
+      "name": "HomeBank",
+      "category": "Ufficio",
+      "developer": "Maxime Doyen",
+      "license": "GPL-2.0",
+      "about": "Tiene i conti di casa.",
+      "details": "HomeBank registra entrate e uscite, importa i movimenti della banca e mostra con i grafici dove vanno i soldi. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#4E9A06",
+      "tags": [
+        "soldi",
+        "conti",
+        "budget",
+        "spese",
+        "banca"
+      ],
+      "deb": "homebank",
+      "desktop": "homebank.desktop",
+      "size": "circa 40 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "gramps",
+      "name": "Gramps",
+      "category": "Ufficio",
+      "developer": "The Gramps Project",
+      "license": "GPL-2.0",
+      "about": "Costruisce l'albero genealogico.",
+      "details": "Gramps raccoglie persone, famiglie, luoghi e fonti della ricerca genealogica e ne fa alberi, grafici e libri. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#7B9E3E",
+      "tags": [
+        "genealogia",
+        "famiglia",
+        "albero",
+        "antenati"
+      ],
+      "deb": "gramps",
+      "desktop": "org.gramps_project.Gramps.desktop",
+      "size": "circa 100 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "qalculate",
+      "name": "Qalculate!",
+      "category": "Strumenti",
+      "developer": "Hanna Knutsson",
+      "license": "GPL-2.0",
+      "about": "Calcolatrice che capisce unità e valute.",
+      "details": "Qalculate! calcola frasi come \"5 km in miglia\" o equazioni, con unità di misura, valute, costanti e grafici. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#2A7FBF",
+      "tags": [
+        "calcolatrice",
+        "unità",
+        "valute",
+        "matematica"
+      ],
+      "deb": "qalculate-gtk",
+      "desktop": "qalculate-gtk.desktop",
+      "size": "circa 75 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "avogadro",
+      "name": "Avogadro",
+      "category": "Strumenti",
+      "developer": "Open Chemistry",
+      "license": "BSD-3-Clause",
+      "about": "Disegna molecole in tre dimensioni.",
+      "details": "Avogadro costruisce molecole, ne ottimizza la forma e le mostra in 3D, per la chimica e la biologia. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#7A3E9D",
+      "tags": [
+        "chimica",
+        "molecole",
+        "3d",
+        "scienza"
+      ],
+      "deb": "avogadro",
+      "desktop": "org.openchemistry.Avogadro2.desktop",
+      "size": "circa 100 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "supertuxkart",
+      "name": "SuperTuxKart",
+      "category": "Giochi",
+      "developer": "The SuperTuxKart Team",
+      "license": "GPL-3.0",
+      "about": "Corse di kart con Tux e gli altri.",
+      "details": "SuperTuxKart ha piste, armi e personaggi del software libero: si corre da soli, in due sullo stesso schermo o in rete. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#1E88C9",
+      "tags": [
+        "corse",
+        "kart",
+        "gioco",
+        "mario kart"
+      ],
+      "deb": "supertuxkart",
+      "desktop": "supertuxkart.desktop",
+      "size": "circa 780 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "wesnoth",
+      "name": "Wesnoth",
+      "category": "Giochi",
+      "developer": "The Battle for Wesnoth Project",
+      "license": "GPL-2.0",
+      "about": "Strategia a turni in un mondo fantasy.",
+      "details": "The Battle for Wesnoth ha molte campagne, un editor di mappe e partite in rete contro altri giocatori. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#8B1A1A",
+      "tags": [
+        "strategia",
+        "turni",
+        "fantasy",
+        "gioco"
+      ],
+      "deb": "wesnoth",
+      "desktop": "org.wesnoth.Wesnoth-1.18.desktop",
+      "size": "circa 290 MB",
+      "platform": "linux"
+    },
+    {
       "id": "ristretto",
       "name": "Ristretto",
       "category": "Multimedia",
