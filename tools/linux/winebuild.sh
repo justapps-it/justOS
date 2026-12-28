@@ -132,6 +132,10 @@ if [ ! -d "$BUILT" ]; then
         { echo "winebuild: the build failed, see $LOG; its errors:" >&2
           grep -a -A4 "error:\|undefined reference\|Error [0-9]" "$LOG" | head -80 >&2
           tail -15 "$LOG" >&2; exit 1; }
+    # A WinRT library registers the classes its classes.idl names, if it also
+    # imports what defines them: without, programs do not find them.
+    empty=$(cd "$BUILD" && find dlls -name classes_r.res -path '*x86_64*' -exec grep -aL DllPath {} +)
+    [ -z "$empty" ] || { echo "winebuild: these register no classes: $empty" >&2; exit 1; }
     ! command -v ccache > /dev/null || ccache -s | sed 's/^/winebuild: ccache: /' | head -6
     # What is kept: Wine's own files, the Unix ones without their symbols.
     rm -rf "$BUILT.part/usr/share/man" "$BUILT.part/usr/share/applications" "$BUILT.part/usr/include" \
