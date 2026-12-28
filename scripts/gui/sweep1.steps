@@ -1,0 +1,122 @@
+# Well known Windows programs, for work: each installed by its own
+# installer with no questions, opened from its shortcut, photographed.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download githubsetup.exe winget:GitHub.GitHubDesktop
+# download postmansetup.exe winget:Postman.Postman
+# download sumatrasetup.exe winget:SumatraPDF.SumatraPDF
+# download foxitsetup.exe winget:Foxit.FoxitReader
+# download bitwardensetup.exe winget:Bitwarden.Bitwarden
+# download signalsetup.exe winget:OpenWhisperSystems.Signal
+# download teamviewersetup.exe winget:TeamViewer.TeamViewer
+# download zoterosetup.exe winget:DigitalScholar.Zotero
+# download onlyofficesetup.exe winget:ONLYOFFICE.DesktopEditors
+# download ankisetup.exe winget:Anki.Anki
+# download todoistsetup.exe winget:Doist.Todoist
+# download evernotesetup.exe winget:evernote.evernote
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh github githubsetup.exe --silent
+until 760 github-opened
+wait 45
+shot github1
+wait 45
+shot github2
+serial ./sh -c "grep -v 'fixme:' /home/github.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh postman postmansetup.exe --silent
+until 760 postman-opened
+wait 45
+shot postman1
+wait 45
+shot postman2
+serial ./sh -c "grep -v 'fixme:' /home/postman.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh sumatra sumatrasetup.exe -install -s
+until 760 sumatra-opened
+wait 45
+shot sumatra1
+wait 45
+shot sumatra2
+serial ./sh -c "grep -v 'fixme:' /home/sumatra.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh foxit foxitsetup.exe /VERYSILENT /NORESTART
+until 760 foxit-opened
+wait 45
+shot foxit1
+wait 45
+shot foxit2
+serial ./sh -c "grep -v 'fixme:' /home/foxit.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh bitwarden bitwardensetup.exe /S
+until 760 bitwarden-opened
+wait 45
+shot bitwarden1
+wait 45
+shot bitwarden2
+serial ./sh -c "grep -v 'fixme:' /home/bitwarden.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh signal signalsetup.exe /S
+until 760 signal-opened
+wait 45
+shot signal1
+wait 45
+shot signal2
+serial ./sh -c "grep -v 'fixme:' /home/signal.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh teamviewer teamviewersetup.exe /S
+until 760 teamviewer-opened
+wait 45
+shot teamviewer1
+wait 45
+shot teamviewer2
+serial ./sh -c "grep -v 'fixme:' /home/teamviewer.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
+until 760 zotero-opened
+wait 45
+shot zotero1
+wait 45
+shot zotero2
+serial ./sh -c "grep -v 'fixme:' /home/zotero.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh onlyoffice onlyofficesetup.exe /VERYSILENT /NORESTART
+until 760 onlyoffice-opened
+wait 45
+shot onlyoffice1
+wait 45
+shot onlyoffice2
+serial ./sh -c "grep -v 'fixme:' /home/onlyoffice.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh anki ankisetup.exe /S
+until 760 anki-opened
+wait 45
+shot anki1
+wait 45
+shot anki2
+serial ./sh -c "grep -v 'fixme:' /home/anki.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh todoist todoistsetup.exe /S
+until 760 todoist-opened
+wait 45
+shot todoist1
+wait 45
+shot todoist2
+serial ./sh -c "grep -v 'fixme:' /home/todoist.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh evernote evernotesetup.exe /S
+until 760 evernote-opened
+wait 45
+shot evernote1
+wait 45
+shot evernote2
+serial ./sh -c "grep -v 'fixme:' /home/evernote.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20
