@@ -25,7 +25,11 @@ links > /home/links.after
 comm -13 /home/links.before /home/links.after > /home/links.new
 cat /home/links.new
 # Not its uninstaller, manuals or updater; the Start menu's before the desktop's.
-link=$(grep -v -i -E 'uninst|help|manual|readme|website|update|licen|release|config|repair|safe mode|disinst|recovery' /home/links.new | grep -i 'start menu' | head -n 1)
+others='uninst|help|manual|documentation|handbook|readme|website|on the web|update|licen|release|config|repair|safe mode|disinst|recovery|viewer|changelog|faq'
+menu=$(grep -v -i -E "$others" /home/links.new | grep -i 'start menu')
+# The one with the program's own name, if there is.
+link=$(printf '%s\n' "$menu" | grep -i "$name[^/]*[.]lnk\$" | head -n 1)
+[ -n "$link" ] || link=$(printf '%s\n' "$menu" | head -n 1)
 [ -n "$link" ] || link=$(grep -v -i uninst /home/links.new | head -n 1)
 if [ -z "$link" ]; then
     echo "$name-opened nothing"
