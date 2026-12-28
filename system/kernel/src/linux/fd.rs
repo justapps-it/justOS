@@ -441,6 +441,9 @@ fn virtual_dir(text: &str) -> Option<Vec<(String, bool)>> {
     if let Some(v) = super::v4l2::sys_dir(text) {
         return Some(v);
     }
+    if let Some(v) = super::netdev::sys_dir(text) {
+        return Some(v);
+    }
     let mut v = entries(&[".", ".."], true);
     if text.trim_end_matches('/') == "/proc" {
         // The processes the caller can see, and the links to itself.
@@ -748,6 +751,8 @@ fn virtual_file(text: &str) -> Option<Kind> {
         // The network as /proc/net shows it: the IPv4 routes, no IPv6 route
         // and an empty neighbour table (Wine's nsiproxy reads all three).
         "/proc/net/route" => data(super::netlink::proc_route()),
+        "/proc/net/dev" => data(super::netdev::proc_dev()),
+        t if t.starts_with("/sys/class/net/") => super::netdev::sys_file(t).and_then(data),
         "/proc/net/ipv6_route" => data(String::new()),
         "/proc/net/arp" => data(String::from("IP address       HW type     Flags       HW address            Mask     Device\n")),
         "/proc/mounts" | "/etc/mtab" => proc_file(task::current_pid(), "mounts").and_then(data),
@@ -2081,6 +2086,7 @@ pub fn sys_ioctl(fd: i32, req: u64, arg: u64) -> i64 {
             Kind::Nouveau(f) => super::nouveau::ioctl(f, req, arg),
             Kind::DmaBuf(_) => super::drm::dmabuf_ioctl(req, arg),
             Kind::Video(v) => super::v4l2::ioctl(v, req, arg, d.nonblocking()),
+            Kind::Socket(_) | Kind::Unix(_) | Kind::Netlink(_) => super::netdev::ioctl(req, arg).unwrap_or(-err::ENOTTY),
             _ => -err::ENOTTY,
         },
     }

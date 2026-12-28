@@ -197,7 +197,7 @@ fn attr(v: &mut Vec<u8>, ty: u16, data: &[u8]) {
 }
 
 /// The interfaces: (index, name, hardware address, configuration).
-fn interfaces() -> Vec<(u32, String, Option<[u8; 6]>, Option<crate::net::Config>)> {
+pub(super) fn interfaces() -> Vec<(u32, String, Option<[u8; 6]>, Option<crate::net::Config>)> {
     let mut v = alloc::vec![(1, String::from("lo"), None, None)];
     for (i, (mac, config)) in crate::net::interfaces().into_iter().enumerate() {
         v.push((i as u32 + 2, alloc::format!("eth{i}"), Some(mac), config));

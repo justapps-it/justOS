@@ -36,6 +36,7 @@ mod inotify;
 mod itimer;
 mod locks;
 pub mod mm;
+mod netdev;
 mod netlink;
 pub mod nouveau;
 pub mod ns;
