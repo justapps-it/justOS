@@ -1,0 +1,83 @@
+# The programs that showed no window in sweep4, without TeamViewer before
+# them; then TeamViewer, and WinSCP once more. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download evernotesetup.exe winget:Evernote.Evernote
+# download foxitsetup.exe winget:Foxit.FoxitReader
+# download gogsetup.exe winget:GOG.Galaxy
+# download zoterosetup.exe winget:DigitalScholar.Zotero
+# download winscpsetup.exe winget:WinSCP.WinSCP
+# download teamviewersetup.exe winget:TeamViewer.TeamViewer
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh evernote evernotesetup.exe /S
+until 760 evernote-opened
+wait 60
+shot evernote1
+wait 90
+shot evernote2
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh foxit foxitsetup.exe /quiet
+until 760 foxit-opened
+wait 60
+shot foxit1
+wait 90
+shot foxit2
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
+until 760 gog-opened
+wait 60
+shot gog1
+wait 90
+shot gog2
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
+until 760 zotero-opened
+wait 60
+shot zotero1
+wait 90
+shot zotero2
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh winscp winscpsetup.exe /VERYSILENT /ALLUSERS /NORESTART
+until 760 winscp-opened
+wait 60
+shot winscp1
+wait 90
+shot winscp2
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh teamviewer teamviewersetup.exe /S
+until 760 teamviewer-opened
+wait 60
+shot teamviewer1
+wait 90
+shot teamviewer2
+serial cd sys:/usr/lib/wine
+serial ./wine64 tasklist
+wait 10
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 3; ./wine64 'C:\Program Files (x86)\WinSCP\WinSCP.exe' > /home/w2.log 2>&1 & sleep 90; ./wine64 tasklist; ps | grep -c wine"
+wait 100
+shot winscp-after
+serial shutdown
+wait 5
