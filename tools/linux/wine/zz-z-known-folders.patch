@@ -1,0 +1,38 @@
+zz-z-known-folders
+
+SHGetKnownFolderPath takes the flags about the folders of packages instead of
+failing: nothing is redirected here, the folder is the same either way. Apple
+Music asks for its own with KF_FLAG_NO_PACKAGE_REDIRECTION and uses what it
+gets without looking.
+
+diff --git a/dlls/shell32/shellpath.c b/dlls/shell32/shellpath.c
+index a10f12f..2b37a5d 100644
+--- a/dlls/shell32/shellpath.c
++++ b/dlls/shell32/shellpath.c
+@@ -3615,6 +3615,10 @@ HRESULT WINAPI SHGetKnownFolderPath(REFKNOWNFOLDERID rfid, DWORD flags, HANDLE t
+     if (folder < 0)
+         return HRESULT_FROM_WIN32( ERROR_FILE_NOT_FOUND );
+ 
++    /* the folders of a package are never redirected here: they are the same either way */
++    flags &= ~(KF_FLAG_NO_PACKAGE_REDIRECTION | KF_FLAG_FORCE_PACKAGE_REDIRECTION |
++               KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET | KF_FLAG_FORCE_APP_DATA_REDIRECTION);
++
+     if (flags & ~(KF_FLAG_CREATE|KF_FLAG_SIMPLE_IDLIST|KF_FLAG_DONT_UNEXPAND|
+         KF_FLAG_DONT_VERIFY|KF_FLAG_NO_ALIAS|KF_FLAG_INIT|KF_FLAG_DEFAULT_PATH|KF_FLAG_NOT_PARENT_RELATIVE))
+     {
+diff --git a/include/shlobj.h b/include/shlobj.h
+index a217604..a9dd588 100644
+--- a/include/shlobj.h
++++ b/include/shlobj.h
+@@ -62,6 +62,11 @@ typedef enum
+     KF_FLAG_DONT_VERIFY                 = 0x00004000,
+     KF_FLAG_CREATE                      = 0x00008000,
+     KF_FLAG_NO_APPCONTAINER_REDIRECTION = 0x00010000,
++    KF_FLAG_NO_PACKAGE_REDIRECTION      = 0x00010000,
++    KF_FLAG_FORCE_PACKAGE_REDIRECTION   = 0x00020000,
++    KF_FLAG_FORCE_APPCONTAINER_REDIRECTION = 0x00020000,
++    KF_FLAG_RETURN_FILTER_REDIRECTION_TARGET = 0x00040000,
++    KF_FLAG_FORCE_APP_DATA_REDIRECTION  = 0x00080000,
+     KF_FLAG_ALIAS_ONLY                  = 0x80000000
+ } KNOWN_FOLDER_FLAG;
+ 

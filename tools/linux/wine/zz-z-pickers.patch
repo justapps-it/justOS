@@ -1,0 +1,2429 @@
+zz-z-pickers
+
+windows.storage.pickers.dll: FileOpenPicker, FileSavePicker and FolderPicker,
+the "Open" and "Save" of programs with WinUI, over the dialogs of comdlg32.
+The dialog runs in a thread of its own; the operations of windows.storage can
+now end later than they are made.
+
+diff --git a/configure b/configure
+index ff462ee..b1dd5fc 100755
+--- a/configure
++++ b/configure
+@@ -1608,6 +1608,7 @@ enable_windows_perception_stub
+ enable_windows_security_authentication_onlineid
+ enable_windows_security_credentials_ui_userconsentverifier
+ enable_windows_storage_applicationdata
++enable_windows_storage_pickers
+ enable_windows_storage
+ enable_windows_system_profile_systemid
+ enable_windows_system_profile_systemmanufacturers
+@@ -22972,6 +22973,7 @@ wine_fn_config_makefile dlls/windows.security.credentials.ui.userconsentverifier
+ wine_fn_config_makefile dlls/windows.security.credentials.ui.userconsentverifier/tests enable_tests
+ wine_fn_config_makefile dlls/windows.storage.applicationdata enable_windows_storage_applicationdata
+ wine_fn_config_makefile dlls/windows.storage.applicationdata/tests enable_tests
++wine_fn_config_makefile dlls/windows.storage.pickers enable_windows_storage_pickers
+ wine_fn_config_makefile dlls/windows.storage enable_windows_storage
+ wine_fn_config_makefile dlls/windows.storage/tests enable_tests
+ wine_fn_config_makefile dlls/windows.system.launcher enable_windows_system_launcher
+diff --git a/configure.ac b/configure.ac
+index 24b5be8..d73e530 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3322,6 +3322,7 @@ WINE_CONFIG_MAKEFILE(dlls/windows.security.credentials.ui.userconsentverifier)
+ WINE_CONFIG_MAKEFILE(dlls/windows.security.credentials.ui.userconsentverifier/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage.applicationdata)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage.applicationdata/tests)
++WINE_CONFIG_MAKEFILE(dlls/windows.storage.pickers)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage)
+ WINE_CONFIG_MAKEFILE(dlls/windows.storage/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.system.launcher)
+diff --git a/dlls/windows.storage.pickers/Makefile.in b/dlls/windows.storage.pickers/Makefile.in
+new file mode 100644
+index 0000000..7b0f4a2
+--- /dev/null
++++ b/dlls/windows.storage.pickers/Makefile.in
+@@ -0,0 +1,14 @@
++MODULE    = windows.storage.pickers.dll
++IMPORTS   = shell32 shlwapi user32 ole32 combase kernelbase
++PARENTSRC = ../windows.storage
++
++SOURCES = \
++	async_private.idl \
++	classes.idl \
++	completed.c \
++	main.c \
++	picker.c \
++	pickers_private.idl \
++	types.c \
++	vector.c \
++	vector_hstring.c
+diff --git a/dlls/windows.storage.pickers/classes.idl b/dlls/windows.storage.pickers/classes.idl
+new file mode 100644
+index 0000000..35f26bf
+--- /dev/null
++++ b/dlls/windows.storage.pickers/classes.idl
+@@ -0,0 +1,33 @@
++/*
++ * Runtime Classes for windows.storage.pickers.dll
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep register
++#pragma winrt ns_prefix
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.storage.idl";
++
++namespace Windows.Storage.Pickers {
++    runtimeclass FileOpenPicker;
++    runtimeclass FileSavePicker;
++    runtimeclass FolderPicker;
++}
+diff --git a/dlls/windows.storage.pickers/main.c b/dlls/windows.storage.pickers/main.c
+new file mode 100644
+index 0000000..337f52e
+--- /dev/null
++++ b/dlls/windows.storage.pickers/main.c
+@@ -0,0 +1,138 @@
++/*
++ * WinRT Windows.Storage.Pickers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "initguid.h"
++#include "pickers.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(pickers);
++
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IFileOpenPickerStatics2 IFileOpenPickerStatics2_iface; /* the ones of the others have the same methods */
++    const WCHAR *name;
++    enum picker_type type;
++    const GUID *statics;
++};
++
++static inline struct factory *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, impl->statics ))
++        *out = &impl->IFileOpenPickerStatics2_iface;
++    else
++    {
++        FIXME( "%s of %s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ), debugstr_w( impl->name ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++DEFINE_INSPECTABLE_REST( factory, IActivationFactory, impl_from_IActivationFactory( iface )->name )
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    return picker_create( impl_from_IActivationFactory( iface )->type, (void **)instance );
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( statics, IFileOpenPickerStatics2, struct factory, IActivationFactory_iface )
++
++static HRESULT WINAPI statics_CreateForUser( IFileOpenPickerStatics2 *iface, __x_ABI_CWindows_CSystem_CIUser *user, IFileOpenPicker **result )
++{
++    TRACE( "iface %p, user %p, result %p.\n", iface, user, result );
++    return picker_create( impl_from_IFileOpenPickerStatics2( iface )->type, (void **)result );
++}
++
++static const struct IFileOpenPickerStatics2Vtbl statics_vtbl =
++{
++    statics_QueryInterface,
++    statics_AddRef,
++    statics_Release,
++    /* IInspectable methods */
++    statics_GetIids,
++    statics_GetRuntimeClassName,
++    statics_GetTrustLevel,
++    /* IFileOpenPickerStatics2 methods */
++    statics_CreateForUser,
++};
++
++static struct factory factories[] =
++{
++    {{&factory_vtbl}, {&statics_vtbl}, RuntimeClass_Windows_Storage_Pickers_FileOpenPicker, PICKER_OPEN, &IID_IFileOpenPickerStatics2},
++    {{&factory_vtbl}, {&statics_vtbl}, RuntimeClass_Windows_Storage_Pickers_FileSavePicker, PICKER_SAVE, &IID_IFileSavePickerStatics},
++    {{&factory_vtbl}, {&statics_vtbl}, RuntimeClass_Windows_Storage_Pickers_FolderPicker, PICKER_FOLDER, &IID_IFolderPickerStatics},
++};
++
++HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
++{
++    FIXME( "clsid %s, riid %s, out %p stub!\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
++
++HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
++{
++    const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
++    UINT i;
++
++    TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
++
++    *factory = NULL;
++    for (i = 0; i < ARRAY_SIZE(factories); i++)
++    {
++        if (wcscmp( buffer, factories[i].name )) continue;
++        *factory = &factories[i].IActivationFactory_iface;
++        return S_OK;
++    }
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
+diff --git a/dlls/windows.storage.pickers/picker.c b/dlls/windows.storage.pickers/picker.c
+new file mode 100644
+index 0000000..2c9951f
+--- /dev/null
++++ b/dlls/windows.storage.pickers/picker.c
+@@ -0,0 +1,1017 @@
++/*
++ * WinRT Windows.Storage.Pickers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "pickers.h"
++#include "shobjidl.h"
++#include "shlwapi.h"
++#include "knownfolders.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(pickers);
++
++#define FILE_OPERATION   L"Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFile>"
++#define FILES_OPERATION  L"Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<Windows.Storage.StorageFile>>"
++#define FOLDER_OPERATION L"Windows.Foundation.IAsyncOperation`1<Windows.Storage.StorageFolder>"
++
++struct picker
++{
++    /* one of the three, as its type says */
++    IFileOpenPicker IFileOpenPicker_iface;
++    IFileSavePicker IFileSavePicker_iface;
++    IFolderPicker IFolderPicker_iface;
++    IFileOpenPickerWithOperationId IFileOpenPickerWithOperationId_iface;
++    IPickerWithWindow IPickerWithWindow_iface;
++    LONG ref;
++    enum picker_type type;
++
++    SRWLOCK lock;
++    HSTRING settings;
++    HSTRING button;
++    HSTRING extension;
++    HSTRING name;
++    IStorageFile *file;
++    PickerLocationId location;
++    PickerViewMode view;
++    HWND window;
++    IVector_HSTRING *filter;
++    IMap_HSTRING_IVector_HSTRING *choices;
++};
++
++/* the dialog is shown by a thread of its own: the program goes on meanwhile */
++struct request
++{
++    struct picker *picker;
++    void *operation;
++    BOOL multiple;
++    HWND owner;
++};
++
++static ULONG picker_addref( struct picker *impl )
++{
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG picker_release( struct picker *impl )
++{
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        WindowsDeleteString( impl->settings );
++        WindowsDeleteString( impl->button );
++        WindowsDeleteString( impl->extension );
++        WindowsDeleteString( impl->name );
++        if (impl->file) IStorageFile_Release( impl->file );
++        if (impl->filter) IVector_HSTRING_Release( impl->filter );
++        if (impl->choices) IMap_HSTRING_IVector_HSTRING_Release( impl->choices );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT get_string( struct picker *impl, const HSTRING *field, HSTRING *value )
++{
++    HRESULT hr;
++
++    AcquireSRWLockShared( &impl->lock );
++    hr = WindowsDuplicateString( *field, value );
++    ReleaseSRWLockShared( &impl->lock );
++    return hr;
++}
++
++static HRESULT set_string( struct picker *impl, HSTRING *field, HSTRING value )
++{
++    HSTRING copy, old;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    AcquireSRWLockExclusive( &impl->lock );
++    old = *field;
++    *field = copy;
++    ReleaseSRWLockExclusive( &impl->lock );
++    WindowsDeleteString( old );
++    return S_OK;
++}
++
++static HRESULT storage_item_path_of( IStorageFile *file, HSTRING *path )
++{
++    IStorageItem *item;
++    HRESULT hr;
++
++    *path = NULL;
++    if (FAILED(hr = IStorageFile_QueryInterface( file, &IID_IStorageItem, (void **)&item ))) return hr;
++    hr = IStorageItem_get_Path( item, path );
++    IStorageItem_Release( item );
++    return hr;
++}
++
++static HRESULT storage_file_from_path( const WCHAR *path, IStorageFile **file )
++{
++    IAsyncOperation_StorageFile *operation;
++    IStorageFileStatics *statics;
++    HSTRING string;
++    HRESULT hr;
++
++    *file = NULL;
++    if (FAILED(hr = WindowsCreateString( RuntimeClass_Windows_Storage_StorageFile, wcslen( RuntimeClass_Windows_Storage_StorageFile ), &string ))) return hr;
++    hr = RoGetActivationFactory( string, &IID_IStorageFileStatics, (void **)&statics );
++    WindowsDeleteString( string );
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(hr = WindowsCreateString( path, wcslen( path ), &string )))
++    {
++        if (SUCCEEDED(hr = IStorageFileStatics_GetFileFromPathAsync( statics, string, &operation )))
++        {
++            /* it is done at once */
++            hr = IAsyncOperation_StorageFile_GetResults( operation, file );
++            IAsyncOperation_StorageFile_Release( operation );
++        }
++        WindowsDeleteString( string );
++    }
++    IStorageFileStatics_Release( statics );
++    return hr;
++}
++
++static HRESULT storage_folder_from_path( const WCHAR *path, IStorageFolder **folder )
++{
++    IAsyncOperation_StorageFolder *operation;
++    IStorageFolderStatics *statics;
++    HSTRING string;
++    HRESULT hr;
++
++    *folder = NULL;
++    if (FAILED(hr = WindowsCreateString( RuntimeClass_Windows_Storage_StorageFolder, wcslen( RuntimeClass_Windows_Storage_StorageFolder ), &string ))) return hr;
++    hr = RoGetActivationFactory( string, &IID_IStorageFolderStatics, (void **)&statics );
++    WindowsDeleteString( string );
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(hr = WindowsCreateString( path, wcslen( path ), &string )))
++    {
++        if (SUCCEEDED(hr = IStorageFolderStatics_GetFolderFromPathAsync( statics, string, &operation )))
++        {
++            hr = IAsyncOperation_StorageFolder_GetResults( operation, folder );
++            IAsyncOperation_StorageFolder_Release( operation );
++        }
++        WindowsDeleteString( string );
++    }
++    IStorageFolderStatics_Release( statics );
++    return hr;
++}
++
++/* "*.png;*.jpg" of ".png" and ".jpg", NULL if any file will do */
++static WCHAR *extensions_spec( IVector_HSTRING *extensions )
++{
++    UINT32 i, count = 0, len = 0;
++    WCHAR *spec = NULL, *tmp;
++    BOOL any = FALSE;
++
++    if (extensions) IVector_HSTRING_get_Size( extensions, &count );
++    for (i = 0; !any && i < count; i++)
++    {
++        const WCHAR *buffer;
++        HSTRING string;
++        UINT32 size;
++
++        if (FAILED(IVector_HSTRING_GetAt( extensions, i, &string ))) break;
++        buffer = WindowsGetStringRawBuffer( string, &size );
++        if (!wcscmp( buffer, L"*" ) || !wcscmp( buffer, L".*" )) any = TRUE;
++        else if (size > 1 && (tmp = realloc( spec, (len + size + 3) * sizeof(WCHAR) )))
++        {
++            spec = tmp;
++            if (len) spec[len++] = ';';
++            spec[len++] = '*';
++            wcscpy( spec + len, buffer );
++            len += size;
++        }
++        WindowsDeleteString( string );
++    }
++    if (!any) return spec;
++    free( spec );
++    return NULL;
++}
++
++static void set_types( struct picker *impl, IFileDialog *dialog )
++{
++    COMDLG_FILTERSPEC *specs = NULL, *tmp;
++    WCHAR *default_extension = NULL, *spec;
++    struct file_type type;
++    UINT count = 0, selected = 0;
++    HSTRING extension;
++
++    if (impl->type == PICKER_OPEN)
++    {
++        if (!(spec = extensions_spec( impl->filter ))) return;
++        if ((specs = calloc( 1, sizeof(*specs) )))
++        {
++            specs->pszName = spec;
++            specs->pszSpec = wcsdup( spec );
++            count = 1;
++        }
++        else free( spec );
++    }
++    else
++    {
++        get_string( impl, &impl->extension, &extension );
++        while (file_types_get( impl->choices, count, &type ))
++        {
++            if ((tmp = realloc( specs, (count + 1) * sizeof(*specs) )))
++            {
++                specs = tmp;
++                if (!(spec = extensions_spec( type.extensions ))) spec = wcsdup( L"*.*" );
++                if (extension && !default_extension && StrStrIW( spec, WindowsGetStringRawBuffer( extension, NULL ) )) selected = count;
++                specs[count].pszName = wcsdup( WindowsGetStringRawBuffer( type.name, NULL ) );
++                specs[count].pszSpec = spec;
++            }
++            WindowsDeleteString( type.name );
++            IVector_HSTRING_Release( type.extensions );
++            if (!tmp) break;
++            count++;
++        }
++        if (extension) default_extension = wcsdup( WindowsGetStringRawBuffer( extension, NULL ) );
++        else if (count && specs[0].pszSpec && wcscmp( specs[0].pszSpec, L"*.*" )) default_extension = wcsdup( specs[0].pszSpec + 1 );
++        WindowsDeleteString( extension );
++        if (default_extension)
++        {
++            WCHAR *end = wcschr( default_extension, ';' );
++            if (end) *end = 0;
++            IFileDialog_SetDefaultExtension( dialog, default_extension[0] == '.' ? default_extension + 1 : default_extension );
++            free( default_extension );
++        }
++    }
++
++    if (count)
++    {
++        IFileDialog_SetFileTypes( dialog, count, specs );
++        IFileDialog_SetFileTypeIndex( dialog, selected + 1 );
++    }
++    while (count--)
++    {
++        free( (void *)specs[count].pszName );
++        free( (void *)specs[count].pszSpec );
++    }
++    free( specs );
++}
++
++static void set_folder( struct picker *impl, IFileDialog *dialog )
++{
++    const KNOWNFOLDERID *id;
++    IShellItem *item = NULL;
++    HSTRING path = NULL;
++    WCHAR *folder, *name;
++
++    if (impl->file && SUCCEEDED(storage_item_path_of( impl->file, &path )) && (folder = wcsdup( WindowsGetStringRawBuffer( path, NULL ) )))
++    {
++        name = PathFindFileNameW( folder );
++        IFileDialog_SetFileName( dialog, name );
++        *name = 0;
++        SHCreateItemFromParsingName( folder, NULL, &IID_IShellItem, (void **)&item );
++        free( folder );
++        WindowsDeleteString( path );
++    }
++    if (!item)
++    {
++        switch (impl->location)
++        {
++        case PickerLocationId_DocumentsLibrary: id = &FOLDERID_Documents; break;
++        case PickerLocationId_ComputerFolder: id = &FOLDERID_ComputerFolder; break;
++        case PickerLocationId_Desktop: id = &FOLDERID_Desktop; break;
++        case PickerLocationId_Downloads: id = &FOLDERID_Downloads; break;
++        case PickerLocationId_MusicLibrary: id = &FOLDERID_Music; break;
++        case PickerLocationId_PicturesLibrary: id = &FOLDERID_Pictures; break;
++        case PickerLocationId_VideosLibrary: id = &FOLDERID_Videos; break;
++        case PickerLocationId_Objects3D: id = &FOLDERID_Objects3D; break;
++        default: return;
++        }
++        if (FAILED(SHGetKnownFolderItem( id, KF_FLAG_DEFAULT, NULL, &IID_IShellItem, (void **)&item ))) return;
++    }
++    /* where the one who uses it was last time comes first */
++    IFileDialog_SetDefaultFolder( dialog, item );
++    IShellItem_Release( item );
++}
++
++/* the file a program is given to write to is there already, with nothing in it if it's new */
++static HRESULT create_file( const WCHAR *path )
++{
++    HANDLE file = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
++
++    if (file == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32( GetLastError() );
++    CloseHandle( file );
++    return S_OK;
++}
++
++static HRESULT item_result( enum picker_type type, IShellItem *item, void **object )
++{
++    WCHAR *path;
++    HRESULT hr;
++
++    if (FAILED(hr = IShellItem_GetDisplayName( item, SIGDN_FILESYSPATH, &path ))) return hr;
++    TRACE( "picked %s.\n", debugstr_w( path ) );
++    if (type == PICKER_FOLDER) hr = storage_folder_from_path( path, (IStorageFolder **)object );
++    else if (type != PICKER_SAVE || SUCCEEDED(hr = create_file( path ))) hr = storage_file_from_path( path, (IStorageFile **)object );
++    CoTaskMemFree( path );
++    return hr;
++}
++
++static HRESULT files_result( IFileDialog *dialog, IVector_IInspectable *vector )
++{
++    IFileOpenDialog *open;
++    IShellItemArray *items;
++    IStorageFile *file;
++    IShellItem *item;
++    DWORD i, count;
++    HRESULT hr;
++
++    if (FAILED(hr = IFileDialog_QueryInterface( dialog, &IID_IFileOpenDialog, (void **)&open ))) return hr;
++    hr = IFileOpenDialog_GetResults( open, &items );
++    IFileOpenDialog_Release( open );
++    if (FAILED(hr)) return hr;
++
++    hr = IShellItemArray_GetCount( items, &count );
++    for (i = 0; SUCCEEDED(hr) && i < count; i++)
++    {
++        if (FAILED(hr = IShellItemArray_GetItemAt( items, i, &item ))) break;
++        if (SUCCEEDED(hr = item_result( PICKER_OPEN, item, (void **)&file )))
++        {
++            hr = IVector_IInspectable_Append( vector, (IInspectable *)file );
++            IStorageFile_Release( file );
++        }
++        IShellItem_Release( item );
++    }
++    IShellItemArray_Release( items );
++    return hr;
++}
++
++static HRESULT show_dialog( struct request *request, void **object )
++{
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVector_IInspectable, .view = &IID_IVectorView_StorageFile,
++        .iterable = &IID_IIterable_StorageFile, .iterator = &IID_IIterator_StorageFile,
++    };
++    struct picker *impl = request->picker;
++    IVector_IInspectable *vector = NULL;
++    FILEOPENDIALOGOPTIONS options;
++    IFileDialog *dialog;
++    IShellItem *item;
++    HSTRING string;
++    HRESULT hr;
++
++    if (request->multiple && FAILED(hr = vector_create( &iids, (void **)&vector ))) return hr;
++
++    if (SUCCEEDED(hr = CoCreateInstance( impl->type == PICKER_SAVE ? &CLSID_FileSaveDialog : &CLSID_FileOpenDialog, NULL,
++                                         CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog )))
++    {
++        IFileDialog_GetOptions( dialog, &options );
++        options |= FOS_FORCEFILESYSTEM;
++        if (impl->type == PICKER_FOLDER) options |= FOS_PICKFOLDERS;
++        if (request->multiple) options |= FOS_ALLOWMULTISELECT;
++        IFileDialog_SetOptions( dialog, options );
++
++        if (impl->type != PICKER_FOLDER) set_types( impl, dialog );
++        set_folder( impl, dialog );
++        if (SUCCEEDED(get_string( impl, &impl->name, &string )) && string)
++        {
++            IFileDialog_SetFileName( dialog, WindowsGetStringRawBuffer( string, NULL ) );
++            WindowsDeleteString( string );
++        }
++        if (SUCCEEDED(get_string( impl, &impl->button, &string )) && string)
++        {
++            IFileDialog_SetOkButtonLabel( dialog, WindowsGetStringRawBuffer( string, NULL ) );
++            WindowsDeleteString( string );
++        }
++
++        if (SUCCEEDED(hr = IFileDialog_Show( dialog, request->owner )))
++        {
++            if (vector) hr = files_result( dialog, vector );
++            else if (SUCCEEDED(hr = IFileDialog_GetResult( dialog, &item )))
++            {
++                hr = item_result( impl->type, item, object );
++                IShellItem_Release( item );
++            }
++        }
++        /* closed without a choice: nothing, or no files */
++        else if (hr == HRESULT_FROM_WIN32( ERROR_CANCELLED )) hr = S_OK;
++        IFileDialog_Release( dialog );
++    }
++
++    if (vector)
++    {
++        if (SUCCEEDED(hr)) hr = IVector_IInspectable_GetView( vector, (IVectorView_IInspectable **)object );
++        IVector_IInspectable_Release( vector );
++    }
++    return hr;
++}
++
++static DWORD WINAPI picker_thread( void *arg )
++{
++    struct request *request = arg;
++    void *object = NULL;
++    HRESULT hr;
++
++    SetThreadDescription( GetCurrentThread(), L"wine_file_picker" );
++    if (SUCCEEDED(hr = CoInitializeEx( NULL, COINIT_APARTMENTTHREADED )))
++    {
++        hr = show_dialog( request, &object );
++        if (FAILED(hr)) WARN( "no dialog, hr %#lx.\n", hr );
++        complete_object( request->operation, hr, object );
++        CoUninitialize();
++    }
++    else complete_object( request->operation, hr, NULL );
++
++    IUnknown_Release( (IUnknown *)request->operation );
++    picker_release( request->picker );
++    free( request );
++    return 0;
++}
++
++static HRESULT picker_start( struct picker *impl, BOOL multiple, const GUID *iid, const WCHAR *name, void **operation )
++{
++    struct request *request;
++    HANDLE thread;
++    HRESULT hr;
++    DWORD pid;
++
++    *operation = NULL;
++    if (!(request = calloc( 1, sizeof(*request) ))) return E_OUTOFMEMORY;
++    request->multiple = multiple;
++    /* a program that said no window of its own means the one in use */
++    if (!(request->owner = impl->window))
++    {
++        request->owner = GetForegroundWindow();
++        GetWindowThreadProcessId( request->owner, &pid );
++        if (pid != GetCurrentProcessId()) request->owner = NULL;
++    }
++    if (FAILED(hr = started_object( iid, name, &request->operation )))
++    {
++        free( request );
++        return hr;
++    }
++    /* one reference for the thread, one for the caller */
++    IUnknown_AddRef( (IUnknown *)request->operation );
++    picker_addref( impl );
++    request->picker = impl;
++    *operation = request->operation;
++
++    if (!(thread = CreateThread( NULL, 0, picker_thread, request, 0, NULL )))
++    {
++        hr = HRESULT_FROM_WIN32( GetLastError() );
++        IUnknown_Release( (IUnknown *)request->operation );
++        IUnknown_Release( (IUnknown *)request->operation );
++        picker_release( impl );
++        free( request );
++        *operation = NULL;
++        return hr;
++    }
++    CloseHandle( thread );
++    return S_OK;
++}
++
++static HRESULT picker_query( struct picker *impl, REFIID iid, void **out )
++{
++    IUnknown *own = impl->type == PICKER_OPEN ? (IUnknown *)&impl->IFileOpenPicker_iface :
++                    impl->type == PICKER_SAVE ? (IUnknown *)&impl->IFileSavePicker_iface : (IUnknown *)&impl->IFolderPicker_iface;
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ))
++        *out = own;
++    else if (IsEqualGUID( iid, impl->type == PICKER_OPEN ? &IID_IFileOpenPicker : impl->type == PICKER_SAVE ? &IID_IFileSavePicker : &IID_IFolderPicker ))
++        *out = own;
++    else if (impl->type == PICKER_OPEN && IsEqualGUID( iid, &IID_IFileOpenPickerWithOperationId ))
++        *out = &impl->IFileOpenPickerWithOperationId_iface;
++    else if (IsEqualGUID( iid, &IID_IPickerWithWindow ))
++        *out = &impl->IPickerWithWindow_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    picker_addref( impl );
++    return S_OK;
++}
++
++static inline struct picker *impl_from_IFileOpenPicker( IFileOpenPicker *iface )
++{
++    return CONTAINING_RECORD( iface, struct picker, IFileOpenPicker_iface );
++}
++
++static HRESULT WINAPI open_QueryInterface( IFileOpenPicker *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++    return picker_query( impl_from_IFileOpenPicker( iface ), iid, out );
++}
++
++static ULONG WINAPI open_AddRef( IFileOpenPicker *iface )
++{
++    ULONG ref = picker_addref( impl_from_IFileOpenPicker( iface ) );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI open_Release( IFileOpenPicker *iface )
++{
++    ULONG ref = picker_release( impl_from_IFileOpenPicker( iface ) );
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( open, IFileOpenPicker, RuntimeClass_Windows_Storage_Pickers_FileOpenPicker )
++
++static HRESULT WINAPI open_get_ViewMode( IFileOpenPicker *iface, PickerViewMode *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IFileOpenPicker( iface )->view;
++    return S_OK;
++}
++
++static HRESULT WINAPI open_put_ViewMode( IFileOpenPicker *iface, PickerViewMode value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_IFileOpenPicker( iface )->view = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI open_get_SettingsIdentifier( IFileOpenPicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFileOpenPicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->settings, value );
++}
++
++static HRESULT WINAPI open_put_SettingsIdentifier( IFileOpenPicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFileOpenPicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->settings, value );
++}
++
++static HRESULT WINAPI open_get_SuggestedStartLocation( IFileOpenPicker *iface, PickerLocationId *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IFileOpenPicker( iface )->location;
++    return S_OK;
++}
++
++static HRESULT WINAPI open_put_SuggestedStartLocation( IFileOpenPicker *iface, PickerLocationId value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_IFileOpenPicker( iface )->location = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI open_get_CommitButtonText( IFileOpenPicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFileOpenPicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->button, value );
++}
++
++static HRESULT WINAPI open_put_CommitButtonText( IFileOpenPicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFileOpenPicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->button, value );
++}
++
++static HRESULT WINAPI open_get_FileTypeFilter( IFileOpenPicker *iface, IVector_HSTRING **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IVector_HSTRING_AddRef( (*value = impl_from_IFileOpenPicker( iface )->filter) );
++    return S_OK;
++}
++
++static HRESULT WINAPI open_PickSingleFileAsync( IFileOpenPicker *iface, IAsyncOperation_StorageFile **operation )
++{
++    TRACE( "iface %p, operation %p.\n", iface, operation );
++    return picker_start( impl_from_IFileOpenPicker( iface ), FALSE, &IID_IAsyncOperation_StorageFile, FILE_OPERATION, (void **)operation );
++}
++
++static HRESULT WINAPI open_PickMultipleFilesAsync( IFileOpenPicker *iface, IAsyncOperation_IVectorView_StorageFile **operation )
++{
++    TRACE( "iface %p, operation %p.\n", iface, operation );
++    return picker_start( impl_from_IFileOpenPicker( iface ), TRUE, &IID_IAsyncOperation_IVectorView_StorageFile, FILES_OPERATION, (void **)operation );
++}
++
++static const struct IFileOpenPickerVtbl open_vtbl =
++{
++    open_QueryInterface,
++    open_AddRef,
++    open_Release,
++    /* IInspectable methods */
++    open_GetIids,
++    open_GetRuntimeClassName,
++    open_GetTrustLevel,
++    /* IFileOpenPicker methods */
++    open_get_ViewMode,
++    open_put_ViewMode,
++    open_get_SettingsIdentifier,
++    open_put_SettingsIdentifier,
++    open_get_SuggestedStartLocation,
++    open_put_SuggestedStartLocation,
++    open_get_CommitButtonText,
++    open_put_CommitButtonText,
++    open_get_FileTypeFilter,
++    open_PickSingleFileAsync,
++    open_PickMultipleFilesAsync,
++};
++
++static inline struct picker *impl_from_IFileOpenPickerWithOperationId( IFileOpenPickerWithOperationId *iface )
++{
++    return CONTAINING_RECORD( iface, struct picker, IFileOpenPickerWithOperationId_iface );
++}
++
++static HRESULT WINAPI open_id_QueryInterface( IFileOpenPickerWithOperationId *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++    return picker_query( impl_from_IFileOpenPickerWithOperationId( iface ), iid, out );
++}
++
++static ULONG WINAPI open_id_AddRef( IFileOpenPickerWithOperationId *iface )
++{
++    ULONG ref = picker_addref( impl_from_IFileOpenPickerWithOperationId( iface ) );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI open_id_Release( IFileOpenPickerWithOperationId *iface )
++{
++    ULONG ref = picker_release( impl_from_IFileOpenPickerWithOperationId( iface ) );
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( open_id, IFileOpenPickerWithOperationId, RuntimeClass_Windows_Storage_Pickers_FileOpenPicker )
++
++static HRESULT WINAPI open_id_PickSingleFileAsync( IFileOpenPickerWithOperationId *iface, HSTRING id, IAsyncOperation_StorageFile **operation )
++{
++    TRACE( "iface %p, id %s, operation %p.\n", iface, debugstr_hstring( id ), operation );
++    return picker_start( impl_from_IFileOpenPickerWithOperationId( iface ), FALSE, &IID_IAsyncOperation_StorageFile, FILE_OPERATION, (void **)operation );
++}
++
++static const struct IFileOpenPickerWithOperationIdVtbl open_id_vtbl =
++{
++    open_id_QueryInterface,
++    open_id_AddRef,
++    open_id_Release,
++    /* IInspectable methods */
++    open_id_GetIids,
++    open_id_GetRuntimeClassName,
++    open_id_GetTrustLevel,
++    /* IFileOpenPickerWithOperationId methods */
++    open_id_PickSingleFileAsync,
++};
++
++static inline struct picker *impl_from_IFileSavePicker( IFileSavePicker *iface )
++{
++    return CONTAINING_RECORD( iface, struct picker, IFileSavePicker_iface );
++}
++
++static HRESULT WINAPI save_QueryInterface( IFileSavePicker *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++    return picker_query( impl_from_IFileSavePicker( iface ), iid, out );
++}
++
++static ULONG WINAPI save_AddRef( IFileSavePicker *iface )
++{
++    ULONG ref = picker_addref( impl_from_IFileSavePicker( iface ) );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI save_Release( IFileSavePicker *iface )
++{
++    ULONG ref = picker_release( impl_from_IFileSavePicker( iface ) );
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( save, IFileSavePicker, RuntimeClass_Windows_Storage_Pickers_FileSavePicker )
++
++static HRESULT WINAPI save_get_SettingsIdentifier( IFileSavePicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->settings, value );
++}
++
++static HRESULT WINAPI save_put_SettingsIdentifier( IFileSavePicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->settings, value );
++}
++
++static HRESULT WINAPI save_get_SuggestedStartLocation( IFileSavePicker *iface, PickerLocationId *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IFileSavePicker( iface )->location;
++    return S_OK;
++}
++
++static HRESULT WINAPI save_put_SuggestedStartLocation( IFileSavePicker *iface, PickerLocationId value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_IFileSavePicker( iface )->location = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI save_get_CommitButtonText( IFileSavePicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->button, value );
++}
++
++static HRESULT WINAPI save_put_CommitButtonText( IFileSavePicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->button, value );
++}
++
++static HRESULT WINAPI save_get_FileTypeChoices( IFileSavePicker *iface, IMap_HSTRING_IVector_HSTRING **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IMap_HSTRING_IVector_HSTRING_AddRef( (*value = impl_from_IFileSavePicker( iface )->choices) );
++    return S_OK;
++}
++
++static HRESULT WINAPI save_get_DefaultFileExtension( IFileSavePicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->extension, value );
++}
++
++static HRESULT WINAPI save_put_DefaultFileExtension( IFileSavePicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->extension, value );
++}
++
++static HRESULT WINAPI save_get_SuggestedSaveFile( IFileSavePicker *iface, IStorageFile **value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    AcquireSRWLockShared( &impl->lock );
++    if ((*value = impl->file)) IStorageFile_AddRef( *value );
++    ReleaseSRWLockShared( &impl->lock );
++    return S_OK;
++}
++
++static HRESULT WINAPI save_put_SuggestedSaveFile( IFileSavePicker *iface, IStorageFile *value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    IStorageFile *old;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (value) IStorageFile_AddRef( value );
++    AcquireSRWLockExclusive( &impl->lock );
++    old = impl->file;
++    impl->file = value;
++    ReleaseSRWLockExclusive( &impl->lock );
++    if (old) IStorageFile_Release( old );
++    return S_OK;
++}
++
++static HRESULT WINAPI save_get_SuggestedFileName( IFileSavePicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->name, value );
++}
++
++static HRESULT WINAPI save_put_SuggestedFileName( IFileSavePicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFileSavePicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->name, value );
++}
++
++static HRESULT WINAPI save_PickSaveFileAsync( IFileSavePicker *iface, IAsyncOperation_StorageFile **operation )
++{
++    TRACE( "iface %p, operation %p.\n", iface, operation );
++    return picker_start( impl_from_IFileSavePicker( iface ), FALSE, &IID_IAsyncOperation_StorageFile, FILE_OPERATION, (void **)operation );
++}
++
++static const struct IFileSavePickerVtbl save_vtbl =
++{
++    save_QueryInterface,
++    save_AddRef,
++    save_Release,
++    /* IInspectable methods */
++    save_GetIids,
++    save_GetRuntimeClassName,
++    save_GetTrustLevel,
++    /* IFileSavePicker methods */
++    save_get_SettingsIdentifier,
++    save_put_SettingsIdentifier,
++    save_get_SuggestedStartLocation,
++    save_put_SuggestedStartLocation,
++    save_get_CommitButtonText,
++    save_put_CommitButtonText,
++    save_get_FileTypeChoices,
++    save_get_DefaultFileExtension,
++    save_put_DefaultFileExtension,
++    save_get_SuggestedSaveFile,
++    save_put_SuggestedSaveFile,
++    save_get_SuggestedFileName,
++    save_put_SuggestedFileName,
++    save_PickSaveFileAsync,
++};
++
++static inline struct picker *impl_from_IFolderPicker( IFolderPicker *iface )
++{
++    return CONTAINING_RECORD( iface, struct picker, IFolderPicker_iface );
++}
++
++static HRESULT WINAPI folder_QueryInterface( IFolderPicker *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++    return picker_query( impl_from_IFolderPicker( iface ), iid, out );
++}
++
++static ULONG WINAPI folder_AddRef( IFolderPicker *iface )
++{
++    ULONG ref = picker_addref( impl_from_IFolderPicker( iface ) );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI folder_Release( IFolderPicker *iface )
++{
++    ULONG ref = picker_release( impl_from_IFolderPicker( iface ) );
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( folder, IFolderPicker, RuntimeClass_Windows_Storage_Pickers_FolderPicker )
++
++static HRESULT WINAPI folder_get_ViewMode( IFolderPicker *iface, PickerViewMode *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IFolderPicker( iface )->view;
++    return S_OK;
++}
++
++static HRESULT WINAPI folder_put_ViewMode( IFolderPicker *iface, PickerViewMode value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_IFolderPicker( iface )->view = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI folder_get_SettingsIdentifier( IFolderPicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFolderPicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->settings, value );
++}
++
++static HRESULT WINAPI folder_put_SettingsIdentifier( IFolderPicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFolderPicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->settings, value );
++}
++
++static HRESULT WINAPI folder_get_SuggestedStartLocation( IFolderPicker *iface, PickerLocationId *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IFolderPicker( iface )->location;
++    return S_OK;
++}
++
++static HRESULT WINAPI folder_put_SuggestedStartLocation( IFolderPicker *iface, PickerLocationId value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_IFolderPicker( iface )->location = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI folder_get_CommitButtonText( IFolderPicker *iface, HSTRING *value )
++{
++    struct picker *impl = impl_from_IFolderPicker( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->button, value );
++}
++
++static HRESULT WINAPI folder_put_CommitButtonText( IFolderPicker *iface, HSTRING value )
++{
++    struct picker *impl = impl_from_IFolderPicker( iface );
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return set_string( impl, &impl->button, value );
++}
++
++static HRESULT WINAPI folder_get_FileTypeFilter( IFolderPicker *iface, IVector_HSTRING **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IVector_HSTRING_AddRef( (*value = impl_from_IFolderPicker( iface )->filter) );
++    return S_OK;
++}
++
++static HRESULT WINAPI folder_PickSingleFolderAsync( IFolderPicker *iface, IAsyncOperation_StorageFolder **operation )
++{
++    TRACE( "iface %p, operation %p.\n", iface, operation );
++    return picker_start( impl_from_IFolderPicker( iface ), FALSE, &IID_IAsyncOperation_StorageFolder, FOLDER_OPERATION, (void **)operation );
++}
++
++static const struct IFolderPickerVtbl folder_vtbl =
++{
++    folder_QueryInterface,
++    folder_AddRef,
++    folder_Release,
++    /* IInspectable methods */
++    folder_GetIids,
++    folder_GetRuntimeClassName,
++    folder_GetTrustLevel,
++    /* IFolderPicker methods */
++    folder_get_ViewMode,
++    folder_put_ViewMode,
++    folder_get_SettingsIdentifier,
++    folder_put_SettingsIdentifier,
++    folder_get_SuggestedStartLocation,
++    folder_put_SuggestedStartLocation,
++    folder_get_CommitButtonText,
++    folder_put_CommitButtonText,
++    folder_get_FileTypeFilter,
++    folder_PickSingleFolderAsync,
++};
++
++static inline struct picker *impl_from_IPickerWithWindow( IPickerWithWindow *iface )
++{
++    return CONTAINING_RECORD( iface, struct picker, IPickerWithWindow_iface );
++}
++
++static HRESULT WINAPI window_QueryInterface( IPickerWithWindow *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++    return picker_query( impl_from_IPickerWithWindow( iface ), iid, out );
++}
++
++static ULONG WINAPI window_AddRef( IPickerWithWindow *iface )
++{
++    ULONG ref = picker_addref( impl_from_IPickerWithWindow( iface ) );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI window_Release( IPickerWithWindow *iface )
++{
++    ULONG ref = picker_release( impl_from_IPickerWithWindow( iface ) );
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static HRESULT WINAPI window_Initialize( IPickerWithWindow *iface, HWND hwnd )
++{
++    TRACE( "iface %p, hwnd %p.\n", iface, hwnd );
++    impl_from_IPickerWithWindow( iface )->window = hwnd;
++    return S_OK;
++}
++
++static const struct IPickerWithWindowVtbl window_vtbl =
++{
++    window_QueryInterface,
++    window_AddRef,
++    window_Release,
++    /* IPickerWithWindow methods */
++    window_Initialize,
++};
++
++HRESULT picker_create( enum picker_type type, void **out )
++{
++    struct picker *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IFileOpenPicker_iface.lpVtbl = &open_vtbl;
++    impl->IFileSavePicker_iface.lpVtbl = &save_vtbl;
++    impl->IFolderPicker_iface.lpVtbl = &folder_vtbl;
++    impl->IFileOpenPickerWithOperationId_iface.lpVtbl = &open_id_vtbl;
++    impl->IPickerWithWindow_iface.lpVtbl = &window_vtbl;
++    impl->ref = 1;
++    impl->type = type;
++
++    if (SUCCEEDED(hr = vector_hstring_create( &impl->filter )) && SUCCEEDED(hr = file_types_create( &impl->choices )))
++        hr = picker_query( impl, &IID_IInspectable, out );
++    picker_release( impl );
++    return hr;
++}
+diff --git a/dlls/windows.storage.pickers/pickers.h b/dlls/windows.storage.pickers/pickers.h
+new file mode 100644
+index 0000000..9354ec9
+--- /dev/null
++++ b/dlls/windows.storage.pickers/pickers.h
+@@ -0,0 +1,61 @@
++/*
++ * WinRT Windows.Storage.Pickers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_WINDOWS_STORAGE_PICKERS_H
++#define __WINE_WINDOWS_STORAGE_PICKERS_H
++
++#define WIDL_using_Windows_Storage_Pickers
++#include "private.h"
++#include "pickers_private.h"
++
++/* a choice of FileSavePicker; its map keeps the order they were made in */
++struct file_type
++{
++    HSTRING name;
++    IVector_HSTRING *extensions;
++};
++extern HRESULT file_types_create( IMap_HSTRING_IVector_HSTRING **out );
++extern BOOL file_types_get( IMap_HSTRING_IVector_HSTRING *map, UINT32 index, struct file_type *type );
++
++enum picker_type
++{
++    PICKER_OPEN,
++    PICKER_SAVE,
++    PICKER_FOLDER,
++};
++extern HRESULT picker_create( enum picker_type type, void **out );
++
++#define DEFINE_INSPECTABLE_REST( pfx, iface_type, name )                                           \
++    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *iid_count, IID **iids )         \
++    {                                                                                              \
++        FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );                \
++        return E_NOTIMPL;                                                                          \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *class_name )      \
++    {                                                                                              \
++        TRACE( "iface %p, class_name %p.\n", iface, class_name );                                  \
++        return WindowsCreateString( name, wcslen( name ), class_name );                            \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *trust_level )        \
++    {                                                                                              \
++        TRACE( "iface %p, trust_level %p.\n", iface, trust_level );                                \
++        *trust_level = BaseTrust;                                                                  \
++        return S_OK;                                                                               \
++    }
++
++#endif
+diff --git a/dlls/windows.storage.pickers/pickers_private.idl b/dlls/windows.storage.pickers/pickers_private.idl
+new file mode 100644
+index 0000000..d460ea4
+--- /dev/null
++++ b/dlls/windows.storage.pickers/pickers_private.idl
+@@ -0,0 +1,233 @@
++/*
++ * WinRT Windows.Storage.Pickers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep header
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.storage.idl";
++import "windows.system.idl";
++
++namespace Windows.Storage.Pickers {
++    typedef enum PickerLocationId PickerLocationId;
++    typedef enum PickerViewMode PickerViewMode;
++
++    interface IFileOpenPicker;
++    interface IFileOpenPickerStatics2;
++    interface IFileOpenPickerWithOperationId;
++    interface IFileSavePicker;
++    interface IFileSavePickerStatics;
++    interface IFolderPicker;
++    interface IFolderPickerStatics;
++
++    runtimeclass FileOpenPicker;
++    runtimeclass FileSavePicker;
++    runtimeclass FolderPicker;
++
++    declare
++    {
++        interface Windows.Foundation.Collections.IVectorView<HSTRING>;
++        interface Windows.Foundation.Collections.IVector<HSTRING>;
++        interface Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *> *>;
++        interface Windows.Foundation.Collections.IIterable<Windows.Foundation.Collections.IKeyValuePair<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *> *>;
++        interface Windows.Foundation.Collections.IMapView<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *>;
++        interface Windows.Foundation.Collections.IMap<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *>;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum PickerLocationId
++    {
++        DocumentsLibrary = 0,
++        ComputerFolder   = 1,
++        Desktop          = 2,
++        Downloads        = 3,
++        HomeGroup        = 4,
++        MusicLibrary     = 5,
++        PicturesLibrary  = 6,
++        VideosLibrary    = 7,
++        Objects3D        = 8,
++        Unspecified      = 9
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    enum PickerViewMode
++    {
++        List      = 0,
++        Thumbnail = 1
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Pickers.FileOpenPicker),
++        uuid(2ca8278a-12c5-4c5f-8977-94547793c241)
++    ]
++    interface IFileOpenPicker : IInspectable
++    {
++        [propget] HRESULT ViewMode([out, retval] Windows.Storage.Pickers.PickerViewMode *value);
++        [propput] HRESULT ViewMode([in] Windows.Storage.Pickers.PickerViewMode value);
++        [propget] HRESULT SettingsIdentifier([out, retval] HSTRING *value);
++        [propput] HRESULT SettingsIdentifier([in] HSTRING value);
++        [propget] HRESULT SuggestedStartLocation([out, retval] Windows.Storage.Pickers.PickerLocationId *value);
++        [propput] HRESULT SuggestedStartLocation([in] Windows.Storage.Pickers.PickerLocationId value);
++        [propget] HRESULT CommitButtonText([out, retval] HSTRING *value);
++        [propput] HRESULT CommitButtonText([in] HSTRING value);
++        [propget] HRESULT FileTypeFilter([out, retval] Windows.Foundation.Collections.IVector<HSTRING> **value);
++        HRESULT PickSingleFileAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **operation);
++        HRESULT PickMultipleFilesAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Foundation.Collections.IVectorView<Windows.Storage.StorageFile *> *> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Pickers.FileOpenPicker),
++        uuid(e8917415-eddd-5c98-b6f3-366fdfcad392)
++    ]
++    interface IFileOpenPickerStatics2 : IInspectable
++    {
++        HRESULT CreateForUser([in] Windows.System.User *user, [out, retval] Windows.Storage.Pickers.FileOpenPicker **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Pickers.FileOpenPicker),
++        uuid(3f57b569-2522-4ca5-aa73-a15509f1fcbf)
++    ]
++    interface IFileOpenPickerWithOperationId : IInspectable
++    {
++        [overload("PickSingleFileAsync")] HRESULT PickSingleFileAsync([in] HSTRING id, [out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Pickers.FileSavePicker),
++        uuid(3286ffcb-617f-4cc5-af6a-b3fdf29ad145)
++    ]
++    interface IFileSavePicker : IInspectable
++    {
++        [propget] HRESULT SettingsIdentifier([out, retval] HSTRING *value);
++        [propput] HRESULT SettingsIdentifier([in] HSTRING value);
++        [propget] HRESULT SuggestedStartLocation([out, retval] Windows.Storage.Pickers.PickerLocationId *value);
++        [propput] HRESULT SuggestedStartLocation([in] Windows.Storage.Pickers.PickerLocationId value);
++        [propget] HRESULT CommitButtonText([out, retval] HSTRING *value);
++        [propput] HRESULT CommitButtonText([in] HSTRING value);
++        [propget] HRESULT FileTypeChoices([out, retval] Windows.Foundation.Collections.IMap<HSTRING, Windows.Foundation.Collections.IVector<HSTRING> *> **value);
++        [propget] HRESULT DefaultFileExtension([out, retval] HSTRING *value);
++        [propput] HRESULT DefaultFileExtension([in] HSTRING value);
++        [propget] HRESULT SuggestedSaveFile([out, retval] Windows.Storage.StorageFile **value);
++        [propput] HRESULT SuggestedSaveFile([in] Windows.Storage.StorageFile *value);
++        [propget] HRESULT SuggestedFileName([out, retval] HSTRING *value);
++        [propput] HRESULT SuggestedFileName([in] HSTRING value);
++        HRESULT PickSaveFileAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFile *> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Pickers.FileSavePicker),
++        uuid(28e3cf9e-961c-5e2c-aed7-e64737f4ce37)
++    ]
++    interface IFileSavePickerStatics : IInspectable
++    {
++        HRESULT CreateForUser([in] Windows.System.User *user, [out, retval] Windows.Storage.Pickers.FileSavePicker **result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Pickers.FolderPicker),
++        uuid(084f7799-f3fb-400a-99b1-7b4a772fd60d)
++    ]
++    interface IFolderPicker : IInspectable
++    {
++        [propget] HRESULT ViewMode([out, retval] Windows.Storage.Pickers.PickerViewMode *value);
++        [propput] HRESULT ViewMode([in] Windows.Storage.Pickers.PickerViewMode value);
++        [propget] HRESULT SettingsIdentifier([out, retval] HSTRING *value);
++        [propput] HRESULT SettingsIdentifier([in] HSTRING value);
++        [propget] HRESULT SuggestedStartLocation([out, retval] Windows.Storage.Pickers.PickerLocationId *value);
++        [propput] HRESULT SuggestedStartLocation([in] Windows.Storage.Pickers.PickerLocationId value);
++        [propget] HRESULT CommitButtonText([out, retval] HSTRING *value);
++        [propput] HRESULT CommitButtonText([in] HSTRING value);
++        [propget] HRESULT FileTypeFilter([out, retval] Windows.Foundation.Collections.IVector<HSTRING> **value);
++        HRESULT PickSingleFolderAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.Storage.StorageFolder *> **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Pickers.FolderPicker),
++        uuid(9be34740-7ca1-5942-a3c8-46f2551ecff3)
++    ]
++    interface IFolderPickerStatics : IInspectable
++    {
++        HRESULT CreateForUser([in] Windows.System.User *user, [out, retval] Windows.Storage.Pickers.FolderPicker **result);
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Storage.Pickers.IFileOpenPickerStatics2, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass FileOpenPicker
++    {
++        [default] interface Windows.Storage.Pickers.IFileOpenPicker;
++        interface Windows.Storage.Pickers.IFileOpenPickerWithOperationId;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Storage.Pickers.IFileSavePickerStatics, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass FileSavePicker
++    {
++        [default] interface Windows.Storage.Pickers.IFileSavePicker;
++    }
++
++    [
++        activatable(Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Storage.Pickers.IFolderPickerStatics, Windows.Foundation.UniversalApiContract, 1.0)
++    ]
++    runtimeclass FolderPicker
++    {
++        [default] interface Windows.Storage.Pickers.IFolderPicker;
++    }
++}
++
++/* what a desktop program tells the window with, IInitializeWithWindow of shobjidl_core.h */
++[
++    object,
++    local,
++    uuid(3e68d4bd-7135-4d10-8018-9fb6d9f33fa1),
++    pointer_default(unique)
++]
++interface IPickerWithWindow : IUnknown
++{
++    HRESULT Initialize([in] HWND hwnd);
++}
+diff --git a/dlls/windows.storage.pickers/types.c b/dlls/windows.storage.pickers/types.c
+new file mode 100644
+index 0000000..716e696
+--- /dev/null
++++ b/dlls/windows.storage.pickers/types.c
+@@ -0,0 +1,731 @@
++/*
++ * The kinds of files of Windows.Storage.Pickers.FileSavePicker
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "pickers.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(pickers);
++
++static void file_type_clear( struct file_type *type )
++{
++    WindowsDeleteString( type->name );
++    if (type->extensions) IVector_HSTRING_Release( type->extensions );
++    memset( type, 0, sizeof(*type) );
++}
++
++static HRESULT file_type_copy( const struct file_type *from, struct file_type *to )
++{
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( from->name, &to->name ))) return hr;
++    if ((to->extensions = from->extensions)) IVector_HSTRING_AddRef( to->extensions );
++    return S_OK;
++}
++
++static BOOL same_name( HSTRING a, HSTRING b )
++{
++    INT32 order;
++    return SUCCEEDED(WindowsCompareStringOrdinal( a, b, &order )) && !order;
++}
++
++/* one of the choices */
++struct pair
++{
++    IKeyValuePair_HSTRING_IVector_HSTRING IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++    LONG ref;
++    struct file_type type;
++};
++
++static inline struct pair *impl_from_IKeyValuePair_HSTRING_IVector_HSTRING( IKeyValuePair_HSTRING_IVector_HSTRING *iface )
++{
++    return CONTAINING_RECORD( iface, struct pair, IKeyValuePair_HSTRING_IVector_HSTRING_iface );
++}
++
++static HRESULT WINAPI pair_QueryInterface( IKeyValuePair_HSTRING_IVector_HSTRING *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IKeyValuePair_HSTRING_IVector_HSTRING ))
++    {
++        IKeyValuePair_HSTRING_IVector_HSTRING_AddRef( (*out = iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI pair_AddRef( IKeyValuePair_HSTRING_IVector_HSTRING *iface )
++{
++    ULONG ref = InterlockedIncrement( &impl_from_IKeyValuePair_HSTRING_IVector_HSTRING( iface )->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI pair_Release( IKeyValuePair_HSTRING_IVector_HSTRING *iface )
++{
++    struct pair *impl = impl_from_IKeyValuePair_HSTRING_IVector_HSTRING( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        file_type_clear( &impl->type );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( pair, IKeyValuePair_HSTRING_IVector_HSTRING, L"Windows.Foundation.Collections.IKeyValuePair`2<String, Windows.Foundation.Collections.IVector`1<String>>" )
++
++static HRESULT WINAPI pair_get_Key( IKeyValuePair_HSTRING_IVector_HSTRING *iface, HSTRING *key )
++{
++    TRACE( "iface %p, key %p.\n", iface, key );
++    return WindowsDuplicateString( impl_from_IKeyValuePair_HSTRING_IVector_HSTRING( iface )->type.name, key );
++}
++
++static HRESULT WINAPI pair_get_Value( IKeyValuePair_HSTRING_IVector_HSTRING *iface, IVector_HSTRING **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    if ((*value = impl_from_IKeyValuePair_HSTRING_IVector_HSTRING( iface )->type.extensions)) IVector_HSTRING_AddRef( *value );
++    return S_OK;
++}
++
++static const struct IKeyValuePair_HSTRING_IVector_HSTRINGVtbl pair_vtbl =
++{
++    pair_QueryInterface,
++    pair_AddRef,
++    pair_Release,
++    /* IInspectable methods */
++    pair_GetIids,
++    pair_GetRuntimeClassName,
++    pair_GetTrustLevel,
++    /* IKeyValuePair_HSTRING_IVector_HSTRING methods */
++    pair_get_Key,
++    pair_get_Value,
++};
++
++static HRESULT pair_create( const struct file_type *type, IKeyValuePair_HSTRING_IVector_HSTRING **out )
++{
++    struct pair *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IKeyValuePair_HSTRING_IVector_HSTRING_iface.lpVtbl = &pair_vtbl;
++    impl->ref = 1;
++    if (FAILED(hr = file_type_copy( type, &impl->type )))
++    {
++        free( impl );
++        return hr;
++    }
++    *out = &impl->IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++    return S_OK;
++}
++
++/* the choices as they were when asked for: what GetView and First give */
++struct snapshot
++{
++    LONG ref;
++    UINT32 count;
++    struct file_type types[];
++};
++
++static void snapshot_release( struct snapshot *snapshot )
++{
++    UINT32 i;
++
++    if (InterlockedDecrement( &snapshot->ref )) return;
++    for (i = 0; i < snapshot->count; i++) file_type_clear( &snapshot->types[i] );
++    free( snapshot );
++}
++
++struct iterator
++{
++    IIterator_IKeyValuePair_HSTRING_IVector_HSTRING IIterator_IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++    LONG ref;
++    struct snapshot *snapshot;
++    UINT32 index;
++};
++
++static inline struct iterator *impl_from_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface )
++{
++    return CONTAINING_RECORD( iface, struct iterator, IIterator_IKeyValuePair_HSTRING_IVector_HSTRING_iface );
++}
++
++static HRESULT WINAPI iterator_QueryInterface( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING ))
++    {
++        IIterator_IKeyValuePair_HSTRING_IVector_HSTRING_AddRef( (*out = iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI iterator_AddRef( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface )
++{
++    ULONG ref = InterlockedIncrement( &impl_from_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING( iface )->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI iterator_Release( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface )
++{
++    struct iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        snapshot_release( impl->snapshot );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( iterator, IIterator_IKeyValuePair_HSTRING_IVector_HSTRING, L"Windows.Foundation.Collections.IIterator`1<Windows.Foundation.Collections.IKeyValuePair`2<String, Windows.Foundation.Collections.IVector`1<String>>>" )
++
++static HRESULT WINAPI iterator_get_Current( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface, IKeyValuePair_HSTRING_IVector_HSTRING **value )
++{
++    struct iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (impl->index >= impl->snapshot->count) return E_BOUNDS;
++    return pair_create( &impl->snapshot->types[impl->index], value );
++}
++
++static HRESULT WINAPI iterator_get_HasCurrent( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface, boolean *value )
++{
++    struct iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl->index < impl->snapshot->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_MoveNext( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface, boolean *value )
++{
++    struct iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    if (impl->index < impl->snapshot->count) impl->index++;
++    *value = impl->index < impl->snapshot->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_GetMany( IIterator_IKeyValuePair_HSTRING_IVector_HSTRING *iface, UINT32 size, IKeyValuePair_HSTRING_IVector_HSTRING **items, UINT32 *count )
++{
++    struct iterator *impl = impl_from_IIterator_IKeyValuePair_HSTRING_IVector_HSTRING( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, size %u, items %p, count %p.\n", iface, size, items, count );
++
++    for (*count = 0; *count < size && impl->index < impl->snapshot->count; (*count)++, impl->index++)
++    {
++        if (SUCCEEDED(hr = pair_create( &impl->snapshot->types[impl->index], items + *count ))) continue;
++        while (*count) IKeyValuePair_HSTRING_IVector_HSTRING_Release( items[--*count] );
++        return hr;
++    }
++    return S_OK;
++}
++
++static const struct IIterator_IKeyValuePair_HSTRING_IVector_HSTRINGVtbl iterator_vtbl =
++{
++    iterator_QueryInterface,
++    iterator_AddRef,
++    iterator_Release,
++    /* IInspectable methods */
++    iterator_GetIids,
++    iterator_GetRuntimeClassName,
++    iterator_GetTrustLevel,
++    /* IIterator_IKeyValuePair_HSTRING_IVector_HSTRING methods */
++    iterator_get_Current,
++    iterator_get_HasCurrent,
++    iterator_MoveNext,
++    iterator_GetMany,
++};
++
++static HRESULT iterator_create( struct snapshot *snapshot, IIterator_IKeyValuePair_HSTRING_IVector_HSTRING **out )
++{
++    struct iterator *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IIterator_IKeyValuePair_HSTRING_IVector_HSTRING_iface.lpVtbl = &iterator_vtbl;
++    impl->ref = 1;
++    InterlockedIncrement( &snapshot->ref );
++    impl->snapshot = snapshot;
++    *out = &impl->IIterator_IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++    return S_OK;
++}
++
++struct view
++{
++    IMapView_HSTRING_IVector_HSTRING IMapView_HSTRING_IVector_HSTRING_iface;
++    IIterable_IKeyValuePair_HSTRING_IVector_HSTRING IIterable_IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++    LONG ref;
++    struct snapshot *snapshot;
++};
++
++static inline struct view *impl_from_IMapView_HSTRING_IVector_HSTRING( IMapView_HSTRING_IVector_HSTRING *iface )
++{
++    return CONTAINING_RECORD( iface, struct view, IMapView_HSTRING_IVector_HSTRING_iface );
++}
++
++static HRESULT WINAPI view_QueryInterface( IMapView_HSTRING_IVector_HSTRING *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IMapView_HSTRING_IVector_HSTRING ))
++    {
++        IMapView_HSTRING_IVector_HSTRING_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IIterable_IKeyValuePair_HSTRING_IVector_HSTRING ))
++    {
++        IMapView_HSTRING_IVector_HSTRING_AddRef( iface );
++        *out = &impl_from_IMapView_HSTRING_IVector_HSTRING( iface )->IIterable_IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI view_AddRef( IMapView_HSTRING_IVector_HSTRING *iface )
++{
++    ULONG ref = InterlockedIncrement( &impl_from_IMapView_HSTRING_IVector_HSTRING( iface )->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI view_Release( IMapView_HSTRING_IVector_HSTRING *iface )
++{
++    struct view *impl = impl_from_IMapView_HSTRING_IVector_HSTRING( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        snapshot_release( impl->snapshot );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( view, IMapView_HSTRING_IVector_HSTRING, L"Windows.Foundation.Collections.IMapView`2<String, Windows.Foundation.Collections.IVector`1<String>>" )
++
++static HRESULT WINAPI view_Lookup( IMapView_HSTRING_IVector_HSTRING *iface, HSTRING key, IVector_HSTRING **value )
++{
++    struct snapshot *snapshot = impl_from_IMapView_HSTRING_IVector_HSTRING( iface )->snapshot;
++    UINT32 i;
++
++    TRACE( "iface %p, key %s, value %p.\n", iface, debugstr_hstring( key ), value );
++
++    *value = NULL;
++    for (i = 0; i < snapshot->count; i++)
++    {
++        if (!same_name( snapshot->types[i].name, key )) continue;
++        if ((*value = snapshot->types[i].extensions)) IVector_HSTRING_AddRef( *value );
++        return S_OK;
++    }
++    return E_BOUNDS;
++}
++
++static HRESULT WINAPI view_get_Size( IMapView_HSTRING_IVector_HSTRING *iface, UINT32 *size )
++{
++    TRACE( "iface %p, size %p.\n", iface, size );
++    *size = impl_from_IMapView_HSTRING_IVector_HSTRING( iface )->snapshot->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI view_HasKey( IMapView_HSTRING_IVector_HSTRING *iface, HSTRING key, boolean *found )
++{
++    IVector_HSTRING *value;
++
++    TRACE( "iface %p, key %s, found %p.\n", iface, debugstr_hstring( key ), found );
++
++    *found = SUCCEEDED(view_Lookup( iface, key, &value ));
++    if (*found && value) IVector_HSTRING_Release( value );
++    return S_OK;
++}
++
++static HRESULT WINAPI view_Split( IMapView_HSTRING_IVector_HSTRING *iface, IMapView_HSTRING_IVector_HSTRING **first, IMapView_HSTRING_IVector_HSTRING **second )
++{
++    /* a map may say that it can't be divided */
++    TRACE( "iface %p, first %p, second %p.\n", iface, first, second );
++    *first = *second = NULL;
++    return S_OK;
++}
++
++static const struct IMapView_HSTRING_IVector_HSTRINGVtbl view_vtbl =
++{
++    view_QueryInterface,
++    view_AddRef,
++    view_Release,
++    /* IInspectable methods */
++    view_GetIids,
++    view_GetRuntimeClassName,
++    view_GetTrustLevel,
++    /* IMapView_HSTRING_IVector_HSTRING methods */
++    view_Lookup,
++    view_get_Size,
++    view_HasKey,
++    view_Split,
++};
++
++DEFINE_IINSPECTABLE( iterable_view, IIterable_IKeyValuePair_HSTRING_IVector_HSTRING, struct view, IMapView_HSTRING_IVector_HSTRING_iface )
++
++static HRESULT WINAPI iterable_view_First( IIterable_IKeyValuePair_HSTRING_IVector_HSTRING *iface, IIterator_IKeyValuePair_HSTRING_IVector_HSTRING **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return iterator_create( impl_from_IIterable_IKeyValuePair_HSTRING_IVector_HSTRING( iface )->snapshot, value );
++}
++
++static const struct IIterable_IKeyValuePair_HSTRING_IVector_HSTRINGVtbl iterable_view_vtbl =
++{
++    iterable_view_QueryInterface,
++    iterable_view_AddRef,
++    iterable_view_Release,
++    /* IInspectable methods */
++    iterable_view_GetIids,
++    iterable_view_GetRuntimeClassName,
++    iterable_view_GetTrustLevel,
++    /* IIterable_IKeyValuePair_HSTRING_IVector_HSTRING methods */
++    iterable_view_First,
++};
++
++struct map
++{
++    IMap_HSTRING_IVector_HSTRING IMap_HSTRING_IVector_HSTRING_iface;
++    IIterable_IKeyValuePair_HSTRING_IVector_HSTRING IIterable_IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++    LONG ref;
++    SRWLOCK lock;
++    UINT32 count, capacity;
++    struct file_type *types;
++};
++
++static inline struct map *impl_from_IMap_HSTRING_IVector_HSTRING( IMap_HSTRING_IVector_HSTRING *iface )
++{
++    return CONTAINING_RECORD( iface, struct map, IMap_HSTRING_IVector_HSTRING_iface );
++}
++
++static HRESULT WINAPI map_QueryInterface( IMap_HSTRING_IVector_HSTRING *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IMap_HSTRING_IVector_HSTRING ))
++    {
++        IMap_HSTRING_IVector_HSTRING_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    if (IsEqualGUID( iid, &IID_IIterable_IKeyValuePair_HSTRING_IVector_HSTRING ))
++    {
++        IMap_HSTRING_IVector_HSTRING_AddRef( iface );
++        *out = &impl_from_IMap_HSTRING_IVector_HSTRING( iface )->IIterable_IKeyValuePair_HSTRING_IVector_HSTRING_iface;
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI map_AddRef( IMap_HSTRING_IVector_HSTRING *iface )
++{
++    ULONG ref = InterlockedIncrement( &impl_from_IMap_HSTRING_IVector_HSTRING( iface )->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI map_Release( IMap_HSTRING_IVector_HSTRING *iface )
++{
++    struct map *impl = impl_from_IMap_HSTRING_IVector_HSTRING( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        while (impl->count) file_type_clear( &impl->types[--impl->count] );
++        free( impl->types );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( map, IMap_HSTRING_IVector_HSTRING, L"Windows.Foundation.Collections.IMap`2<String, Windows.Foundation.Collections.IVector`1<String>>" )
++
++/* call with the lock held */
++static struct file_type *map_find( struct map *impl, HSTRING key )
++{
++    UINT32 i;
++
++    for (i = 0; i < impl->count; i++) if (same_name( impl->types[i].name, key )) return &impl->types[i];
++    return NULL;
++}
++
++static HRESULT map_snapshot( struct map *impl, struct snapshot **out )
++{
++    struct snapshot *snapshot;
++    HRESULT hr = S_OK;
++
++    AcquireSRWLockShared( &impl->lock );
++    if (!(snapshot = calloc( 1, offsetof( struct snapshot, types[impl->count] ) ))) hr = E_OUTOFMEMORY;
++    else
++    {
++        snapshot->ref = 1;
++        while (SUCCEEDED(hr) && snapshot->count < impl->count)
++            if (SUCCEEDED(hr = file_type_copy( &impl->types[snapshot->count], &snapshot->types[snapshot->count] ))) snapshot->count++;
++    }
++    ReleaseSRWLockShared( &impl->lock );
++
++    if (FAILED(hr) && snapshot) snapshot_release( snapshot );
++    else *out = snapshot;
++    return hr;
++}
++
++static HRESULT WINAPI map_Lookup( IMap_HSTRING_IVector_HSTRING *iface, HSTRING key, IVector_HSTRING **value )
++{
++    struct map *impl = impl_from_IMap_HSTRING_IVector_HSTRING( iface );
++    struct file_type *type;
++
++    TRACE( "iface %p, key %s, value %p.\n", iface, debugstr_hstring( key ), value );
++
++    *value = NULL;
++    AcquireSRWLockShared( &impl->lock );
++    if ((type = map_find( impl, key )) && (*value = type->extensions)) IVector_HSTRING_AddRef( *value );
++    ReleaseSRWLockShared( &impl->lock );
++    return type ? S_OK : E_BOUNDS;
++}
++
++static HRESULT WINAPI map_get_Size( IMap_HSTRING_IVector_HSTRING *iface, UINT32 *size )
++{
++    TRACE( "iface %p, size %p.\n", iface, size );
++    *size = impl_from_IMap_HSTRING_IVector_HSTRING( iface )->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI map_HasKey( IMap_HSTRING_IVector_HSTRING *iface, HSTRING key, boolean *found )
++{
++    struct map *impl = impl_from_IMap_HSTRING_IVector_HSTRING( iface );
++
++    TRACE( "iface %p, key %s, found %p.\n", iface, debugstr_hstring( key ), found );
++
++    AcquireSRWLockShared( &impl->lock );
++    *found = !!map_find( impl, key );
++    ReleaseSRWLockShared( &impl->lock );
++    return S_OK;
++}
++
++static HRESULT WINAPI map_GetView( IMap_HSTRING_IVector_HSTRING *iface, IMapView_HSTRING_IVector_HSTRING **value )
++{
++    struct view *view;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!(view = calloc( 1, sizeof(*view) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = map_snapshot( impl_from_IMap_HSTRING_IVector_HSTRING( iface ), &view->snapshot )))
++    {
++        free( view );
++        return hr;
++    }
++    view->IMapView_HSTRING_IVector_HSTRING_iface.lpVtbl = &view_vtbl;
++    view->IIterable_IKeyValuePair_HSTRING_IVector_HSTRING_iface.lpVtbl = &iterable_view_vtbl;
++    view->ref = 1;
++    *value = &view->IMapView_HSTRING_IVector_HSTRING_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI map_Insert( IMap_HSTRING_IVector_HSTRING *iface, HSTRING key, IVector_HSTRING *value, boolean *replaced )
++{
++    struct map *impl = impl_from_IMap_HSTRING_IVector_HSTRING( iface );
++    struct file_type *type, new_type = {.name = key, .extensions = value}, copy = {0}, old = {0};
++    HRESULT hr;
++
++    TRACE( "iface %p, key %s, value %p, replaced %p.\n", iface, debugstr_hstring( key ), value, replaced );
++
++    if (!value) return E_POINTER;
++    if (FAILED(hr = file_type_copy( &new_type, &copy ))) return hr;
++
++    AcquireSRWLockExclusive( &impl->lock );
++    if ((*replaced = !!(type = map_find( impl, key ))))
++    {
++        old = *type;
++        *type = copy;
++    }
++    else
++    {
++        if (impl->count == impl->capacity)
++        {
++            UINT32 capacity = max( 8, impl->capacity * 2 );
++            if ((type = realloc( impl->types, capacity * sizeof(*type) )))
++            {
++                impl->types = type;
++                impl->capacity = capacity;
++            }
++            else hr = E_OUTOFMEMORY;
++        }
++        if (SUCCEEDED(hr)) impl->types[impl->count++] = copy;
++        else old = copy;
++    }
++    ReleaseSRWLockExclusive( &impl->lock );
++
++    file_type_clear( &old );
++    return hr;
++}
++
++static HRESULT WINAPI map_Remove( IMap_HSTRING_IVector_HSTRING *iface, HSTRING key )
++{
++    struct map *impl = impl_from_IMap_HSTRING_IVector_HSTRING( iface );
++    struct file_type *type, old = {0};
++
++    TRACE( "iface %p, key %s.\n", iface, debugstr_hstring( key ) );
++
++    AcquireSRWLockExclusive( &impl->lock );
++    if ((type = map_find( impl, key )))
++    {
++        old = *type;
++        impl->count--;
++        memmove( type, type + 1, (impl->types + impl->count - type) * sizeof(*type) );
++    }
++    ReleaseSRWLockExclusive( &impl->lock );
++
++    if (!type) return E_BOUNDS;
++    file_type_clear( &old );
++    return S_OK;
++}
++
++static HRESULT WINAPI map_Clear( IMap_HSTRING_IVector_HSTRING *iface )
++{
++    struct map *impl = impl_from_IMap_HSTRING_IVector_HSTRING( iface );
++    struct file_type *types;
++    UINT32 count;
++
++    TRACE( "iface %p.\n", iface );
++
++    AcquireSRWLockExclusive( &impl->lock );
++    types = impl->types;
++    count = impl->count;
++    impl->types = NULL;
++    impl->count = impl->capacity = 0;
++    ReleaseSRWLockExclusive( &impl->lock );
++
++    while (count) file_type_clear( &types[--count] );
++    free( types );
++    return S_OK;
++}
++
++static const struct IMap_HSTRING_IVector_HSTRINGVtbl map_vtbl =
++{
++    map_QueryInterface,
++    map_AddRef,
++    map_Release,
++    /* IInspectable methods */
++    map_GetIids,
++    map_GetRuntimeClassName,
++    map_GetTrustLevel,
++    /* IMap_HSTRING_IVector_HSTRING methods */
++    map_Lookup,
++    map_get_Size,
++    map_HasKey,
++    map_GetView,
++    map_Insert,
++    map_Remove,
++    map_Clear,
++};
++
++DEFINE_IINSPECTABLE_( iterable_map, IIterable_IKeyValuePair_HSTRING_IVector_HSTRING, struct map, map_from_iterable, IIterable_IKeyValuePair_HSTRING_IVector_HSTRING_iface, &impl->IMap_HSTRING_IVector_HSTRING_iface )
++
++static HRESULT WINAPI iterable_map_First( IIterable_IKeyValuePair_HSTRING_IVector_HSTRING *iface, IIterator_IKeyValuePair_HSTRING_IVector_HSTRING **value )
++{
++    struct snapshot *snapshot;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (FAILED(hr = map_snapshot( map_from_iterable( iface ), &snapshot ))) return hr;
++    hr = iterator_create( snapshot, value );
++    snapshot_release( snapshot );
++    return hr;
++}
++
++static const struct IIterable_IKeyValuePair_HSTRING_IVector_HSTRINGVtbl iterable_map_vtbl =
++{
++    iterable_map_QueryInterface,
++    iterable_map_AddRef,
++    iterable_map_Release,
++    /* IInspectable methods */
++    iterable_map_GetIids,
++    iterable_map_GetRuntimeClassName,
++    iterable_map_GetTrustLevel,
++    /* IIterable_IKeyValuePair_HSTRING_IVector_HSTRING methods */
++    iterable_map_First,
++};
++
++HRESULT file_types_create( IMap_HSTRING_IVector_HSTRING **out )
++{
++    struct map *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IMap_HSTRING_IVector_HSTRING_iface.lpVtbl = &map_vtbl;
++    impl->IIterable_IKeyValuePair_HSTRING_IVector_HSTRING_iface.lpVtbl = &iterable_map_vtbl;
++    impl->ref = 1;
++    *out = &impl->IMap_HSTRING_IVector_HSTRING_iface;
++    return S_OK;
++}
++
++/* the choice at index, with references of its own */
++BOOL file_types_get( IMap_HSTRING_IVector_HSTRING *map, UINT32 index, struct file_type *type )
++{
++    struct map *impl = impl_from_IMap_HSTRING_IVector_HSTRING( map );
++    BOOL ret;
++
++    AcquireSRWLockShared( &impl->lock );
++    ret = index < impl->count && SUCCEEDED(file_type_copy( &impl->types[index], type ));
++    ReleaseSRWLockShared( &impl->lock );
++    return ret;
++}
+diff --git a/dlls/windows.storage.pickers/windows.storage.pickers.spec b/dlls/windows.storage.pickers/windows.storage.pickers.spec
+new file mode 100644
+index 0000000..31a5eaf
+--- /dev/null
++++ b/dlls/windows.storage.pickers/windows.storage.pickers.spec
+@@ -0,0 +1,3 @@
++@ stdcall -private DllGetActivationFactory(ptr ptr)
++@ stdcall -private DllCanUnloadNow()
++@ stdcall -private DllGetClassObject(ptr ptr ptr)
+diff --git a/dlls/windows.storage/completed.c b/dlls/windows.storage/completed.c
+index 9428e73..c002fb1 100644
+--- a/dlls/windows.storage/completed.c
++++ b/dlls/windows.storage/completed.c
+@@ -32,6 +32,8 @@ struct completed
+     const GUID *iid;
+     const WCHAR *name;
+     LONG handler_set;
++    LONG started; /* it isn't done yet */
++    IAsyncOperationCompletedHandler_IInspectable *handler;
+     HRESULT hr;
+     enum completed_type type;
+     union
+@@ -83,6 +85,7 @@ static ULONG WINAPI completed_Release( IAsyncOperation_IInspectable *iface )
+     {
+         if (impl->type == COMPLETED_OBJECT && impl->value.object) IUnknown_Release( impl->value.object );
+         if (impl->type == COMPLETED_STRING) WindowsDeleteString( impl->value.string );
++        if (impl->handler) IAsyncOperationCompletedHandler_IInspectable_Release( impl->handler );
+         free( impl );
+     }
+     return ref;
+@@ -108,6 +111,16 @@ static HRESULT WINAPI completed_GetTrustLevel( IAsyncOperation_IInspectable *ifa
+     return S_OK;
+ }
+ 
++static void completed_invoke( struct completed *impl )
++{
++    IAsyncOperationCompletedHandler_IInspectable *handler = InterlockedExchangePointer( (void **)&impl->handler, NULL );
++
++    if (!handler) return;
++    IAsyncOperationCompletedHandler_IInspectable_Invoke( handler, &impl->IAsyncOperation_IInspectable_iface,
++                                                         FAILED(impl->hr) ? Error : Completed );
++    IAsyncOperationCompletedHandler_IInspectable_Release( handler );
++}
++
+ static HRESULT WINAPI completed_put_Completed( IAsyncOperation_IInspectable *iface, IAsyncOperationCompletedHandler_IInspectable *handler )
+ {
+     struct completed *impl = impl_from_IAsyncOperation_IInspectable( iface );
+@@ -115,7 +128,12 @@ static HRESULT WINAPI completed_put_Completed( IAsyncOperation_IInspectable *ifa
+     TRACE( "iface %p, handler %p.\n", iface, handler );
+ 
+     if (InterlockedExchange( &impl->handler_set, TRUE )) return E_ILLEGAL_DELEGATE_ASSIGNMENT;
+-    if (handler) IAsyncOperationCompletedHandler_IInspectable_Invoke( handler, iface, FAILED(impl->hr) ? Error : Completed );
++    if (!handler) return S_OK;
++    IAsyncOperationCompletedHandler_IInspectable_AddRef( handler );
++    impl->handler = handler;
++    /* whoever sees both the handler and the end first calls it */
++    MemoryBarrier();
++    if (!impl->started) completed_invoke( impl );
+     return S_OK;
+ }
+ 
+@@ -132,6 +150,7 @@ static HRESULT WINAPI completed_GetResults( IAsyncOperation_IInspectable *iface,
+ 
+     TRACE( "iface %p, results %p.\n", iface, results );
+ 
++    if (impl->started) return E_ILLEGAL_METHOD_CALL;
+     switch (impl->type)
+     {
+     case COMPLETED_OBJECT:
+@@ -200,8 +219,10 @@ static HRESULT WINAPI completed_info_get_Id( IAsyncInfo *iface, UINT32 *id )
+ 
+ static HRESULT WINAPI completed_info_get_Status( IAsyncInfo *iface, AsyncStatus *status )
+ {
++    struct completed *impl = impl_from_IAsyncInfo( iface );
++
+     TRACE( "iface %p, status %p.\n", iface, status );
+-    *status = FAILED(impl_from_IAsyncInfo( iface )->hr) ? Error : Completed;
++    *status = impl->started ? Started : FAILED(impl->hr) ? Error : Completed;
+     return S_OK;
+ }
+ 
+@@ -309,3 +330,26 @@ HRESULT completed_number( const GUID *iid, const WCHAR *name, enum completed_typ
+     *out = &impl->IAsyncOperation_IInspectable_iface;
+     return S_OK;
+ }
++
++/* an operation with an object that comes later */
++HRESULT started_object( const GUID *iid, const WCHAR *name, void **out )
++{
++    struct completed *impl;
++
++    *out = NULL;
++    if (FAILED(completed_create( iid, name, COMPLETED_OBJECT, S_OK, &impl ))) return E_OUTOFMEMORY;
++    impl->started = TRUE;
++    *out = &impl->IAsyncOperation_IInspectable_iface;
++    return S_OK;
++}
++
++/* here it is, with its reference */
++void complete_object( void *operation, HRESULT hr, void *object )
++{
++    struct completed *impl = impl_from_IAsyncOperation_IInspectable( operation );
++
++    impl->value.object = object;
++    impl->hr = hr;
++    InterlockedExchange( &impl->started, FALSE );
++    completed_invoke( impl );
++}
+diff --git a/dlls/windows.storage/private.h b/dlls/windows.storage/private.h
+index b8a7c3a..11d2d0a 100644
+--- a/dlls/windows.storage/private.h
++++ b/dlls/windows.storage/private.h
+@@ -75,6 +75,8 @@ enum completed_type
+ };
+ extern HRESULT completed_action( HRESULT hr, IAsyncAction **out );
+ extern HRESULT completed_object( const GUID *iid, const WCHAR *name, HRESULT hr, void *object, void **out );
++extern HRESULT started_object( const GUID *iid, const WCHAR *name, void **out );
++extern void complete_object( void *operation, HRESULT hr, void *object );
+ extern HRESULT completed_string( HRESULT hr, HSTRING string, IAsyncOperation_HSTRING **out );
+ extern HRESULT completed_number( const GUID *iid, const WCHAR *name, enum completed_type type, HRESULT hr, UINT32 number, void **out );
+ 
