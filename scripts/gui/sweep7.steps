@@ -1,0 +1,122 @@
+# Well known Windows programs, group 7: installed by their own installers with no
+# questions, opened from their shortcuts, photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download rustdesksetup.msi winget:RustDesk.RustDesk
+# download logseqsetup.exe winget:Logseq.Logseq
+# download insomniasetup.exe winget:Insomnia.Insomnia
+# download mattermostsetup.exe winget:Mattermost.MattermostDesktop
+# download freetubesetup.exe winget:PrestonN.FreeTube
+# download rainmetersetup.exe winget:Rainmeter.Rainmeter
+# download subtitleeditsetup.exe winget:Nikse.SubtitleEdit
+# download mkvtoolnixsetup.exe winget:MoritzBunkus.MKVToolNix
+# download screentogifsetup.msi winget:NickeManarin.ScreenToGif
+# download autohotkeysetup.exe winget:AutoHotkey.AutoHotkey
+# download flowsetup.exe winget:Flow-Launcher.Flow-Launcher
+# download sharexsetup.exe winget:ShareX.ShareX
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh rustdesk rustdesksetup.msi
+until 760 rustdesk-opened
+wait 45
+shot rustdesk1
+wait 40
+shot rustdesk2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/rustdesk.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh logseq logseqsetup.exe --silent
+until 760 logseq-opened
+wait 50
+shot logseq1
+wait 40
+shot logseq2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/logseq.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh insomnia insomniasetup.exe --silent
+until 760 insomnia-opened
+wait 50
+shot insomnia1
+wait 40
+shot insomnia2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/insomnia.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh mattermost mattermostsetup.exe /S
+until 760 mattermost-opened
+wait 50
+shot mattermost1
+wait 40
+shot mattermost2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/mattermost.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh freetube freetubesetup.exe /S
+until 760 freetube-opened
+wait 50
+shot freetube1
+wait 40
+shot freetube2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/freetube.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh rainmeter rainmetersetup.exe /S
+until 760 rainmeter-opened
+wait 40
+shot rainmeter1
+wait 40
+shot rainmeter2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/rainmeter.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh subtitleedit subtitleeditsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 subtitleedit-opened
+wait 40
+shot subtitleedit1
+wait 40
+shot subtitleedit2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/subtitleedit.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh mkvtoolnix mkvtoolnixsetup.exe /S
+until 760 mkvtoolnix-opened
+wait 40
+shot mkvtoolnix1
+wait 40
+shot mkvtoolnix2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/mkvtoolnix.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh screentogif screentogifsetup.msi
+until 760 screentogif-opened
+wait 40
+shot screentogif1
+wait 40
+shot screentogif2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/screentogif.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh autohotkey autohotkeysetup.exe /silent
+until 760 autohotkey-opened
+wait 40
+shot autohotkey1
+wait 40
+shot autohotkey2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/autohotkey.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh flow flowsetup.exe --silent
+until 760 flow-opened
+wait 45
+shot flow1
+wait 40
+shot flow2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/flow.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh sharex sharexsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-
+until 760 sharex-opened
+wait 40
+shot sharex1
+wait 40
+shot sharex2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/sharex.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 20
