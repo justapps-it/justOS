@@ -1,0 +1,327 @@
+services-start-others
+
+services: Don't let a slow service hold up everything else.
+
+A service that another program installed was started before anything else
+could go on, one after the other, and RpcSs could be left for last: with one
+that takes minutes or never answers (TeamViewer), nothing opened afterwards.
+RpcSs now goes first, other programs' services are started in the background
+(each holding the next only for a few seconds), the startup lock is held only
+while the process is created, and each service process is told which control
+pipe is its own.
+
+diff --git a/dlls/sechost/service.c b/dlls/sechost/service.c
+index f05fd2d..933f37a 100644
+--- a/dlls/sechost/service.c
++++ b/dlls/sechost/service.c
+@@ -1540,6 +1540,19 @@ static WCHAR *service_get_pipe_name(void)
+     LONG ret;
+     DWORD type;
+ 
++    /* The one services.exe made for this process: the last made, in the
++     * registry, may be another service's that is starting too. */
++    if ((name = malloc( MAX_PATH * sizeof(WCHAR) )))
++    {
++        len = GetEnvironmentVariableW( L"WINESERVICEPIPE", name, MAX_PATH );
++        if (len && len < MAX_PATH)
++        {
++            SetEnvironmentVariableW( L"WINESERVICEPIPE", NULL );
++            return name;
++        }
++        free( name );
++    }
++
+     ret = RegOpenKeyExW( HKEY_LOCAL_MACHINE,
+                          L"SYSTEM\\CurrentControlSet\\Control\\ServiceCurrent",
+                          0, KEY_QUERY_VALUE, &service_current_key );
+diff --git a/programs/services/rpc.c b/programs/services/rpc.c
+index 2f4d4a5..2312df8 100644
+--- a/programs/services/rpc.c
++++ b/programs/services/rpc.c
+@@ -1289,13 +1289,7 @@ DWORD __cdecl svcctl_StartServiceW(
+     if (service->service_entry->config.dwStartType == SERVICE_DISABLED)
+         return ERROR_SERVICE_DISABLED;
+ 
+-    if (!scmdatabase_lock_startup(service->service_entry->db, 3000))
+-        return ERROR_SERVICE_DATABASE_LOCKED;
+-
+-    err = service_start(service->service_entry, dwNumServiceArgs, lpServiceArgVectors);
+-
+-    scmdatabase_unlock_startup(service->service_entry->db);
+-    return err;
++    return service_start(service->service_entry, dwNumServiceArgs, lpServiceArgVectors);
+ }
+ 
+ DWORD __cdecl svcctl_ControlService(
+diff --git a/programs/services/services.c b/programs/services/services.c
+index 1466814..db54266 100644
+--- a/programs/services/services.c
++++ b/programs/services/services.c
+@@ -296,6 +296,10 @@ static int __cdecl compare_service(const void *a, const void *b)
+ {
+     struct service_entry *service_a = *(struct service_entry **)a;
+     struct service_entry *service_b = *(struct service_entry **)b;
++    /* Services use COM as they start: the one that makes it work comes first. */
++    BOOL rpcss_a = !wcsicmp(service_a->name, L"RpcSs"), rpcss_b = !wcsicmp(service_b->name, L"RpcSs");
++    if (rpcss_a != rpcss_b)
++        return rpcss_b - rpcss_a;
+     if (service_a->config.dwStartType != service_b->config.dwStartType)
+         return service_a->config.dwStartType - service_b->config.dwStartType;
+     return service_a->config.dwTagId - service_b->config.dwTagId;
+@@ -326,8 +330,6 @@ static void CALLBACK delayed_autostart_callback(TP_CALLBACK_INSTANCE *instance,
+     unsigned int i;
+     DWORD err;
+ 
+-    scmdatabase_lock_startup(active_database, INFINITE);
+-
+     for (i = 0; i < params->count; i++)
+     {
+         service = params->services[i];
+@@ -342,8 +344,6 @@ static void CALLBACK delayed_autostart_callback(TP_CALLBACK_INSTANCE *instance,
+         release_service(service);
+     }
+ 
+-    scmdatabase_unlock_startup(active_database);
+-
+     free(params->services);
+     free(params);
+     CloseThreadpoolTimer(timer);
+@@ -387,6 +387,8 @@ static BOOL schedule_delayed_autostart(struct service_entry **services, unsigned
+     return TRUE;
+ }
+ 
++static DWORD get_service_binary_path(const struct service_entry *service_entry, WCHAR **path);
++
+ static BOOL is_root_pnp_service(HDEVINFO set, const struct service_entry *service)
+ {
+     SP_DEVINFO_DATA device = {sizeof(device)};
+@@ -406,10 +408,72 @@ static BOOL is_root_pnp_service(HDEVINFO set, const struct service_entry *servic
+     return FALSE;
+ }
+ 
++/* Services of Wine's own, and drivers. */
++static BOOL is_system_service(const struct service_entry *service)
++{
++    WCHAR windows[MAX_PATH], *path;
++    const WCHAR *name;
++    UINT len;
++    BOOL ret;
++
++    if (service->config.dwServiceType & (SERVICE_KERNEL_DRIVER | SERVICE_FILE_SYSTEM_DRIVER)) return TRUE;
++    if (get_service_binary_path(service, &path)) return TRUE;
++    len = GetWindowsDirectoryW(windows, ARRAY_SIZE(windows));
++    name = path[0] == '"' ? path + 1 : path;
++    ret = !wcsnicmp(name, windows, len) && name[len] == '\\';
++    free(path);
++    return ret;
++}
++
++static struct
++{
++    unsigned int count;
++    struct service_entry **services;
++    volatile LONG stop;
++} other_services;
++
++static DWORD WINAPI autostart_one_proc(void *arg)
++{
++    struct service_entry *service = arg;
++    DWORD err = service_start(service, 0, NULL);
++
++    if (err != ERROR_SUCCESS && err != ERROR_SERVICE_ALREADY_RUNNING)
++        WINE_FIXME("Auto-start service %s failed to start: %ld\n", wine_dbgstr_w(service->name), err);
++    release_service(service);
++    return 0;
++}
++
++/* Starts the services that programs installed. One that's slow, or never
++ * answers, holds the next only for a while. */
++static DWORD WINAPI autostart_others_proc(void *arg)
++{
++    HANDLE threads[MAXIMUM_WAIT_OBJECTS];
++    unsigned int i, count = 0;
++
++    for (i = 0; i < other_services.count; i++)
++    {
++        struct service_entry *service = other_services.services[i];
++
++        if (other_services.stop)
++        {
++            release_service(service);
++            continue;
++        }
++        if (count < ARRAY_SIZE(threads) && (threads[count] = CreateThread(NULL, 0, autostart_one_proc, service, 0, NULL)))
++            WaitForSingleObject(threads[count++], 3000);
++        else
++            autostart_one_proc(service);
++    }
++    free(other_services.services);
++    if (count) WaitForMultipleObjects(count, threads, TRUE, INFINITE);
++    for (i = 0; i < count; i++) CloseHandle(threads[i]);
++    return 0;
++}
++
+ static void scmdatabase_autostart_services(struct scmdatabase *db)
+ {
+-    struct service_entry **services_list;
+-    unsigned int i = 0;
++    struct service_entry **services_list, **others;
++    unsigned int i = 0, others_cnt = 0;
+     unsigned int size = 32;
+     unsigned int delayed_cnt = 0;
+     struct service_entry *service;
+@@ -426,7 +490,8 @@ static void scmdatabase_autostart_services(struct scmdatabase *db)
+ 
+     LIST_FOR_EACH_ENTRY(service, &db->services, struct service_entry, entry)
+     {
+-        if (service->config.dwStartType == SERVICE_BOOT_START ||
++        if ((!wcsicmp(service->name, L"RpcSs") && service->config.dwStartType != SERVICE_DISABLED) ||
++            service->config.dwStartType == SERVICE_BOOT_START ||
+             service->config.dwStartType == SERVICE_SYSTEM_START ||
+             service->config.dwStartType == SERVICE_AUTO_START ||
+             (set != INVALID_HANDLE_VALUE && is_root_pnp_service(set, service)))
+@@ -447,7 +512,7 @@ static void scmdatabase_autostart_services(struct scmdatabase *db)
+ 
+     scmdatabase_unlock(db);
+     qsort(services_list, size, sizeof(services_list[0]), compare_service);
+-    scmdatabase_lock_startup(db, INFINITE);
++    others = calloc(size + 1, sizeof(*others));
+ 
+     for (i = 0; i < size; i++)
+     {
+@@ -459,6 +524,11 @@ static void scmdatabase_autostart_services(struct scmdatabase *db)
+             services_list[delayed_cnt++] = service;
+             continue;
+         }
++        if (others && !is_system_service(service))
++        {
++            others[others_cnt++] = service;
++            continue;
++        }
+         err = service_start(service, 0, NULL);
+         if (err != ERROR_SUCCESS)
+             WINE_FIXME("Auto-start service %s failed to start: %ld\n",
+@@ -466,7 +536,8 @@ static void scmdatabase_autostart_services(struct scmdatabase *db)
+         release_service(service);
+     }
+ 
+-    scmdatabase_unlock_startup(db);
++    other_services.services = others;
++    other_services.count = others_cnt;
+ 
+     if (!delayed_cnt || !schedule_delayed_autostart(services_list, delayed_cnt))
+         free(services_list);
+@@ -952,6 +1023,8 @@ static BOOL have_display(void)
+            GetEnvironmentVariableW( L"DISPLAY", val, ARRAY_SIZE(val) );
+ }
+ 
++static DWORD start_service_locked(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv, BOOL unlock);
++
+ static DWORD service_start_process(struct service_entry *service_entry, struct process_entry **new_process,
+                                    BOOL *shared_process)
+ {
+@@ -960,7 +1033,7 @@ static DWORD service_start_process(struct service_entry *service_entry, struct p
+     STARTUPINFOW si;
+     BOOL is_wow64 = FALSE;
+     HANDLE token;
+-    WCHAR *path;
++    WCHAR *path, *pipe_name;
+     DWORD err;
+     BOOL r;
+ 
+@@ -1016,7 +1089,7 @@ static DWORD service_start_process(struct service_entry *service_entry, struct p
+         group = wcsdup(winedevice_entry->config.lpLoadOrderGroup);
+         service_unlock(service_entry);
+ 
+-        err = service_start(winedevice_entry, group != NULL, (const WCHAR **)&group);
++        err = start_service_locked(winedevice_entry, group != NULL, (const WCHAR **)&group, FALSE);
+         free(group);
+         if (err != ERROR_SUCCESS)
+         {
+@@ -1055,7 +1128,8 @@ found:
+         return ERROR_SUCCESS;
+     }
+ 
+-    if ((err = process_create(service_get_pipe_name(), &process)))
++    pipe_name = service_get_pipe_name();
++    if ((err = process_create(pipe_name, &process)))
+     {
+         WINE_ERR("failed to create process object for %s, error = %lu\n",
+                  wine_dbgstr_w(service_entry->name), err);
+@@ -1100,6 +1174,14 @@ found:
+     process->use_count++;
+     service_unlock(service_entry);
+ 
++    /* Which pipe is its own: others may be starting. */
++    if (environment)
++    {
++        UNICODE_STRING name = RTL_CONSTANT_STRING(L"WINESERVICEPIPE"), value;
++        RtlInitUnicodeString( &value, pipe_name );
++        RtlSetEnvironmentVariable( (WCHAR **)&environment, &name, &value );
++    }
++
+     r = CreateProcessW(NULL, path, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS, environment, NULL, &si, &pi);
+     free(path);
+     if (!r)
+@@ -1198,13 +1280,18 @@ static DWORD process_send_start_message(struct process_entry *process, BOOL shar
+     return result;
+ }
+ 
+-DWORD service_start(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv)
++/* The caller has the startup lock, given back once there's a process if unlock
++ * is set: what the service does then takes the time it takes, and may be
++ * starting another one. */
++static DWORD start_service_locked(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv, BOOL unlock)
+ {
+     struct process_entry *process = NULL;
+     BOOL shared_process;
+     DWORD err;
+ 
+     err = service_start_process(service, &process, &shared_process);
++    if (unlock)
++        scmdatabase_unlock_startup(service->db);
+     if (err == ERROR_SUCCESS)
+     {
+         err = process_send_start_message(process, shared_process, service->name, service_argv, service_argc);
+@@ -1233,6 +1320,13 @@ DWORD service_start(struct service_entry *service, DWORD service_argc, LPCWSTR *
+     return err;
+ }
+ 
++DWORD service_start(struct service_entry *service, DWORD service_argc, LPCWSTR *service_argv)
++{
++    if (!scmdatabase_lock_startup(service->db, 30000))
++        return ERROR_SERVICE_DATABASE_LOCKED;
++    return start_service_locked(service, service_argc, service_argv, TRUE);
++}
++
+ void process_terminate(struct process_entry *process)
+ {
+     struct scmdatabase *db = process->db;
+@@ -1325,7 +1419,7 @@ int __cdecl main(int argc, char *argv[])
+     static const WCHAR svcctl_started_event[] = SVCCTL_STARTED_EVENT;
+     JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_limit;
+     JOBOBJECT_ASSOCIATE_COMPLETION_PORT port_info;
+-    HANDLE started_event, process_monitor_thread;
++    HANDLE started_event, process_monitor_thread, others_thread;
+     DWORD err;
+ 
+     job_object = CreateJobObjectW(NULL, NULL);
+@@ -1363,11 +1457,18 @@ int __cdecl main(int argc, char *argv[])
+     {
+         scmdatabase_autostart_services(active_database);
+         process_monitor_thread = CreateThread(NULL, 0, process_monitor_thread_proc, NULL, 0, NULL);
++        /* Programs wait for the services to be started: for those of other
++         * programs only a while, some take minutes, or never answer. */
++        others_thread = CreateThread(NULL, 0, autostart_others_proc, NULL, 0, NULL);
++        WaitForSingleObject(others_thread, 5000);
+         SetEvent(started_event);
+         WaitForSingleObject(exit_event, INFINITE);
++        other_services.stop = TRUE;
+         PostQueuedCompletionStatus(job_completion_port, 0, 0, NULL);
+         WaitForSingleObject(process_monitor_thread, INFINITE);
+         scmdatabase_wait_terminate(active_database);
++        /* Ending the processes ends the wait for those that never answered. */
++        WaitForSingleObject(others_thread, INFINITE);
+         if (delayed_autostart_cleanup)
+         {
+             CloseThreadpoolCleanupGroupMembers(delayed_autostart_cleanup, TRUE, NULL);
