@@ -1102,6 +1102,14 @@ GIF si aprono, si girano, si tagliano, si ridimensionano e si salvano.
 Mancano i metadati, le miniature e le immagini fatte da una superficie
 Direct3D.
 
+**Programmi di KDE.** Kdenlive, Kate e gli altri che si registrano su D-Bus
+all'avvio si chiudono subito se non c'è un bus di sessione. Il primo che si
+apre dal desktop lo avvia (`linux/dbus.rs`: il `dbus-daemon` di Debian, che
+arriva con i loro pacchetti), e solo loro ne ricevono l'indirizzo: gli altri
+programmi fanno come prima. Scribus, VLC 3 e Krita invece vogliono un server
+X11, che justOS non ha: Scribus lo dice da sé («does not support the Wayland
+platform»), e restano fuori dallo store.
+
 **Internet dei programmi WinRT.** `Windows.Web.Http` (`HttpClient`, i
 messaggi, i contenuti, le intestazioni, `HttpBaseProtocolFilter`) è in
 `zz-z-w-web-http`, sopra `winhttp` e con i cookie di `wininet`: Apple Music si

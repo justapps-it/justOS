@@ -218,6 +218,11 @@ pub fn is_bound(p: &crate::fs::Path) -> bool {
     NAMES.lock().get(&path_key(p)).is_some_and(|(_, b)| alive(b))
 }
 
+/// Whether a socket takes connections at this path.
+pub fn is_listening(p: &crate::fs::Path) -> bool {
+    NAMES.lock().get(&path_key(p)).is_some_and(|(_, b)| matches!(b, Bound::Listener(_)) && alive(b))
+}
+
 /// unlink of a bound path: the name goes (the socket stays, unreachable).
 /// False if no socket is bound there.
 pub fn unlink(p: &crate::fs::Path) -> bool {
