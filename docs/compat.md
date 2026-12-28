@@ -1159,6 +1159,19 @@ usa solo codici che non sono tasti di nessuno (`keymap.rs`, `FREE`), e con
 `winewayland-xkb-letters` il programma riceve il carattere, come da una tastiera
 su schermo.
 
+**Servizi elevati, e uno lento non ferma gli altri.** Su Windows i servizi
+girano con i diritti di amministratore; qui ereditavano quelli limitati di chi
+avvia il prefisso, e il servizio di GOG Galaxy si rifiutava di scrivere le sue
+chiavi (`services-token-elevated`). Un servizio che non risponde (TeamViewer)
+non blocca più l'apertura degli altri programmi (`services-start-others`).
+
+**Ancora aperti.** GOG Galaxy arriva a creare la finestra di accesso, poi il
+Chromium di Qt WebEngine non riesce a disegnarla
+(`skia_output_surface_impl.cc`) e il programma si chiude; provate senza
+successo le impostazioni di disegno di Qt. Zotero al primo avvio cade (chiama
+`GetModuleHandleW` prima di averne l'indirizzo, dal gancio con cui carica le
+DLL) e al secondo si apre.
+
 **Un wineserver solo.** I programmi aperti dalla scrivania girano come utente
 (uid 1000), quelli del terminale, gli installatori `.msi` e la preparazione
 del prefisso come root. Wine metteva l'uid nella cartella del suo server
