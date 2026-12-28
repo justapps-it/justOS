@@ -10,7 +10,7 @@ serial ./wine64 wineboot --init
 wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
-serial export WINEDEBUG=err+all,fixme+all
+serial export WINEDEBUG=err+all,fixme+all,warn+winhttp,warn+wininet,warn+qmgr
 serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\office.exe' 2>&1 | head -c 16000000000 > /home/all.log" &
 wait 300
