@@ -41,15 +41,17 @@ echo "== private n=$n"
 tr -d '\000' < $P | grep -a -n -i -A12 licRegister | cut -c1-600
 echo "== traces of the custom action"
 wc -l /home/cust.txt
-grep -a -v -e get_library_for -e 'msi:MSI_RecordGetString' /home/cust.txt | cut -c1-330 | head -n 420
-echo "== the last of them"
-tail -n 60 /home/cust.txt | cut -c1-330
+# the second time the action comes it runs (the first time it is only put in
+# the script of the installation)
+from=$(grep -a -n 'licRegister' /home/cust.txt | grep -a -i -e 'custom action' -e PerformAction | tail -n 1 | cut -d: -f1)
+echo "from ${from:-1}"
+tail -n +${from:-1} /home/cust.txt | cut -c1-300 | head -n 420
 echo "== helper after"
 timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
 timeout 60 ./wine64 "$H" register --help 2>&1 | head -n 40 | cut -c1-200
 ./wine64 tasklist | tr -d '\r' | grep -a -i -e licens -e adp -e msiexec
 echo "== service"
-tr -d '\000' < $D/ProgramData/Autodesk/AdskLicensingService/Log/AdskLicensingService.log | grep -a -v 'bucket not found' | head -n 120 | cut -c1-260
+tr -d '\000' < $D/ProgramData/Autodesk/AdskLicensingService/Log/AdskLicensingService.log | grep -a -v 'bucket not found' | tail -n 60 | cut -c1-260
 echo "== the packages"
 find $T/odis_download_dest -maxdepth 5 \( -iname '*private*' -o -iname '*.pit' \) | head -n 40
 } > $O 2>&1

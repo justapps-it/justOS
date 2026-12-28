@@ -1,0 +1,104 @@
+zz-y-user-associations
+
+The files and the links that Windows programs register reach the desktop
+always: winemenubuilder doesn't ask for XDG_CURRENT_DESKTOP, missing when a
+service started explorer first, and explorer runs it when the classes in the
+registry change, as programs that take their links at the start ("slack://")
+don't call SHChangeNotify.
+
+diff --git a/programs/explorer/desktop.c b/programs/explorer/desktop.c
+index ce70c5d..4f78309 100644
+--- a/programs/explorer/desktop.c
++++ b/programs/explorer/desktop.c
+@@ -677,6 +677,63 @@ static LRESULT CALLBACK clipboard_wndproc( HWND hwnd, UINT msg, WPARAM wp, LPARA
+  *
+  * Thread running inside the desktop process to manage the clipboard
+  */
++/* Tells the host's desktop about the kinds of files and links the programs
++ * register. The installers call SHChangeNotify, that does it, but a program
++ * that takes its links when it starts ("slack://", for the way back from the
++ * browser after the login) often doesn't. */
++static DWORD WINAPI associations_thread( void *arg )
++{
++    static const HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
++    static const DWORD filter = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
++    HANDLE events[ARRAY_SIZE(roots)];
++    HKEY keys[ARRAY_SIZE(roots)];
++    WCHAR path[MAX_PATH + 32], cmdline[64];
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(roots); i++)
++    {
++        LSTATUS err = RegCreateKeyExW( roots[i], L"Software\\Classes", 0, NULL, 0, KEY_NOTIFY, NULL, &keys[i], NULL );
++
++        events[i] = CreateEventW( NULL, FALSE, FALSE, NULL );
++        if (!err) err = RegNotifyChangeKeyValue( keys[i], TRUE, filter, events[i], TRUE );
++        if (err)
++        {
++            WARN( "cannot watch the classes of %p, error %ld\n", roots[i], err );
++            return 0;
++        }
++    }
++    GetSystemDirectoryW( path, MAX_PATH );
++    wcscat( path, L"\\winemenubuilder.exe" );
++
++    for (;;)
++    {
++        STARTUPINFOW si = { .cb = sizeof(si) };
++        PROCESS_INFORMATION pi;
++        DWORD ret = WaitForMultipleObjects( ARRAY_SIZE(roots), events, FALSE, INFINITE );
++
++        /* wait for the changes to end */
++        while (ret < WAIT_OBJECT_0 + ARRAY_SIZE(roots))
++        {
++            i = ret - WAIT_OBJECT_0;
++            TRACE( "a class of %p has changed\n", roots[i] );
++            RegNotifyChangeKeyValue( keys[i], TRUE, filter, events[i], TRUE );
++            ret = WaitForMultipleObjects( ARRAY_SIZE(roots), events, FALSE, 2000 );
++        }
++        if (ret != WAIT_TIMEOUT)
++        {
++            WARN( "wait failed, %#lx error %lu\n", ret, GetLastError() );
++            return 0;
++        }
++
++        TRACE( "the classes have changed\n" );
++        wcscpy( cmdline, L"winemenubuilder.exe -a" );
++        if (!CreateProcessW( path, cmdline, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &si, &pi )) continue;
++        WaitForSingleObject( pi.hProcess, INFINITE );
++        CloseHandle( pi.hThread );
++        CloseHandle( pi.hProcess );
++    }
++}
++
+ static DWORD WINAPI clipboard_thread( void *arg )
+ {
+     static const WCHAR clipboard_classname[] = L"__wine_clipboard_manager";
+@@ -1285,6 +1342,8 @@ void manage_desktop( WCHAR *arg )
+                       SWP_SHOWWINDOW );
+         thread = CreateThread( NULL, 0, clipboard_thread, NULL, 0, &id );
+         if (thread) CloseHandle( thread );
++        thread = CreateThread( NULL, 0, associations_thread, NULL, 0, &id );
++        if (thread) CloseHandle( thread );
+         SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, NULL, FALSE );
+         ClipCursor( NULL );
+         initialize_display_settings( width, height );
+diff --git a/programs/winemenubuilder/winemenubuilder.c b/programs/winemenubuilder/winemenubuilder.c
+index 2697110..3f0cef0 100644
+--- a/programs/winemenubuilder/winemenubuilder.c
++++ b/programs/winemenubuilder/winemenubuilder.c
+@@ -2834,11 +2834,9 @@ static BOOL init_xdg(void)
+     WCHAR *p;
+     HRESULT hr = SHGetFolderPathW(NULL, CSIDL_DESKTOP, NULL, SHGFP_TYPE_CURRENT, xdg_desktop_dir);
+ 
+-    if (!_wgetenv( L"WINE_HOST_XDG_CURRENT_DESKTOP" ))
+-    {
+-        WINE_WARN( "Skipping .desktop file creation, no XDG-compliant desktop environment detected.\n" );
+-        return FALSE;
+-    }
++    /* justOS's desktop reads the files; WINE_HOST_XDG_CURRENT_DESKTOP is no
++     * way to know of a desktop, as it is missing when a service was the first
++     * to start explorer */
+ 
+     if (FAILED(hr)) return FALSE;
+ 

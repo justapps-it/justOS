@@ -1,0 +1,37 @@
+zz-y-one-server
+
+One wineserver for a prefix, whoever starts a program. On justOS the programs
+that the desktop opens run as a user (uid 1000) and those of the terminal,
+the installers (.msi) and the preparation of the prefix as root: the folder of
+the server's socket had the uid in its name, so there were two servers, each
+with its own copy of the registry, and the last to end won.
+
+diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
+index 1215677..0368734 100644
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -1308,7 +1308,7 @@ static const char *init_server_dir( dev_t dev, ino_t ino )
+ #ifdef __ANDROID__  /* there's no /tmp dir on Android */
+     asprintf( &dir, "%s/.wineserver/server-%llx-%llx", config_dir, (unsigned long long)dev, (unsigned long long)ino );
+ #else
+-    asprintf( &dir, "/tmp/.wine-%u/server-%llx-%llx", getuid(), (unsigned long long)dev, (unsigned long long)ino );
++    asprintf( &dir, "/tmp/.wine/server-%llx-%llx", (unsigned long long)dev, (unsigned long long)ino );
+ #endif
+     return dir;
+ }
+diff --git a/server/request.c b/server/request.c
+index 5135ed5..5ff3dfe 100644
+--- a/server/request.c
++++ b/server/request.c
+@@ -624,7 +624,10 @@ static char *create_server_dir( int force )
+     if (asprintf( &base_dir, "%s/.wineserver", config_dir ) == -1)
+         fatal_error( "out of memory\n" );
+ #else
+-    if (asprintf( &base_dir, "/tmp/.wine-%u", getuid() ) == -1)
++    /* the same for every user id: on justOS the programs of the desktop run as a
++     * user and those of the terminal (and the installers) as root, on the same
++     * prefix, and need one server */
++    if (asprintf( &base_dir, "/tmp/.wine" ) == -1)
+         fatal_error( "out of memory\n" );
+ #endif
+     create_dir( base_dir, &st2 );

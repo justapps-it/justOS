@@ -183,6 +183,20 @@ pub fn programs() -> Vec<Program> {
     v
 }
 
+/// The Windows program that opens the links ("slack") or the files ("docx")
+/// of a kind, by name: what `winemenubuilder` wrote of the registry.
+pub fn opener(kind: &str, link: bool) -> Option<String> {
+    if kind.is_empty() || kind.contains('/') {
+        return None;
+    }
+    let what = if link { "protocol" } else { "extension" };
+    let file = format!("sys:{}/.local/share/applications/wine-{what}-{kind}.desktop", home());
+    let text = fs::abs(&file).ok().and_then(|p| fs::read_file(&p).ok())?;
+    let text = String::from_utf8_lossy(&text);
+    let name = text.lines().find_map(|l| l.strip_prefix("Name=")).map(str::trim).filter(|n| !n.is_empty());
+    Some(String::from(name.unwrap_or(kind)))
+}
+
 /// The launcher entries.
 pub fn entries() -> Vec<Entry> {
     programs().into_iter().map(|p| Entry { name: p.name, icon: p.icon, launch: Launch::Spawn(p.lnk), group: String::from("Windows") }).collect()

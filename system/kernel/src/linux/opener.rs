@@ -3,7 +3,8 @@
 //! `justos-open` does, for GLib's default application and for xdg-open),
 //! and the desktop opens the file as a double click in the Files app would,
 //! or shows its folder. The path is the Linux one (or a `file://` address,
-//! or an http(s) one); here it becomes a justOS path.
+//! or an http(s) one, or the link of an app: "slack://..."); here it
+//! becomes a justOS path.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -51,6 +52,9 @@ fn translate(target: &str) -> Option<String> {
     if target.starts_with("http://") || target.starts_with("https://") {
         return Some(String::from(target));
     }
+    if scheme(target).is_some_and(|s| s != "file") {
+        return Some(clean(target));
+    }
     let text = match target.strip_prefix("file://") {
         Some(rest) => unescape(rest.strip_prefix("localhost").unwrap_or(rest)),
         None => String::from(target),
@@ -58,6 +62,31 @@ fn translate(target: &str) -> Option<String> {
     let rooted = super::rooted(&text);
     let path = super::linux_path(&rooted).ok()?;
     Some(alloc::format!("{path}"))
+}
+
+/// The scheme of an address, in lower case ("slack" of "slack://open"). A
+/// single letter is none: it is a drive ("C:\x").
+pub fn scheme(target: &str) -> Option<String> {
+    let (s, rest) = target.split_once(':')?;
+    let mut b = s.bytes();
+    let ok = s.len() > 1 && !rest.is_empty() && b.next().is_some_and(|c| c.is_ascii_alphabetic()) && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'-' | b'.'));
+    ok.then(|| s.to_ascii_lowercase())
+}
+
+/// An app's link as a single argument: quotes, spaces and control
+/// characters, that have no place in an address, go in as "%22".
+fn clean(link: &str) -> String {
+    let mut out = String::with_capacity(link.len());
+    for c in link.chars() {
+        if matches!(c, '"' | '\'' | ' ' | '`' | '\\') || c.is_control() {
+            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                out.push_str(&alloc::format!("%{b:02X}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `%20` and the like in a `file://` address.
