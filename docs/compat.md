@@ -1132,11 +1132,14 @@ Con `powershell-questions` risponde no. Quelli dei browser fatti con Chromium
 (Vivaldi) si chiudevano perché a `wofutil` mancava `WofSetFileDataLocation`
 (`wofutil-unsupported`).
 
-**Due errori di Wine trovati provando le app.** MPC-HC si chiudeva mentre
+**Tre errori di Wine trovati provando le app.** MPC-HC si chiudeva mentre
 misurava il suo menu disegnato da sé (`win32u-menu-item-rect`: Wine mandava
 messaggi al programma tenendo un proprio blocco). Blender si chiudeva alla
 prima domanda sulla memoria della scheda video (`win32u-vulkan-maintenance4`:
 chi chiede Vulkan 1.2 ha quella funzione solo col nome dell'estensione).
+WinSCP (e gli altri fatti con la VCL di Delphi) si chiudeva perché una scheda
+aggiunta a un controllo senza scheda attiva mandava anche l'avviso che
+l'utente l'aveva scelta (`comctl32-tab-focus`).
 
 **Password dei programmi WinRT.** `Windows.Security.Credentials.PasswordVault`
 è in `zz-z-vault`, sopra le credenziali di `advapi32` (cifrate nel
