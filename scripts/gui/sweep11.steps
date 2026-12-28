@@ -11,14 +11,14 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh -c "cd /usr/lib/wine; ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayInclude /d 'ntdll.NtWriteVirtualMemory;ntdll.NtProtectVirtualMemory' /f"
+serial ./sh -c "cd /usr/lib/wine; ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayInclude /d 'ntdll' /f"
 wait 60
-serial export SWEEP_DEBUG=trace+relay,trace+loaddll,trace+seh
+serial export SWEEP_DEBUG=trace+relay,trace+loaddll,trace+seh,trace+unwind
 serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
 until 760 zotero-opened
 wait 60
 shot zotero1
-serial ./sh -c "echo log-zotero; grep -a -e 'Call ntdll.NtWriteVirtual' -e 'Call ntdll.NtProtectVirtual' -e 'code=c0000005' -e 'Loaded.*zotero' -e 'Loaded.*ntdll' /home/zotero.log | grep -a -v '(ffffffffffffffff,' | cut -c1-200 | head -n 70; echo end-zotero"
+serial ./sh -c "echo log-zotero; l=/home/zotero.log; c=$(grep -a -m1 'code=c0000005.*000000000005660C' $l | cut -d: -f1); echo child $c; grep -a -e ^$c: $l > /home/z.child; n=$(grep -a -n -m1 'code=c0000005' /home/z.child | cut -d: -f1); echo at $n; head -n $n /home/z.child | tail -n 45 | cut -c1-190; tail -n +$n /home/z.child | grep -a -e RtlVirtualUnwind -e ' rsp=' -e 'call_seh\|rip=' | head -n 25 | cut -c1-190; echo end-zotero"
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
@@ -29,7 +29,9 @@ serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
 until 760 gog-opened
 wait 60
 shot gog1
-serial ./sh -c "echo log-gog; l=/home/gog.log; grep -a -e 'code=' $l | grep -a -v -e code=e06d7363 -e code=406d1388 -e code=4001000 | cut -c1-200 | head -n 12; grep -a 'Loaded L' $l | sed 's/^.*Loaded L//' | sort -u -k3 | cut -c1-120 | head -n 260; echo end-gog"
+wait 120
+shot gog2
+serial ./sh -c "echo log-gog; cd /usr/lib/wine; ./wine64 tasklist | cut -c1-40; for f in /home/.wine/drive_c/ProgramData/GOG.com/Galaxy/logs/*.log; do echo == $f; grep -a -i -e error -e fail -e warn -e critical $f | cut -c1-220 | tail -n 25; tail -n 8 $f | cut -c1-220; done; echo end-gog"
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
