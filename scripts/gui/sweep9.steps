@@ -1,0 +1,31 @@
+# Logseq and Mattermost again, with the switches and file types their releases use. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download logseqsetup.exe winget:Logseq.Logseq
+# download mattermostsetup.msi winget:Mattermost.MattermostDesktop
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh logseq logseqsetup.exe /S
+until 760 logseq-opened
+wait 60
+shot logseq1
+wait 40
+shot logseq2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/logseq.log | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh mattermost mattermostsetup.msi
+until 760 mattermost-opened
+wait 60
+shot mattermost1
+wait 40
+shot mattermost2
+serial ./sh -c "grep -a -v 'fixme:\|trace:\|waylanddrv' /home/mattermost.log | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial shutdown
+wait 5
