@@ -1,0 +1,3190 @@
+zz-wintypes-text-resources2
+
+Windows.Storage.Streams.DataReader, over a buffer or over a stream from which
+LoadAsync fetches, and Windows.UI.StartScreen.JumpList and JumpListItem: there
+is no menu to show such entries in, IsSupported says so, and a program that
+fills a list all the same gets one that takes them.
+
+diff --git a/dlls/windows.ui/Makefile.in b/dlls/windows.ui/Makefile.in
+index 8ba1717..0476a8e 100644
+--- a/dlls/windows.ui/Makefile.in
++++ b/dlls/windows.ui/Makefile.in
+@@ -8,8 +8,10 @@ SOURCES = \
+ 	corewindow.c \
+ 	inputpane.c \
+ 	inputsite.c \
++	jumplist.c \
+ 	keyboardcapabilities.c \
+ 	main.c \
+ 	uisettings.c \
+ 	uiviewsettings.c \
++	vector.c \
+ 	weakref.c
+diff --git a/dlls/windows.ui/classes.idl b/dlls/windows.ui/classes.idl
+index 9f16fe4..475e5d2 100644
+--- a/dlls/windows.ui/classes.idl
++++ b/dlls/windows.ui/classes.idl
+@@ -32,6 +32,7 @@ import "windows.devices.input.idl";
+ import "windows.ui.idl";
+ import "windows.ui.core.idl";
+ import "windows.ui.input.idl";
++import "windows.ui.startscreen.idl";
+ import "windows.ui.windowmanagement.idl";
+ import "windows.ui.viewmanagement.idl";
+ 
+@@ -101,3 +102,8 @@ namespace Windows.UI.Internal.Input
+     {
+     }
+ }
++
++namespace Windows.UI.StartScreen {
++    runtimeclass JumpList;
++    runtimeclass JumpListItem;
++}
+diff --git a/dlls/windows.ui/jumplist.c b/dlls/windows.ui/jumplist.c
+new file mode 100644
+index 0000000..b9439dd
+--- /dev/null
++++ b/dlls/windows.ui/jumplist.c
+@@ -0,0 +1,979 @@
++/*
++ * WinRT Windows.UI.StartScreen.JumpList
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(ui);
++
++/* The entries a program adds to the menu of its icon. There is no such menu
++ * here: IsSupported says so, and what a program puts in a list all the same is
++ * kept for as long as the list lives. */
++
++struct item
++{
++    IJumpListItem IJumpListItem_iface;
++    LONG ref;
++
++    JumpListItemKind kind;
++    HSTRING arguments, description, display_name, group_name;
++    IUriRuntimeClass *logo;
++};
++
++static inline struct item *impl_from_IJumpListItem( IJumpListItem *iface )
++{
++    return CONTAINING_RECORD( iface, struct item, IJumpListItem_iface );
++}
++
++static HRESULT WINAPI item_QueryInterface( IJumpListItem *iface, REFIID iid, void **out )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IJumpListItem ))
++        *out = &impl->IJumpListItem_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI item_AddRef( IJumpListItem *iface )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI item_Release( IJumpListItem *iface )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        WindowsDeleteString( impl->arguments );
++        WindowsDeleteString( impl->description );
++        WindowsDeleteString( impl->display_name );
++        WindowsDeleteString( impl->group_name );
++        if (impl->logo) IUriRuntimeClass_Release( impl->logo );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI item_GetIids( IJumpListItem *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI item_GetRuntimeClassName( IJumpListItem *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.UI.StartScreen.JumpListItem";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI item_GetTrustLevel( IJumpListItem *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_Kind( IJumpListItem *iface, JumpListItemKind *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IJumpListItem( iface )->kind;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_Arguments( IJumpListItem *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_IJumpListItem( iface )->arguments, value );
++}
++
++static HRESULT WINAPI item_get_RemovedByUser( IJumpListItem *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_Description( IJumpListItem *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_IJumpListItem( iface )->description, value );
++}
++
++static HRESULT WINAPI item_put_Description( IJumpListItem *iface, HSTRING value )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++    HSTRING copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( impl->description );
++    impl->description = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_DisplayName( IJumpListItem *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_IJumpListItem( iface )->display_name, value );
++}
++
++static HRESULT WINAPI item_put_DisplayName( IJumpListItem *iface, HSTRING value )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++    HSTRING copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( impl->display_name );
++    impl->display_name = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_GroupName( IJumpListItem *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_IJumpListItem( iface )->group_name, value );
++}
++
++static HRESULT WINAPI item_put_GroupName( IJumpListItem *iface, HSTRING value )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++    HSTRING copy;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    WindowsDeleteString( impl->group_name );
++    impl->group_name = copy;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_get_Logo( IJumpListItem *iface, IUriRuntimeClass **value )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if ((*value = impl->logo)) IUriRuntimeClass_AddRef( *value );
++    return S_OK;
++}
++
++static HRESULT WINAPI item_put_Logo( IJumpListItem *iface, IUriRuntimeClass *value )
++{
++    struct item *impl = impl_from_IJumpListItem( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (value) IUriRuntimeClass_AddRef( value );
++    if (impl->logo) IUriRuntimeClass_Release( impl->logo );
++    impl->logo = value;
++    return S_OK;
++}
++
++static const struct IJumpListItemVtbl item_vtbl =
++{
++    item_QueryInterface,
++    item_AddRef,
++    item_Release,
++    /* IInspectable methods */
++    item_GetIids,
++    item_GetRuntimeClassName,
++    item_GetTrustLevel,
++    /* IJumpListItem methods */
++    item_get_Kind,
++    item_get_Arguments,
++    item_get_RemovedByUser,
++    item_get_Description,
++    item_put_Description,
++    item_get_DisplayName,
++    item_put_DisplayName,
++    item_get_GroupName,
++    item_put_GroupName,
++    item_get_Logo,
++    item_put_Logo,
++};
++
++static HRESULT item_create( JumpListItemKind kind, HSTRING arguments, HSTRING display_name, IJumpListItem **out )
++{
++    struct item *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IJumpListItem_iface.lpVtbl = &item_vtbl;
++    impl->ref = 1;
++    impl->kind = kind;
++
++    if (FAILED(hr = WindowsDuplicateString( arguments, &impl->arguments )) ||
++        FAILED(hr = WindowsDuplicateString( display_name, &impl->display_name )))
++    {
++        IJumpListItem_Release( &impl->IJumpListItem_iface );
++        return hr;
++    }
++
++    *out = &impl->IJumpListItem_iface;
++    return S_OK;
++}
++
++/* the operations have ended before the caller sees them */
++
++static HRESULT WINAPI completed_get_Id( IAsyncInfo *iface, UINT32 *id )
++{
++    TRACE( "iface %p, id %p.\n", iface, id );
++    *id = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI completed_get_Status( IAsyncInfo *iface, AsyncStatus *status )
++{
++    TRACE( "iface %p, status %p.\n", iface, status );
++    *status = Completed;
++    return S_OK;
++}
++
++static HRESULT WINAPI completed_get_ErrorCode( IAsyncInfo *iface, HRESULT *error_code )
++{
++    TRACE( "iface %p, error_code %p.\n", iface, error_code );
++    *error_code = S_OK;
++    return S_OK;
++}
++
++static HRESULT WINAPI completed_Cancel( IAsyncInfo *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++static HRESULT WINAPI completed_Close( IAsyncInfo *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++struct save
++{
++    IAsyncAction IAsyncAction_iface;
++    IAsyncInfo IAsyncInfo_iface;
++    LONG ref;
++    LONG handler_set;
++};
++
++static inline struct save *impl_from_IAsyncAction( IAsyncAction *iface )
++{
++    return CONTAINING_RECORD( iface, struct save, IAsyncAction_iface );
++}
++
++static HRESULT WINAPI save_QueryInterface( IAsyncAction *iface, REFIID iid, void **out )
++{
++    struct save *impl = impl_from_IAsyncAction( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IAsyncAction ))
++        *out = &impl->IAsyncAction_iface;
++    else if (IsEqualGUID( iid, &IID_IAsyncInfo ))
++        *out = &impl->IAsyncInfo_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI save_AddRef( IAsyncAction *iface )
++{
++    struct save *impl = impl_from_IAsyncAction( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI save_Release( IAsyncAction *iface )
++{
++    struct save *impl = impl_from_IAsyncAction( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI save_GetIids( IAsyncAction *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI save_GetRuntimeClassName( IAsyncAction *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Foundation.IAsyncAction";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI save_GetTrustLevel( IAsyncAction *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI save_put_Completed( IAsyncAction *iface, IAsyncActionCompletedHandler *handler )
++{
++    struct save *impl = impl_from_IAsyncAction( iface );
++
++    TRACE( "iface %p, handler %p.\n", iface, handler );
++
++    if (InterlockedExchange( &impl->handler_set, TRUE )) return E_ILLEGAL_DELEGATE_ASSIGNMENT;
++    if (handler) IAsyncActionCompletedHandler_Invoke( handler, iface, Completed );
++    return S_OK;
++}
++
++static HRESULT WINAPI save_get_Completed( IAsyncAction *iface, IAsyncActionCompletedHandler **handler )
++{
++    TRACE( "iface %p, handler %p.\n", iface, handler );
++    *handler = NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI save_GetResults( IAsyncAction *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++static const struct IAsyncActionVtbl save_vtbl =
++{
++    save_QueryInterface,
++    save_AddRef,
++    save_Release,
++    /* IInspectable methods */
++    save_GetIids,
++    save_GetRuntimeClassName,
++    save_GetTrustLevel,
++    /* IAsyncAction methods */
++    save_put_Completed,
++    save_get_Completed,
++    save_GetResults,
++};
++
++DEFINE_IINSPECTABLE_( save_info, IAsyncInfo, struct save, impl_from_save_info, IAsyncInfo_iface, &impl->IAsyncAction_iface )
++
++static const struct IAsyncInfoVtbl save_info_vtbl =
++{
++    save_info_QueryInterface,
++    save_info_AddRef,
++    save_info_Release,
++    /* IInspectable methods */
++    save_info_GetIids,
++    save_info_GetRuntimeClassName,
++    save_info_GetTrustLevel,
++    /* IAsyncInfo methods */
++    completed_get_Id,
++    completed_get_Status,
++    completed_get_ErrorCode,
++    completed_Cancel,
++    completed_Close,
++};
++
++struct list
++{
++    IJumpList IJumpList_iface;
++    LONG ref;
++
++    JumpListSystemGroupKind group;
++    IVector_JumpListItem *items;
++};
++
++static inline struct list *impl_from_IJumpList( IJumpList *iface )
++{
++    return CONTAINING_RECORD( iface, struct list, IJumpList_iface );
++}
++
++static HRESULT WINAPI list_QueryInterface( IJumpList *iface, REFIID iid, void **out )
++{
++    struct list *impl = impl_from_IJumpList( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IJumpList ))
++        *out = &impl->IJumpList_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI list_AddRef( IJumpList *iface )
++{
++    struct list *impl = impl_from_IJumpList( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI list_Release( IJumpList *iface )
++{
++    struct list *impl = impl_from_IJumpList( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        if (impl->items) IVector_JumpListItem_Release( impl->items );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI list_GetIids( IJumpList *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI list_GetRuntimeClassName( IJumpList *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.UI.StartScreen.JumpList";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI list_GetTrustLevel( IJumpList *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_get_Items( IJumpList *iface, IVector_JumpListItem **value )
++{
++    struct list *impl = impl_from_IJumpList( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IVector_JumpListItem_AddRef( (*value = impl->items) );
++    return S_OK;
++}
++
++static HRESULT WINAPI list_get_SystemGroupKind( IJumpList *iface, JumpListSystemGroupKind *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IJumpList( iface )->group;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_put_SystemGroupKind( IJumpList *iface, JumpListSystemGroupKind value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    impl_from_IJumpList( iface )->group = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_SaveAsync( IJumpList *iface, IAsyncAction **operation )
++{
++    struct save *impl;
++
++    FIXME( "iface %p, operation %p: the list is not shown anywhere.\n", iface, operation );
++
++    *operation = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IAsyncAction_iface.lpVtbl = &save_vtbl;
++    impl->IAsyncInfo_iface.lpVtbl = &save_info_vtbl;
++    impl->ref = 1;
++
++    *operation = &impl->IAsyncAction_iface;
++    return S_OK;
++}
++
++static const struct IJumpListVtbl list_vtbl =
++{
++    list_QueryInterface,
++    list_AddRef,
++    list_Release,
++    /* IInspectable methods */
++    list_GetIids,
++    list_GetRuntimeClassName,
++    list_GetTrustLevel,
++    /* IJumpList methods */
++    list_get_Items,
++    list_get_SystemGroupKind,
++    list_put_SystemGroupKind,
++    list_SaveAsync,
++};
++
++static HRESULT list_create( IJumpList **out )
++{
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVector_JumpListItem,
++        .view = &IID_IVectorView_JumpListItem,
++        .iterable = &IID_IIterable_JumpListItem,
++        .iterator = &IID_IIterator_JumpListItem,
++    };
++    struct list *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IJumpList_iface.lpVtbl = &list_vtbl;
++    impl->ref = 1;
++    impl->group = JumpListSystemGroupKind_Recent;
++
++    if (FAILED(hr = vector_create( &iids, (void **)&impl->items )))
++    {
++        IJumpList_Release( &impl->IJumpList_iface );
++        return hr;
++    }
++
++    *out = &impl->IJumpList_iface;
++    return S_OK;
++}
++
++struct load
++{
++    IAsyncOperation_JumpList IAsyncOperation_JumpList_iface;
++    IAsyncInfo IAsyncInfo_iface;
++    LONG ref;
++    LONG handler_set;
++    IJumpList *result;
++};
++
++static inline struct load *impl_from_IAsyncOperation_JumpList( IAsyncOperation_JumpList *iface )
++{
++    return CONTAINING_RECORD( iface, struct load, IAsyncOperation_JumpList_iface );
++}
++
++static HRESULT WINAPI load_QueryInterface( IAsyncOperation_JumpList *iface, REFIID iid, void **out )
++{
++    struct load *impl = impl_from_IAsyncOperation_JumpList( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IAsyncOperation_JumpList ))
++        *out = &impl->IAsyncOperation_JumpList_iface;
++    else if (IsEqualGUID( iid, &IID_IAsyncInfo ))
++        *out = &impl->IAsyncInfo_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI load_AddRef( IAsyncOperation_JumpList *iface )
++{
++    struct load *impl = impl_from_IAsyncOperation_JumpList( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI load_Release( IAsyncOperation_JumpList *iface )
++{
++    struct load *impl = impl_from_IAsyncOperation_JumpList( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        IJumpList_Release( impl->result );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI load_GetIids( IAsyncOperation_JumpList *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI load_GetRuntimeClassName( IAsyncOperation_JumpList *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Foundation.IAsyncOperation`1<Windows.UI.StartScreen.JumpList>";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI load_GetTrustLevel( IAsyncOperation_JumpList *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI load_put_Completed( IAsyncOperation_JumpList *iface, IAsyncOperationCompletedHandler_JumpList *handler )
++{
++    struct load *impl = impl_from_IAsyncOperation_JumpList( iface );
++
++    TRACE( "iface %p, handler %p.\n", iface, handler );
++
++    if (InterlockedExchange( &impl->handler_set, TRUE )) return E_ILLEGAL_DELEGATE_ASSIGNMENT;
++    if (handler) IAsyncOperationCompletedHandler_JumpList_Invoke( handler, iface, Completed );
++    return S_OK;
++}
++
++static HRESULT WINAPI load_get_Completed( IAsyncOperation_JumpList *iface, IAsyncOperationCompletedHandler_JumpList **handler )
++{
++    TRACE( "iface %p, handler %p.\n", iface, handler );
++    *handler = NULL;
++    return S_OK;
++}
++
++static HRESULT WINAPI load_GetResults( IAsyncOperation_JumpList *iface, IJumpList **results )
++{
++    struct load *impl = impl_from_IAsyncOperation_JumpList( iface );
++    TRACE( "iface %p, results %p.\n", iface, results );
++    IJumpList_AddRef( (*results = impl->result) );
++    return S_OK;
++}
++
++static const struct IAsyncOperation_JumpListVtbl load_vtbl =
++{
++    load_QueryInterface,
++    load_AddRef,
++    load_Release,
++    /* IInspectable methods */
++    load_GetIids,
++    load_GetRuntimeClassName,
++    load_GetTrustLevel,
++    /* IAsyncOperation_JumpList methods */
++    load_put_Completed,
++    load_get_Completed,
++    load_GetResults,
++};
++
++DEFINE_IINSPECTABLE_( load_info, IAsyncInfo, struct load, impl_from_load_info, IAsyncInfo_iface, &impl->IAsyncOperation_JumpList_iface )
++
++static const struct IAsyncInfoVtbl load_info_vtbl =
++{
++    load_info_QueryInterface,
++    load_info_AddRef,
++    load_info_Release,
++    /* IInspectable methods */
++    load_info_GetIids,
++    load_info_GetRuntimeClassName,
++    load_info_GetTrustLevel,
++    /* IAsyncInfo methods */
++    completed_get_Id,
++    completed_get_Status,
++    completed_get_ErrorCode,
++    completed_Cancel,
++    completed_Close,
++};
++
++
++struct list_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IJumpListStatics IJumpListStatics_iface;
++};
++
++static inline struct list_factory *impl_from_list_factory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct list_factory, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI list_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct list_factory *impl = impl_from_list_factory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IJumpListStatics ))
++        *out = &impl->IJumpListStatics_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI list_factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI list_factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI list_factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI list_factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.UI.StartScreen.JumpList";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI list_factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl list_factory_vtbl =
++{
++    list_factory_QueryInterface,
++    list_factory_AddRef,
++    list_factory_Release,
++    /* IInspectable methods */
++    list_factory_GetIids,
++    list_factory_GetRuntimeClassName,
++    list_factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    list_factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( list_statics, IJumpListStatics, struct list_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI list_statics_LoadCurrentAsync( IJumpListStatics *iface, IAsyncOperation_JumpList **result )
++{
++    struct load *impl;
++    HRESULT hr;
++
++    TRACE( "iface %p, result %p.\n", iface, result );
++
++    *result = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IAsyncOperation_JumpList_iface.lpVtbl = &load_vtbl;
++    impl->IAsyncInfo_iface.lpVtbl = &load_info_vtbl;
++    impl->ref = 1;
++
++    if (FAILED(hr = list_create( &impl->result )))
++    {
++        free( impl );
++        return hr;
++    }
++
++    *result = &impl->IAsyncOperation_JumpList_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI list_statics_IsSupported( IJumpListStatics *iface, boolean *result )
++{
++    TRACE( "iface %p, result %p.\n", iface, result );
++    *result = FALSE;
++    return S_OK;
++}
++
++static const struct IJumpListStaticsVtbl list_statics_vtbl =
++{
++    list_statics_QueryInterface,
++    list_statics_AddRef,
++    list_statics_Release,
++    /* IInspectable methods */
++    list_statics_GetIids,
++    list_statics_GetRuntimeClassName,
++    list_statics_GetTrustLevel,
++    /* IJumpListStatics methods */
++    list_statics_LoadCurrentAsync,
++    list_statics_IsSupported,
++};
++
++static struct list_factory list_factory =
++{
++    {&list_factory_vtbl},
++    {&list_statics_vtbl},
++};
++
++IActivationFactory *jumplist_factory = &list_factory.IActivationFactory_iface;
++
++
++struct item_factory
++{
++    IActivationFactory IActivationFactory_iface;
++    IJumpListItemStatics IJumpListItemStatics_iface;
++};
++
++static inline struct item_factory *impl_from_item_factory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct item_factory, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI item_factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct item_factory *impl = impl_from_item_factory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IJumpListItemStatics ))
++        *out = &impl->IJumpListItemStatics_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI item_factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI item_factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI item_factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI item_factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.UI.StartScreen.JumpListItem";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI item_factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI item_factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    *instance = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl item_factory_vtbl =
++{
++    item_factory_QueryInterface,
++    item_factory_AddRef,
++    item_factory_Release,
++    /* IInspectable methods */
++    item_factory_GetIids,
++    item_factory_GetRuntimeClassName,
++    item_factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    item_factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( item_statics, IJumpListItemStatics, struct item_factory, IActivationFactory_iface )
++
++static HRESULT WINAPI item_statics_CreateWithArguments( IJumpListItemStatics *iface, HSTRING arguments,
++                                                        HSTRING display_name, IJumpListItem **item )
++{
++    TRACE( "iface %p, arguments %s, display_name %s, item %p.\n", iface, debugstr_hstring( arguments ),
++           debugstr_hstring( display_name ), item );
++    return item_create( JumpListItemKind_Arguments, arguments, display_name, item );
++}
++
++static HRESULT WINAPI item_statics_CreateSeparator( IJumpListItemStatics *iface, IJumpListItem **item )
++{
++    TRACE( "iface %p, item %p.\n", iface, item );
++    return item_create( JumpListItemKind_Separator, NULL, NULL, item );
++}
++
++static const struct IJumpListItemStaticsVtbl item_statics_vtbl =
++{
++    item_statics_QueryInterface,
++    item_statics_AddRef,
++    item_statics_Release,
++    /* IInspectable methods */
++    item_statics_GetIids,
++    item_statics_GetRuntimeClassName,
++    item_statics_GetTrustLevel,
++    /* IJumpListItemStatics methods */
++    item_statics_CreateWithArguments,
++    item_statics_CreateSeparator,
++};
++
++static struct item_factory item_factory =
++{
++    {&item_factory_vtbl},
++    {&item_statics_vtbl},
++};
++
++IActivationFactory *jumplistitem_factory = &item_factory.IActivationFactory_iface;
+diff --git a/dlls/windows.ui/main.c b/dlls/windows.ui/main.c
+index 7ef0c82..d1e5e0e 100644
+--- a/dlls/windows.ui/main.c
++++ b/dlls/windows.ui/main.c
+@@ -62,6 +62,12 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
+     if (!wcscmp( buffer, RuntimeClass_Windows_Devices_Input_KeyboardCapabilities ))
+         IActivationFactory_QueryInterface( keyboardcapabilities_factory, &IID_IActivationFactory, (void **)factory );
+ 
++    if (!wcscmp( buffer, RuntimeClass_Windows_UI_StartScreen_JumpList ))
++        IActivationFactory_QueryInterface( jumplist_factory, &IID_IActivationFactory, (void **)factory );
++
++    if (!wcscmp( buffer, RuntimeClass_Windows_UI_StartScreen_JumpListItem ))
++        IActivationFactory_QueryInterface( jumplistitem_factory, &IID_IActivationFactory, (void **)factory );
++
+     if (!wcscmp( buffer, L"Windows.UI.Internal.Input.InputSite" )
+             || !wcscmp( buffer, L"Windows.UI.Internal.Input.ActivationConfigurationInputObject" ))
+         IActivationFactory_QueryInterface( inputsite_factory, &IID_IActivationFactory, (void **)factory );
+diff --git a/dlls/windows.ui/private.h b/dlls/windows.ui/private.h
+index 66e0c93..afc564e 100644
+--- a/dlls/windows.ui/private.h
++++ b/dlls/windows.ui/private.h
+@@ -30,6 +30,7 @@
+ #include "activation.h"
+ 
+ #define WIDL_using_Windows_Foundation
++#define WIDL_using_Windows_Foundation_Collections
+ #include "windows.foundation.h"
+ #define WIDL_using_Windows_Devices_Input
+ #include "windows.devices.input.h"
+@@ -37,6 +38,8 @@
+ #include "windows.ui.h"
+ #define WIDL_using_Windows_UI_Core
+ #include "windows.ui.core.h"
++#define WIDL_using_Windows_UI_StartScreen
++#include "windows.ui.startscreen.h"
+ #define WIDL_using_Windows_UI_ViewManagement
+ #include "windows.ui.viewmanagement.h"
+ 
+@@ -49,6 +52,17 @@ extern IActivationFactory *corewindow_factory;
+ extern IActivationFactory *colorhelper_factory;
+ extern IActivationFactory *colors_factory;
+ extern IActivationFactory *keyboardcapabilities_factory;
++extern IActivationFactory *jumplist_factory;
++extern IActivationFactory *jumplistitem_factory;
++
++struct vector_iids
++{
++    const GUID *vector;
++    const GUID *view;
++    const GUID *iterable;
++    const GUID *iterator;
++};
++extern HRESULT vector_create( const struct vector_iids *iids, void **out );
+ 
+ #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
+     static inline impl_type *impl_from( iface_type *iface )                                        \
+diff --git a/dlls/windows.ui/vector.c b/dlls/windows.ui/vector.c
+new file mode 100644
+index 0000000..954d7df
+--- /dev/null
++++ b/dlls/windows.ui/vector.c
+@@ -0,0 +1,675 @@
++/* WinRT Windows.Gaming.Input implementation
++ *
++ * Copyright 2021 Rémi Bernon for CodeWeavers
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(combase);
++
++struct iterator
++{
++    IIterator_IInspectable IIterator_IInspectable_iface;
++    const GUID *iid;
++    LONG ref;
++
++    IVectorView_IInspectable *view;
++    UINT32 index;
++    UINT32 size;
++};
++
++static inline struct iterator *impl_from_IIterator_IInspectable( IIterator_IInspectable *iface )
++{
++    return CONTAINING_RECORD( iface, struct iterator, IIterator_IInspectable_iface );
++}
++
++static HRESULT WINAPI iterator_QueryInterface( IIterator_IInspectable *iface, REFIID iid, void **out )
++{
++    struct iterator *impl = impl_from_IIterator_IInspectable( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, impl->iid ))
++    {
++        IInspectable_AddRef( (*out = &impl->IIterator_IInspectable_iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI iterator_AddRef( IIterator_IInspectable *iface )
++{
++    struct iterator *impl = impl_from_IIterator_IInspectable( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI iterator_Release( IIterator_IInspectable *iface )
++{
++    struct iterator *impl = impl_from_IIterator_IInspectable( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        IVectorView_IInspectable_Release( impl->view );
++        free( impl );
++    }
++
++    return ref;
++}
++
++static HRESULT WINAPI iterator_GetIids( IIterator_IInspectable *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI iterator_GetRuntimeClassName( IIterator_IInspectable *iface, HSTRING *class_name )
++{
++    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI iterator_GetTrustLevel( IIterator_IInspectable *iface, TrustLevel *trust_level )
++{
++    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI iterator_get_Current( IIterator_IInspectable *iface, IInspectable **value )
++{
++    struct iterator *impl = impl_from_IIterator_IInspectable( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return IVectorView_IInspectable_GetAt( impl->view, impl->index, value );
++}
++
++static HRESULT WINAPI iterator_get_HasCurrent( IIterator_IInspectable *iface, boolean *value )
++{
++    struct iterator *impl = impl_from_IIterator_IInspectable( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = impl->index < impl->size;
++    return S_OK;
++}
++
++static HRESULT WINAPI iterator_MoveNext( IIterator_IInspectable *iface, boolean *value )
++{
++    struct iterator *impl = impl_from_IIterator_IInspectable( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (impl->index < impl->size) impl->index++;
++    return IIterator_IInspectable_get_HasCurrent( iface, value );
++}
++
++static HRESULT WINAPI iterator_GetMany( IIterator_IInspectable *iface, UINT32 items_size,
++                                        IInspectable **items, UINT *count )
++{
++    struct iterator *impl = impl_from_IIterator_IInspectable( iface );
++    TRACE( "iface %p, items_size %u, items %p, count %p.\n", iface, items_size, items, count );
++    return IVectorView_IInspectable_GetMany( impl->view, impl->index, items_size, items, count );
++}
++
++static const IIterator_IInspectableVtbl iterator_vtbl =
++{
++    iterator_QueryInterface,
++    iterator_AddRef,
++    iterator_Release,
++    /* IInspectable methods */
++    iterator_GetIids,
++    iterator_GetRuntimeClassName,
++    iterator_GetTrustLevel,
++    /* IIterator<IInspectable*> methods */
++    iterator_get_Current,
++    iterator_get_HasCurrent,
++    iterator_MoveNext,
++    iterator_GetMany,
++};
++
++struct vector_view
++{
++    IVectorView_IInspectable IVectorView_IInspectable_iface;
++    IIterable_IInspectable IIterable_IInspectable_iface;
++    struct vector_iids iids;
++    LONG ref;
++
++    UINT32 size;
++    IInspectable *elements[1];
++};
++
++static inline struct vector_view *impl_from_IVectorView_IInspectable( IVectorView_IInspectable *iface )
++{
++    return CONTAINING_RECORD( iface, struct vector_view, IVectorView_IInspectable_iface );
++}
++
++static HRESULT WINAPI vector_view_QueryInterface( IVectorView_IInspectable *iface, REFIID iid, void **out )
++{
++    struct vector_view *impl = impl_from_IVectorView_IInspectable( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, impl->iids.view ))
++    {
++        IInspectable_AddRef( (*out = &impl->IVectorView_IInspectable_iface) );
++        return S_OK;
++    }
++
++    if (IsEqualGUID( iid, impl->iids.iterable ))
++    {
++        IInspectable_AddRef( (*out = &impl->IIterable_IInspectable_iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI vector_view_AddRef( IVectorView_IInspectable *iface )
++{
++    struct vector_view *impl = impl_from_IVectorView_IInspectable( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI vector_view_Release( IVectorView_IInspectable *iface )
++{
++    struct vector_view *impl = impl_from_IVectorView_IInspectable( iface );
++    ULONG i, ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        for (i = 0; i < impl->size; ++i) IInspectable_Release( impl->elements[i] );
++        free( impl );
++    }
++
++    return ref;
++}
++
++static HRESULT WINAPI vector_view_GetIids( IVectorView_IInspectable *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI vector_view_GetRuntimeClassName( IVectorView_IInspectable *iface, HSTRING *class_name )
++{
++    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI vector_view_GetTrustLevel( IVectorView_IInspectable *iface, TrustLevel *trust_level )
++{
++    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI vector_view_GetAt( IVectorView_IInspectable *iface, UINT32 index, IInspectable **value )
++{
++    struct vector_view *impl = impl_from_IVectorView_IInspectable( iface );
++
++    TRACE( "iface %p, index %u, value %p.\n", iface, index, value );
++
++    *value = NULL;
++    if (index >= impl->size) return E_BOUNDS;
++
++    IInspectable_AddRef( (*value = impl->elements[index]) );
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_view_get_Size( IVectorView_IInspectable *iface, UINT32 *value )
++{
++    struct vector_view *impl = impl_from_IVectorView_IInspectable( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = impl->size;
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_view_IndexOf( IVectorView_IInspectable *iface, IInspectable *element,
++                                           UINT32 *index, BOOLEAN *found )
++{
++    struct vector_view *impl = impl_from_IVectorView_IInspectable( iface );
++    ULONG i;
++
++    TRACE( "iface %p, element %p, index %p, found %p.\n", iface, element, index, found );
++
++    for (i = 0; i < impl->size; ++i) if (impl->elements[i] == element) break;
++    if ((*found = (i < impl->size))) *index = i;
++    else *index = 0;
++
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_view_GetMany( IVectorView_IInspectable *iface, UINT32 start_index,
++                                           UINT32 items_size, IInspectable **items, UINT *count )
++{
++    struct vector_view *impl = impl_from_IVectorView_IInspectable( iface );
++    UINT32 i;
++
++    TRACE( "iface %p, start_index %u, items_size %u, items %p, count %p.\n",
++           iface, start_index, items_size, items, count );
++
++    if (start_index >= impl->size) return E_BOUNDS;
++
++    for (i = start_index; i < impl->size; ++i)
++    {
++        if (i - start_index >= items_size) break;
++        IInspectable_AddRef( (items[i - start_index] = impl->elements[i]) );
++    }
++    *count = i - start_index;
++
++    return S_OK;
++}
++
++static const struct IVectorView_IInspectableVtbl vector_view_vtbl =
++{
++    vector_view_QueryInterface,
++    vector_view_AddRef,
++    vector_view_Release,
++    /* IInspectable methods */
++    vector_view_GetIids,
++    vector_view_GetRuntimeClassName,
++    vector_view_GetTrustLevel,
++    /* IVectorView<IInspectable*> methods */
++    vector_view_GetAt,
++    vector_view_get_Size,
++    vector_view_IndexOf,
++    vector_view_GetMany,
++};
++
++DEFINE_IINSPECTABLE_( iterable_view, IIterable_IInspectable, struct vector_view, view_impl_from_IIterable_IInspectable,
++                      IIterable_IInspectable_iface, &impl->IVectorView_IInspectable_iface )
++
++static HRESULT WINAPI iterable_view_First( IIterable_IInspectable *iface, IIterator_IInspectable **value )
++{
++    struct vector_view *impl = view_impl_from_IIterable_IInspectable( iface );
++    struct iterator *iter;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!(iter = calloc( 1, sizeof(struct iterator) ))) return E_OUTOFMEMORY;
++    iter->IIterator_IInspectable_iface.lpVtbl = &iterator_vtbl;
++    iter->iid = impl->iids.iterator;
++    iter->ref = 1;
++
++    IVectorView_IInspectable_AddRef( (iter->view = &impl->IVectorView_IInspectable_iface) );
++    iter->size = impl->size;
++
++    *value = &iter->IIterator_IInspectable_iface;
++    return S_OK;
++}
++
++static const struct IIterable_IInspectableVtbl iterable_view_vtbl =
++{
++    iterable_view_QueryInterface,
++    iterable_view_AddRef,
++    iterable_view_Release,
++    /* IInspectable methods */
++    iterable_view_GetIids,
++    iterable_view_GetRuntimeClassName,
++    iterable_view_GetTrustLevel,
++    /* IIterable<T> methods */
++    iterable_view_First,
++};
++
++struct vector
++{
++    IVector_IInspectable IVector_IInspectable_iface;
++    IIterable_IInspectable IIterable_IInspectable_iface;
++    struct vector_iids iids;
++    LONG ref;
++
++    UINT32 size;
++    UINT32 capacity;
++    IInspectable **elements;
++};
++
++static inline struct vector *impl_from_IVector_IInspectable( IVector_IInspectable *iface )
++{
++    return CONTAINING_RECORD( iface, struct vector, IVector_IInspectable_iface );
++}
++
++static HRESULT WINAPI vector_QueryInterface( IVector_IInspectable *iface, REFIID iid, void **out )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) ||
++        IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, impl->iids.vector ))
++    {
++        IInspectable_AddRef( (*out = &impl->IVector_IInspectable_iface) );
++        return S_OK;
++    }
++
++    if (IsEqualGUID( iid, impl->iids.iterable ))
++    {
++        IInspectable_AddRef( (*out = &impl->IIterable_IInspectable_iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI vector_AddRef( IVector_IInspectable *iface )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI vector_Release( IVector_IInspectable *iface )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        IVector_IInspectable_Clear( iface );
++        free( impl );
++    }
++
++    return ref;
++}
++
++static HRESULT WINAPI vector_GetIids( IVector_IInspectable *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI vector_GetRuntimeClassName( IVector_IInspectable *iface, HSTRING *class_name )
++{
++    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI vector_GetTrustLevel( IVector_IInspectable *iface, TrustLevel *trust_level )
++{
++    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI vector_GetAt( IVector_IInspectable *iface, UINT32 index, IInspectable **value )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++
++    TRACE( "iface %p, index %u, value %p.\n", iface, index, value );
++
++    *value = NULL;
++    if (index >= impl->size) return E_BOUNDS;
++
++    IInspectable_AddRef( (*value = impl->elements[index]) );
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_get_Size( IVector_IInspectable *iface, UINT32 *value )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl->size;
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_GetView( IVector_IInspectable *iface, IVectorView_IInspectable **value )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++    struct vector_view *view;
++    ULONG i;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!(view = calloc( 1, offsetof( struct vector_view, elements[impl->size] ) ))) return E_OUTOFMEMORY;
++    view->IVectorView_IInspectable_iface.lpVtbl = &vector_view_vtbl;
++    view->IIterable_IInspectable_iface.lpVtbl = &iterable_view_vtbl;
++    view->iids = impl->iids;
++    view->ref = 1;
++
++    for (i = 0; i < impl->size; ++i) IInspectable_AddRef( (view->elements[view->size++] = impl->elements[i]) );
++
++    *value = &view->IVectorView_IInspectable_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_IndexOf( IVector_IInspectable *iface, IInspectable *element, UINT32 *index, BOOLEAN *found )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++    ULONG i;
++
++    TRACE( "iface %p, element %p, index %p, found %p.\n", iface, element, index, found );
++
++    for (i = 0; i < impl->size; ++i) if (impl->elements[i] == element) break;
++    if ((*found = (i < impl->size))) *index = i;
++    else *index = 0;
++
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_SetAt( IVector_IInspectable *iface, UINT32 index, IInspectable *value )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++
++    TRACE( "iface %p, index %u, value %p.\n", iface, index, value );
++
++    if (index >= impl->size) return E_BOUNDS;
++    IInspectable_Release( impl->elements[index] );
++    IInspectable_AddRef( (impl->elements[index] = value) );
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_InsertAt( IVector_IInspectable *iface, UINT32 index, IInspectable *value )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++    IInspectable **tmp = impl->elements;
++
++    TRACE( "iface %p, index %u, value %p.\n", iface, index, value );
++
++    if (impl->size == impl->capacity)
++    {
++        impl->capacity = max( 32, impl->capacity * 3 / 2 );
++        if (!(impl->elements = realloc( impl->elements, impl->capacity * sizeof(*impl->elements) )))
++        {
++            impl->elements = tmp;
++            return E_OUTOFMEMORY;
++        }
++    }
++
++    memmove( impl->elements + index + 1, impl->elements + index, (impl->size++ - index) * sizeof(*impl->elements) );
++    IInspectable_AddRef( (impl->elements[index] = value) );
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_RemoveAt( IVector_IInspectable *iface, UINT32 index )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++
++    TRACE( "iface %p, index %u.\n", iface, index );
++
++    if (index >= impl->size) return E_BOUNDS;
++    IInspectable_Release( impl->elements[index] );
++    memmove( impl->elements + index, impl->elements + index + 1, (--impl->size - index) * sizeof(*impl->elements) );
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_Append( IVector_IInspectable *iface, IInspectable *value )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    return IVector_IInspectable_InsertAt( iface, impl->size, value );
++}
++
++static HRESULT WINAPI vector_RemoveAtEnd( IVector_IInspectable *iface )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++
++    TRACE( "iface %p.\n", iface );
++
++    if (impl->size) IInspectable_Release( impl->elements[--impl->size] );
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_Clear( IVector_IInspectable *iface )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++
++    TRACE( "iface %p.\n", iface );
++
++    while (impl->size) IVector_IInspectable_RemoveAtEnd( iface );
++    free( impl->elements );
++    impl->capacity = 0;
++    impl->elements = NULL;
++
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_GetMany( IVector_IInspectable *iface, UINT32 start_index,
++                                      UINT32 items_size, IInspectable **items, UINT *count )
++{
++    struct vector *impl = impl_from_IVector_IInspectable( iface );
++    UINT32 i;
++
++    TRACE( "iface %p, start_index %u, items_size %u, items %p, count %p.\n",
++           iface, start_index, items_size, items, count );
++
++    if (start_index >= impl->size) return E_BOUNDS;
++
++    for (i = start_index; i < impl->size; ++i)
++    {
++        if (i - start_index >= items_size) break;
++        IInspectable_AddRef( (items[i - start_index] = impl->elements[i]) );
++    }
++    *count = i - start_index;
++
++    return S_OK;
++}
++
++static HRESULT WINAPI vector_ReplaceAll( IVector_IInspectable *iface, UINT32 count, IInspectable **items )
++{
++    HRESULT hr;
++    ULONG i;
++
++    TRACE( "iface %p, count %u, items %p.\n", iface, count, items );
++
++    hr = IVector_IInspectable_Clear( iface );
++    for (i = 0; i < count && SUCCEEDED(hr); ++i) hr = IVector_IInspectable_Append( iface, items[i] );
++    return hr;
++}
++
++static const struct IVector_IInspectableVtbl vector_vtbl =
++{
++    vector_QueryInterface,
++    vector_AddRef,
++    vector_Release,
++    /* IInspectable methods */
++    vector_GetIids,
++    vector_GetRuntimeClassName,
++    vector_GetTrustLevel,
++    /* IVector<IInspectable*> methods */
++    vector_GetAt,
++    vector_get_Size,
++    vector_GetView,
++    vector_IndexOf,
++    vector_SetAt,
++    vector_InsertAt,
++    vector_RemoveAt,
++    vector_Append,
++    vector_RemoveAtEnd,
++    vector_Clear,
++    vector_GetMany,
++    vector_ReplaceAll,
++};
++
++DEFINE_IINSPECTABLE( iterable, IIterable_IInspectable, struct vector, IVector_IInspectable_iface )
++
++static HRESULT WINAPI iterable_First( IIterable_IInspectable *iface, IIterator_IInspectable **value )
++{
++    struct vector *impl = impl_from_IIterable_IInspectable( iface );
++    IIterable_IInspectable *iterable;
++    IVectorView_IInspectable *view;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (FAILED(hr = IVector_IInspectable_GetView( &impl->IVector_IInspectable_iface, &view ))) return hr;
++
++    hr = IVectorView_IInspectable_QueryInterface( view, impl->iids.iterable, (void **)&iterable );
++    IVectorView_IInspectable_Release( view );
++    if (FAILED(hr)) return hr;
++
++    hr = IIterable_IInspectable_First( iterable, value );
++    IIterable_IInspectable_Release( iterable );
++    return hr;
++}
++
++static const struct IIterable_IInspectableVtbl iterable_vtbl =
++{
++    iterable_QueryInterface,
++    iterable_AddRef,
++    iterable_Release,
++    /* IInspectable methods */
++    iterable_GetIids,
++    iterable_GetRuntimeClassName,
++    iterable_GetTrustLevel,
++    /* IIterable<T> methods */
++    iterable_First,
++};
++
++HRESULT vector_create( const struct vector_iids *iids, void **out )
++{
++    struct vector *impl;
++
++    TRACE( "iid %s, out %p.\n", debugstr_guid( iids->vector ), out );
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IVector_IInspectable_iface.lpVtbl = &vector_vtbl;
++    impl->IIterable_IInspectable_iface.lpVtbl = &iterable_vtbl;
++    impl->iids = *iids;
++    impl->ref = 1;
++
++    *out = &impl->IVector_IInspectable_iface;
++    TRACE( "created %p\n", *out );
++    return S_OK;
++}
+diff --git a/dlls/wintypes/Makefile.in b/dlls/wintypes/Makefile.in
+index 6ab9a46..d3bd6bc 100644
+--- a/dlls/wintypes/Makefile.in
++++ b/dlls/wintypes/Makefile.in
+@@ -5,6 +5,7 @@ IMPORTS   = combase kernelbase
+ SOURCES = \
+ 	buffer.c \
+ 	classes.idl \
++	datareader.c \
+ 	deferral.c \
+ 	logging.c \
+ 	main.c \
+diff --git a/dlls/wintypes/classes.idl b/dlls/wintypes/classes.idl
+index 4fcb6b0..2a051d4 100644
+--- a/dlls/wintypes/classes.idl
++++ b/dlls/wintypes/classes.idl
+@@ -47,5 +47,6 @@ namespace Windows.Foundation.Metadata {
+ }
+ namespace Windows.Storage.Streams {
+     runtimeclass Buffer;
++    runtimeclass DataReader;
+     runtimeclass DataWriter;
+ }
+diff --git a/dlls/wintypes/datareader.c b/dlls/wintypes/datareader.c
+new file mode 100644
+index 0000000..bc966df
+--- /dev/null
++++ b/dlls/wintypes/datareader.c
+@@ -0,0 +1,1094 @@
++/*
++ * WinRT Windows.Storage.Streams.DataReader
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++#include "robuffer.h"
++#include "wine/debug.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
++
++/* Windows.Storage.Streams.DataReader: numbers and strings out of a buffer, or
++ * out of a stream from which LoadAsync has fetched some bytes. */
++
++static HRESULT buffer_data( IBuffer *buffer, BYTE **data, UINT32 *length )
++{
++    IBufferByteAccess *access;
++    HRESULT hr;
++
++    if (FAILED(hr = IBuffer_get_Length( buffer, length ))) return hr;
++    if (FAILED(hr = IBuffer_QueryInterface( buffer, &IID_IBufferByteAccess, (void **)&access ))) return hr;
++    hr = IBufferByteAccess_Buffer( access, data );
++    IBufferByteAccess_Release( access );
++    return hr;
++}
++
++static HRESULT buffer_create( const BYTE *data, UINT32 length, IBuffer **out )
++{
++    IBufferFactory *factory;
++    BYTE *bytes;
++    UINT32 dummy;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = IActivationFactory_QueryInterface( buffer_activation_factory, &IID_IBufferFactory, (void **)&factory ))) return hr;
++    hr = IBufferFactory_Create( factory, length, out );
++    IBufferFactory_Release( factory );
++    if (FAILED(hr)) return hr;
++
++    if (SUCCEEDED(hr = buffer_data( *out, &bytes, &dummy )))
++    {
++        if (length) memcpy( bytes, data, length );
++        hr = IBuffer_put_Length( *out, length );
++    }
++    if (FAILED(hr))
++    {
++        IBuffer_Release( *out );
++        *out = NULL;
++    }
++    return hr;
++}
++
++struct data_reader
++{
++    IDataReader IDataReader_iface;
++    IClosable IClosable_iface;
++    LONG ref;
++
++    CRITICAL_SECTION cs;
++    IInputStream *stream;
++    BOOL loading;
++    UnicodeEncoding encoding;
++    ByteOrder order;
++    InputStreamOptions options;
++    BYTE *data;
++    UINT32 pos, size;
++};
++
++static inline struct data_reader *impl_from_IDataReader( IDataReader *iface )
++{
++    return CONTAINING_RECORD( iface, struct data_reader, IDataReader_iface );
++}
++
++static HRESULT reader_append( struct data_reader *impl, IBuffer *buffer, UINT32 *added )
++{
++    UINT32 length, left;
++    BYTE *bytes, *data;
++    HRESULT hr;
++
++    *added = 0;
++    if (FAILED(hr = buffer_data( buffer, &bytes, &length ))) return hr;
++    if (!length) return S_OK;
++
++    EnterCriticalSection( &impl->cs );
++    left = impl->size - impl->pos;
++    if (length > ~0u - left || !(data = malloc( (SIZE_T)left + length ))) hr = E_OUTOFMEMORY;
++    else
++    {
++        if (left) memcpy( data, impl->data + impl->pos, left );
++        memcpy( data + left, bytes, length );
++        free( impl->data );
++        impl->data = data;
++        impl->pos = 0;
++        impl->size = left + length;
++        *added = length;
++    }
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static HRESULT reader_take( struct data_reader *impl, void *value, UINT32 length )
++{
++    HRESULT hr = S_OK;
++
++    EnterCriticalSection( &impl->cs );
++    if (length > impl->size - impl->pos) hr = E_BOUNDS;
++    else if (length)
++    {
++        memcpy( value, impl->data + impl->pos, length );
++        impl->pos += length;
++    }
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static void reverse( void *value, UINT32 length )
++{
++    BYTE *bytes = value, tmp;
++    UINT32 i;
++
++    for (i = 0; i < length / 2; i++)
++    {
++        tmp = bytes[i];
++        bytes[i] = bytes[length - 1 - i];
++        bytes[length - 1 - i] = tmp;
++    }
++}
++
++static HRESULT reader_take_number( struct data_reader *impl, void *value, UINT32 length )
++{
++    HRESULT hr = reader_take( impl, value, length );
++    if (SUCCEEDED(hr) && impl->order == ByteOrder_BigEndian) reverse( value, length );
++    return hr;
++}
++
++/* what LoadAsync returns: the stream's own reading, whose bytes go into the
++ * reader before the caller hears that it has ended */
++struct load_operation
++{
++    IAsyncOperation_UINT32 IAsyncOperation_UINT32_iface;
++    IAsyncInfo IAsyncInfo_iface;
++    IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32 IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32_iface;
++    LONG ref;
++
++    CRITICAL_SECTION cs;
++    struct data_reader *reader;
++    IAsyncInfo *inner;
++    IAsyncOperationCompletedHandler_UINT32 *handler;
++    BOOL handler_set, closed;
++    AsyncStatus status;
++    HRESULT hr;
++    UINT32 result;
++};
++
++static inline struct load_operation *impl_from_IAsyncOperation_UINT32( IAsyncOperation_UINT32 *iface )
++{
++    return CONTAINING_RECORD( iface, struct load_operation, IAsyncOperation_UINT32_iface );
++}
++
++static HRESULT WINAPI load_QueryInterface( IAsyncOperation_UINT32 *iface, REFIID iid, void **out )
++{
++    struct load_operation *impl = impl_from_IAsyncOperation_UINT32( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IAsyncOperation_UINT32 ))
++        *out = &impl->IAsyncOperation_UINT32_iface;
++    else if (IsEqualGUID( iid, &IID_IAsyncInfo ))
++        *out = &impl->IAsyncInfo_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI load_AddRef( IAsyncOperation_UINT32 *iface )
++{
++    struct load_operation *impl = impl_from_IAsyncOperation_UINT32( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI load_Release( IAsyncOperation_UINT32 *iface )
++{
++    struct load_operation *impl = impl_from_IAsyncOperation_UINT32( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        if (impl->handler) IAsyncOperationCompletedHandler_UINT32_Release( impl->handler );
++        if (impl->inner) IAsyncInfo_Release( impl->inner );
++        IDataReader_Release( &impl->reader->IDataReader_iface );
++        DeleteCriticalSection( &impl->cs );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI load_GetIids( IAsyncOperation_UINT32 *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI load_GetTrustLevel( IAsyncOperation_UINT32 *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI load_GetRuntimeClassName( IAsyncOperation_UINT32 *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Storage.Streams.DataReaderLoadOperation";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI load_put_Completed( IAsyncOperation_UINT32 *iface, IAsyncOperationCompletedHandler_UINT32 *handler )
++{
++    struct load_operation *impl = impl_from_IAsyncOperation_UINT32( iface );
++    BOOL invoke = FALSE;
++    AsyncStatus status;
++    HRESULT hr = S_OK;
++
++    TRACE( "iface %p, handler %p.\n", iface, handler );
++
++    EnterCriticalSection( &impl->cs );
++    status = impl->status;
++    if (impl->closed) hr = E_ILLEGAL_METHOD_CALL;
++    else if (impl->handler_set) hr = E_ILLEGAL_DELEGATE_ASSIGNMENT;
++    else
++    {
++        impl->handler_set = TRUE;
++        if (status != Started) invoke = !!handler;
++        else if ((impl->handler = handler)) IAsyncOperationCompletedHandler_UINT32_AddRef( handler );
++    }
++    LeaveCriticalSection( &impl->cs );
++
++    if (invoke) IAsyncOperationCompletedHandler_UINT32_Invoke( handler, iface, status );
++    return hr;
++}
++
++static HRESULT WINAPI load_get_Completed( IAsyncOperation_UINT32 *iface, IAsyncOperationCompletedHandler_UINT32 **handler )
++{
++    struct load_operation *impl = impl_from_IAsyncOperation_UINT32( iface );
++    HRESULT hr = S_OK;
++
++    TRACE( "iface %p, handler %p.\n", iface, handler );
++
++    EnterCriticalSection( &impl->cs );
++    if (impl->closed)
++    {
++        *handler = NULL;
++        hr = E_ILLEGAL_METHOD_CALL;
++    }
++    else if ((*handler = impl->handler)) IAsyncOperationCompletedHandler_UINT32_AddRef( *handler );
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static HRESULT WINAPI load_GetResults( IAsyncOperation_UINT32 *iface, UINT32 *results )
++{
++    struct load_operation *impl = impl_from_IAsyncOperation_UINT32( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, results %p.\n", iface, results );
++
++    EnterCriticalSection( &impl->cs );
++    if (impl->closed || impl->status == Started) hr = E_ILLEGAL_METHOD_CALL;
++    else if (SUCCEEDED(hr = impl->hr)) *results = impl->result;
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static const struct IAsyncOperation_UINT32Vtbl load_vtbl =
++{
++    load_QueryInterface,
++    load_AddRef,
++    load_Release,
++    /* IInspectable methods */
++    load_GetIids,
++    load_GetRuntimeClassName,
++    load_GetTrustLevel,
++    /* IAsyncOperation<UINT32> methods */
++    load_put_Completed,
++    load_get_Completed,
++    load_GetResults,
++};
++
++DEFINE_IINSPECTABLE( load_info, IAsyncInfo, struct load_operation, IAsyncOperation_UINT32_iface )
++
++static HRESULT WINAPI load_info_get_Id( IAsyncInfo *iface, UINT32 *id )
++{
++    TRACE( "iface %p, id %p.\n", iface, id );
++    *id = 1;
++    return S_OK;
++}
++
++static HRESULT WINAPI load_info_get_Status( IAsyncInfo *iface, AsyncStatus *status )
++{
++    struct load_operation *impl = impl_from_IAsyncInfo( iface );
++
++    TRACE( "iface %p, status %p.\n", iface, status );
++
++    EnterCriticalSection( &impl->cs );
++    *status = impl->status;
++    LeaveCriticalSection( &impl->cs );
++    return S_OK;
++}
++
++static HRESULT WINAPI load_info_get_ErrorCode( IAsyncInfo *iface, HRESULT *error_code )
++{
++    struct load_operation *impl = impl_from_IAsyncInfo( iface );
++
++    TRACE( "iface %p, error_code %p.\n", iface, error_code );
++
++    EnterCriticalSection( &impl->cs );
++    *error_code = impl->hr;
++    LeaveCriticalSection( &impl->cs );
++    return S_OK;
++}
++
++static HRESULT WINAPI load_info_Cancel( IAsyncInfo *iface )
++{
++    struct load_operation *impl = impl_from_IAsyncInfo( iface );
++    AsyncStatus status;
++
++    TRACE( "iface %p.\n", iface );
++
++    IAsyncInfo_get_Status( iface, &status );
++    return status == Started && impl->inner ? IAsyncInfo_Cancel( impl->inner ) : S_OK;
++}
++
++static HRESULT WINAPI load_info_Close( IAsyncInfo *iface )
++{
++    struct load_operation *impl = impl_from_IAsyncInfo( iface );
++    HRESULT hr = S_OK;
++
++    TRACE( "iface %p.\n", iface );
++
++    EnterCriticalSection( &impl->cs );
++    if (impl->status == Started) hr = E_ILLEGAL_STATE_CHANGE;
++    else impl->closed = TRUE;
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static const struct IAsyncInfoVtbl load_info_vtbl =
++{
++    load_info_QueryInterface,
++    load_info_AddRef,
++    load_info_Release,
++    /* IInspectable methods */
++    load_info_GetIids,
++    load_info_GetRuntimeClassName,
++    load_info_GetTrustLevel,
++    /* IAsyncInfo methods */
++    load_info_get_Id,
++    load_info_get_Status,
++    load_info_get_ErrorCode,
++    load_info_Cancel,
++    load_info_Close,
++};
++
++static inline struct load_operation *impl_from_handler( IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32 *iface )
++{
++    return CONTAINING_RECORD( iface, struct load_operation, IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32_iface );
++}
++
++static HRESULT WINAPI load_handler_QueryInterface( IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32 *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
++        IsEqualGUID( iid, &IID_IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32 ))
++    {
++        IUnknown_AddRef( (IUnknown *)(*out = iface) );
++        return S_OK;
++    }
++
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI load_handler_AddRef( IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32 *iface )
++{
++    return load_AddRef( &impl_from_handler( iface )->IAsyncOperation_UINT32_iface );
++}
++
++static ULONG WINAPI load_handler_Release( IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32 *iface )
++{
++    return load_Release( &impl_from_handler( iface )->IAsyncOperation_UINT32_iface );
++}
++
++static HRESULT WINAPI load_handler_Invoke( IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32 *iface,
++                                           IAsyncOperationWithProgress_IBuffer_UINT32 *operation, AsyncStatus status )
++{
++    struct load_operation *impl = impl_from_handler( iface );
++    IAsyncOperationCompletedHandler_UINT32 *handler;
++    IBuffer *buffer = NULL;
++    UINT32 added = 0;
++    HRESULT hr = S_OK;
++
++    TRACE( "iface %p, operation %p, status %d.\n", iface, operation, status );
++
++    if (status == Completed)
++    {
++        if (SUCCEEDED(hr = IAsyncOperationWithProgress_IBuffer_UINT32_GetResults( operation, &buffer )) && buffer)
++        {
++            hr = reader_append( impl->reader, buffer, &added );
++            IBuffer_Release( buffer );
++        }
++        if (FAILED(hr)) status = Error;
++    }
++    else if (status == Canceled) hr = E_ABORT;
++    else if (!impl->inner || FAILED(IAsyncInfo_get_ErrorCode( impl->inner, &hr )) || SUCCEEDED(hr)) hr = E_FAIL;
++
++    EnterCriticalSection( &impl->reader->cs );
++    impl->reader->loading = FALSE;
++    LeaveCriticalSection( &impl->reader->cs );
++
++    EnterCriticalSection( &impl->cs );
++    impl->status = status;
++    impl->hr = hr;
++    impl->result = added;
++    handler = impl->handler;
++    impl->handler = NULL;
++    LeaveCriticalSection( &impl->cs );
++
++    if (handler)
++    {
++        IAsyncOperationCompletedHandler_UINT32_Invoke( handler, &impl->IAsyncOperation_UINT32_iface, status );
++        IAsyncOperationCompletedHandler_UINT32_Release( handler );
++    }
++    return S_OK;
++}
++
++static const struct IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32Vtbl load_handler_vtbl =
++{
++    load_handler_QueryInterface,
++    load_handler_AddRef,
++    load_handler_Release,
++    load_handler_Invoke,
++};
++
++static HRESULT WINAPI reader_QueryInterface( IDataReader *iface, REFIID iid, void **out )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDataReader ))
++        *out = &impl->IDataReader_iface;
++    else if (IsEqualGUID( iid, &IID_IClosable ))
++        *out = &impl->IClosable_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    IUnknown_AddRef( (IUnknown *)*out );
++    return S_OK;
++}
++
++static ULONG WINAPI reader_AddRef( IDataReader *iface )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    ULONG ref = InterlockedIncrement( &impl->ref );
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++    return ref;
++}
++
++static ULONG WINAPI reader_Release( IDataReader *iface )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "iface %p, ref %lu.\n", iface, ref );
++
++    if (!ref)
++    {
++        if (impl->stream) IInputStream_Release( impl->stream );
++        DeleteCriticalSection( &impl->cs );
++        free( impl->data );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI reader_GetIids( IDataReader *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI reader_GetTrustLevel( IDataReader *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_GetRuntimeClassName( IDataReader *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Storage.Streams.DataReader";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI reader_get_UnconsumedBufferLength( IDataReader *iface, UINT32 *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    EnterCriticalSection( &impl->cs );
++    *value = impl->size - impl->pos;
++    LeaveCriticalSection( &impl->cs );
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_get_UnicodeEncoding( IDataReader *iface, UnicodeEncoding *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IDataReader( iface )->encoding;
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_put_UnicodeEncoding( IDataReader *iface, UnicodeEncoding value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    if (value < UnicodeEncoding_Utf8 || value > UnicodeEncoding_Utf16BE) return E_INVALIDARG;
++    impl_from_IDataReader( iface )->encoding = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_get_ByteOrder( IDataReader *iface, ByteOrder *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IDataReader( iface )->order;
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_put_ByteOrder( IDataReader *iface, ByteOrder value )
++{
++    TRACE( "iface %p, value %d.\n", iface, value );
++    if (value != ByteOrder_LittleEndian && value != ByteOrder_BigEndian) return E_INVALIDARG;
++    impl_from_IDataReader( iface )->order = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_get_InputStreamOptions( IDataReader *iface, InputStreamOptions *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IDataReader( iface )->options;
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_put_InputStreamOptions( IDataReader *iface, InputStreamOptions value )
++{
++    TRACE( "iface %p, value %#x.\n", iface, value );
++    impl_from_IDataReader( iface )->options = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI reader_ReadByte( IDataReader *iface, BYTE *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take( impl_from_IDataReader( iface ), value, 1 );
++}
++
++static HRESULT WINAPI reader_ReadBytes( IDataReader *iface, UINT32 value_size, BYTE *value )
++{
++    TRACE( "iface %p, value_size %u, value %p.\n", iface, value_size, value );
++    return reader_take( impl_from_IDataReader( iface ), value, value_size );
++}
++
++static HRESULT WINAPI reader_ReadBuffer( IDataReader *iface, UINT32 length, IBuffer **buffer )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, length %u, buffer %p.\n", iface, length, buffer );
++
++    *buffer = NULL;
++    EnterCriticalSection( &impl->cs );
++    if (length > impl->size - impl->pos) hr = E_BOUNDS;
++    else if (SUCCEEDED(hr = buffer_create( impl->data + impl->pos, length, buffer ))) impl->pos += length;
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static HRESULT WINAPI reader_ReadBoolean( IDataReader *iface, boolean *value )
++{
++    BYTE byte;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (SUCCEEDED(hr = reader_take( impl_from_IDataReader( iface ), &byte, 1 ))) *value = !!byte;
++    return hr;
++}
++
++static HRESULT WINAPI reader_ReadGuid( IDataReader *iface, GUID *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (SUCCEEDED(hr = reader_take( impl, value, sizeof(*value) )) && impl->order == ByteOrder_BigEndian)
++    {
++        reverse( &value->Data1, sizeof(value->Data1) );
++        reverse( &value->Data2, sizeof(value->Data2) );
++        reverse( &value->Data3, sizeof(value->Data3) );
++    }
++    return hr;
++}
++
++static HRESULT WINAPI reader_ReadInt16( IDataReader *iface, INT16 *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadInt32( IDataReader *iface, INT32 *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadInt64( IDataReader *iface, INT64 *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadUInt16( IDataReader *iface, UINT16 *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadUInt32( IDataReader *iface, UINT32 *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadUInt64( IDataReader *iface, UINT64 *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadSingle( IDataReader *iface, FLOAT *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadDouble( IDataReader *iface, DOUBLE *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl, value, sizeof(*value) );
++}
++
++static HRESULT WINAPI reader_ReadString( IDataReader *iface, UINT32 code_unit_count, HSTRING *value )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    HSTRING_BUFFER buffer;
++    UINT32 i, bytes;
++    const BYTE *data;
++    WCHAR *str;
++    int length;
++    HRESULT hr;
++
++    TRACE( "iface %p, code_unit_count %u, value %p.\n", iface, code_unit_count, value );
++
++    *value = NULL;
++    if (!code_unit_count) return S_OK;
++
++    EnterCriticalSection( &impl->cs );
++    data = impl->data + impl->pos;
++    bytes = impl->size - impl->pos;
++
++    if (impl->encoding == UnicodeEncoding_Utf8)
++    {
++        if (code_unit_count > bytes || code_unit_count > INT_MAX) hr = E_BOUNDS;
++        else if (!(length = MultiByteToWideChar( CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)data, code_unit_count, NULL, 0 )))
++            hr = HRESULT_FROM_WIN32( ERROR_NO_UNICODE_TRANSLATION );
++        else if (SUCCEEDED(hr = WindowsPreallocateStringBuffer( length, &str, &buffer )))
++        {
++            MultiByteToWideChar( CP_UTF8, 0, (const char *)data, code_unit_count, str, length );
++            if (FAILED(hr = WindowsPromoteStringBuffer( buffer, value ))) WindowsDeleteStringBuffer( buffer );
++            else impl->pos += code_unit_count;
++        }
++    }
++    else if (code_unit_count > bytes / sizeof(WCHAR)) hr = E_BOUNDS;
++    else if (SUCCEEDED(hr = WindowsPreallocateStringBuffer( code_unit_count, &str, &buffer )))
++    {
++        memcpy( str, data, code_unit_count * sizeof(WCHAR) );
++        if (impl->encoding == UnicodeEncoding_Utf16BE)
++            for (i = 0; i < code_unit_count; i++) reverse( str + i, sizeof(WCHAR) );
++        if (FAILED(hr = WindowsPromoteStringBuffer( buffer, value ))) WindowsDeleteStringBuffer( buffer );
++        else impl->pos += code_unit_count * sizeof(WCHAR);
++    }
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static HRESULT WINAPI reader_ReadDateTime( IDataReader *iface, DateTime *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl_from_IDataReader( iface ), &value->UniversalTime, sizeof(value->UniversalTime) );
++}
++
++static HRESULT WINAPI reader_ReadTimeSpan( IDataReader *iface, TimeSpan *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return reader_take_number( impl_from_IDataReader( iface ), &value->Duration, sizeof(value->Duration) );
++}
++
++static HRESULT WINAPI reader_LoadAsync( IDataReader *iface, UINT32 count, IAsyncOperation_UINT32 **operation )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    IAsyncOperationWithProgress_IBuffer_UINT32 *inner = NULL;
++    IInputStream *stream = NULL;
++    IBuffer *buffer = NULL;
++    IBufferFactory *factory;
++    struct load_operation *load;
++    HRESULT hr = S_OK;
++
++    TRACE( "iface %p, count %u, operation %p.\n", iface, count, operation );
++
++    *operation = NULL;
++
++    EnterCriticalSection( &impl->cs );
++    if (!impl->stream || impl->loading) hr = E_ILLEGAL_METHOD_CALL;
++    else
++    {
++        IInputStream_AddRef( (stream = impl->stream) );
++        impl->loading = TRUE;
++    }
++    LeaveCriticalSection( &impl->cs );
++    if (FAILED(hr)) return hr;
++
++    if (!(load = calloc( 1, sizeof(*load) )))
++    {
++        hr = E_OUTOFMEMORY;
++        goto done;
++    }
++    load->IAsyncOperation_UINT32_iface.lpVtbl = &load_vtbl;
++    load->IAsyncInfo_iface.lpVtbl = &load_info_vtbl;
++    load->IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32_iface.lpVtbl = &load_handler_vtbl;
++    load->ref = 1;
++    load->status = Started;
++    InitializeCriticalSection( &load->cs );
++    IDataReader_AddRef( &(load->reader = impl)->IDataReader_iface );
++
++    if (SUCCEEDED(hr = IActivationFactory_QueryInterface( buffer_activation_factory, &IID_IBufferFactory, (void **)&factory )))
++    {
++        hr = IBufferFactory_Create( factory, count, &buffer );
++        IBufferFactory_Release( factory );
++    }
++    if (SUCCEEDED(hr)) hr = IInputStream_ReadAsync( stream, buffer, count, impl->options, &inner );
++    if (SUCCEEDED(hr)) hr = IAsyncOperationWithProgress_IBuffer_UINT32_QueryInterface( inner, &IID_IAsyncInfo, (void **)&load->inner );
++    if (SUCCEEDED(hr)) hr = IAsyncOperationWithProgress_IBuffer_UINT32_put_Completed( inner,
++            &load->IAsyncOperationWithProgressCompletedHandler_IBuffer_UINT32_iface );
++
++    if (SUCCEEDED(hr)) *operation = &load->IAsyncOperation_UINT32_iface;
++    else IAsyncOperation_UINT32_Release( &load->IAsyncOperation_UINT32_iface );
++
++done:
++    if (FAILED(hr))
++    {
++        EnterCriticalSection( &impl->cs );
++        impl->loading = FALSE;
++        LeaveCriticalSection( &impl->cs );
++    }
++    if (inner) IAsyncOperationWithProgress_IBuffer_UINT32_Release( inner );
++    if (buffer) IBuffer_Release( buffer );
++    IInputStream_Release( stream );
++    return hr;
++}
++
++static HRESULT WINAPI reader_DetachBuffer( IDataReader *iface, IBuffer **buffer )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++    HRESULT hr;
++
++    TRACE( "iface %p, buffer %p.\n", iface, buffer );
++
++    EnterCriticalSection( &impl->cs );
++    if (SUCCEEDED(hr = buffer_create( impl->data + impl->pos, impl->size - impl->pos, buffer )))
++    {
++        free( impl->data );
++        impl->data = NULL;
++        impl->pos = impl->size = 0;
++    }
++    LeaveCriticalSection( &impl->cs );
++    return hr;
++}
++
++static HRESULT WINAPI reader_DetachStream( IDataReader *iface, IInputStream **stream )
++{
++    struct data_reader *impl = impl_from_IDataReader( iface );
++
++    TRACE( "iface %p, stream %p.\n", iface, stream );
++
++    EnterCriticalSection( &impl->cs );
++    *stream = impl->stream;
++    impl->stream = NULL;
++    LeaveCriticalSection( &impl->cs );
++    return S_OK;
++}
++
++static const struct IDataReaderVtbl reader_vtbl =
++{
++    reader_QueryInterface,
++    reader_AddRef,
++    reader_Release,
++    /* IInspectable methods */
++    reader_GetIids,
++    reader_GetRuntimeClassName,
++    reader_GetTrustLevel,
++    /* IDataReader methods */
++    reader_get_UnconsumedBufferLength,
++    reader_get_UnicodeEncoding,
++    reader_put_UnicodeEncoding,
++    reader_get_ByteOrder,
++    reader_put_ByteOrder,
++    reader_get_InputStreamOptions,
++    reader_put_InputStreamOptions,
++    reader_ReadByte,
++    reader_ReadBytes,
++    reader_ReadBuffer,
++    reader_ReadBoolean,
++    reader_ReadGuid,
++    reader_ReadInt16,
++    reader_ReadInt32,
++    reader_ReadInt64,
++    reader_ReadUInt16,
++    reader_ReadUInt32,
++    reader_ReadUInt64,
++    reader_ReadSingle,
++    reader_ReadDouble,
++    reader_ReadString,
++    reader_ReadDateTime,
++    reader_ReadTimeSpan,
++    reader_LoadAsync,
++    reader_DetachBuffer,
++    reader_DetachStream,
++};
++
++DEFINE_IINSPECTABLE( reader_closable, IClosable, struct data_reader, IDataReader_iface )
++
++static HRESULT WINAPI reader_closable_Close( IClosable *iface )
++{
++    struct data_reader *impl = impl_from_IClosable( iface );
++    IInputStream *stream;
++    IClosable *closable;
++
++    TRACE( "iface %p.\n", iface );
++
++    reader_DetachStream( &impl->IDataReader_iface, &stream );
++    if (stream)
++    {
++        if (SUCCEEDED(IInputStream_QueryInterface( stream, &IID_IClosable, (void **)&closable )))
++        {
++            IClosable_Close( closable );
++            IClosable_Release( closable );
++        }
++        IInputStream_Release( stream );
++    }
++
++    EnterCriticalSection( &impl->cs );
++    free( impl->data );
++    impl->data = NULL;
++    impl->pos = impl->size = 0;
++    LeaveCriticalSection( &impl->cs );
++    return S_OK;
++}
++
++static const struct IClosableVtbl reader_closable_vtbl =
++{
++    reader_closable_QueryInterface,
++    reader_closable_AddRef,
++    reader_closable_Release,
++    /* IInspectable methods */
++    reader_closable_GetIids,
++    reader_closable_GetRuntimeClassName,
++    reader_closable_GetTrustLevel,
++    /* IClosable methods */
++    reader_closable_Close,
++};
++
++static HRESULT reader_create( IInputStream *stream, IBuffer *buffer, IDataReader **out )
++{
++    struct data_reader *impl;
++    UINT32 added;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IDataReader_iface.lpVtbl = &reader_vtbl;
++    impl->IClosable_iface.lpVtbl = &reader_closable_vtbl;
++    impl->ref = 1;
++    impl->encoding = UnicodeEncoding_Utf8;
++    impl->order = ByteOrder_BigEndian;
++    InitializeCriticalSection( &impl->cs );
++    if ((impl->stream = stream)) IInputStream_AddRef( stream );
++
++    if (buffer && FAILED(hr = reader_append( impl, buffer, &added )))
++    {
++        IDataReader_Release( &impl->IDataReader_iface );
++        return hr;
++    }
++
++    *out = &impl->IDataReader_iface;
++    TRACE( "created IDataReader %p.\n", *out );
++    return S_OK;
++}
++
++struct reader_statics
++{
++    IActivationFactory IActivationFactory_iface;
++    IDataReaderFactory IDataReaderFactory_iface;
++    IDataReaderStatics IDataReaderStatics_iface;
++};
++
++static inline struct reader_statics *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct reader_statics, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct reader_statics *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = &impl->IActivationFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IDataReaderFactory ))
++        *out = &impl->IDataReaderFactory_iface;
++    else if (IsEqualGUID( iid, &IID_IDataReaderStatics ))
++        *out = &impl->IDataReaderStatics_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    return S_OK;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++static HRESULT WINAPI factory_GetIids( IActivationFactory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI factory_GetRuntimeClassName( IActivationFactory *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Storage.Streams.DataReader";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++    *instance = NULL;
++    return E_NOTIMPL; /* a reader always has a stream or a buffer */
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++DEFINE_IINSPECTABLE( reader_factory, IDataReaderFactory, struct reader_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI reader_factory_CreateDataReader( IDataReaderFactory *iface, IInputStream *stream, IDataReader **reader )
++{
++    TRACE( "iface %p, stream %p, reader %p.\n", iface, stream, reader );
++    if (!stream) return E_POINTER;
++    return reader_create( stream, NULL, reader );
++}
++
++static const struct IDataReaderFactoryVtbl reader_factory_vtbl =
++{
++    reader_factory_QueryInterface,
++    reader_factory_AddRef,
++    reader_factory_Release,
++    /* IInspectable methods */
++    reader_factory_GetIids,
++    reader_factory_GetRuntimeClassName,
++    reader_factory_GetTrustLevel,
++    /* IDataReaderFactory methods */
++    reader_factory_CreateDataReader,
++};
++
++DEFINE_IINSPECTABLE( reader_statics, IDataReaderStatics, struct reader_statics, IActivationFactory_iface )
++
++static HRESULT WINAPI reader_statics_FromBuffer( IDataReaderStatics *iface, IBuffer *buffer, IDataReader **reader )
++{
++    TRACE( "iface %p, buffer %p, reader %p.\n", iface, buffer, reader );
++    if (!buffer) return E_POINTER;
++    return reader_create( NULL, buffer, reader );
++}
++
++static const struct IDataReaderStaticsVtbl reader_statics_vtbl =
++{
++    reader_statics_QueryInterface,
++    reader_statics_AddRef,
++    reader_statics_Release,
++    /* IInspectable methods */
++    reader_statics_GetIids,
++    reader_statics_GetRuntimeClassName,
++    reader_statics_GetTrustLevel,
++    /* IDataReaderStatics methods */
++    reader_statics_FromBuffer,
++};
++
++static struct reader_statics reader_statics =
++{
++    {&factory_vtbl},
++    {&reader_factory_vtbl},
++    {&reader_statics_vtbl},
++};
++
++IActivationFactory *data_reader_factory = &reader_statics.IActivationFactory_iface;
+diff --git a/dlls/wintypes/main.c b/dlls/wintypes/main.c
+index d820a01..4429b9c 100644
+--- a/dlls/wintypes/main.c
++++ b/dlls/wintypes/main.c
+@@ -1909,6 +1909,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
+         IActivationFactory_AddRef((*factory = string_map_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.Buffer"))
+         IActivationFactory_AddRef((*factory = buffer_activation_factory));
++    if (!wcscmp(buffer, L"Windows.Storage.Streams.DataReader"))
++        IActivationFactory_AddRef((*factory = data_reader_factory));
+     if (!wcscmp(buffer, L"Windows.Storage.Streams.DataWriter"))
+         IActivationFactory_AddRef((*factory = data_writer_activation_factory));
+     if (!*factory && (*factory = logging_factory_of(buffer)))
+diff --git a/dlls/wintypes/private.h b/dlls/wintypes/private.h
+index 3347690..37fdf60 100644
+--- a/dlls/wintypes/private.h
++++ b/dlls/wintypes/private.h
+@@ -51,6 +51,7 @@ struct map_iids
+ extern HRESULT single_threaded_map_create( const struct map_iids *iids, IInspectable *outer, IInspectable **out );
+ extern HRESULT multi_threaded_map_create( const struct map_iids *iids, IInspectable *outer, IInspectable **out );
+ 
++extern IActivationFactory *data_reader_factory;
+ extern IActivationFactory *data_writer_activation_factory;
+ extern IActivationFactory *buffer_activation_factory;
+ extern IActivationFactory *property_set_factory;
+diff --git a/include/Makefile.in b/include/Makefile.in
+index c39397b..f7932bd 100644
+--- a/include/Makefile.in
++++ b/include/Makefile.in
+@@ -1112,6 +1112,7 @@ SOURCES = \
+ 	windows.ui.input.idl \
+ 	windows.ui.notifications.idl \
+ 	windows.ui.text.core.idl \
++	windows.ui.startscreen.idl \
+ 	windows.ui.text.idl \
+ 	windows.ui.viewmanagement.core.idl \
+ 	windows.ui.viewmanagement.idl \
+diff --git a/include/windows.storage.streams.idl b/include/windows.storage.streams.idl
+index 161baa8..895bc84 100644
+--- a/include/windows.storage.streams.idl
++++ b/include/windows.storage.streams.idl
+@@ -36,6 +36,9 @@ namespace Windows.Storage.Streams {
+     interface IBufferFactory;
+     interface IBufferStatics;
+     interface IContentTypeProvider;
++    interface IDataReader;
++    interface IDataReaderFactory;
++    interface IDataReaderStatics;
+     interface IDataWriter;
+     interface IDataWriterFactory;
+     interface IInputStream;
+@@ -47,6 +50,8 @@ namespace Windows.Storage.Streams {
+     interface IRandomAccessStreamStatics;
+     interface IRandomAccessStreamWithContentType;
+     runtimeclass Buffer;
++    runtimeclass DataReader;
++    runtimeclass DataReaderLoadOperation;
+     runtimeclass DataWriter;
+     runtimeclass DataWriterStoreOperation;
+     runtimeclass InMemoryRandomAccessStream;
+@@ -159,6 +164,62 @@ namespace Windows.Storage.Streams {
+         [propget] HRESULT ContentType([out, retval] HSTRING *value);
+     }
+ 
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        uuid(e2b50029-b4c1-4314-a4b8-fb813a2f275e)
++    ]
++    interface IDataReader : IInspectable
++    {
++        [propget] HRESULT UnconsumedBufferLength([out, retval] UINT32 *value);
++        [propget] HRESULT UnicodeEncoding([out, retval] Windows.Storage.Streams.UnicodeEncoding *value);
++        [propput] HRESULT UnicodeEncoding([in] Windows.Storage.Streams.UnicodeEncoding value);
++        [propget] HRESULT ByteOrder([out, retval] Windows.Storage.Streams.ByteOrder *value);
++        [propput] HRESULT ByteOrder([in] Windows.Storage.Streams.ByteOrder value);
++        [propget] HRESULT InputStreamOptions([out, retval] Windows.Storage.Streams.InputStreamOptions *value);
++        [propput] HRESULT InputStreamOptions([in] Windows.Storage.Streams.InputStreamOptions value);
++        HRESULT ReadByte([out, retval] BYTE *value);
++        HRESULT ReadBytes([in] UINT32 value_size, [out, size_is(value_size)] BYTE *value);
++        HRESULT ReadBuffer([in] UINT32 length, [out, retval] Windows.Storage.Streams.IBuffer **buffer);
++        HRESULT ReadBoolean([out, retval] boolean *value);
++        HRESULT ReadGuid([out, retval] GUID *value);
++        HRESULT ReadInt16([out, retval] INT16 *value);
++        HRESULT ReadInt32([out, retval] INT32 *value);
++        HRESULT ReadInt64([out, retval] INT64 *value);
++        HRESULT ReadUInt16([out, retval] UINT16 *value);
++        HRESULT ReadUInt32([out, retval] UINT32 *value);
++        HRESULT ReadUInt64([out, retval] UINT64 *value);
++        HRESULT ReadSingle([out, retval] FLOAT *value);
++        HRESULT ReadDouble([out, retval] DOUBLE *value);
++        HRESULT ReadString([in] UINT32 code_unit_count, [out, retval] HSTRING *value);
++        HRESULT ReadDateTime([out, retval] Windows.Foundation.DateTime *value);
++        HRESULT ReadTimeSpan([out, retval] Windows.Foundation.TimeSpan *value);
++        HRESULT LoadAsync([in] UINT32 count, [out, retval] Windows.Storage.Streams.DataReaderLoadOperation **operation);
++        HRESULT DetachBuffer([out, retval] Windows.Storage.Streams.IBuffer **buffer);
++        HRESULT DetachStream([out, retval] Windows.Storage.Streams.IInputStream **stream);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Streams.DataReader),
++        uuid(d7527847-57da-4e15-914c-06806699a098)
++    ]
++    interface IDataReaderFactory : IInspectable
++    {
++        HRESULT CreateDataReader([in] Windows.Storage.Streams.IInputStream *stream,
++                                 [out, retval] Windows.Storage.Streams.DataReader **reader);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        exclusiveto(Windows.Storage.Streams.DataReader),
++        uuid(11fcbfc8-f93a-471b-b121-f379e349313c)
++    ]
++    interface IDataReaderStatics : IInspectable
++    {
++        HRESULT FromBuffer([in] Windows.Storage.Streams.IBuffer *buffer,
++                           [out, retval] Windows.Storage.Streams.DataReader **reader);
++    }
++
+     [
+         contract(Windows.Foundation.UniversalApiContract, 1.0),
+         uuid(64b89265-d341-4922-b38a-dd4af8808c4e)
+@@ -326,6 +387,28 @@ namespace Windows.Storage.Streams {
+         [default] interface Windows.Storage.Streams.IBuffer;
+     }
+ 
++    [
++        activatable(Windows.Storage.Streams.IDataReaderFactory, Windows.Foundation.UniversalApiContract, 1.0),
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile),
++        static(Windows.Storage.Streams.IDataReaderStatics, Windows.Foundation.UniversalApiContract, 1.0),
++        threading(both)
++    ]
++    runtimeclass DataReader
++    {
++        [default] interface Windows.Storage.Streams.IDataReader;
++        interface Windows.Foundation.IClosable;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 1.0),
++        marshaling_behavior(agile)
++    ]
++    runtimeclass DataReaderLoadOperation
++    {
++        [default] interface Windows.Foundation.IAsyncOperation<UINT32>;
++    }
++
+     [
+         activatable(Windows.Foundation.UniversalApiContract, 1.0),
+         activatable(Windows.Storage.Streams.IDataWriterFactory, Windows.Foundation.UniversalApiContract, 1.0),
+diff --git a/include/windows.ui.startscreen.idl b/include/windows.ui.startscreen.idl
+new file mode 100644
+index 0000000..ab37bee
+--- /dev/null
++++ b/include/windows.ui.startscreen.idl
+@@ -0,0 +1,144 @@
++/*
++ * Windows.UI.StartScreen
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifdef __WIDL__
++#pragma winrt ns_prefix
++#endif
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++
++namespace Windows.UI.StartScreen {
++    typedef enum JumpListItemKind JumpListItemKind;
++    typedef enum JumpListSystemGroupKind JumpListSystemGroupKind;
++
++    interface IJumpList;
++    interface IJumpListItem;
++    interface IJumpListItemStatics;
++    interface IJumpListStatics;
++
++    runtimeclass JumpList;
++    runtimeclass JumpListItem;
++
++    declare {
++        interface Windows.Foundation.Collections.IIterable<Windows.UI.StartScreen.JumpListItem *>;
++        interface Windows.Foundation.Collections.IIterator<Windows.UI.StartScreen.JumpListItem *>;
++        interface Windows.Foundation.Collections.IVectorView<Windows.UI.StartScreen.JumpListItem *>;
++        interface Windows.Foundation.Collections.IVector<Windows.UI.StartScreen.JumpListItem *>;
++        interface Windows.Foundation.AsyncOperationCompletedHandler<Windows.UI.StartScreen.JumpList *>;
++        interface Windows.Foundation.IAsyncOperation<Windows.UI.StartScreen.JumpList *>;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0)
++    ]
++    enum JumpListItemKind
++    {
++        Arguments = 0,
++        Separator = 1,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0)
++    ]
++    enum JumpListSystemGroupKind
++    {
++        None     = 0,
++        Frequent = 1,
++        Recent   = 2,
++    };
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        exclusiveto(Windows.UI.StartScreen.JumpList),
++        uuid(b0234c3e-cd6f-4cb6-a611-61fd505f3ed1)
++    ]
++    interface IJumpList : IInspectable
++    {
++        [propget] HRESULT Items([out, retval] Windows.Foundation.Collections.IVector<Windows.UI.StartScreen.JumpListItem *> **value);
++        [propget] HRESULT SystemGroupKind([out, retval] Windows.UI.StartScreen.JumpListSystemGroupKind *value);
++        [propput] HRESULT SystemGroupKind([in] Windows.UI.StartScreen.JumpListSystemGroupKind value);
++        HRESULT SaveAsync([out, retval] Windows.Foundation.IAsyncAction **operation);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        exclusiveto(Windows.UI.StartScreen.JumpListItem),
++        uuid(7adb6717-8b5d-4820-995b-9b418dbe48b0)
++    ]
++    interface IJumpListItem : IInspectable
++    {
++        [propget] HRESULT Kind([out, retval] Windows.UI.StartScreen.JumpListItemKind *value);
++        [propget] HRESULT Arguments([out, retval] HSTRING *value);
++        [propget] HRESULT RemovedByUser([out, retval] boolean *value);
++        [propget] HRESULT Description([out, retval] HSTRING *value);
++        [propput] HRESULT Description([in] HSTRING value);
++        [propget] HRESULT DisplayName([out, retval] HSTRING *value);
++        [propput] HRESULT DisplayName([in] HSTRING value);
++        [propget] HRESULT GroupName([out, retval] HSTRING *value);
++        [propput] HRESULT GroupName([in] HSTRING value);
++        [propget] HRESULT Logo([out, retval] Windows.Foundation.Uri **value);
++        [propput] HRESULT Logo([in] Windows.Foundation.Uri *value);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        exclusiveto(Windows.UI.StartScreen.JumpListItem),
++        uuid(f1bfc4e8-c7aa-49cb-8dde-ecfccd7ad7e4)
++    ]
++    interface IJumpListItemStatics : IInspectable
++    {
++        HRESULT CreateWithArguments([in] HSTRING arguments, [in] HSTRING display_name,
++                                    [out, retval] Windows.UI.StartScreen.JumpListItem **item);
++        HRESULT CreateSeparator([out, retval] Windows.UI.StartScreen.JumpListItem **item);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        exclusiveto(Windows.UI.StartScreen.JumpList),
++        uuid(a7e0c681-e67e-4b74-8250-3f322c4d92c3)
++    ]
++    interface IJumpListStatics : IInspectable
++    {
++        HRESULT LoadCurrentAsync([out, retval] Windows.Foundation.IAsyncOperation<Windows.UI.StartScreen.JumpList *> **result);
++        HRESULT IsSupported([out, retval] boolean *result);
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        marshaling_behavior(agile),
++        static(Windows.UI.StartScreen.IJumpListStatics, Windows.Foundation.UniversalApiContract, 2.0)
++    ]
++    runtimeclass JumpList
++    {
++        [default] interface Windows.UI.StartScreen.IJumpList;
++    }
++
++    [
++        contract(Windows.Foundation.UniversalApiContract, 2.0),
++        marshaling_behavior(agile),
++        static(Windows.UI.StartScreen.IJumpListItemStatics, Windows.Foundation.UniversalApiContract, 2.0)
++    ]
++    runtimeclass JumpListItem
++    {
++        [default] interface Windows.UI.StartScreen.IJumpListItem;
++    }
++}
