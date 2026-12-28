@@ -1,0 +1,4519 @@
+zz-z-data-transfer
+
+Windows.ApplicationModel.DataTransfer: Clipboard, DataPackage and its view,
+StandardDataFormats and HtmlFormatHelper, the way to the clipboard of the
+programs made with WinRT. Text, HTML, RTF, links, pictures, files and formats
+with a name of their own go to the clipboard of the others and come from it.
+There's nothing to share with, DataTransferManager says so.
+
+The clones of InMemoryRandomAccessStream, that have the bytes in common, and
+RandomAccessStreamReference over a stream, that pictures are given with.
+
+diff --git a/configure b/configure
+index d545de2..ff462ee 100755
+--- a/configure
++++ b/configure
+@@ -22930,6 +22930,7 @@ wine_fn_config_makefile dlls/winbrand enable_winbrand
+ wine_fn_config_makefile dlls/windebug.dll16 enable_windebug
+ wine_fn_config_makefile dlls/windows.applicationmodel enable_windows_applicationmodel
+ wine_fn_config_makefile dlls/windows.applicationmodel/tests enable_tests
++wine_fn_config_makefile dlls/windows.applicationmodel.datatransfer enable_windows_applicationmodel_datatransfer
+ wine_fn_config_makefile dlls/windows.devices.bluetooth enable_windows_devices_bluetooth
+ wine_fn_config_makefile dlls/windows.devices.bluetooth/tests enable_tests
+ wine_fn_config_makefile dlls/windows.devices.enumeration enable_windows_devices_enumeration
+diff --git a/configure.ac b/configure.ac
+index e88ee54..24b5be8 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -3280,6 +3280,7 @@ WINE_CONFIG_MAKEFILE(dlls/winbrand)
+ WINE_CONFIG_MAKEFILE(dlls/windebug.dll16)
+ WINE_CONFIG_MAKEFILE(dlls/windows.applicationmodel)
+ WINE_CONFIG_MAKEFILE(dlls/windows.applicationmodel/tests)
++WINE_CONFIG_MAKEFILE(dlls/windows.applicationmodel.datatransfer)
+ WINE_CONFIG_MAKEFILE(dlls/windows.devices.bluetooth)
+ WINE_CONFIG_MAKEFILE(dlls/windows.devices.bluetooth/tests)
+ WINE_CONFIG_MAKEFILE(dlls/windows.devices.enumeration)
+diff --git a/dlls/windows.applicationmodel.datatransfer/Makefile.in b/dlls/windows.applicationmodel.datatransfer/Makefile.in
+new file mode 100644
+index 0000000..0a372b1
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/Makefile.in
+@@ -0,0 +1,15 @@
++MODULE    = windows.applicationmodel.datatransfer.dll
++IMPORTS   = windowscodecs shell32 user32 ole32 combase advapi32 kernelbase
++PARENTSRC = ../windows.storage
++
++SOURCES = \
++	async_private.idl \
++	classes.idl \
++	clipboard.c \
++	completed.c \
++	convert.c \
++	main.c \
++	package.c \
++	properties.c \
++	vector.c \
++	vector_hstring.c
+diff --git a/dlls/windows.applicationmodel.datatransfer/classes.idl b/dlls/windows.applicationmodel.datatransfer/classes.idl
+new file mode 100644
+index 0000000..0ab7684
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/classes.idl
+@@ -0,0 +1,36 @@
++/*
++ * Runtime Classes for windows.applicationmodel.datatransfer.dll
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#pragma makedep register
++#pragma winrt ns_prefix
++
++import "inspectable.idl";
++import "asyncinfo.idl";
++import "eventtoken.idl";
++import "windowscontracts.idl";
++import "windows.foundation.idl";
++import "windows.applicationmodel.datatransfer.idl";
++
++namespace Windows.ApplicationModel.DataTransfer {
++    runtimeclass Clipboard;
++    runtimeclass ClipboardContentOptions;
++    runtimeclass DataPackage;
++    runtimeclass DataTransferManager;
++    runtimeclass HtmlFormatHelper;
++    runtimeclass StandardDataFormats;
++}
+diff --git a/dlls/windows.applicationmodel.datatransfer/clipboard.c b/dlls/windows.applicationmodel.datatransfer/clipboard.c
+new file mode 100644
+index 0000000..4011e7e
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/clipboard.c
+@@ -0,0 +1,803 @@
++/*
++ * WinRT Windows.ApplicationModel.DataTransfer.Clipboard
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "datatransfer.h"
++#include "ole2.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(datatransfer);
++
++/* The window that owns what the program copies, in a thread of its own that
++ * also has the listeners of threads without messages. */
++
++#define WM_CREATE_LISTENER  (WM_USER + 1)
++#define WM_DESTROY_LISTENER (WM_USER + 2)
++
++static const WCHAR window_class[] = L"WineDataTransferClipboard";
++
++static HWND owner_window;
++
++static HWND create_window( IEventHandler_IInspectable *handler )
++{
++    return CreateWindowExW( 0, window_class, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, handler );
++}
++
++static LRESULT CALLBACK window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
++{
++    IEventHandler_IInspectable *handler = (IEventHandler_IInspectable *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
++
++    switch (msg)
++    {
++    case WM_NCCREATE:
++        if ((handler = ((CREATESTRUCTW *)lparam)->lpCreateParams))
++        {
++            IEventHandler_IInspectable_AddRef( handler );
++            SetWindowLongPtrW( hwnd, GWLP_USERDATA, (LONG_PTR)handler );
++            AddClipboardFormatListener( hwnd );
++        }
++        return TRUE;
++    case WM_NCDESTROY:
++        if (handler)
++        {
++            RemoveClipboardFormatListener( hwnd );
++            SetWindowLongPtrW( hwnd, GWLP_USERDATA, 0 );
++            IEventHandler_IInspectable_Release( handler );
++        }
++        return 0;
++    case WM_CLIPBOARDUPDATE:
++        TRACE( "handler %p.\n", handler );
++        if (handler)
++        {
++            IEventHandler_IInspectable_AddRef( handler );
++            IEventHandler_IInspectable_Invoke( handler, NULL, NULL );
++            IEventHandler_IInspectable_Release( handler );
++        }
++        return 0;
++    case WM_CREATE_LISTENER:
++        return (LRESULT)create_window( (IEventHandler_IInspectable *)lparam );
++    case WM_DESTROY_LISTENER:
++        DestroyWindow( hwnd );
++        return 0;
++    }
++    return DefWindowProcW( hwnd, msg, wparam, lparam );
++}
++
++static DWORD WINAPI window_thread( void *event )
++{
++    MSG msg;
++
++    SetThreadDescription( GetCurrentThread(), L"wine_datatransfer_clipboard" );
++    RoInitialize( RO_INIT_MULTITHREADED );
++    owner_window = create_window( NULL );
++    SetEvent( event );
++    while (GetMessageW( &msg, NULL, 0, 0 )) DispatchMessageW( &msg );
++    RoUninitialize();
++    return 0;
++}
++
++static BOOL CALLBACK start_window( INIT_ONCE *once, void *param, void **context )
++{
++    WNDCLASSW class = {.lpfnWndProc = window_proc, .lpszClassName = window_class};
++    HANDLE thread, event;
++
++    GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (void *)window_proc, &class.hInstance );
++    RegisterClassW( &class );
++    if (!(event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return FALSE;
++    if ((thread = CreateThread( NULL, 0, window_thread, event, 0, NULL )))
++    {
++        WaitForSingleObject( event, INFINITE );
++        CloseHandle( thread );
++    }
++    CloseHandle( event );
++    return owner_window != NULL;
++}
++
++static HWND get_owner_window(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++
++    InitOnceExecuteOnce( &once, start_window, NULL, NULL );
++    return owner_window;
++}
++
++/* somebody else may have it open for a moment */
++static BOOL open_clipboard( HWND hwnd )
++{
++    UINT i;
++
++    for (i = 0; i < 20; i++)
++    {
++        if (OpenClipboard( hwnd )) return TRUE;
++        Sleep( 10 );
++    }
++    WARN( "the clipboard is open in window %p.\n", GetOpenClipboardWindow() );
++    return FALSE;
++}
++
++/* What the clipboard has from this program, whose values are given back as
++ * they were. */
++
++static SRWLOCK current_lock = SRWLOCK_INIT;
++static struct content *current;
++
++static void set_current( struct content *content )
++{
++    struct content *old;
++
++    if (content) content_addref( content );
++    AcquireSRWLockExclusive( &current_lock );
++    old = current;
++    current = content;
++    ReleaseSRWLockExclusive( &current_lock );
++    if (old) content_release( old );
++}
++
++static struct content *get_current(void)
++{
++    struct content *content = NULL;
++
++    AcquireSRWLockShared( &current_lock );
++    if (current && current->sequence == GetClipboardSequenceNumber()) content_addref( (content = current) );
++    ReleaseSRWLockShared( &current_lock );
++    return content;
++}
++
++static void put_rendered( struct rendered *rendered, UINT count )
++{
++    UINT i;
++
++    for (i = 0; i < count; i++)
++    {
++        if (SetClipboardData( rendered[i].format, rendered[i].data )) continue;
++        WARN( "format %#x failed, error %lu.\n", rendered[i].format, GetLastError() );
++        GlobalFree( rendered[i].data );
++    }
++}
++
++/* the data of a provider, when it comes */
++void clipboard_add( struct content *content, const WCHAR *format, IInspectable *value )
++{
++    struct content *owner = get_current();
++    struct rendered rendered[4];
++    UINT i, count;
++
++    if (owner) content_release( owner );
++    if (owner != content) return;
++    count = convert_to_clipboard( format, value, rendered );
++    if (count && open_clipboard( get_owner_window() ))
++    {
++        put_rendered( rendered, count );
++        CloseClipboard();
++        content->sequence = GetClipboardSequenceNumber();
++    }
++    else for (i = 0; i < count; i++) GlobalFree( rendered[i].data );
++}
++
++static HRESULT set_content( IDataPackage *package )
++{
++    struct rendered *rendered;
++    UINT32 i, items, count = 0;
++    IInspectable *value;
++    struct content *content;
++    DWORD *effect;
++    HRESULT hr;
++
++    if (FAILED(hr = content_from_package( package, &content ))) return hr;
++
++    EnterCriticalSection( &content->cs );
++    items = content->count;
++    LeaveCriticalSection( &content->cs );
++    if (!(rendered = calloc( items * 4 + 1, sizeof(*rendered) )))
++    {
++        content_release( content );
++        return E_OUTOFMEMORY;
++    }
++
++    /* reading a stream may call the program, so this is without the lock and the clipboard */
++    for (i = 0; i < items; i++)
++    {
++        HSTRING format = NULL;
++
++        EnterCriticalSection( &content->cs );
++        if ((value = content->items[i].value))
++        {
++            IInspectable_AddRef( value );
++            WindowsDuplicateString( content->items[i].format, &format );
++        }
++        LeaveCriticalSection( &content->cs );
++        if (!value) continue;
++        count += convert_to_clipboard( WindowsGetStringRawBuffer( format, NULL ), value, rendered + count );
++        IInspectable_Release( value );
++        WindowsDeleteString( format );
++    }
++    if (content->operation && (rendered[count].data = GlobalAlloc( GMEM_MOVEABLE, sizeof(*effect) )))
++    {
++        effect = GlobalLock( rendered[count].data );
++        *effect = content->operation & (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
++        GlobalUnlock( rendered[count].data );
++        rendered[count++].format = RegisterClipboardFormatW( CFSTR_PREFERREDDROPEFFECTW );
++    }
++
++    if (open_clipboard( get_owner_window() ))
++    {
++        EmptyClipboard();
++        put_rendered( rendered, count );
++        CloseClipboard();
++        content->sequence = GetClipboardSequenceNumber();
++        set_current( content );
++    }
++    else
++    {
++        for (i = 0; i < count; i++) GlobalFree( rendered[i].data );
++        hr = CLIPBRD_E_CANT_OPEN;
++    }
++    free( rendered );
++
++    /* the providers are asked now, their data may come when it likes */
++    for (i = 0; SUCCEEDED(hr) && i < items; i++)
++    {
++        HSTRING format = NULL;
++
++        EnterCriticalSection( &content->cs );
++        if (!content->items[i].value) WindowsDuplicateString( content->items[i].format, &format );
++        LeaveCriticalSection( &content->cs );
++        if (format && SUCCEEDED(content_get( content, WindowsGetStringRawBuffer( format, NULL ), &value )) && value)
++            IInspectable_Release( value );
++        WindowsDeleteString( format );
++    }
++    content_release( content );
++    return hr;
++}
++
++/* the bytes of a format, with a nul character after them */
++static BYTE *copy_data( UINT format, SIZE_T *size )
++{
++    BYTE *ret = NULL, *data;
++    HANDLE handle;
++
++    if (!(handle = GetClipboardData( format )) || !(data = GlobalLock( handle ))) return NULL;
++    *size = GlobalSize( handle );
++    if ((ret = malloc( *size + sizeof(WCHAR) )))
++    {
++        memcpy( ret, data, *size );
++        memset( ret + *size, 0, sizeof(WCHAR) );
++    }
++    GlobalUnlock( handle );
++    return ret;
++}
++
++HRESULT clipboard_get( const WCHAR *format, IInspectable **value )
++{
++    BOOL text = !wcsicmp( format, FORMAT_TEXT ), html = !wcsicmp( format, FORMAT_HTML ), rtf = !wcsicmp( format, FORMAT_RTF );
++    BOOL uri = !wcsicmp( format, FORMAT_URI ) || !wcsicmp( format, FORMAT_APPLICATION_LINK );
++    BOOL bitmap = !wcsicmp( format, FORMAT_BITMAP ), files = !wcsicmp( format, FORMAT_STORAGE_ITEMS ), dib = FALSE;
++    struct content *content;
++    BYTE *data = NULL;
++    SIZE_T size;
++    HRESULT hr;
++
++    TRACE( "format %s, value %p.\n", debugstr_w( format ), value );
++
++    *value = NULL;
++    if ((content = get_current()))
++    {
++        hr = content_get( content, format, value );
++        content_release( content );
++        if (SUCCEEDED(hr)) return hr;
++    }
++
++    if (!open_clipboard( get_owner_window() )) return CLIPBRD_E_CANT_OPEN;
++    if (text) data = copy_data( CF_UNICODETEXT, &size );
++    else if (files) data = copy_data( CF_HDROP, &size );
++    else if (bitmap)
++    {
++        if (!(data = copy_data( RegisterClipboardFormatW( L"PNG" ), &size )))
++        {
++            data = copy_data( CF_DIB, &size );
++            dib = TRUE;
++        }
++    }
++    else data = copy_data( RegisterClipboardFormatW( format ), &size );
++    CloseClipboard();
++    if (!data) return DV_E_FORMATETC;
++
++    if (text) hr = convert_text( (WCHAR *)data, wcslen( (WCHAR *)data ), value );
++    else if (html) hr = convert_ansi( (char *)data, size, CP_UTF8, value );
++    else if (rtf) hr = convert_ansi( (char *)data, size, CP_ACP, value );
++    else if (uri) hr = convert_uri( (WCHAR *)data, value );
++    else if (bitmap) hr = convert_bitmap( data, size, dib, value );
++    else if (files)
++    {
++        HGLOBAL drop = GlobalAlloc( GMEM_MOVEABLE, size );
++
++        if (drop)
++        {
++            memcpy( GlobalLock( drop ), data, size );
++            GlobalUnlock( drop );
++            hr = convert_files( drop, value );
++            GlobalFree( drop );
++        }
++        else hr = E_OUTOFMEMORY;
++    }
++    else hr = convert_bytes( data, size, value );
++    free( data );
++    return hr;
++}
++
++/* the names of what there is, and what is to be done with it */
++HRESULT clipboard_formats( struct content *content )
++{
++    WCHAR name[256];
++    HANDLE handle;
++    DWORD *effect;
++    UINT format = 0;
++    HRESULT hr = S_OK;
++
++    if (!CountClipboardFormats()) return S_OK;
++    if (!open_clipboard( get_owner_window() )) return CLIPBRD_E_CANT_OPEN;
++    while (SUCCEEDED(hr) && (format = EnumClipboardFormats( format )))
++    {
++        switch (format)
++        {
++        case CF_UNICODETEXT: wcscpy( name, FORMAT_TEXT ); break;
++        case CF_HDROP: wcscpy( name, FORMAT_STORAGE_ITEMS ); break;
++        case CF_DIB: wcscpy( name, FORMAT_BITMAP ); break;
++        default:
++            /* the others of the system are made from these */
++            if (format < 0xc000 || !GetClipboardFormatNameW( format, name, ARRAY_SIZE(name) )) continue;
++        }
++        hr = content_set( content, name, NULL, NULL );
++    }
++    if ((handle = GetClipboardData( RegisterClipboardFormatW( CFSTR_PREFERREDDROPEFFECTW ) )) && (effect = GlobalLock( handle )))
++    {
++        if (GlobalSize( handle ) >= sizeof(*effect))
++            content->operation = *effect & (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
++        GlobalUnlock( handle );
++    }
++    CloseClipboard();
++    return hr;
++}
++
++DEFINE_STATICS( clipboard, IClipboardStatics, clipboard_factory )
++
++static HRESULT WINAPI clipboard_GetContent( IClipboardStatics *iface, IDataPackageView **result )
++{
++    struct content *content;
++    HRESULT hr;
++
++    TRACE( "iface %p, result %p.\n", iface, result );
++
++    *result = NULL;
++    if ((content = get_current())) hr = S_OK; /* with the properties too */
++    else if (SUCCEEDED(hr = content_create( TRUE, &content ))) hr = clipboard_formats( content );
++    if (SUCCEEDED(hr)) hr = view_create( content, result );
++    if (content) content_release( content );
++    return hr;
++}
++
++static HRESULT WINAPI clipboard_SetContent( IClipboardStatics *iface, IDataPackage *package )
++{
++    TRACE( "iface %p, package %p.\n", iface, package );
++    return set_content( package );
++}
++
++static HRESULT WINAPI clipboard_Flush( IClipboardStatics *iface )
++{
++    /* nothing is left for later */
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard_Clear( IClipboardStatics *iface )
++{
++    TRACE( "iface %p.\n", iface );
++
++    if (!open_clipboard( get_owner_window() )) return CLIPBRD_E_CANT_OPEN;
++    EmptyClipboard();
++    CloseClipboard();
++    set_current( NULL );
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard_add_ContentChanged( IClipboardStatics *iface, IEventHandler_IInspectable *handler, EventRegistrationToken *token )
++{
++    APTTYPEQUALIFIER qualifier;
++    APTTYPE type;
++    HWND hwnd;
++
++    TRACE( "iface %p, handler %p, token %p.\n", iface, handler, token );
++
++    token->value = 0;
++    if (!handler) return E_INVALIDARG;
++    if (!get_owner_window()) return E_FAIL;
++    /* a thread with a user interface is told in that thread */
++    if (SUCCEEDED(CoGetApartmentType( &type, &qualifier )) && (type == APTTYPE_STA || type == APTTYPE_MAINSTA)) hwnd = create_window( handler );
++    else hwnd = (HWND)SendMessageW( get_owner_window(), WM_CREATE_LISTENER, 0, (LPARAM)handler );
++    if (!hwnd) return E_FAIL;
++    token->value = (INT_PTR)hwnd;
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard_remove_ContentChanged( IClipboardStatics *iface, EventRegistrationToken token )
++{
++    HWND hwnd = (HWND)(INT_PTR)token.value;
++    WCHAR name[ARRAY_SIZE(window_class) + 1];
++    DWORD pid;
++
++    TRACE( "iface %p, token %#I64x.\n", iface, token.value );
++
++    if (!hwnd || hwnd == owner_window || !GetWindowThreadProcessId( hwnd, &pid ) || pid != GetCurrentProcessId()) return S_OK;
++    if (!GetClassNameW( hwnd, name, ARRAY_SIZE(name) ) || wcscmp( name, window_class )) return S_OK;
++    PostMessageW( hwnd, WM_DESTROY_LISTENER, 0, 0 );
++    return S_OK;
++}
++
++static const struct IClipboardStaticsVtbl clipboard_vtbl =
++{
++    clipboard_QueryInterface,
++    clipboard_AddRef,
++    clipboard_Release,
++    /* IInspectable methods */
++    clipboard_GetIids,
++    clipboard_GetRuntimeClassName,
++    clipboard_GetTrustLevel,
++    /* IClipboardStatics methods */
++    clipboard_GetContent,
++    clipboard_SetContent,
++    clipboard_Flush,
++    clipboard_Clear,
++    clipboard_add_ContentChanged,
++    clipboard_remove_ContentChanged,
++};
++IClipboardStatics clipboard_statics = {&clipboard_vtbl};
++
++/* there is no history */
++
++struct history
++{
++    IClipboardHistoryItemsResult IClipboardHistoryItemsResult_iface;
++    LONG ref;
++};
++
++static HRESULT WINAPI history_QueryInterface( IClipboardHistoryItemsResult *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IClipboardHistoryItemsResult ))
++    {
++        IClipboardHistoryItemsResult_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI history_AddRef( IClipboardHistoryItemsResult *iface )
++{
++    return InterlockedIncrement( &CONTAINING_RECORD( iface, struct history, IClipboardHistoryItemsResult_iface )->ref );
++}
++
++static ULONG WINAPI history_Release( IClipboardHistoryItemsResult *iface )
++{
++    struct history *impl = CONTAINING_RECORD( iface, struct history, IClipboardHistoryItemsResult_iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( history, IClipboardHistoryItemsResult, RuntimeClass_Windows_ApplicationModel_DataTransfer_ClipboardHistoryItemsResult )
++
++static HRESULT WINAPI history_get_Status( IClipboardHistoryItemsResult *iface, ClipboardHistoryItemsResultStatus *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = ClipboardHistoryItemsResultStatus_ClipboardHistoryDisabled;
++    return S_OK;
++}
++
++static HRESULT WINAPI history_get_Items( IClipboardHistoryItemsResult *iface, IVectorView_ClipboardHistoryItem **value )
++{
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVectorView_ClipboardHistoryItem, /* programs only get the view */
++        .view = &IID_IVectorView_ClipboardHistoryItem,
++        .iterable = &IID_IIterable_ClipboardHistoryItem,
++        .iterator = &IID_IIterator_ClipboardHistoryItem,
++    };
++    IVector_IInspectable *vector;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (FAILED(hr = vector_create( &iids, (void **)&vector ))) return hr;
++    hr = IVector_IInspectable_GetView( vector, (IVectorView_IInspectable **)value );
++    IVector_IInspectable_Release( vector );
++    return hr;
++}
++
++static const struct IClipboardHistoryItemsResultVtbl history_vtbl =
++{
++    history_QueryInterface,
++    history_AddRef,
++    history_Release,
++    /* IInspectable methods */
++    history_GetIids,
++    history_GetRuntimeClassName,
++    history_GetTrustLevel,
++    /* IClipboardHistoryItemsResult methods */
++    history_get_Status,
++    history_get_Items,
++};
++
++DEFINE_STATICS( clipboard2, IClipboardStatics2, clipboard_factory )
++
++static HRESULT WINAPI clipboard2_GetHistoryItemsAsync( IClipboardStatics2 *iface, IAsyncOperation_ClipboardHistoryItemsResult **operation )
++{
++    struct history *history;
++
++    TRACE( "iface %p, operation %p.\n", iface, operation );
++
++    *operation = NULL;
++    if (!(history = calloc( 1, sizeof(*history) ))) return E_OUTOFMEMORY;
++    history->IClipboardHistoryItemsResult_iface.lpVtbl = &history_vtbl;
++    history->ref = 1;
++    return completed_object( &IID_IAsyncOperation_ClipboardHistoryItemsResult,
++                             L"Windows.Foundation.IAsyncOperation`1<Windows.ApplicationModel.DataTransfer.ClipboardHistoryItemsResult>",
++                             S_OK, &history->IClipboardHistoryItemsResult_iface, (void **)operation );
++}
++
++static HRESULT WINAPI clipboard2_ClearHistory( IClipboardStatics2 *iface, boolean *result )
++{
++    TRACE( "iface %p, result %p.\n", iface, result );
++    *result = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_DeleteItemFromHistory( IClipboardStatics2 *iface, IClipboardHistoryItem *item, boolean *result )
++{
++    TRACE( "iface %p, item %p, result %p.\n", iface, item, result );
++    *result = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_SetHistoryItemAsContent( IClipboardStatics2 *iface, IClipboardHistoryItem *item, SetHistoryItemAsContentStatus *result )
++{
++    TRACE( "iface %p, item %p, result %p.\n", iface, item, result );
++    *result = SetHistoryItemAsContentStatus_ItemDeleted;
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_IsHistoryEnabled( IClipboardStatics2 *iface, boolean *result )
++{
++    TRACE( "iface %p, result %p.\n", iface, result );
++    *result = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_IsRoamingEnabled( IClipboardStatics2 *iface, boolean *result )
++{
++    TRACE( "iface %p, result %p.\n", iface, result );
++    *result = FALSE;
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_SetContentWithOptions( IClipboardStatics2 *iface, IDataPackage *package, IClipboardContentOptions *options,
++                                                        boolean *result )
++{
++    HRESULT hr;
++
++    TRACE( "iface %p, package %p, options %p, result %p.\n", iface, package, options, result );
++
++    hr = set_content( package );
++    *result = SUCCEEDED(hr);
++    return hr == CLIPBRD_E_CANT_OPEN ? S_OK : hr;
++}
++
++/* what these are about never changes */
++static HRESULT add_unused_handler( void *handler, EventRegistrationToken *token )
++{
++    static LONG64 next_token;
++
++    TRACE( "handler %p, token %p.\n", handler, token );
++    if (!handler) return E_INVALIDARG;
++    token->value = InterlockedIncrement64( &next_token );
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_add_HistoryChanged( IClipboardStatics2 *iface, IEventHandler_ClipboardHistoryChangedEventArgs *handler,
++                                                     EventRegistrationToken *token )
++{
++    return add_unused_handler( handler, token );
++}
++
++static HRESULT WINAPI clipboard2_remove_HistoryChanged( IClipboardStatics2 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_add_RoamingEnabledChanged( IClipboardStatics2 *iface, IEventHandler_IInspectable *handler, EventRegistrationToken *token )
++{
++    return add_unused_handler( handler, token );
++}
++
++static HRESULT WINAPI clipboard2_remove_RoamingEnabledChanged( IClipboardStatics2 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI clipboard2_add_HistoryEnabledChanged( IClipboardStatics2 *iface, IEventHandler_IInspectable *handler, EventRegistrationToken *token )
++{
++    return add_unused_handler( handler, token );
++}
++
++static HRESULT WINAPI clipboard2_remove_HistoryEnabledChanged( IClipboardStatics2 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static const struct IClipboardStatics2Vtbl clipboard2_vtbl =
++{
++    clipboard2_QueryInterface,
++    clipboard2_AddRef,
++    clipboard2_Release,
++    /* IInspectable methods */
++    clipboard2_GetIids,
++    clipboard2_GetRuntimeClassName,
++    clipboard2_GetTrustLevel,
++    /* IClipboardStatics2 methods */
++    clipboard2_GetHistoryItemsAsync,
++    clipboard2_ClearHistory,
++    clipboard2_DeleteItemFromHistory,
++    clipboard2_SetHistoryItemAsContent,
++    clipboard2_IsHistoryEnabled,
++    clipboard2_IsRoamingEnabled,
++    clipboard2_SetContentWithOptions,
++    clipboard2_add_HistoryChanged,
++    clipboard2_remove_HistoryChanged,
++    clipboard2_add_RoamingEnabledChanged,
++    clipboard2_remove_RoamingEnabledChanged,
++    clipboard2_add_HistoryEnabledChanged,
++    clipboard2_remove_HistoryEnabledChanged,
++};
++IClipboardStatics2 clipboard_statics2 = {&clipboard2_vtbl};
++
++/* ClipboardContentOptions */
++
++struct content_options
++{
++    IClipboardContentOptions IClipboardContentOptions_iface;
++    LONG ref;
++
++    boolean roamable, history;
++    IVector_HSTRING *roaming_formats, *history_formats;
++};
++
++static inline struct content_options *impl_from_IClipboardContentOptions( IClipboardContentOptions *iface )
++{
++    return CONTAINING_RECORD( iface, struct content_options, IClipboardContentOptions_iface );
++}
++
++static HRESULT WINAPI options_QueryInterface( IClipboardContentOptions *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IClipboardContentOptions ))
++    {
++        IClipboardContentOptions_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI options_AddRef( IClipboardContentOptions *iface )
++{
++    return InterlockedIncrement( &impl_from_IClipboardContentOptions( iface )->ref );
++}
++
++static ULONG WINAPI options_Release( IClipboardContentOptions *iface )
++{
++    struct content_options *impl = impl_from_IClipboardContentOptions( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        if (impl->roaming_formats) IVector_HSTRING_Release( impl->roaming_formats );
++        if (impl->history_formats) IVector_HSTRING_Release( impl->history_formats );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( options, IClipboardContentOptions, RuntimeClass_Windows_ApplicationModel_DataTransfer_ClipboardContentOptions )
++
++static HRESULT WINAPI options_get_IsRoamable( IClipboardContentOptions *iface, boolean *value )
++{
++    *value = impl_from_IClipboardContentOptions( iface )->roamable;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_IsRoamable( IClipboardContentOptions *iface, boolean value )
++{
++    impl_from_IClipboardContentOptions( iface )->roamable = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_IsAllowedInHistory( IClipboardContentOptions *iface, boolean *value )
++{
++    *value = impl_from_IClipboardContentOptions( iface )->history;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_put_IsAllowedInHistory( IClipboardContentOptions *iface, boolean value )
++{
++    impl_from_IClipboardContentOptions( iface )->history = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_RoamingFormats( IClipboardContentOptions *iface, IVector_HSTRING **value )
++{
++    IVector_HSTRING_AddRef( (*value = impl_from_IClipboardContentOptions( iface )->roaming_formats) );
++    return S_OK;
++}
++
++static HRESULT WINAPI options_get_HistoryFormats( IClipboardContentOptions *iface, IVector_HSTRING **value )
++{
++    IVector_HSTRING_AddRef( (*value = impl_from_IClipboardContentOptions( iface )->history_formats) );
++    return S_OK;
++}
++
++static const struct IClipboardContentOptionsVtbl options_vtbl =
++{
++    options_QueryInterface,
++    options_AddRef,
++    options_Release,
++    /* IInspectable methods */
++    options_GetIids,
++    options_GetRuntimeClassName,
++    options_GetTrustLevel,
++    /* IClipboardContentOptions methods */
++    options_get_IsRoamable,
++    options_put_IsRoamable,
++    options_get_IsAllowedInHistory,
++    options_put_IsAllowedInHistory,
++    options_get_RoamingFormats,
++    options_get_HistoryFormats,
++};
++
++HRESULT content_options_create( IInspectable **out )
++{
++    struct content_options *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IClipboardContentOptions_iface.lpVtbl = &options_vtbl;
++    impl->ref = 1;
++    impl->roamable = TRUE;
++    impl->history = TRUE;
++    if (FAILED(hr = vector_hstring_create( &impl->roaming_formats )) || FAILED(hr = vector_hstring_create( &impl->history_formats )))
++    {
++        IClipboardContentOptions_Release( &impl->IClipboardContentOptions_iface );
++        return hr;
++    }
++    *out = (IInspectable *)&impl->IClipboardContentOptions_iface;
++    return S_OK;
++}
+diff --git a/dlls/windows.applicationmodel.datatransfer/convert.c b/dlls/windows.applicationmodel.datatransfer/convert.c
+new file mode 100644
+index 0000000..eb0957e
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/convert.c
+@@ -0,0 +1,645 @@
++/*
++ * WinRT Windows.ApplicationModel.DataTransfer, what programs have and what the clipboard has
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "datatransfer.h"
++#include "ole2.h"
++#include "wincodec.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(datatransfer);
++
++static HRESULT get_factory( const WCHAR *name, const GUID *iid, void **out )
++{
++    HSTRING_HEADER header;
++    HSTRING string;
++    HRESULT hr;
++
++    *out = NULL;
++    if (FAILED(hr = WindowsCreateStringReference( name, wcslen( name ), &header, &string ))) return hr;
++    return RoGetActivationFactory( string, iid, out );
++}
++
++/* The streams and files of Wine are done when their methods return, the ones
++ * of a program take their time. */
++static HRESULT wait_operation( void *operation )
++{
++    ULONGLONG end = GetTickCount64() + 30000;
++    AsyncStatus status;
++    IAsyncInfo *info;
++    HANDLE event;
++    HRESULT hr;
++    DWORD index;
++
++    if (FAILED(hr = IUnknown_QueryInterface( (IUnknown *)operation, &IID_IAsyncInfo, (void **)&info ))) return hr;
++    event = CreateEventW( NULL, TRUE, FALSE, NULL );
++    while (SUCCEEDED(hr = IAsyncInfo_get_Status( info, &status )) && status == Started)
++    {
++        if (GetTickCount64() > end)
++        {
++            hr = HRESULT_FROM_WIN32( ERROR_TIMEOUT );
++            break;
++        }
++        /* never signaled, the calls to this thread are answered meanwhile */
++        CoWaitForMultipleHandles( 0, 5, 1, &event, &index );
++    }
++    if (SUCCEEDED(hr) && status == Error && SUCCEEDED(IAsyncInfo_get_ErrorCode( info, &hr )) && SUCCEEDED(hr)) hr = E_FAIL;
++    if (SUCCEEDED(hr) && status == Canceled) hr = E_ABORT;
++    CloseHandle( event );
++    IAsyncInfo_Release( info );
++    return hr;
++}
++
++static HRESULT create_buffer( UINT32 size, IBuffer **buffer, BYTE **data )
++{
++    IBufferFactory *factory;
++    HRESULT hr;
++
++    if (FAILED(hr = get_factory( RuntimeClass_Windows_Storage_Streams_Buffer, &IID_IBufferFactory, (void **)&factory ))) return hr;
++    hr = IBufferFactory_Create( factory, size, buffer );
++    IBufferFactory_Release( factory );
++    if (FAILED(hr)) return hr;
++    if (FAILED(hr = buffer_data( *buffer, data ))) IBuffer_Release( *buffer );
++    return hr;
++}
++
++HRESULT buffer_data( IBuffer *buffer, BYTE **data )
++{
++    IBufferByteAccess *access;
++    HRESULT hr;
++
++    if (FAILED(hr = IBuffer_QueryInterface( buffer, &IID_IBufferByteAccess, (void **)&access ))) return hr;
++    hr = IBufferByteAccess_Buffer( access, data );
++    IBufferByteAccess_Release( access );
++    return hr;
++}
++
++/* all of the bytes of a stream, that stays where it was */
++static HRESULT read_stream( IRandomAccessStream *stream, BYTE **data, SIZE_T *size )
++{
++    IAsyncOperationWithProgress_IBuffer_UINT32 *operation;
++    UINT64 total, position, done = 0;
++    IInputStream *input;
++    IBuffer *buffer, *result;
++    BYTE *bytes, *ret;
++    UINT32 len;
++    HRESULT hr;
++
++    *data = NULL;
++    *size = 0;
++    if (FAILED(hr = IRandomAccessStream_get_Size( stream, &total ))) return hr;
++    if (total > 0x7fffffff) return E_OUTOFMEMORY;
++    if (FAILED(hr = IRandomAccessStream_get_Position( stream, &position ))) return hr;
++    if (FAILED(hr = IRandomAccessStream_QueryInterface( stream, &IID_IInputStream, (void **)&input ))) return hr;
++    if (!(ret = malloc( max( total, 1 ) )))
++    {
++        IInputStream_Release( input );
++        return E_OUTOFMEMORY;
++    }
++    if (SUCCEEDED(hr = create_buffer( 0x10000, &buffer, &bytes )))
++    {
++        hr = IRandomAccessStream_Seek( stream, 0 );
++        while (SUCCEEDED(hr) && done < total)
++        {
++            if (FAILED(hr = IInputStream_ReadAsync( input, buffer, min( total - done, 0x10000 ), InputStreamOptions_None, &operation ))) break;
++            result = NULL;
++            if (SUCCEEDED(hr = wait_operation( operation )))
++                hr = IAsyncOperationWithProgress_IBuffer_UINT32_GetResults( operation, &result );
++            IAsyncOperationWithProgress_IBuffer_UINT32_Release( operation );
++            if (FAILED(hr)) break;
++            len = 0;
++            if (result && SUCCEEDED(hr = IBuffer_get_Length( result, &len )) && len && SUCCEEDED(hr = buffer_data( result, &bytes )))
++            {
++                len = min( len, total - done );
++                memcpy( ret + done, bytes, len );
++                done += len;
++            }
++            if (result) IBuffer_Release( result );
++            if (!len) break;
++        }
++        IRandomAccessStream_Seek( stream, position );
++        IBuffer_Release( buffer );
++    }
++    IInputStream_Release( input );
++    if (FAILED(hr))
++    {
++        free( ret );
++        return hr;
++    }
++    *data = ret;
++    *size = done;
++    return S_OK;
++}
++
++static HRESULT read_reference( IRandomAccessStreamReference *reference, BYTE **data, SIZE_T *size )
++{
++    IAsyncOperation_IRandomAccessStreamWithContentType *operation;
++    IRandomAccessStreamWithContentType *typed = NULL;
++    IRandomAccessStream *stream;
++    HRESULT hr;
++
++    if (FAILED(hr = IRandomAccessStreamReference_OpenReadAsync( reference, &operation ))) return hr;
++    if (SUCCEEDED(hr = wait_operation( operation ))) hr = IAsyncOperation_IRandomAccessStreamWithContentType_GetResults( operation, &typed );
++    IAsyncOperation_IRandomAccessStreamWithContentType_Release( operation );
++    if (FAILED(hr)) return hr;
++    if (!typed) return E_FAIL;
++    hr = IRandomAccessStreamWithContentType_QueryInterface( typed, &IID_IRandomAccessStream, (void **)&stream );
++    IRandomAccessStreamWithContentType_Release( typed );
++    if (FAILED(hr)) return hr;
++    hr = read_stream( stream, data, size );
++    IRandomAccessStream_Release( stream );
++    return hr;
++}
++
++static HRESULT create_stream( const void *data, SIZE_T size, IRandomAccessStream **out )
++{
++    IAsyncOperationWithProgress_UINT32_UINT32 *operation;
++    IRandomAccessStream *stream;
++    IInspectable *inspectable;
++    IOutputStream *output;
++    HSTRING_HEADER header;
++    HSTRING name;
++    IBuffer *buffer;
++    BYTE *bytes;
++    HRESULT hr;
++
++    *out = NULL;
++    if (size > 0x7fffffff) return E_OUTOFMEMORY;
++    WindowsCreateStringReference( RuntimeClass_Windows_Storage_Streams_InMemoryRandomAccessStream,
++                                  wcslen( RuntimeClass_Windows_Storage_Streams_InMemoryRandomAccessStream ), &header, &name );
++    if (FAILED(hr = RoActivateInstance( name, &inspectable ))) return hr;
++    hr = IInspectable_QueryInterface( inspectable, &IID_IRandomAccessStream, (void **)&stream );
++    IInspectable_Release( inspectable );
++    if (FAILED(hr)) return hr;
++    if (size && SUCCEEDED(hr = IRandomAccessStream_QueryInterface( stream, &IID_IOutputStream, (void **)&output )))
++    {
++        if (SUCCEEDED(hr = create_buffer( size, &buffer, &bytes )))
++        {
++            memcpy( bytes, data, size );
++            IBuffer_put_Length( buffer, size );
++            if (SUCCEEDED(hr = IOutputStream_WriteAsync( output, buffer, &operation )))
++            {
++                hr = wait_operation( operation );
++                IAsyncOperationWithProgress_UINT32_UINT32_Release( operation );
++            }
++            IBuffer_Release( buffer );
++        }
++        IOutputStream_Release( output );
++    }
++    if (SUCCEEDED(hr)) hr = IRandomAccessStream_Seek( stream, 0 );
++    if (SUCCEEDED(hr)) *out = stream;
++    else IRandomAccessStream_Release( stream );
++    return hr;
++}
++
++HRESULT convert_text( const WCHAR *text, UINT32 len, IInspectable **value )
++{
++    IPropertyValueStatics *statics;
++    HSTRING string;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = get_factory( RuntimeClass_Windows_Foundation_PropertyValue, &IID_IPropertyValueStatics, (void **)&statics ))) return hr;
++    if (SUCCEEDED(hr = WindowsCreateString( text, len, &string )))
++    {
++        hr = IPropertyValueStatics_CreateString( statics, string, value );
++        WindowsDeleteString( string );
++    }
++    IPropertyValueStatics_Release( statics );
++    return hr;
++}
++
++HRESULT convert_ansi( const char *text, SIZE_T size, UINT codepage, IInspectable **value )
++{
++    UINT len = MultiByteToWideChar( codepage, 0, text, size, NULL, 0 );
++    WCHAR *wide;
++    HRESULT hr;
++
++    *value = NULL;
++    if (!(wide = malloc( (len + 1) * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
++    MultiByteToWideChar( codepage, 0, text, size, wide, len );
++    wide[len] = 0;
++    hr = convert_text( wide, wcslen( wide ), value );
++    free( wide );
++    return hr;
++}
++
++HRESULT convert_uri( const WCHAR *text, IInspectable **value )
++{
++    IUriRuntimeClassFactory *factory;
++    IUriRuntimeClass *uri;
++    HSTRING string;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = get_factory( RuntimeClass_Windows_Foundation_Uri, &IID_IUriRuntimeClassFactory, (void **)&factory ))) return hr;
++    if (SUCCEEDED(hr = WindowsCreateString( text, wcslen( text ), &string )))
++    {
++        if (SUCCEEDED(hr = IUriRuntimeClassFactory_CreateUri( factory, string, &uri ))) *value = (IInspectable *)uri;
++        WindowsDeleteString( string );
++    }
++    IUriRuntimeClassFactory_Release( factory );
++    return hr;
++}
++
++static HRESULT item_from_path( const WCHAR *path, IStorageItem **item )
++{
++    IAsyncOperation_StorageFolder *folder_operation;
++    IAsyncOperation_StorageFile *file_operation;
++    IStorageFolderStatics *folder_statics;
++    IStorageFileStatics *file_statics;
++    DWORD attributes = GetFileAttributesW( path );
++    IStorageFolder *folder = NULL;
++    IStorageFile *file = NULL;
++    HSTRING_HEADER header;
++    HSTRING string;
++    HRESULT hr;
++
++    *item = NULL;
++    if (attributes == INVALID_FILE_ATTRIBUTES) return HRESULT_FROM_WIN32( GetLastError() );
++    if (FAILED(hr = WindowsCreateStringReference( path, wcslen( path ), &header, &string ))) return hr;
++    if (attributes & FILE_ATTRIBUTE_DIRECTORY)
++    {
++        if (FAILED(hr = get_factory( RuntimeClass_Windows_Storage_StorageFolder, &IID_IStorageFolderStatics, (void **)&folder_statics ))) return hr;
++        if (SUCCEEDED(hr = IStorageFolderStatics_GetFolderFromPathAsync( folder_statics, string, &folder_operation )))
++        {
++            if (SUCCEEDED(hr = wait_operation( folder_operation ))) hr = IAsyncOperation_StorageFolder_GetResults( folder_operation, &folder );
++            IAsyncOperation_StorageFolder_Release( folder_operation );
++        }
++        IStorageFolderStatics_Release( folder_statics );
++        if (FAILED(hr)) return hr;
++        hr = IStorageFolder_QueryInterface( folder, &IID_IStorageItem, (void **)item );
++        IStorageFolder_Release( folder );
++        return hr;
++    }
++    if (FAILED(hr = get_factory( RuntimeClass_Windows_Storage_StorageFile, &IID_IStorageFileStatics, (void **)&file_statics ))) return hr;
++    if (SUCCEEDED(hr = IStorageFileStatics_GetFileFromPathAsync( file_statics, string, &file_operation )))
++    {
++        if (SUCCEEDED(hr = wait_operation( file_operation ))) hr = IAsyncOperation_StorageFile_GetResults( file_operation, &file );
++        IAsyncOperation_StorageFile_Release( file_operation );
++    }
++    IStorageFileStatics_Release( file_statics );
++    if (FAILED(hr)) return hr;
++    hr = IStorageFile_QueryInterface( file, &IID_IStorageItem, (void **)item );
++    IStorageFile_Release( file );
++    return hr;
++}
++
++/* a vector whose view has the interface of the items of storage, programs don't get the vector */
++HRESULT storage_items_create( IVector_IInspectable **out )
++{
++    static const struct vector_iids iids =
++    {
++        .vector = &IID_IVectorView_IStorageItem,
++        .view = &IID_IVectorView_IStorageItem,
++        .iterable = &IID_IIterable_IStorageItem,
++        .iterator = &IID_IIterator_IStorageItem,
++    };
++    return vector_create( &iids, (void **)out );
++}
++
++HRESULT convert_files( HDROP drop, IInspectable **value )
++{
++    UINT i, len, count = DragQueryFileW( drop, ~0u, NULL, 0 );
++    IVectorView_IStorageItem *view = NULL;
++    IVector_IInspectable *vector;
++    IStorageItem *item;
++    WCHAR *path;
++    HRESULT hr;
++
++    *value = NULL;
++    if (FAILED(hr = storage_items_create( &vector ))) return hr;
++    for (i = 0; SUCCEEDED(hr) && i < count; i++)
++    {
++        len = DragQueryFileW( drop, i, NULL, 0 );
++        if (!(path = malloc( (len + 1) * sizeof(WCHAR) ))) hr = E_OUTOFMEMORY;
++        else if (DragQueryFileW( drop, i, path, len + 1 ))
++        {
++            HRESULT item_hr = item_from_path( path, &item );
++
++            if (SUCCEEDED(item_hr))
++            {
++                hr = IVector_IInspectable_Append( vector, (IInspectable *)item );
++                IStorageItem_Release( item );
++            }
++            else WARN( "no item for %s, hr %#lx.\n", debugstr_w( path ), item_hr );
++        }
++        free( path );
++    }
++    if (SUCCEEDED(hr)) hr = IVector_IInspectable_GetView( vector, (IVectorView_IInspectable **)&view );
++    IVector_IInspectable_Release( vector );
++    *value = (IInspectable *)view;
++    return hr;
++}
++
++HRESULT convert_bytes( const void *data, SIZE_T size, IInspectable **value )
++{
++    return create_stream( data, size, (IRandomAccessStream **)value );
++}
++
++/* a reference to a stream with the file of the picture */
++HRESULT convert_bitmap( const void *data, SIZE_T size, BOOL dib, IInspectable **value )
++{
++    IRandomAccessStreamReferenceStatics *statics;
++    IRandomAccessStream *stream;
++    BYTE *file = NULL;
++    HRESULT hr;
++
++    *value = NULL;
++    if (dib)
++    {
++        const BITMAPINFOHEADER *info = data;
++        BITMAPFILEHEADER header = {0};
++        SIZE_T offset;
++
++        if (size < sizeof(*info) || info->biSize < sizeof(*info) || info->biSize > size) return E_INVALIDARG;
++        offset = sizeof(header) + info->biSize;
++        if (info->biSize == sizeof(*info) && info->biCompression == BI_BITFIELDS) offset += 3 * sizeof(DWORD);
++        if (info->biClrUsed) offset += min( info->biClrUsed, 256 ) * sizeof(RGBQUAD);
++        else if (info->biBitCount <= 8) offset += sizeof(RGBQUAD) << info->biBitCount;
++
++        if (!(file = malloc( sizeof(header) + size ))) return E_OUTOFMEMORY;
++        header.bfType = 0x4d42; /* BM */
++        header.bfSize = sizeof(header) + size;
++        header.bfOffBits = offset;
++        memcpy( file, &header, sizeof(header) );
++        memcpy( file + sizeof(header), data, size );
++        data = file;
++        size += sizeof(header);
++    }
++    hr = create_stream( data, size, &stream );
++    free( file );
++    if (FAILED(hr)) return hr;
++    if (SUCCEEDED(hr = get_factory( RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference,
++                                    &IID_IRandomAccessStreamReferenceStatics, (void **)&statics )))
++    {
++        hr = IRandomAccessStreamReferenceStatics_CreateFromStream( statics, stream, (IRandomAccessStreamReference **)value );
++        IRandomAccessStreamReferenceStatics_Release( statics );
++    }
++    IRandomAccessStream_Release( stream );
++    return hr;
++}
++
++HRESULT string_from_value( IInspectable *value, HSTRING *string )
++{
++    IUriRuntimeClass *uri;
++    IPropertyValue *property;
++    HRESULT hr;
++
++    *string = NULL;
++    if (SUCCEEDED(hr = IInspectable_QueryInterface( value, &IID_IPropertyValue, (void **)&property )))
++    {
++        hr = IPropertyValue_GetString( property, string );
++        IPropertyValue_Release( property );
++    }
++    else if (SUCCEEDED(hr = IInspectable_QueryInterface( value, &IID_IUriRuntimeClass, (void **)&uri )))
++    {
++        hr = IUriRuntimeClass_get_RawUri( uri, string );
++        IUriRuntimeClass_Release( uri );
++    }
++    return hr;
++}
++
++static HGLOBAL global_from_bytes( const void *data, SIZE_T size )
++{
++    HGLOBAL ret;
++    void *ptr;
++
++    if (!(ret = GlobalAlloc( GMEM_MOVEABLE, max( size, 1 ) ))) return NULL;
++    if (!(ptr = GlobalLock( ret )))
++    {
++        GlobalFree( ret );
++        return NULL;
++    }
++    memcpy( ptr, data, size );
++    GlobalUnlock( ret );
++    return ret;
++}
++
++static UINT add_rendered( struct rendered *rendered, UINT count, UINT format, HGLOBAL data )
++{
++    if (!data || !format) return count;
++    rendered[count].format = format;
++    rendered[count].data = data;
++    return count + 1;
++}
++
++static HGLOBAL global_from_string( HSTRING string, UINT codepage )
++{
++    UINT32 len;
++    const WCHAR *str = WindowsGetStringRawBuffer( string, &len );
++    HGLOBAL ret;
++    char *ansi;
++    int size;
++
++    if (codepage == ~0u) return global_from_bytes( str, (len + 1) * sizeof(WCHAR) );
++    size = WideCharToMultiByte( codepage, 0, str, len + 1, NULL, 0, NULL, NULL );
++    if (!(ansi = malloc( size ))) return NULL;
++    WideCharToMultiByte( codepage, 0, str, len + 1, ansi, size, NULL, NULL );
++    ret = global_from_bytes( ansi, size );
++    free( ansi );
++    return ret;
++}
++
++static HGLOBAL global_from_files( IInspectable *value )
++{
++    IVectorView_IStorageItem *view;
++    IStorageItem *item;
++    UINT32 i, len, size = 0, used = sizeof(DROPFILES) / sizeof(WCHAR);
++    WCHAR *list = NULL, *new_list;
++    HGLOBAL ret = NULL;
++    const WCHAR *str;
++    HSTRING path;
++
++    if (FAILED(IInspectable_QueryInterface( value, &IID_IVectorView_IStorageItem, (void **)&view ))) return NULL;
++    IVectorView_IStorageItem_get_Size( view, &size );
++    if ((list = calloc( used + 1, sizeof(WCHAR) )))
++    {
++        for (i = 0; i < size; i++)
++        {
++            if (FAILED(IVectorView_IStorageItem_GetAt( view, i, &item )) || !item) continue;
++            path = NULL;
++            IStorageItem_get_Path( item, &path );
++            IStorageItem_Release( item );
++            str = WindowsGetStringRawBuffer( path, &len );
++            if (len && (new_list = realloc( list, (used + len + 2) * sizeof(WCHAR) )))
++            {
++                list = new_list;
++                memcpy( list + used, str, len * sizeof(WCHAR) );
++                used += len;
++                list[used++] = 0;
++                list[used] = 0;
++            }
++            WindowsDeleteString( path );
++        }
++        ((DROPFILES *)list)->pFiles = sizeof(DROPFILES);
++        ((DROPFILES *)list)->fWide = TRUE;
++        if (used > sizeof(DROPFILES) / sizeof(WCHAR)) ret = global_from_bytes( list, (used + 1) * sizeof(WCHAR) );
++        free( list );
++    }
++    IVectorView_IStorageItem_Release( view );
++    return ret;
++}
++
++/* a picture as the clipboard has them, from the file of one */
++static HGLOBAL dib_from_picture( const BYTE *data, SIZE_T size )
++{
++    IWICImagingFactory *factory;
++    IWICBitmapFrameDecode *frame = NULL;
++    IWICBitmapDecoder *decoder = NULL;
++    IWICBitmapSource *source = NULL;
++    IWICStream *stream = NULL;
++    IWICBitmapFlipRotator *flip = NULL;
++    BITMAPINFOHEADER *info;
++    UINT width, height;
++    HGLOBAL ret = NULL;
++    HRESULT hr;
++
++    if (FAILED(hr = CoCreateInstance( &CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&factory )))
++    {
++        WARN( "no WIC, hr %#lx.\n", hr );
++        return NULL;
++    }
++    if (SUCCEEDED(hr = IWICImagingFactory_CreateStream( factory, &stream )) &&
++        SUCCEEDED(hr = IWICStream_InitializeFromMemory( stream, (BYTE *)data, size )) &&
++        SUCCEEDED(hr = IWICImagingFactory_CreateDecoderFromStream( factory, (IStream *)stream, NULL, WICDecodeMetadataCacheOnDemand, &decoder )) &&
++        SUCCEEDED(hr = IWICBitmapDecoder_GetFrame( decoder, 0, &frame )) &&
++        SUCCEEDED(hr = WICConvertBitmapSource( &GUID_WICPixelFormat32bppBGRA, (IWICBitmapSource *)frame, &source )) &&
++        SUCCEEDED(hr = IWICImagingFactory_CreateBitmapFlipRotator( factory, &flip )) &&
++        SUCCEEDED(hr = IWICBitmapFlipRotator_Initialize( flip, source, WICBitmapTransformFlipVertical )) &&
++        SUCCEEDED(hr = IWICBitmapFlipRotator_GetSize( flip, &width, &height )))
++    {
++        if ((UINT64)width * height > 0x1fffffff) hr = E_OUTOFMEMORY;
++        else if ((ret = GlobalAlloc( GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(*info) + width * height * 4 )) && (info = GlobalLock( ret )))
++        {
++            info->biSize = sizeof(*info);
++            info->biWidth = width;
++            info->biHeight = height;
++            info->biPlanes = 1;
++            info->biBitCount = 32;
++            info->biCompression = BI_RGB;
++            info->biSizeImage = width * height * 4;
++            hr = IWICBitmapFlipRotator_CopyPixels( flip, NULL, width * 4, info->biSizeImage, (BYTE *)(info + 1) );
++            GlobalUnlock( ret );
++            if (FAILED(hr))
++            {
++                GlobalFree( ret );
++                ret = NULL;
++            }
++        }
++    }
++    if (FAILED(hr)) WARN( "failed to read the picture, hr %#lx.\n", hr );
++    if (flip) IWICBitmapFlipRotator_Release( flip );
++    if (source) IWICBitmapSource_Release( source );
++    if (frame) IWICBitmapFrameDecode_Release( frame );
++    if (decoder) IWICBitmapDecoder_Release( decoder );
++    if (stream) IWICStream_Release( stream );
++    IWICImagingFactory_Release( factory );
++    return ret;
++}
++
++/* what a program has for a name of its own: a string or the bytes of a stream, a buffer or an array */
++static HRESULT bytes_from_value( IInspectable *value, BYTE **data, SIZE_T *size )
++{
++    IRandomAccessStreamReference *reference;
++    IRandomAccessStream *stream;
++    IPropertyValue *property;
++    IBuffer *buffer;
++    UINT32 len;
++    BYTE *bytes;
++    HRESULT hr;
++
++    if (SUCCEEDED(IInspectable_QueryInterface( value, &IID_IRandomAccessStream, (void **)&stream )))
++    {
++        hr = read_stream( stream, data, size );
++        IRandomAccessStream_Release( stream );
++        return hr;
++    }
++    if (SUCCEEDED(IInspectable_QueryInterface( value, &IID_IRandomAccessStreamReference, (void **)&reference )))
++    {
++        hr = read_reference( reference, data, size );
++        IRandomAccessStreamReference_Release( reference );
++        return hr;
++    }
++    if (SUCCEEDED(IInspectable_QueryInterface( value, &IID_IBuffer, (void **)&buffer )))
++    {
++        if (SUCCEEDED(hr = IBuffer_get_Length( buffer, &len )) && SUCCEEDED(hr = buffer_data( buffer, &bytes )))
++        {
++            if ((*data = malloc( max( len, 1 ) ))) memcpy( *data, bytes, len );
++            else hr = E_OUTOFMEMORY;
++            *size = len;
++        }
++        IBuffer_Release( buffer );
++        return hr;
++    }
++    if (SUCCEEDED(hr = IInspectable_QueryInterface( value, &IID_IPropertyValue, (void **)&property )))
++    {
++        if (SUCCEEDED(hr = IPropertyValue_GetUInt8Array( property, &len, &bytes )))
++        {
++            if ((*data = malloc( max( len, 1 ) ))) memcpy( *data, bytes, len );
++            else hr = E_OUTOFMEMORY;
++            *size = len;
++            CoTaskMemFree( bytes );
++        }
++        IPropertyValue_Release( property );
++    }
++    return hr;
++}
++
++UINT convert_to_clipboard( const WCHAR *format, IInspectable *value, struct rendered rendered[4] )
++{
++    static const BYTE png_signature[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
++    BOOL text = !wcsicmp( format, FORMAT_TEXT ), html = !wcsicmp( format, FORMAT_HTML ), rtf = !wcsicmp( format, FORMAT_RTF );
++    IRandomAccessStreamReference *reference;
++    UINT count = 0;
++    HSTRING string;
++    BYTE *data;
++    SIZE_T size;
++    HRESULT hr;
++
++    if (!wcsicmp( format, FORMAT_STORAGE_ITEMS )) return add_rendered( rendered, 0, CF_HDROP, global_from_files( value ) );
++    if (!wcsicmp( format, FORMAT_BITMAP ))
++    {
++        if (FAILED(hr = IInspectable_QueryInterface( value, &IID_IRandomAccessStreamReference, (void **)&reference ))) return 0;
++        hr = read_reference( reference, &data, &size );
++        IRandomAccessStreamReference_Release( reference );
++        if (FAILED(hr))
++        {
++            WARN( "failed to read the picture, hr %#lx.\n", hr );
++            return 0;
++        }
++        count = add_rendered( rendered, count, CF_DIB, dib_from_picture( data, size ) );
++        if (size > sizeof(png_signature) && !memcmp( data, png_signature, sizeof(png_signature) ))
++            count = add_rendered( rendered, count, RegisterClipboardFormatW( L"PNG" ), global_from_bytes( data, size ) );
++        free( data );
++        return count;
++    }
++    if (SUCCEEDED(string_from_value( value, &string )))
++    {
++        count = add_rendered( rendered, count, text ? CF_UNICODETEXT : RegisterClipboardFormatW( format ),
++                              global_from_string( string, html ? CP_UTF8 : rtf ? CP_ACP : ~0u ) );
++        WindowsDeleteString( string );
++        return count;
++    }
++    if (FAILED(hr = bytes_from_value( value, &data, &size )))
++    {
++        FIXME( "%s with value %p isn't for the clipboard, hr %#lx.\n", debugstr_w( format ), value, hr );
++        return 0;
++    }
++    count = add_rendered( rendered, count, RegisterClipboardFormatW( format ), global_from_bytes( data, size ) );
++    free( data );
++    return count;
++}
+diff --git a/dlls/windows.applicationmodel.datatransfer/datatransfer.h b/dlls/windows.applicationmodel.datatransfer/datatransfer.h
+new file mode 100644
+index 0000000..21b1d20
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/datatransfer.h
+@@ -0,0 +1,145 @@
++/*
++ * WinRT Windows.ApplicationModel.DataTransfer
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_WINDOWS_APPLICATIONMODEL_DATATRANSFER_H
++#define __WINE_WINDOWS_APPLICATIONMODEL_DATATRANSFER_H
++
++#define WIDL_using_Windows_ApplicationModel_DataTransfer
++#define WIDL_using_Windows_Security_EnterpriseData
++#define WIDL_using_Windows_UI
++#include "private.h"
++#include "shellapi.h"
++#include "windows.applicationmodel.datatransfer.h"
++
++/* the names of the formats that StandardDataFormats has */
++#define FORMAT_TEXT             L"Text"
++#define FORMAT_URI              L"UniformResourceLocatorW"
++#define FORMAT_HTML             L"HTML Format"
++#define FORMAT_RTF              L"Rich Text Format"
++#define FORMAT_BITMAP           L"Bitmap"
++#define FORMAT_STORAGE_ITEMS    L"Shell IDList Array"
++#define FORMAT_APPLICATION_LINK L"ApplicationLink"
++#define FORMAT_USER_ACTIVITIES  L"UserActivityJsonArray"
++
++struct item
++{
++    HSTRING format;
++    IInspectable *value;
++    IDataProviderHandler *provider;
++};
++
++/* What a package holds, that its views have in common with it. The one of the
++ * clipboard has nothing but the names, the data is read when it's asked for. */
++struct content
++{
++    LONG ref;
++    CRITICAL_SECTION cs;
++    BOOL clipboard;
++    DataPackageOperation operation;
++    struct properties *properties;
++    struct item *items;
++    UINT32 count, capacity;
++    DWORD sequence; /* of the clipboard, when this is what it has */
++};
++
++extern HRESULT content_create( BOOL clipboard, struct content **out );
++extern void content_addref( struct content *content );
++extern void content_release( struct content *content );
++extern HRESULT content_set( struct content *content, const WCHAR *format, IInspectable *value, IDataProviderHandler *provider );
++extern HRESULT content_get( struct content *content, const WCHAR *format, IInspectable **value );
++extern HRESULT content_from_package( IDataPackage *package, struct content **out );
++extern HRESULT view_create( struct content *content, IDataPackageView **out );
++
++extern HRESULT properties_create( struct properties **out );
++extern void properties_release( struct properties *properties );
++extern IDataPackagePropertySet *properties_set( struct properties *properties );
++extern IDataPackagePropertySetView *properties_view( struct properties *properties );
++
++extern HRESULT clipboard_get( const WCHAR *format, IInspectable **value );
++extern void clipboard_add( struct content *content, const WCHAR *format, IInspectable *value );
++
++/* for the clipboard, from what a program has for a format */
++struct rendered
++{
++    UINT format;
++    HGLOBAL data;
++};
++extern UINT convert_to_clipboard( const WCHAR *format, IInspectable *value, struct rendered rendered[4] );
++extern HRESULT convert_text( const WCHAR *text, UINT32 len, IInspectable **value );
++extern HRESULT convert_ansi( const char *text, SIZE_T size, UINT codepage, IInspectable **value );
++extern HRESULT convert_uri( const WCHAR *text, IInspectable **value );
++extern HRESULT storage_items_create( IVector_IInspectable **out );
++extern HRESULT convert_files( HDROP drop, IInspectable **value );
++extern HRESULT convert_bytes( const void *data, SIZE_T size, IInspectable **value );
++extern HRESULT convert_bitmap( const void *data, SIZE_T size, BOOL dib, IInspectable **value );
++
++extern HRESULT clipboard_formats( struct content *content );
++extern HRESULT string_from_value( IInspectable *value, HSTRING *string );
++extern HRESULT package_create( IInspectable **out );
++extern HRESULT content_options_create( IInspectable **out );
++extern IClipboardStatics clipboard_statics;
++extern IClipboardStatics2 clipboard_statics2;
++
++/* the class is a singleton, that has its static methods and maybe makes instances */
++struct factory
++{
++    IActivationFactory IActivationFactory_iface;
++    const WCHAR *name;
++    HRESULT (*create)( IInspectable **out );
++    struct
++    {
++        const GUID *iid;
++        void *iface;
++    } statics[3];
++};
++extern struct factory clipboard_factory;
++
++#define DEFINE_STATICS( pfx, iface_type, factory )                                                 \
++    static HRESULT WINAPI pfx##_QueryInterface( iface_type *iface, REFIID iid, void **out )        \
++    {                                                                                              \
++        return IActivationFactory_QueryInterface( &factory.IActivationFactory_iface, iid, out );   \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_AddRef( iface_type *iface )                                          \
++    {                                                                                              \
++        return 2;                                                                                  \
++    }                                                                                              \
++    static ULONG WINAPI pfx##_Release( iface_type *iface )                                         \
++    {                                                                                              \
++        return 1;                                                                                  \
++    }                                                                                              \
++    DEFINE_INSPECTABLE_REST( pfx, iface_type, factory.name )
++
++#define DEFINE_INSPECTABLE_REST( pfx, iface_type, name )                                           \
++    static HRESULT WINAPI pfx##_GetIids( iface_type *iface, ULONG *iid_count, IID **iids )         \
++    {                                                                                              \
++        FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );                \
++        return E_NOTIMPL;                                                                          \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetRuntimeClassName( iface_type *iface, HSTRING *class_name )      \
++    {                                                                                              \
++        TRACE( "iface %p, class_name %p.\n", iface, class_name );                                  \
++        return WindowsCreateString( name, wcslen( name ), class_name );                            \
++    }                                                                                              \
++    static HRESULT WINAPI pfx##_GetTrustLevel( iface_type *iface, TrustLevel *trust_level )        \
++    {                                                                                              \
++        TRACE( "iface %p, trust_level %p.\n", iface, trust_level );                                \
++        *trust_level = BaseTrust;                                                                  \
++        return S_OK;                                                                               \
++    }
++
++#endif
+diff --git a/dlls/windows.applicationmodel.datatransfer/main.c b/dlls/windows.applicationmodel.datatransfer/main.c
+new file mode 100644
+index 0000000..fde3a88
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/main.c
+@@ -0,0 +1,376 @@
++/*
++ * WinRT Windows.ApplicationModel.DataTransfer
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "initguid.h"
++#include "datatransfer.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(datatransfer);
++
++static inline struct factory *impl_from_IActivationFactory( IActivationFactory *iface )
++{
++    return CONTAINING_RECORD( iface, struct factory, IActivationFactory_iface );
++}
++
++static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID iid, void **out )
++{
++    struct factory *impl = impl_from_IActivationFactory( iface );
++    UINT i;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IActivationFactory ))
++        *out = iface;
++    for (i = 0; i < ARRAY_SIZE(impl->statics) && impl->statics[i].iid; i++)
++        if (IsEqualGUID( iid, impl->statics[i].iid )) *out = impl->statics[i].iface;
++    if (*out) return S_OK;
++
++    FIXME( "%s of %s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ), debugstr_w( impl->name ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI factory_AddRef( IActivationFactory *iface )
++{
++    return 2;
++}
++
++static ULONG WINAPI factory_Release( IActivationFactory *iface )
++{
++    return 1;
++}
++
++DEFINE_INSPECTABLE_REST( factory, IActivationFactory, impl_from_IActivationFactory( iface )->name )
++
++static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInspectable **instance )
++{
++    struct factory *impl = impl_from_IActivationFactory( iface );
++
++    TRACE( "iface %p, instance %p.\n", iface, instance );
++
++    *instance = NULL;
++    return impl->create ? impl->create( instance ) : E_NOTIMPL;
++}
++
++static const struct IActivationFactoryVtbl factory_vtbl =
++{
++    factory_QueryInterface,
++    factory_AddRef,
++    factory_Release,
++    /* IInspectable methods */
++    factory_GetIids,
++    factory_GetRuntimeClassName,
++    factory_GetTrustLevel,
++    /* IActivationFactory methods */
++    factory_ActivateInstance,
++};
++
++struct factory clipboard_factory =
++{
++    {&factory_vtbl}, RuntimeClass_Windows_ApplicationModel_DataTransfer_Clipboard, NULL,
++    {{&IID_IClipboardStatics, &clipboard_statics}, {&IID_IClipboardStatics2, &clipboard_statics2}},
++};
++
++static struct factory content_options_factory =
++{
++    {&factory_vtbl}, RuntimeClass_Windows_ApplicationModel_DataTransfer_ClipboardContentOptions, content_options_create,
++};
++
++static struct factory package_factory =
++{
++    {&factory_vtbl}, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataPackage, package_create,
++};
++
++/* StandardDataFormats */
++
++static struct factory formats_factory;
++
++static HRESULT format_name( const WCHAR *name, HSTRING *value )
++{
++    TRACE( "%s.\n", debugstr_w( name ) );
++    return WindowsCreateString( name, wcslen( name ), value );
++}
++
++#define FORMAT( pfx, iface_type, name, format )                                                    \
++    static HRESULT WINAPI pfx##_get_##name( iface_type *iface, HSTRING *value )                    \
++    {                                                                                              \
++        return format_name( format, value );                                                       \
++    }
++
++DEFINE_STATICS( formats, IStandardDataFormatsStatics, formats_factory )
++FORMAT( formats, IStandardDataFormatsStatics, Text, FORMAT_TEXT )
++FORMAT( formats, IStandardDataFormatsStatics, Uri, FORMAT_URI )
++FORMAT( formats, IStandardDataFormatsStatics, Html, FORMAT_HTML )
++FORMAT( formats, IStandardDataFormatsStatics, Rtf, FORMAT_RTF )
++FORMAT( formats, IStandardDataFormatsStatics, Bitmap, FORMAT_BITMAP )
++FORMAT( formats, IStandardDataFormatsStatics, StorageItems, FORMAT_STORAGE_ITEMS )
++
++static const struct IStandardDataFormatsStaticsVtbl formats_vtbl =
++{
++    formats_QueryInterface,
++    formats_AddRef,
++    formats_Release,
++    /* IInspectable methods */
++    formats_GetIids,
++    formats_GetRuntimeClassName,
++    formats_GetTrustLevel,
++    /* IStandardDataFormatsStatics methods */
++    formats_get_Text,
++    formats_get_Uri,
++    formats_get_Html,
++    formats_get_Rtf,
++    formats_get_Bitmap,
++    formats_get_StorageItems,
++};
++static IStandardDataFormatsStatics formats_statics = {&formats_vtbl};
++
++DEFINE_STATICS( formats2, IStandardDataFormatsStatics2, formats_factory )
++FORMAT( formats2, IStandardDataFormatsStatics2, WebLink, FORMAT_URI )
++FORMAT( formats2, IStandardDataFormatsStatics2, ApplicationLink, FORMAT_APPLICATION_LINK )
++
++static const struct IStandardDataFormatsStatics2Vtbl formats2_vtbl =
++{
++    formats2_QueryInterface,
++    formats2_AddRef,
++    formats2_Release,
++    /* IInspectable methods */
++    formats2_GetIids,
++    formats2_GetRuntimeClassName,
++    formats2_GetTrustLevel,
++    /* IStandardDataFormatsStatics2 methods */
++    formats2_get_WebLink,
++    formats2_get_ApplicationLink,
++};
++static IStandardDataFormatsStatics2 formats_statics2 = {&formats2_vtbl};
++
++DEFINE_STATICS( formats3, IStandardDataFormatsStatics3, formats_factory )
++FORMAT( formats3, IStandardDataFormatsStatics3, UserActivityJsonArray, FORMAT_USER_ACTIVITIES )
++
++static const struct IStandardDataFormatsStatics3Vtbl formats3_vtbl =
++{
++    formats3_QueryInterface,
++    formats3_AddRef,
++    formats3_Release,
++    /* IInspectable methods */
++    formats3_GetIids,
++    formats3_GetRuntimeClassName,
++    formats3_GetTrustLevel,
++    /* IStandardDataFormatsStatics3 methods */
++    formats3_get_UserActivityJsonArray,
++};
++static IStandardDataFormatsStatics3 formats_statics3 = {&formats3_vtbl};
++
++static struct factory formats_factory =
++{
++    {&factory_vtbl}, RuntimeClass_Windows_ApplicationModel_DataTransfer_StandardDataFormats, NULL,
++    {{&IID_IStandardDataFormatsStatics, &formats_statics}, {&IID_IStandardDataFormatsStatics2, &formats_statics2},
++     {&IID_IStandardDataFormatsStatics3, &formats_statics3}},
++};
++
++/* HtmlFormatHelper. The offsets are those of the bytes of UTF-8, that the
++ * clipboard has. */
++
++static struct factory html_factory;
++
++static char *utf8_from_string( HSTRING string, UINT32 *size )
++{
++    UINT32 len;
++    const WCHAR *str = WindowsGetStringRawBuffer( string, &len );
++    char *ret;
++
++    *size = WideCharToMultiByte( CP_UTF8, 0, str, len, NULL, 0, NULL, NULL );
++    if (!(ret = malloc( *size + 1 ))) return NULL;
++    WideCharToMultiByte( CP_UTF8, 0, str, len, ret, *size, NULL, NULL );
++    ret[*size] = 0;
++    return ret;
++}
++
++static HRESULT string_from_utf8( const char *str, UINT32 size, HSTRING *out )
++{
++    HSTRING_BUFFER buffer;
++    WCHAR *text;
++    UINT32 len = MultiByteToWideChar( CP_UTF8, 0, str, size, NULL, 0 );
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsPreallocateStringBuffer( len, &text, &buffer ))) return hr;
++    if (len) MultiByteToWideChar( CP_UTF8, 0, str, size, text, len );
++    return WindowsPromoteStringBuffer( buffer, out );
++}
++
++DEFINE_STATICS( html, IHtmlFormatHelperStatics, html_factory )
++
++static HRESULT WINAPI html_GetStaticFragment( IHtmlFormatHelperStatics *iface, HSTRING format, HSTRING *fragment )
++{
++    const char *start, *end;
++    UINT32 size, from, to;
++    char *utf8;
++    HRESULT hr = E_INVALIDARG;
++
++    TRACE( "iface %p, format %s, fragment %p.\n", iface, debugstr_hstring( format ), fragment );
++
++    *fragment = NULL;
++    if (!(utf8 = utf8_from_string( format, &size ))) return E_OUTOFMEMORY;
++    if ((start = strstr( utf8, "StartFragment:" )) && (end = strstr( utf8, "EndFragment:" )))
++    {
++        from = strtoul( start + 14, NULL, 10 );
++        to = strtoul( end + 12, NULL, 10 );
++        if (from <= to && to <= size) hr = string_from_utf8( utf8 + from, to - from, fragment );
++    }
++    free( utf8 );
++    return hr;
++}
++
++static HRESULT WINAPI html_CreateHtmlFormat( IHtmlFormatHelperStatics *iface, HSTRING fragment, HSTRING *format )
++{
++    static const char header[] = "Version:1.0\r\nStartHTML:%010u\r\nEndHTML:%010u\r\nStartFragment:%010u\r\nEndFragment:%010u\r\n";
++    static const char before[] = "<!DOCTYPE><HTML><HEAD></HEAD><BODY><!--StartFragment -->";
++    static const char after[] = "<!--EndFragment --></BODY></HTML>";
++    static const UINT header_size = sizeof(header) - 1 + 4 * (10 - 5);
++    UINT32 size, start = header_size + sizeof(before) - 1;
++    char *utf8, *buffer;
++    HRESULT hr;
++
++    TRACE( "iface %p, fragment %s, format %p.\n", iface, debugstr_hstring( fragment ), format );
++
++    *format = NULL;
++    if (!(utf8 = utf8_from_string( fragment, &size ))) return E_OUTOFMEMORY;
++    if (!(buffer = malloc( start + size + sizeof(after) )))
++    {
++        free( utf8 );
++        return E_OUTOFMEMORY;
++    }
++    sprintf( buffer, header, header_size, start + size + (UINT)sizeof(after) - 1, start, start + size );
++    memcpy( buffer + header_size, before, sizeof(before) - 1 );
++    memcpy( buffer + start, utf8, size );
++    memcpy( buffer + start + size, after, sizeof(after) );
++    hr = string_from_utf8( buffer, start + size + sizeof(after) - 1, format );
++    free( buffer );
++    free( utf8 );
++    return hr;
++}
++
++static const struct IHtmlFormatHelperStaticsVtbl html_vtbl =
++{
++    html_QueryInterface,
++    html_AddRef,
++    html_Release,
++    /* IInspectable methods */
++    html_GetIids,
++    html_GetRuntimeClassName,
++    html_GetTrustLevel,
++    /* IHtmlFormatHelperStatics methods */
++    html_GetStaticFragment,
++    html_CreateHtmlFormat,
++};
++static IHtmlFormatHelperStatics html_statics = {&html_vtbl};
++
++static struct factory html_factory =
++{
++    {&factory_vtbl}, RuntimeClass_Windows_ApplicationModel_DataTransfer_HtmlFormatHelper, NULL,
++    {{&IID_IHtmlFormatHelperStatics, &html_statics}},
++};
++
++/* DataTransferManager, there is nothing to share with */
++
++static struct factory manager_factory;
++
++DEFINE_STATICS( manager, IDataTransferManagerStatics, manager_factory )
++
++static HRESULT WINAPI manager_ShowShareUI( IDataTransferManagerStatics *iface )
++{
++    FIXME( "iface %p stub!\n", iface );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI manager_GetForCurrentView( IDataTransferManagerStatics *iface, IDataTransferManager **result )
++{
++    FIXME( "iface %p, result %p stub!\n", iface, result );
++    *result = NULL;
++    return E_NOTIMPL;
++}
++
++static const struct IDataTransferManagerStaticsVtbl manager_vtbl =
++{
++    manager_QueryInterface,
++    manager_AddRef,
++    manager_Release,
++    /* IInspectable methods */
++    manager_GetIids,
++    manager_GetRuntimeClassName,
++    manager_GetTrustLevel,
++    /* IDataTransferManagerStatics methods */
++    manager_ShowShareUI,
++    manager_GetForCurrentView,
++};
++static IDataTransferManagerStatics manager_statics = {&manager_vtbl};
++
++DEFINE_STATICS( manager2, IDataTransferManagerStatics2, manager_factory )
++
++static HRESULT WINAPI manager2_IsSupported( IDataTransferManagerStatics2 *iface, boolean *result )
++{
++    TRACE( "iface %p, result %p.\n", iface, result );
++    *result = FALSE;
++    return S_OK;
++}
++
++static const struct IDataTransferManagerStatics2Vtbl manager2_vtbl =
++{
++    manager2_QueryInterface,
++    manager2_AddRef,
++    manager2_Release,
++    /* IInspectable methods */
++    manager2_GetIids,
++    manager2_GetRuntimeClassName,
++    manager2_GetTrustLevel,
++    /* IDataTransferManagerStatics2 methods */
++    manager2_IsSupported,
++};
++static IDataTransferManagerStatics2 manager_statics2 = {&manager2_vtbl};
++
++static struct factory manager_factory =
++{
++    {&factory_vtbl}, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataTransferManager, NULL,
++    {{&IID_IDataTransferManagerStatics, &manager_statics}, {&IID_IDataTransferManagerStatics2, &manager_statics2}},
++};
++
++HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
++{
++    FIXME( "clsid %s, riid %s, out %p stub!\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
++
++HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **factory )
++{
++    static struct factory *const factories[] =
++    {
++        &clipboard_factory, &content_options_factory, &package_factory, &formats_factory, &html_factory, &manager_factory,
++    };
++    const WCHAR *buffer = WindowsGetStringRawBuffer( classid, NULL );
++    UINT i;
++
++    TRACE( "class %s, factory %p.\n", debugstr_hstring( classid ), factory );
++
++    *factory = NULL;
++    for (i = 0; i < ARRAY_SIZE(factories); i++)
++    {
++        if (wcscmp( buffer, factories[i]->name )) continue;
++        *factory = &factories[i]->IActivationFactory_iface;
++        return S_OK;
++    }
++    return CLASS_E_CLASSNOTAVAILABLE;
++}
+diff --git a/dlls/windows.applicationmodel.datatransfer/package.c b/dlls/windows.applicationmodel.datatransfer/package.c
+new file mode 100644
+index 0000000..8e37624
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/package.c
+@@ -0,0 +1,1047 @@
++/*
++ * WinRT Windows.ApplicationModel.DataTransfer.DataPackage, DataPackageView
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "datatransfer.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(datatransfer);
++
++HRESULT content_create( BOOL clipboard, struct content **out )
++{
++    struct content *content;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(content = calloc( 1, sizeof(*content) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = properties_create( &content->properties )))
++    {
++        free( content );
++        return hr;
++    }
++    content->ref = 1;
++    content->clipboard = clipboard;
++    InitializeCriticalSection( &content->cs );
++    *out = content;
++    return S_OK;
++}
++
++void content_addref( struct content *content )
++{
++    InterlockedIncrement( &content->ref );
++}
++
++void content_release( struct content *content )
++{
++    UINT32 i;
++
++    if (InterlockedDecrement( &content->ref )) return;
++    for (i = 0; i < content->count; i++)
++    {
++        WindowsDeleteString( content->items[i].format );
++        if (content->items[i].value) IInspectable_Release( content->items[i].value );
++        if (content->items[i].provider) IDataProviderHandler_Release( content->items[i].provider );
++    }
++    free( content->items );
++    properties_release( content->properties );
++    DeleteCriticalSection( &content->cs );
++    free( content );
++}
++
++static struct item *find_item( struct content *content, const WCHAR *format )
++{
++    UINT32 i;
++
++    for (i = 0; i < content->count; i++)
++        if (!wcsicmp( WindowsGetStringRawBuffer( content->items[i].format, NULL ), format )) return &content->items[i];
++    return NULL;
++}
++
++HRESULT content_set( struct content *content, const WCHAR *format, IInspectable *value, IDataProviderHandler *provider )
++{
++    IDataProviderHandler *old_provider = NULL;
++    IInspectable *old_value = NULL;
++    HRESULT hr = S_OK;
++    struct item *item;
++
++    TRACE( "content %p, format %s, value %p, provider %p.\n", content, debugstr_w( format ), value, provider );
++
++    if (!*format) return E_INVALIDARG;
++    EnterCriticalSection( &content->cs );
++    if (!(item = find_item( content, format )))
++    {
++        if (content->count == content->capacity)
++        {
++            UINT32 capacity = max( 8, content->capacity * 2 );
++            struct item *items;
++
++            if ((items = realloc( content->items, capacity * sizeof(*items) )))
++            {
++                content->items = items;
++                content->capacity = capacity;
++            }
++            else hr = E_OUTOFMEMORY;
++        }
++        if (SUCCEEDED(hr))
++        {
++            item = &content->items[content->count];
++            memset( item, 0, sizeof(*item) );
++            if (SUCCEEDED(hr = WindowsCreateString( format, wcslen( format ), &item->format ))) content->count++;
++        }
++    }
++    if (SUCCEEDED(hr))
++    {
++        old_value = item->value;
++        old_provider = item->provider;
++        if ((item->value = value)) IInspectable_AddRef( value );
++        if ((item->provider = provider)) IDataProviderHandler_AddRef( provider );
++    }
++    LeaveCriticalSection( &content->cs );
++    if (old_value) IInspectable_Release( old_value );
++    if (old_provider) IDataProviderHandler_Release( old_provider );
++    return hr;
++}
++
++/* DataProviderDeferral, the data is taken whenever it comes */
++
++struct deferral
++{
++    IDataProviderDeferral IDataProviderDeferral_iface;
++    LONG ref;
++};
++
++static HRESULT WINAPI deferral_QueryInterface( IDataProviderDeferral *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDataProviderDeferral ))
++    {
++        IDataProviderDeferral_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI deferral_AddRef( IDataProviderDeferral *iface )
++{
++    return InterlockedIncrement( &CONTAINING_RECORD( iface, struct deferral, IDataProviderDeferral_iface )->ref );
++}
++
++static ULONG WINAPI deferral_Release( IDataProviderDeferral *iface )
++{
++    struct deferral *impl = CONTAINING_RECORD( iface, struct deferral, IDataProviderDeferral_iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( deferral, IDataProviderDeferral, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataProviderDeferral )
++
++static HRESULT WINAPI deferral_Complete( IDataProviderDeferral *iface )
++{
++    TRACE( "iface %p.\n", iface );
++    return S_OK;
++}
++
++static const struct IDataProviderDeferralVtbl deferral_vtbl =
++{
++    deferral_QueryInterface,
++    deferral_AddRef,
++    deferral_Release,
++    /* IInspectable methods */
++    deferral_GetIids,
++    deferral_GetRuntimeClassName,
++    deferral_GetTrustLevel,
++    /* IDataProviderDeferral methods */
++    deferral_Complete,
++};
++
++/* DataProviderRequest */
++
++struct request
++{
++    IDataProviderRequest IDataProviderRequest_iface;
++    LONG ref;
++
++    struct content *content;
++    HSTRING format;
++    UINT64 deadline;
++};
++
++static inline struct request *impl_from_IDataProviderRequest( IDataProviderRequest *iface )
++{
++    return CONTAINING_RECORD( iface, struct request, IDataProviderRequest_iface );
++}
++
++static HRESULT WINAPI request_QueryInterface( IDataProviderRequest *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDataProviderRequest ))
++    {
++        IDataProviderRequest_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI request_AddRef( IDataProviderRequest *iface )
++{
++    return InterlockedIncrement( &impl_from_IDataProviderRequest( iface )->ref );
++}
++
++static ULONG WINAPI request_Release( IDataProviderRequest *iface )
++{
++    struct request *impl = impl_from_IDataProviderRequest( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        content_release( impl->content );
++        WindowsDeleteString( impl->format );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( request, IDataProviderRequest, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataProviderRequest )
++
++static HRESULT WINAPI request_get_FormatId( IDataProviderRequest *iface, HSTRING *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return WindowsDuplicateString( impl_from_IDataProviderRequest( iface )->format, value );
++}
++
++static HRESULT WINAPI request_get_Deadline( IDataProviderRequest *iface, DateTime *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    value->UniversalTime = impl_from_IDataProviderRequest( iface )->deadline;
++    return S_OK;
++}
++
++static HRESULT WINAPI request_GetDeferral( IDataProviderRequest *iface, IDataProviderDeferral **value )
++{
++    struct deferral *deferral;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (!(deferral = calloc( 1, sizeof(*deferral) ))) return E_OUTOFMEMORY;
++    deferral->IDataProviderDeferral_iface.lpVtbl = &deferral_vtbl;
++    deferral->ref = 1;
++    *value = &deferral->IDataProviderDeferral_iface;
++    return S_OK;
++}
++
++static HRESULT WINAPI request_SetData( IDataProviderRequest *iface, IInspectable *value )
++{
++    struct request *impl = impl_from_IDataProviderRequest( iface );
++    const WCHAR *format = WindowsGetStringRawBuffer( impl->format, NULL );
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    if (!value) return E_POINTER;
++    if (SUCCEEDED(hr = content_set( impl->content, format, value, NULL ))) clipboard_add( impl->content, format, value );
++    return hr;
++}
++
++static const struct IDataProviderRequestVtbl request_vtbl =
++{
++    request_QueryInterface,
++    request_AddRef,
++    request_Release,
++    /* IInspectable methods */
++    request_GetIids,
++    request_GetRuntimeClassName,
++    request_GetTrustLevel,
++    /* IDataProviderRequest methods */
++    request_get_FormatId,
++    request_get_Deadline,
++    request_GetDeferral,
++    request_SetData,
++};
++
++static HRESULT ask_provider( struct content *content, const WCHAR *format, IDataProviderHandler *provider )
++{
++    struct request *request;
++    ULARGE_INTEGER time;
++    FILETIME now;
++    HRESULT hr;
++
++    if (!(request = calloc( 1, sizeof(*request) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = WindowsCreateString( format, wcslen( format ), &request->format )))
++    {
++        free( request );
++        return hr;
++    }
++    GetSystemTimeAsFileTime( &now );
++    time.LowPart = now.dwLowDateTime;
++    time.HighPart = now.dwHighDateTime;
++    request->IDataProviderRequest_iface.lpVtbl = &request_vtbl;
++    request->ref = 1;
++    request->deadline = time.QuadPart + 30 * (UINT64)10000000;
++    content_addref( (request->content = content) );
++    hr = IDataProviderHandler_Invoke( provider, &request->IDataProviderRequest_iface );
++    if (FAILED(hr)) WARN( "the provider of %s failed, hr %#lx.\n", debugstr_w( format ), hr );
++    IDataProviderRequest_Release( &request->IDataProviderRequest_iface );
++    return hr;
++}
++
++HRESULT content_get( struct content *content, const WCHAR *format, IInspectable **value )
++{
++    IDataProviderHandler *provider = NULL;
++    HRESULT hr = DV_E_FORMATETC;
++    struct item *item;
++
++    *value = NULL;
++    if (content->clipboard) return clipboard_get( format, value );
++
++    EnterCriticalSection( &content->cs );
++    if ((item = find_item( content, format )))
++    {
++        if ((*value = item->value))
++        {
++            IInspectable_AddRef( *value );
++            hr = S_OK;
++        }
++        else if ((provider = item->provider)) IDataProviderHandler_AddRef( provider );
++    }
++    LeaveCriticalSection( &content->cs );
++    if (!provider) return hr;
++
++    hr = ask_provider( content, format, provider );
++    IDataProviderHandler_Release( provider );
++    if (FAILED(hr)) return hr;
++
++    EnterCriticalSection( &content->cs );
++    if ((item = find_item( content, format )) && (*value = item->value)) IInspectable_AddRef( *value );
++    LeaveCriticalSection( &content->cs );
++    if (*value) return S_OK;
++    FIXME( "the provider of %s has the data later.\n", debugstr_w( format ) );
++    return E_FAIL;
++}
++
++/* DataPackageView */
++
++struct view
++{
++    IDataPackageView IDataPackageView_iface;
++    IDataPackageView2 IDataPackageView2_iface;
++    IDataPackageView3 IDataPackageView3_iface;
++    IDataPackageView4 IDataPackageView4_iface;
++    LONG ref;
++
++    struct content *content;
++};
++
++static inline struct view *impl_from_IDataPackageView( IDataPackageView *iface )
++{
++    return CONTAINING_RECORD( iface, struct view, IDataPackageView_iface );
++}
++
++static HRESULT WINAPI view_QueryInterface( IDataPackageView *iface, REFIID iid, void **out )
++{
++    struct view *impl = impl_from_IDataPackageView( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDataPackageView ))
++        *out = &impl->IDataPackageView_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackageView2 )) *out = &impl->IDataPackageView2_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackageView3 )) *out = &impl->IDataPackageView3_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackageView4 )) *out = &impl->IDataPackageView4_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    InterlockedIncrement( &impl->ref );
++    return S_OK;
++}
++
++static ULONG WINAPI view_AddRef( IDataPackageView *iface )
++{
++    return InterlockedIncrement( &impl_from_IDataPackageView( iface )->ref );
++}
++
++static ULONG WINAPI view_Release( IDataPackageView *iface )
++{
++    struct view *impl = impl_from_IDataPackageView( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        content_release( impl->content );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( view, IDataPackageView, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataPackageView )
++
++static HRESULT WINAPI view_get_Properties( IDataPackageView *iface, IDataPackagePropertySetView **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = properties_view( impl_from_IDataPackageView( iface )->content->properties );
++    return S_OK;
++}
++
++static HRESULT WINAPI view_get_RequestedOperation( IDataPackageView *iface, DataPackageOperation *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IDataPackageView( iface )->content->operation;
++    return S_OK;
++}
++
++static HRESULT WINAPI view_ReportOperationCompleted( IDataPackageView *iface, DataPackageOperation value )
++{
++    FIXME( "iface %p, value %#x, the source isn't told.\n", iface, value );
++    return S_OK;
++}
++
++static HRESULT WINAPI view_get_AvailableFormats( IDataPackageView *iface, IVectorView_HSTRING **formats )
++{
++    struct content *content = impl_from_IDataPackageView( iface )->content;
++    IVector_HSTRING *vector;
++    HRESULT hr;
++    UINT32 i;
++
++    TRACE( "iface %p, formats %p.\n", iface, formats );
++
++    *formats = NULL;
++    if (FAILED(hr = vector_hstring_create( &vector ))) return hr;
++    EnterCriticalSection( &content->cs );
++    for (i = 0; SUCCEEDED(hr) && i < content->count; i++) hr = IVector_HSTRING_Append( vector, content->items[i].format );
++    LeaveCriticalSection( &content->cs );
++    if (SUCCEEDED(hr)) hr = IVector_HSTRING_GetView( vector, formats );
++    IVector_HSTRING_Release( vector );
++    return hr;
++}
++
++static HRESULT WINAPI view_Contains( IDataPackageView *iface, HSTRING format, boolean *value )
++{
++    struct content *content = impl_from_IDataPackageView( iface )->content;
++
++    EnterCriticalSection( &content->cs );
++    *value = !!find_item( content, WindowsGetStringRawBuffer( format, NULL ) );
++    LeaveCriticalSection( &content->cs );
++
++    TRACE( "iface %p, format %s, value %d.\n", iface, debugstr_hstring( format ), *value );
++    return S_OK;
++}
++
++static HRESULT WINAPI view_GetDataAsync( IDataPackageView *iface, HSTRING format, IAsyncOperation_IInspectable **operation )
++{
++    IInspectable *value;
++    HRESULT hr;
++
++    TRACE( "iface %p, format %s, operation %p.\n", iface, debugstr_hstring( format ), operation );
++
++    hr = content_get( impl_from_IDataPackageView( iface )->content, WindowsGetStringRawBuffer( format, NULL ), &value );
++    return completed_object( &IID_IAsyncOperation_IInspectable, L"Windows.Foundation.IAsyncOperation`1<Object>",
++                             hr, value, (void **)operation );
++}
++
++static HRESULT get_string_async( IDataPackageView *iface, const WCHAR *format, IAsyncOperation_HSTRING **operation )
++{
++    HSTRING string = NULL;
++    IInspectable *value;
++    HRESULT hr;
++
++    TRACE( "iface %p, format %s, operation %p.\n", iface, debugstr_w( format ), operation );
++
++    if (SUCCEEDED(hr = content_get( impl_from_IDataPackageView( iface )->content, format, &value )))
++    {
++        hr = string_from_value( value, &string );
++        IInspectable_Release( value );
++    }
++    return completed_string( hr, string, operation );
++}
++
++static HRESULT get_object_async( IDataPackageView *iface, const WCHAR *format, const GUID *object_iid, const GUID *iid,
++                                 const WCHAR *name, void **operation )
++{
++    IInspectable *value;
++    void *object = NULL;
++    HRESULT hr;
++
++    TRACE( "iface %p, format %s, operation %p.\n", iface, debugstr_w( format ), operation );
++
++    if (SUCCEEDED(hr = content_get( impl_from_IDataPackageView( iface )->content, format, &value )))
++    {
++        hr = IInspectable_QueryInterface( value, object_iid, &object );
++        IInspectable_Release( value );
++    }
++    return completed_object( iid, name, hr, object, operation );
++}
++
++static HRESULT get_uri_async( IDataPackageView *iface, const WCHAR *format, IAsyncOperation_Uri **operation )
++{
++    return get_object_async( iface, format, &IID_IUriRuntimeClass, &IID_IAsyncOperation_Uri,
++                             L"Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Uri>", (void **)operation );
++}
++
++static HRESULT WINAPI view_GetTextAsync( IDataPackageView *iface, IAsyncOperation_HSTRING **operation )
++{
++    return get_string_async( iface, FORMAT_TEXT, operation );
++}
++
++static HRESULT WINAPI view_GetCustomTextAsync( IDataPackageView *iface, HSTRING format, IAsyncOperation_HSTRING **operation )
++{
++    return get_string_async( iface, WindowsGetStringRawBuffer( format, NULL ), operation );
++}
++
++static HRESULT WINAPI view_GetUriAsync( IDataPackageView *iface, IAsyncOperation_Uri **operation )
++{
++    return get_uri_async( iface, FORMAT_URI, operation );
++}
++
++static HRESULT WINAPI view_GetHtmlFormatAsync( IDataPackageView *iface, IAsyncOperation_HSTRING **operation )
++{
++    return get_string_async( iface, FORMAT_HTML, operation );
++}
++
++static HRESULT WINAPI view_GetResourceMapAsync( IDataPackageView *iface,
++                                                IAsyncOperation_IMapView_HSTRING_RandomAccessStreamReference **operation )
++{
++    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    *operation = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI view_GetRtfAsync( IDataPackageView *iface, IAsyncOperation_HSTRING **operation )
++{
++    return get_string_async( iface, FORMAT_RTF, operation );
++}
++
++static HRESULT WINAPI view_GetBitmapAsync( IDataPackageView *iface, IAsyncOperation_RandomAccessStreamReference **operation )
++{
++    return get_object_async( iface, FORMAT_BITMAP, &IID_IRandomAccessStreamReference, &IID_IAsyncOperation_RandomAccessStreamReference,
++                             L"Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.RandomAccessStreamReference>",
++                             (void **)operation );
++}
++
++static HRESULT WINAPI view_GetStorageItemsAsync( IDataPackageView *iface, IAsyncOperation_IVectorView_IStorageItem **operation )
++{
++    return get_object_async( iface, FORMAT_STORAGE_ITEMS, &IID_IVectorView_IStorageItem, &IID_IAsyncOperation_IVectorView_IStorageItem,
++                             L"Windows.Foundation.IAsyncOperation`1<Windows.Foundation.Collections.IVectorView`1<Windows.Storage.IStorageItem>>",
++                             (void **)operation );
++}
++
++static const struct IDataPackageViewVtbl view_vtbl =
++{
++    view_QueryInterface,
++    view_AddRef,
++    view_Release,
++    /* IInspectable methods */
++    view_GetIids,
++    view_GetRuntimeClassName,
++    view_GetTrustLevel,
++    /* IDataPackageView methods */
++    view_get_Properties,
++    view_get_RequestedOperation,
++    view_ReportOperationCompleted,
++    view_get_AvailableFormats,
++    view_Contains,
++    view_GetDataAsync,
++    view_GetTextAsync,
++    view_GetCustomTextAsync,
++    view_GetUriAsync,
++    view_GetHtmlFormatAsync,
++    view_GetResourceMapAsync,
++    view_GetRtfAsync,
++    view_GetBitmapAsync,
++    view_GetStorageItemsAsync,
++};
++
++DEFINE_IINSPECTABLE( view2, IDataPackageView2, struct view, IDataPackageView_iface )
++
++static HRESULT WINAPI view2_GetApplicationLinkAsync( IDataPackageView2 *iface, IAsyncOperation_Uri **operation )
++{
++    return get_uri_async( &impl_from_IDataPackageView2( iface )->IDataPackageView_iface, FORMAT_APPLICATION_LINK, operation );
++}
++
++static HRESULT WINAPI view2_GetWebLinkAsync( IDataPackageView2 *iface, IAsyncOperation_Uri **operation )
++{
++    return get_uri_async( &impl_from_IDataPackageView2( iface )->IDataPackageView_iface, FORMAT_URI, operation );
++}
++
++static const struct IDataPackageView2Vtbl view2_vtbl =
++{
++    view2_QueryInterface,
++    view2_AddRef,
++    view2_Release,
++    /* IInspectable methods */
++    view2_GetIids,
++    view2_GetRuntimeClassName,
++    view2_GetTrustLevel,
++    /* IDataPackageView2 methods */
++    view2_GetApplicationLinkAsync,
++    view2_GetWebLinkAsync,
++};
++
++DEFINE_IINSPECTABLE( view3, IDataPackageView3, struct view, IDataPackageView_iface )
++
++/* nothing here belongs to an enterprise */
++static HRESULT access_allowed( IAsyncOperation_ProtectionPolicyEvaluationResult **operation )
++{
++    return completed_number( &IID_IAsyncOperation_ProtectionPolicyEvaluationResult,
++                             L"Windows.Foundation.IAsyncOperation`1<Windows.Security.EnterpriseData.ProtectionPolicyEvaluationResult>",
++                             COMPLETED_UINT32, S_OK, ProtectionPolicyEvaluationResult_Allowed, (void **)operation );
++}
++
++static HRESULT WINAPI view3_RequestAccessAsync( IDataPackageView3 *iface, IAsyncOperation_ProtectionPolicyEvaluationResult **operation )
++{
++    TRACE( "iface %p, operation %p.\n", iface, operation );
++    return access_allowed( operation );
++}
++
++static HRESULT WINAPI view3_RequestAccessWithEnterpriseIdAsync( IDataPackageView3 *iface, HSTRING id,
++                                                                IAsyncOperation_ProtectionPolicyEvaluationResult **operation )
++{
++    TRACE( "iface %p, id %s, operation %p.\n", iface, debugstr_hstring( id ), operation );
++    return access_allowed( operation );
++}
++
++static HRESULT WINAPI view3_UnlockAndAssumeEnterpriseIdentity( IDataPackageView3 *iface, ProtectionPolicyEvaluationResult *result )
++{
++    TRACE( "iface %p, result %p.\n", iface, result );
++    *result = ProtectionPolicyEvaluationResult_Allowed;
++    return S_OK;
++}
++
++static const struct IDataPackageView3Vtbl view3_vtbl =
++{
++    view3_QueryInterface,
++    view3_AddRef,
++    view3_Release,
++    /* IInspectable methods */
++    view3_GetIids,
++    view3_GetRuntimeClassName,
++    view3_GetTrustLevel,
++    /* IDataPackageView3 methods */
++    view3_RequestAccessAsync,
++    view3_RequestAccessWithEnterpriseIdAsync,
++    view3_UnlockAndAssumeEnterpriseIdentity,
++};
++
++DEFINE_IINSPECTABLE( view4, IDataPackageView4, struct view, IDataPackageView_iface )
++
++static HRESULT WINAPI view4_SetAcceptedFormatId( IDataPackageView4 *iface, HSTRING format )
++{
++    TRACE( "iface %p, format %s.\n", iface, debugstr_hstring( format ) );
++    return S_OK;
++}
++
++static const struct IDataPackageView4Vtbl view4_vtbl =
++{
++    view4_QueryInterface,
++    view4_AddRef,
++    view4_Release,
++    /* IInspectable methods */
++    view4_GetIids,
++    view4_GetRuntimeClassName,
++    view4_GetTrustLevel,
++    /* IDataPackageView4 methods */
++    view4_SetAcceptedFormatId,
++};
++
++HRESULT view_create( struct content *content, IDataPackageView **out )
++{
++    struct view *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IDataPackageView_iface.lpVtbl = &view_vtbl;
++    impl->IDataPackageView2_iface.lpVtbl = &view2_vtbl;
++    impl->IDataPackageView3_iface.lpVtbl = &view3_vtbl;
++    impl->IDataPackageView4_iface.lpVtbl = &view4_vtbl;
++    impl->ref = 1;
++    content_addref( (impl->content = content) );
++    *out = &impl->IDataPackageView_iface;
++    return S_OK;
++}
++
++/* DataPackage */
++
++struct package
++{
++    IDataPackage IDataPackage_iface;
++    IDataPackage2 IDataPackage2_iface;
++    IDataPackage3 IDataPackage3_iface;
++    IDataPackage4 IDataPackage4_iface;
++    LONG ref;
++
++    struct content *content;
++};
++
++static LONG64 next_token;
++
++static HRESULT add_unused_handler( const char *event, void *handler, EventRegistrationToken *token )
++{
++    FIXME( "handler %p, %s isn't raised.\n", handler, event );
++    if (!handler) return E_INVALIDARG;
++    token->value = InterlockedIncrement64( &next_token );
++    return S_OK;
++}
++
++static inline struct package *impl_from_IDataPackage( IDataPackage *iface )
++{
++    return CONTAINING_RECORD( iface, struct package, IDataPackage_iface );
++}
++
++static HRESULT WINAPI package_QueryInterface( IDataPackage *iface, REFIID iid, void **out )
++{
++    struct package *impl = impl_from_IDataPackage( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDataPackage ))
++        *out = &impl->IDataPackage_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackage2 )) *out = &impl->IDataPackage2_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackage3 )) *out = &impl->IDataPackage3_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackage4 )) *out = &impl->IDataPackage4_iface;
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    InterlockedIncrement( &impl->ref );
++    return S_OK;
++}
++
++static ULONG WINAPI package_AddRef( IDataPackage *iface )
++{
++    return InterlockedIncrement( &impl_from_IDataPackage( iface )->ref );
++}
++
++static ULONG WINAPI package_Release( IDataPackage *iface )
++{
++    struct package *impl = impl_from_IDataPackage( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        content_release( impl->content );
++        free( impl );
++    }
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( package, IDataPackage, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataPackage )
++
++static HRESULT WINAPI package_GetView( IDataPackage *iface, IDataPackageView **result )
++{
++    TRACE( "iface %p, result %p.\n", iface, result );
++    return view_create( impl_from_IDataPackage( iface )->content, result );
++}
++
++static HRESULT WINAPI package_get_Properties( IDataPackage *iface, IDataPackagePropertySet **value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = properties_set( impl_from_IDataPackage( iface )->content->properties );
++    return S_OK;
++}
++
++static HRESULT WINAPI package_get_RequestedOperation( IDataPackage *iface, DataPackageOperation *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl_from_IDataPackage( iface )->content->operation;
++    return S_OK;
++}
++
++static HRESULT WINAPI package_put_RequestedOperation( IDataPackage *iface, DataPackageOperation value )
++{
++    TRACE( "iface %p, value %#x.\n", iface, value );
++    impl_from_IDataPackage( iface )->content->operation = value;
++    return S_OK;
++}
++
++static HRESULT WINAPI package_add_OperationCompleted( IDataPackage *iface, ITypedEventHandler_DataPackage_OperationCompletedEventArgs *handler,
++                                                      EventRegistrationToken *token )
++{
++    return add_unused_handler( "OperationCompleted", handler, token );
++}
++
++static HRESULT WINAPI package_remove_OperationCompleted( IDataPackage *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI package_add_Destroyed( IDataPackage *iface, ITypedEventHandler_DataPackage_IInspectable *handler,
++                                             EventRegistrationToken *token )
++{
++    return add_unused_handler( "Destroyed", handler, token );
++}
++
++static HRESULT WINAPI package_remove_Destroyed( IDataPackage *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI package_SetData( IDataPackage *iface, HSTRING format, IInspectable *value )
++{
++    if (!value) return E_POINTER;
++    return content_set( impl_from_IDataPackage( iface )->content, WindowsGetStringRawBuffer( format, NULL ), value, NULL );
++}
++
++static HRESULT WINAPI package_SetDataProvider( IDataPackage *iface, HSTRING format, IDataProviderHandler *provider )
++{
++    if (!provider) return E_POINTER;
++    return content_set( impl_from_IDataPackage( iface )->content, WindowsGetStringRawBuffer( format, NULL ), NULL, provider );
++}
++
++static HRESULT set_string( IDataPackage *iface, const WCHAR *format, HSTRING string )
++{
++    IInspectable *value;
++    const WCHAR *text;
++    UINT32 len;
++    HRESULT hr;
++
++    text = WindowsGetStringRawBuffer( string, &len );
++    if (FAILED(hr = convert_text( text, len, &value ))) return hr;
++    hr = content_set( impl_from_IDataPackage( iface )->content, format, value, NULL );
++    IInspectable_Release( value );
++    return hr;
++}
++
++static HRESULT WINAPI package_SetText( IDataPackage *iface, HSTRING value )
++{
++    return set_string( iface, FORMAT_TEXT, value );
++}
++
++static HRESULT WINAPI package_SetUri( IDataPackage *iface, IUriRuntimeClass *value )
++{
++    if (!value) return E_POINTER;
++    return content_set( impl_from_IDataPackage( iface )->content, FORMAT_URI, (IInspectable *)value, NULL );
++}
++
++static HRESULT WINAPI package_SetHtmlFormat( IDataPackage *iface, HSTRING value )
++{
++    return set_string( iface, FORMAT_HTML, value );
++}
++
++static HRESULT WINAPI package_get_ResourceMap( IDataPackage *iface, IMap_HSTRING_RandomAccessStreamReference **value )
++{
++    FIXME( "iface %p, value %p stub!\n", iface, value );
++    *value = NULL;
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI package_SetRtf( IDataPackage *iface, HSTRING value )
++{
++    return set_string( iface, FORMAT_RTF, value );
++}
++
++static HRESULT WINAPI package_SetBitmap( IDataPackage *iface, IRandomAccessStreamReference *value )
++{
++    if (!value) return E_POINTER;
++    return content_set( impl_from_IDataPackage( iface )->content, FORMAT_BITMAP, (IInspectable *)value, NULL );
++}
++
++static HRESULT WINAPI package_SetStorageItems( IDataPackage *iface, IIterable_IStorageItem *value, boolean read_only )
++{
++    IVectorView_IStorageItem *view = NULL;
++    IIterator_IStorageItem *iterator;
++    IVector_IInspectable *vector;
++    IStorageItem *item;
++    boolean has;
++    HRESULT hr;
++
++    TRACE( "iface %p, value %p, read_only %d.\n", iface, value, read_only );
++
++    if (!value) return E_POINTER;
++    if (FAILED(hr = storage_items_create( &vector ))) return hr;
++    if (SUCCEEDED(hr = IIterable_IStorageItem_First( value, &iterator )))
++    {
++        hr = IIterator_IStorageItem_get_HasCurrent( iterator, &has );
++        while (SUCCEEDED(hr) && has)
++        {
++            if (FAILED(hr = IIterator_IStorageItem_get_Current( iterator, &item ))) break;
++            hr = IVector_IInspectable_Append( vector, (IInspectable *)item );
++            if (item) IStorageItem_Release( item );
++            if (SUCCEEDED(hr)) hr = IIterator_IStorageItem_MoveNext( iterator, &has );
++        }
++        IIterator_IStorageItem_Release( iterator );
++    }
++    if (SUCCEEDED(hr)) hr = IVector_IInspectable_GetView( vector, (IVectorView_IInspectable **)&view );
++    IVector_IInspectable_Release( vector );
++    if (FAILED(hr)) return hr;
++    hr = content_set( impl_from_IDataPackage( iface )->content, FORMAT_STORAGE_ITEMS, (IInspectable *)view, NULL );
++    IVectorView_IStorageItem_Release( view );
++    return hr;
++}
++
++static HRESULT WINAPI package_SetStorageItemsReadOnly( IDataPackage *iface, IIterable_IStorageItem *value )
++{
++    return package_SetStorageItems( iface, value, TRUE );
++}
++
++static const struct IDataPackageVtbl package_vtbl =
++{
++    package_QueryInterface,
++    package_AddRef,
++    package_Release,
++    /* IInspectable methods */
++    package_GetIids,
++    package_GetRuntimeClassName,
++    package_GetTrustLevel,
++    /* IDataPackage methods */
++    package_GetView,
++    package_get_Properties,
++    package_get_RequestedOperation,
++    package_put_RequestedOperation,
++    package_add_OperationCompleted,
++    package_remove_OperationCompleted,
++    package_add_Destroyed,
++    package_remove_Destroyed,
++    package_SetData,
++    package_SetDataProvider,
++    package_SetText,
++    package_SetUri,
++    package_SetHtmlFormat,
++    package_get_ResourceMap,
++    package_SetRtf,
++    package_SetBitmap,
++    package_SetStorageItemsReadOnly,
++    package_SetStorageItems,
++};
++
++DEFINE_IINSPECTABLE( package2, IDataPackage2, struct package, IDataPackage_iface )
++
++static HRESULT WINAPI package2_SetApplicationLink( IDataPackage2 *iface, IUriRuntimeClass *value )
++{
++    if (!value) return E_POINTER;
++    return content_set( impl_from_IDataPackage2( iface )->content, FORMAT_APPLICATION_LINK, (IInspectable *)value, NULL );
++}
++
++static HRESULT WINAPI package2_SetWebLink( IDataPackage2 *iface, IUriRuntimeClass *value )
++{
++    if (!value) return E_POINTER;
++    return content_set( impl_from_IDataPackage2( iface )->content, FORMAT_URI, (IInspectable *)value, NULL );
++}
++
++static const struct IDataPackage2Vtbl package2_vtbl =
++{
++    package2_QueryInterface,
++    package2_AddRef,
++    package2_Release,
++    /* IInspectable methods */
++    package2_GetIids,
++    package2_GetRuntimeClassName,
++    package2_GetTrustLevel,
++    /* IDataPackage2 methods */
++    package2_SetApplicationLink,
++    package2_SetWebLink,
++};
++
++DEFINE_IINSPECTABLE( package3, IDataPackage3, struct package, IDataPackage_iface )
++
++static HRESULT WINAPI package3_add_ShareCompleted( IDataPackage3 *iface, ITypedEventHandler_DataPackage_ShareCompletedEventArgs *handler,
++                                                   EventRegistrationToken *token )
++{
++    return add_unused_handler( "ShareCompleted", handler, token );
++}
++
++static HRESULT WINAPI package3_remove_ShareCompleted( IDataPackage3 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static const struct IDataPackage3Vtbl package3_vtbl =
++{
++    package3_QueryInterface,
++    package3_AddRef,
++    package3_Release,
++    /* IInspectable methods */
++    package3_GetIids,
++    package3_GetRuntimeClassName,
++    package3_GetTrustLevel,
++    /* IDataPackage3 methods */
++    package3_add_ShareCompleted,
++    package3_remove_ShareCompleted,
++};
++
++DEFINE_IINSPECTABLE( package4, IDataPackage4, struct package, IDataPackage_iface )
++
++static HRESULT WINAPI package4_add_ShareCanceled( IDataPackage4 *iface, ITypedEventHandler_DataPackage_IInspectable *handler,
++                                                  EventRegistrationToken *token )
++{
++    return add_unused_handler( "ShareCanceled", handler, token );
++}
++
++static HRESULT WINAPI package4_remove_ShareCanceled( IDataPackage4 *iface, EventRegistrationToken token )
++{
++    return S_OK;
++}
++
++static const struct IDataPackage4Vtbl package4_vtbl =
++{
++    package4_QueryInterface,
++    package4_AddRef,
++    package4_Release,
++    /* IInspectable methods */
++    package4_GetIids,
++    package4_GetRuntimeClassName,
++    package4_GetTrustLevel,
++    /* IDataPackage4 methods */
++    package4_add_ShareCanceled,
++    package4_remove_ShareCanceled,
++};
++
++HRESULT package_create( IInspectable **out )
++{
++    struct package *impl;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    if (FAILED(hr = content_create( FALSE, &impl->content )))
++    {
++        free( impl );
++        return hr;
++    }
++    impl->IDataPackage_iface.lpVtbl = &package_vtbl;
++    impl->IDataPackage2_iface.lpVtbl = &package2_vtbl;
++    impl->IDataPackage3_iface.lpVtbl = &package3_vtbl;
++    impl->IDataPackage4_iface.lpVtbl = &package4_vtbl;
++    impl->ref = 1;
++    *out = (IInspectable *)&impl->IDataPackage_iface;
++    return S_OK;
++}
++
++HRESULT content_from_package( IDataPackage *package, struct content **out )
++{
++    *out = NULL;
++    if (!package) return E_POINTER;
++    if (package->lpVtbl != &package_vtbl)
++    {
++        FIXME( "package %p isn't one of ours.\n", package );
++        return E_INVALIDARG;
++    }
++    content_addref( (*out = impl_from_IDataPackage( package )->content) );
++    return S_OK;
++}
+diff --git a/dlls/windows.applicationmodel.datatransfer/properties.c b/dlls/windows.applicationmodel.datatransfer/properties.c
+new file mode 100644
+index 0000000..4d7c6df
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/properties.c
+@@ -0,0 +1,750 @@
++/*
++ * WinRT Windows.ApplicationModel.DataTransfer.DataPackagePropertySet
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "datatransfer.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(datatransfer);
++
++/* DataPackagePropertySet and DataPackagePropertySetView, over the same values.
++ * What a program adds with names of its own is in a PropertySet. */
++
++struct properties
++{
++    IDataPackagePropertySet IDataPackagePropertySet_iface;
++    IDataPackagePropertySet2 IDataPackagePropertySet2_iface;
++    IDataPackagePropertySet3 IDataPackagePropertySet3_iface;
++    IDataPackagePropertySet4 IDataPackagePropertySet4_iface;
++    IDataPackagePropertySetView IDataPackagePropertySetView_iface;
++    IDataPackagePropertySetView2 IDataPackagePropertySetView2_iface;
++    IDataPackagePropertySetView3 IDataPackagePropertySetView3_iface;
++    IDataPackagePropertySetView4 IDataPackagePropertySetView4_iface;
++    IDataPackagePropertySetView5 IDataPackagePropertySetView5_iface;
++    LONG ref;
++
++    SRWLOCK lock;
++    IInspectable *map;
++    IVector_HSTRING *file_types;
++    HSTRING title;
++    HSTRING description;
++    HSTRING application_name;
++    HSTRING package_family_name;
++    HSTRING enterprise_id;
++    HSTRING activity;
++    IUnknown *thumbnail;
++    IUnknown *logo;
++    IUnknown *listing_uri;
++    IUnknown *web_link;
++    IUnknown *application_link;
++    Color color;
++};
++
++static HRESULT get_string( struct properties *impl, HSTRING *member, HSTRING *value )
++{
++    HRESULT hr;
++
++    AcquireSRWLockShared( &impl->lock );
++    hr = WindowsDuplicateString( *member, value );
++    ReleaseSRWLockShared( &impl->lock );
++    return hr;
++}
++
++static HRESULT put_string( struct properties *impl, HSTRING *member, HSTRING value )
++{
++    HSTRING copy, old;
++    HRESULT hr;
++
++    if (FAILED(hr = WindowsDuplicateString( value, &copy ))) return hr;
++    AcquireSRWLockExclusive( &impl->lock );
++    old = *member;
++    *member = copy;
++    ReleaseSRWLockExclusive( &impl->lock );
++    WindowsDeleteString( old );
++    return S_OK;
++}
++
++static HRESULT get_object( struct properties *impl, IUnknown **member, void **value )
++{
++    AcquireSRWLockShared( &impl->lock );
++    if ((*value = *member)) IUnknown_AddRef( *member );
++    ReleaseSRWLockShared( &impl->lock );
++    return S_OK;
++}
++
++static HRESULT put_object( struct properties *impl, IUnknown **member, void *value )
++{
++    IUnknown *old;
++
++    if (value) IUnknown_AddRef( (IUnknown *)value );
++    AcquireSRWLockExclusive( &impl->lock );
++    old = *member;
++    *member = value;
++    ReleaseSRWLockExclusive( &impl->lock );
++    if (old) IUnknown_Release( old );
++    return S_OK;
++}
++
++static ULONG properties_addref( struct properties *impl )
++{
++    return InterlockedIncrement( &impl->ref );
++}
++
++void properties_release( struct properties *impl )
++{
++    if (InterlockedDecrement( &impl->ref )) return;
++    IInspectable_Release( impl->map );
++    IVector_HSTRING_Release( impl->file_types );
++    WindowsDeleteString( impl->title );
++    WindowsDeleteString( impl->description );
++    WindowsDeleteString( impl->application_name );
++    WindowsDeleteString( impl->package_family_name );
++    WindowsDeleteString( impl->enterprise_id );
++    WindowsDeleteString( impl->activity );
++    if (impl->thumbnail) IUnknown_Release( impl->thumbnail );
++    if (impl->logo) IUnknown_Release( impl->logo );
++    if (impl->listing_uri) IUnknown_Release( impl->listing_uri );
++    if (impl->web_link) IUnknown_Release( impl->web_link );
++    if (impl->application_link) IUnknown_Release( impl->application_link );
++    free( impl );
++}
++
++static inline struct properties *impl_from_IDataPackagePropertySet( IDataPackagePropertySet *iface )
++{
++    return CONTAINING_RECORD( iface, struct properties, IDataPackagePropertySet_iface );
++}
++
++static HRESULT WINAPI set_QueryInterface( IDataPackagePropertySet *iface, REFIID iid, void **out )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDataPackagePropertySet ))
++        *out = &impl->IDataPackagePropertySet_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackagePropertySet2 )) *out = &impl->IDataPackagePropertySet2_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackagePropertySet3 )) *out = &impl->IDataPackagePropertySet3_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackagePropertySet4 )) *out = &impl->IDataPackagePropertySet4_iface;
++    else if (IsEqualGUID( iid, &IID_IMap_HSTRING_IInspectable ) ||
++             IsEqualGUID( iid, &IID_IIterable_IKeyValuePair_HSTRING_IInspectable ))
++        return IInspectable_QueryInterface( impl->map, iid, out );
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    properties_addref( impl );
++    return S_OK;
++}
++
++static ULONG WINAPI set_AddRef( IDataPackagePropertySet *iface )
++{
++    return properties_addref( impl_from_IDataPackagePropertySet( iface ) );
++}
++
++static ULONG WINAPI set_Release( IDataPackagePropertySet *iface )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++    ULONG ref = impl->ref - 1;
++
++    properties_release( impl );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( set, IDataPackagePropertySet, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataPackagePropertySet )
++
++static HRESULT WINAPI set_get_Title( IDataPackagePropertySet *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->title, value );
++}
++
++static HRESULT WINAPI set_put_Title( IDataPackagePropertySet *iface, HSTRING value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return put_string( impl, &impl->title, value );
++}
++
++static HRESULT WINAPI set_get_Description( IDataPackagePropertySet *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->description, value );
++}
++
++static HRESULT WINAPI set_put_Description( IDataPackagePropertySet *iface, HSTRING value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return put_string( impl, &impl->description, value );
++}
++
++static HRESULT WINAPI set_get_Thumbnail( IDataPackagePropertySet *iface, IRandomAccessStreamReference **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->thumbnail, (void **)value );
++}
++
++static HRESULT WINAPI set_put_Thumbnail( IDataPackagePropertySet *iface, IRandomAccessStreamReference *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return put_object( impl, &impl->thumbnail, value );
++}
++
++static HRESULT WINAPI set_get_FileTypes( IDataPackagePropertySet *iface, IVector_HSTRING **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    IVector_HSTRING_AddRef( (*value = impl->file_types) );
++    return S_OK;
++}
++
++static HRESULT WINAPI set_get_ApplicationName( IDataPackagePropertySet *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->application_name, value );
++}
++
++static HRESULT WINAPI set_put_ApplicationName( IDataPackagePropertySet *iface, HSTRING value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return put_string( impl, &impl->application_name, value );
++}
++
++static HRESULT WINAPI set_get_ApplicationListingUri( IDataPackagePropertySet *iface, IUriRuntimeClass **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->listing_uri, (void **)value );
++}
++
++static HRESULT WINAPI set_put_ApplicationListingUri( IDataPackagePropertySet *iface, IUriRuntimeClass *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return put_object( impl, &impl->listing_uri, value );
++}
++
++static const struct IDataPackagePropertySetVtbl set_vtbl =
++{
++    set_QueryInterface,
++    set_AddRef,
++    set_Release,
++    /* IInspectable methods */
++    set_GetIids,
++    set_GetRuntimeClassName,
++    set_GetTrustLevel,
++    /* IDataPackagePropertySet methods */
++    set_get_Title,
++    set_put_Title,
++    set_get_Description,
++    set_put_Description,
++    set_get_Thumbnail,
++    set_put_Thumbnail,
++    set_get_FileTypes,
++    set_get_ApplicationName,
++    set_put_ApplicationName,
++    set_get_ApplicationListingUri,
++    set_put_ApplicationListingUri,
++};
++
++DEFINE_IINSPECTABLE( set2, IDataPackagePropertySet2, struct properties, IDataPackagePropertySet_iface )
++
++static HRESULT WINAPI set2_get_ContentSourceWebLink( IDataPackagePropertySet2 *iface, IUriRuntimeClass **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->web_link, (void **)value );
++}
++
++static HRESULT WINAPI set2_put_ContentSourceWebLink( IDataPackagePropertySet2 *iface, IUriRuntimeClass *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return put_object( impl, &impl->web_link, value );
++}
++
++static HRESULT WINAPI set2_get_ContentSourceApplicationLink( IDataPackagePropertySet2 *iface, IUriRuntimeClass **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->application_link, (void **)value );
++}
++
++static HRESULT WINAPI set2_put_ContentSourceApplicationLink( IDataPackagePropertySet2 *iface, IUriRuntimeClass *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return put_object( impl, &impl->application_link, value );
++}
++
++static HRESULT WINAPI set2_get_PackageFamilyName( IDataPackagePropertySet2 *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->package_family_name, value );
++}
++
++static HRESULT WINAPI set2_put_PackageFamilyName( IDataPackagePropertySet2 *iface, HSTRING value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return put_string( impl, &impl->package_family_name, value );
++}
++
++static HRESULT WINAPI set2_get_Square30x30Logo( IDataPackagePropertySet2 *iface, IRandomAccessStreamReference **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->logo, (void **)value );
++}
++
++static HRESULT WINAPI set2_put_Square30x30Logo( IDataPackagePropertySet2 *iface, IRandomAccessStreamReference *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return put_object( impl, &impl->logo, value );
++}
++
++static HRESULT WINAPI set2_get_LogoBackgroundColor( IDataPackagePropertySet2 *iface, Color *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl->color;
++    return S_OK;
++}
++
++static HRESULT WINAPI set2_put_LogoBackgroundColor( IDataPackagePropertySet2 *iface, Color value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet2( iface );
++
++    TRACE( "iface %p.\n", iface );
++    impl->color = value;
++    return S_OK;
++}
++
++static const struct IDataPackagePropertySet2Vtbl set2_vtbl =
++{
++    set2_QueryInterface,
++    set2_AddRef,
++    set2_Release,
++    /* IInspectable methods */
++    set2_GetIids,
++    set2_GetRuntimeClassName,
++    set2_GetTrustLevel,
++    /* IDataPackagePropertySet2 methods */
++    set2_get_ContentSourceWebLink,
++    set2_put_ContentSourceWebLink,
++    set2_get_ContentSourceApplicationLink,
++    set2_put_ContentSourceApplicationLink,
++    set2_get_PackageFamilyName,
++    set2_put_PackageFamilyName,
++    set2_get_Square30x30Logo,
++    set2_put_Square30x30Logo,
++    set2_get_LogoBackgroundColor,
++    set2_put_LogoBackgroundColor,
++};
++
++DEFINE_IINSPECTABLE( set3, IDataPackagePropertySet3, struct properties, IDataPackagePropertySet_iface )
++
++static HRESULT WINAPI set3_get_EnterpriseId( IDataPackagePropertySet3 *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet3( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->enterprise_id, value );
++}
++
++static HRESULT WINAPI set3_put_EnterpriseId( IDataPackagePropertySet3 *iface, HSTRING value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet3( iface );
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return put_string( impl, &impl->enterprise_id, value );
++}
++
++static const struct IDataPackagePropertySet3Vtbl set3_vtbl =
++{
++    set3_QueryInterface,
++    set3_AddRef,
++    set3_Release,
++    /* IInspectable methods */
++    set3_GetIids,
++    set3_GetRuntimeClassName,
++    set3_GetTrustLevel,
++    /* IDataPackagePropertySet3 methods */
++    set3_get_EnterpriseId,
++    set3_put_EnterpriseId,
++};
++
++DEFINE_IINSPECTABLE( set4, IDataPackagePropertySet4, struct properties, IDataPackagePropertySet_iface )
++
++static HRESULT WINAPI set4_get_ContentSourceUserActivityJson( IDataPackagePropertySet4 *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet4( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->activity, value );
++}
++
++static HRESULT WINAPI set4_put_ContentSourceUserActivityJson( IDataPackagePropertySet4 *iface, HSTRING value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySet4( iface );
++
++    TRACE( "iface %p, value %s.\n", iface, debugstr_hstring( value ) );
++    return put_string( impl, &impl->activity, value );
++}
++
++static const struct IDataPackagePropertySet4Vtbl set4_vtbl =
++{
++    set4_QueryInterface,
++    set4_AddRef,
++    set4_Release,
++    /* IInspectable methods */
++    set4_GetIids,
++    set4_GetRuntimeClassName,
++    set4_GetTrustLevel,
++    /* IDataPackagePropertySet4 methods */
++    set4_get_ContentSourceUserActivityJson,
++    set4_put_ContentSourceUserActivityJson,
++};
++
++static inline struct properties *impl_from_IDataPackagePropertySetView( IDataPackagePropertySetView *iface )
++{
++    return CONTAINING_RECORD( iface, struct properties, IDataPackagePropertySetView_iface );
++}
++
++static HRESULT WINAPI view_QueryInterface( IDataPackagePropertySetView *iface, REFIID iid, void **out )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++    IMap_HSTRING_IInspectable *map;
++    HRESULT hr;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IDataPackagePropertySetView ))
++        *out = &impl->IDataPackagePropertySetView_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackagePropertySetView2 )) *out = &impl->IDataPackagePropertySetView2_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackagePropertySetView3 )) *out = &impl->IDataPackagePropertySetView3_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackagePropertySetView4 )) *out = &impl->IDataPackagePropertySetView4_iface;
++    else if (IsEqualGUID( iid, &IID_IDataPackagePropertySetView5 )) *out = &impl->IDataPackagePropertySetView5_iface;
++    else if (IsEqualGUID( iid, &IID_IIterable_IKeyValuePair_HSTRING_IInspectable ))
++        return IInspectable_QueryInterface( impl->map, iid, out );
++    else if (IsEqualGUID( iid, &IID_IMapView_HSTRING_IInspectable ))
++    {
++        if (FAILED(hr = IInspectable_QueryInterface( impl->map, &IID_IMap_HSTRING_IInspectable, (void **)&map ))) return hr;
++        hr = IMap_HSTRING_IInspectable_GetView( map, (IMapView_HSTRING_IInspectable **)out );
++        IMap_HSTRING_IInspectable_Release( map );
++        return hr;
++    }
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++    properties_addref( impl );
++    return S_OK;
++}
++
++static ULONG WINAPI view_AddRef( IDataPackagePropertySetView *iface )
++{
++    return properties_addref( impl_from_IDataPackagePropertySetView( iface ) );
++}
++
++static ULONG WINAPI view_Release( IDataPackagePropertySetView *iface )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++    ULONG ref = impl->ref - 1;
++
++    properties_release( impl );
++    return ref;
++}
++
++DEFINE_INSPECTABLE_REST( view, IDataPackagePropertySetView, RuntimeClass_Windows_ApplicationModel_DataTransfer_DataPackagePropertySetView )
++
++static HRESULT WINAPI view_get_Title( IDataPackagePropertySetView *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->title, value );
++}
++
++static HRESULT WINAPI view_get_Description( IDataPackagePropertySetView *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->description, value );
++}
++
++static HRESULT WINAPI view_get_Thumbnail( IDataPackagePropertySetView *iface, IRandomAccessStreamReference **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->thumbnail, (void **)value );
++}
++
++static HRESULT WINAPI view_get_FileTypes( IDataPackagePropertySetView *iface, IVectorView_HSTRING **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return IVector_HSTRING_GetView( impl->file_types, value );
++}
++
++static HRESULT WINAPI view_get_ApplicationName( IDataPackagePropertySetView *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->application_name, value );
++}
++
++static HRESULT WINAPI view_get_ApplicationListingUri( IDataPackagePropertySetView *iface, IUriRuntimeClass **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->listing_uri, (void **)value );
++}
++
++static const struct IDataPackagePropertySetViewVtbl view_vtbl =
++{
++    view_QueryInterface,
++    view_AddRef,
++    view_Release,
++    /* IInspectable methods */
++    view_GetIids,
++    view_GetRuntimeClassName,
++    view_GetTrustLevel,
++    /* IDataPackagePropertySetView methods */
++    view_get_Title,
++    view_get_Description,
++    view_get_Thumbnail,
++    view_get_FileTypes,
++    view_get_ApplicationName,
++    view_get_ApplicationListingUri,
++};
++
++DEFINE_IINSPECTABLE( view2, IDataPackagePropertySetView2, struct properties, IDataPackagePropertySetView_iface )
++
++static HRESULT WINAPI view2_get_PackageFamilyName( IDataPackagePropertySetView2 *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->package_family_name, value );
++}
++
++static HRESULT WINAPI view2_get_ContentSourceWebLink( IDataPackagePropertySetView2 *iface, IUriRuntimeClass **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->web_link, (void **)value );
++}
++
++static HRESULT WINAPI view2_get_ContentSourceApplicationLink( IDataPackagePropertySetView2 *iface, IUriRuntimeClass **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->application_link, (void **)value );
++}
++
++static HRESULT WINAPI view2_get_Square30x30Logo( IDataPackagePropertySetView2 *iface, IRandomAccessStreamReference **value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_object( impl, &impl->logo, (void **)value );
++}
++
++static HRESULT WINAPI view2_get_LogoBackgroundColor( IDataPackagePropertySetView2 *iface, Color *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView2( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = impl->color;
++    return S_OK;
++}
++
++static const struct IDataPackagePropertySetView2Vtbl view2_vtbl =
++{
++    view2_QueryInterface,
++    view2_AddRef,
++    view2_Release,
++    /* IInspectable methods */
++    view2_GetIids,
++    view2_GetRuntimeClassName,
++    view2_GetTrustLevel,
++    /* IDataPackagePropertySetView2 methods */
++    view2_get_PackageFamilyName,
++    view2_get_ContentSourceWebLink,
++    view2_get_ContentSourceApplicationLink,
++    view2_get_Square30x30Logo,
++    view2_get_LogoBackgroundColor,
++};
++
++DEFINE_IINSPECTABLE( view3, IDataPackagePropertySetView3, struct properties, IDataPackagePropertySetView_iface )
++
++static HRESULT WINAPI view3_get_EnterpriseId( IDataPackagePropertySetView3 *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView3( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->enterprise_id, value );
++}
++
++static const struct IDataPackagePropertySetView3Vtbl view3_vtbl =
++{
++    view3_QueryInterface,
++    view3_AddRef,
++    view3_Release,
++    /* IInspectable methods */
++    view3_GetIids,
++    view3_GetRuntimeClassName,
++    view3_GetTrustLevel,
++    /* IDataPackagePropertySetView3 methods */
++    view3_get_EnterpriseId,
++};
++
++DEFINE_IINSPECTABLE( view4, IDataPackagePropertySetView4, struct properties, IDataPackagePropertySetView_iface )
++
++static HRESULT WINAPI view4_get_ContentSourceUserActivityJson( IDataPackagePropertySetView4 *iface, HSTRING *value )
++{
++    struct properties *impl = impl_from_IDataPackagePropertySetView4( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++    return get_string( impl, &impl->activity, value );
++}
++
++static const struct IDataPackagePropertySetView4Vtbl view4_vtbl =
++{
++    view4_QueryInterface,
++    view4_AddRef,
++    view4_Release,
++    /* IInspectable methods */
++    view4_GetIids,
++    view4_GetRuntimeClassName,
++    view4_GetTrustLevel,
++    /* IDataPackagePropertySetView4 methods */
++    view4_get_ContentSourceUserActivityJson,
++};
++
++DEFINE_IINSPECTABLE( view5, IDataPackagePropertySetView5, struct properties, IDataPackagePropertySetView_iface )
++
++static HRESULT WINAPI view5_get_IsFromRoamingClipboard( IDataPackagePropertySetView5 *iface, boolean *value )
++{
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = FALSE;
++    return S_OK;
++}
++
++static const struct IDataPackagePropertySetView5Vtbl view5_vtbl =
++{
++    view5_QueryInterface,
++    view5_AddRef,
++    view5_Release,
++    /* IInspectable methods */
++    view5_GetIids,
++    view5_GetRuntimeClassName,
++    view5_GetTrustLevel,
++    /* IDataPackagePropertySetView5 methods */
++    view5_get_IsFromRoamingClipboard,
++};
++
++IDataPackagePropertySet *properties_set( struct properties *impl )
++{
++    properties_addref( impl );
++    return &impl->IDataPackagePropertySet_iface;
++}
++
++IDataPackagePropertySetView *properties_view( struct properties *impl )
++{
++    properties_addref( impl );
++    return &impl->IDataPackagePropertySetView_iface;
++}
++
++HRESULT properties_create( struct properties **out )
++{
++    static const WCHAR map_name[] = L"Windows.Foundation.Collections.PropertySet";
++    struct properties *impl;
++    HSTRING_HEADER header;
++    HSTRING name;
++    HRESULT hr;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IDataPackagePropertySet_iface.lpVtbl = &set_vtbl;
++    impl->IDataPackagePropertySet2_iface.lpVtbl = &set2_vtbl;
++    impl->IDataPackagePropertySet3_iface.lpVtbl = &set3_vtbl;
++    impl->IDataPackagePropertySet4_iface.lpVtbl = &set4_vtbl;
++    impl->IDataPackagePropertySetView_iface.lpVtbl = &view_vtbl;
++    impl->IDataPackagePropertySetView2_iface.lpVtbl = &view2_vtbl;
++    impl->IDataPackagePropertySetView3_iface.lpVtbl = &view3_vtbl;
++    impl->IDataPackagePropertySetView4_iface.lpVtbl = &view4_vtbl;
++    impl->IDataPackagePropertySetView5_iface.lpVtbl = &view5_vtbl;
++    InitializeSRWLock( &impl->lock );
++    impl->ref = 1;
++
++    if (FAILED(hr = WindowsCreateStringReference( map_name, ARRAY_SIZE(map_name) - 1, &header, &name )) ||
++        FAILED(hr = RoActivateInstance( name, &impl->map )))
++    {
++        free( impl );
++        return hr;
++    }
++    if (FAILED(hr = vector_hstring_create( &impl->file_types )))
++    {
++        IInspectable_Release( impl->map );
++        free( impl );
++        return hr;
++    }
++    *out = impl;
++    return S_OK;
++}
+diff --git a/dlls/windows.applicationmodel.datatransfer/windows.applicationmodel.datatransfer.spec b/dlls/windows.applicationmodel.datatransfer/windows.applicationmodel.datatransfer.spec
+new file mode 100644
+index 0000000..31a5eaf
+--- /dev/null
++++ b/dlls/windows.applicationmodel.datatransfer/windows.applicationmodel.datatransfer.spec
+@@ -0,0 +1,3 @@
++@ stdcall -private DllGetActivationFactory(ptr ptr)
++@ stdcall -private DllCanUnloadNow()
++@ stdcall -private DllGetClassObject(ptr ptr ptr)
+diff --git a/dlls/windows.storage/Makefile.in b/dlls/windows.storage/Makefile.in
+index 08eafb1..7d2e395 100644
+--- a/dlls/windows.storage/Makefile.in
++++ b/dlls/windows.storage/Makefile.in
+@@ -10,6 +10,7 @@ SOURCES = \
+ 	filestream.c \
+ 	main.c \
+ 	paths.c \
++	reference.c \
+ 	storageitem.c \
+ 	streams.c \
+ 	vector.c \
+diff --git a/dlls/windows.storage/private.h b/dlls/windows.storage/private.h
+index b4e259f..b8a7c3a 100644
+--- a/dlls/windows.storage/private.h
++++ b/dlls/windows.storage/private.h
+@@ -92,6 +92,8 @@ extern HRESULT buffer_data( IBuffer *buffer, BYTE **data );
+ extern HRESULT file_stream_open( const WCHAR *path, HSTRING type, FileAccessMode mode, StorageOpenOptions options,
+                                  IRandomAccessStreamWithContentType **out );
+ 
++extern HRESULT stream_reference_create( IRandomAccessStream *stream, IRandomAccessStreamReference **out );
++
+ extern HRESULT storage_file_from_uri( IUriRuntimeClass *uri, IStorageFile **out );
+ extern HRESULT known_folder_path( REFKNOWNFOLDERID id, WCHAR **path );
+ extern HRESULT storage_item_path( IUnknown *item, HSTRING *path );
+diff --git a/dlls/windows.storage/reference.c b/dlls/windows.storage/reference.c
+new file mode 100644
+index 0000000..24a6cba
+--- /dev/null
++++ b/dlls/windows.storage/reference.c
+@@ -0,0 +1,258 @@
++/*
++ * WinRT Windows.Storage.Streams.RandomAccessStreamReference over a stream
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#include "private.h"
++
++WINE_DEFAULT_DEBUG_CHANNEL(storage);
++
++/* A stream with a type. What there is to read, write or close is the stream's own. */
++
++struct typed_stream
++{
++    IRandomAccessStreamWithContentType IRandomAccessStreamWithContentType_iface;
++    IContentTypeProvider IContentTypeProvider_iface;
++    LONG ref;
++
++    IRandomAccessStream *stream;
++    IContentTypeProvider *provider;
++};
++
++static inline struct typed_stream *impl_from_IRandomAccessStreamWithContentType( IRandomAccessStreamWithContentType *iface )
++{
++    return CONTAINING_RECORD( iface, struct typed_stream, IRandomAccessStreamWithContentType_iface );
++}
++
++static HRESULT WINAPI typed_stream_QueryInterface( IRandomAccessStreamWithContentType *iface, REFIID iid, void **out )
++{
++    struct typed_stream *impl = impl_from_IRandomAccessStreamWithContentType( iface );
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IRandomAccessStreamWithContentType ))
++        *out = &impl->IRandomAccessStreamWithContentType_iface;
++    else if (IsEqualGUID( iid, &IID_IContentTypeProvider ))
++        *out = &impl->IContentTypeProvider_iface;
++    else if (IsEqualGUID( iid, &IID_IRandomAccessStream ) || IsEqualGUID( iid, &IID_IInputStream ) ||
++             IsEqualGUID( iid, &IID_IOutputStream ) || IsEqualGUID( iid, &IID_IClosable ))
++        return IRandomAccessStream_QueryInterface( impl->stream, iid, out );
++    else
++    {
++        FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++        *out = NULL;
++        return E_NOINTERFACE;
++    }
++
++    InterlockedIncrement( &impl->ref );
++    return S_OK;
++}
++
++static ULONG WINAPI typed_stream_AddRef( IRandomAccessStreamWithContentType *iface )
++{
++    return InterlockedIncrement( &impl_from_IRandomAccessStreamWithContentType( iface )->ref );
++}
++
++static ULONG WINAPI typed_stream_Release( IRandomAccessStreamWithContentType *iface )
++{
++    struct typed_stream *impl = impl_from_IRandomAccessStreamWithContentType( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IRandomAccessStream_Release( impl->stream );
++        if (impl->provider) IContentTypeProvider_Release( impl->provider );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI typed_stream_GetIids( IRandomAccessStreamWithContentType *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI typed_stream_GetRuntimeClassName( IRandomAccessStreamWithContentType *iface, HSTRING *class_name )
++{
++    static const WCHAR name[] = L"Windows.Storage.Streams.IRandomAccessStreamWithContentType";
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( name, ARRAY_SIZE(name) - 1, class_name );
++}
++
++static HRESULT WINAPI typed_stream_GetTrustLevel( IRandomAccessStreamWithContentType *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static const struct IRandomAccessStreamWithContentTypeVtbl typed_stream_vtbl =
++{
++    typed_stream_QueryInterface,
++    typed_stream_AddRef,
++    typed_stream_Release,
++    /* IInspectable methods */
++    typed_stream_GetIids,
++    typed_stream_GetRuntimeClassName,
++    typed_stream_GetTrustLevel,
++};
++
++DEFINE_IINSPECTABLE( content_type, IContentTypeProvider, struct typed_stream, IRandomAccessStreamWithContentType_iface )
++
++static HRESULT WINAPI content_type_get_ContentType( IContentTypeProvider *iface, HSTRING *value )
++{
++    struct typed_stream *impl = impl_from_IContentTypeProvider( iface );
++
++    TRACE( "iface %p, value %p.\n", iface, value );
++
++    *value = NULL;
++    if (impl->provider) return IContentTypeProvider_get_ContentType( impl->provider, value );
++    return S_OK;
++}
++
++static const struct IContentTypeProviderVtbl content_type_vtbl =
++{
++    content_type_QueryInterface,
++    content_type_AddRef,
++    content_type_Release,
++    /* IInspectable methods */
++    content_type_GetIids,
++    content_type_GetRuntimeClassName,
++    content_type_GetTrustLevel,
++    /* IContentTypeProvider methods */
++    content_type_get_ContentType,
++};
++
++struct stream_reference
++{
++    IRandomAccessStreamReference IRandomAccessStreamReference_iface;
++    LONG ref;
++
++    IRandomAccessStream *stream;
++};
++
++static inline struct stream_reference *impl_from_IRandomAccessStreamReference( IRandomAccessStreamReference *iface )
++{
++    return CONTAINING_RECORD( iface, struct stream_reference, IRandomAccessStreamReference_iface );
++}
++
++static HRESULT WINAPI reference_QueryInterface( IRandomAccessStreamReference *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IRandomAccessStreamReference ))
++    {
++        IRandomAccessStreamReference_AddRef( (*out = iface) );
++        return S_OK;
++    }
++
++    FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI reference_AddRef( IRandomAccessStreamReference *iface )
++{
++    return InterlockedIncrement( &impl_from_IRandomAccessStreamReference( iface )->ref );
++}
++
++static ULONG WINAPI reference_Release( IRandomAccessStreamReference *iface )
++{
++    struct stream_reference *impl = impl_from_IRandomAccessStreamReference( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref)
++    {
++        IRandomAccessStream_Release( impl->stream );
++        free( impl );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI reference_GetIids( IRandomAccessStreamReference *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI reference_GetRuntimeClassName( IRandomAccessStreamReference *iface, HSTRING *class_name )
++{
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference,
++                                wcslen( RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference ), class_name );
++}
++
++static HRESULT WINAPI reference_GetTrustLevel( IRandomAccessStreamReference *iface, TrustLevel *trust_level )
++{
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
++}
++
++static HRESULT WINAPI reference_OpenReadAsync( IRandomAccessStreamReference *iface, IAsyncOperation_IRandomAccessStreamWithContentType **operation )
++{
++    struct stream_reference *impl = impl_from_IRandomAccessStreamReference( iface );
++    struct typed_stream *typed;
++    HRESULT hr;
++
++    TRACE( "iface %p, operation %p.\n", iface, operation );
++
++    *operation = NULL;
++    if (!(typed = calloc( 1, sizeof(*typed) ))) return E_OUTOFMEMORY;
++    typed->IRandomAccessStreamWithContentType_iface.lpVtbl = &typed_stream_vtbl;
++    typed->IContentTypeProvider_iface.lpVtbl = &content_type_vtbl;
++    typed->ref = 1;
++    if (SUCCEEDED(hr = IRandomAccessStream_CloneStream( impl->stream, &typed->stream )))
++        IRandomAccessStream_QueryInterface( impl->stream, &IID_IContentTypeProvider, (void **)&typed->provider );
++    else
++    {
++        WARN( "stream %p has no clones, hr %#lx.\n", impl->stream, hr );
++        free( typed );
++        typed = NULL;
++    }
++    return completed_object( &IID_IAsyncOperation_IRandomAccessStreamWithContentType,
++                             L"Windows.Foundation.IAsyncOperation`1<Windows.Storage.Streams.IRandomAccessStreamWithContentType>",
++                             hr, typed ? &typed->IRandomAccessStreamWithContentType_iface : NULL, (void **)operation );
++}
++
++static const struct IRandomAccessStreamReferenceVtbl reference_vtbl =
++{
++    reference_QueryInterface,
++    reference_AddRef,
++    reference_Release,
++    /* IInspectable methods */
++    reference_GetIids,
++    reference_GetRuntimeClassName,
++    reference_GetTrustLevel,
++    /* IRandomAccessStreamReference methods */
++    reference_OpenReadAsync,
++};
++
++HRESULT stream_reference_create( IRandomAccessStream *stream, IRandomAccessStreamReference **out )
++{
++    struct stream_reference *impl;
++
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IRandomAccessStreamReference_iface.lpVtbl = &reference_vtbl;
++    impl->ref = 1;
++    IRandomAccessStream_AddRef( (impl->stream = stream) );
++    *out = &impl->IRandomAccessStreamReference_iface;
++    return S_OK;
++}
+diff --git a/dlls/windows.storage/streams.c b/dlls/windows.storage/streams.c
+index 9f83e76..383d8d5 100644
+--- a/dlls/windows.storage/streams.c
++++ b/dlls/windows.storage/streams.c
+@@ -150,12 +150,12 @@ static HRESULT WINAPI random_access_stream_reference_statics_CreateFromUri( IRan
+ static HRESULT WINAPI random_access_stream_reference_statics_CreateFromStream( IRandomAccessStreamReferenceStatics *iface, IRandomAccessStream *stream,
+                                                                                IRandomAccessStreamReference **stream_reference )
+ {
+-    FIXME( "iface %p, stream %p, stream_reference %p stub!\n", iface, stream, stream_reference );
++    TRACE( "iface %p, stream %p, stream_reference %p.\n", iface, stream, stream_reference );
+ 
+     *stream_reference = NULL;
+ 
+     if (!stream) return E_POINTER;
+-    return E_NOTIMPL;
++    return stream_reference_create( stream, stream_reference );
+ }
+ 
+ static const struct IRandomAccessStreamReferenceStaticsVtbl random_access_stream_reference_statics_vtbl =
+@@ -186,6 +186,16 @@ IActivationFactory *random_access_stream_reference_factory = &random_access_stre
+  * InMemoryRandomAccessStream
+  */
+ 
++/* the bytes, that the clones of a stream have in common */
++struct memory_data
++{
++    LONG ref;
++    SRWLOCK lock;
++    BYTE *buffer;
++    size_t capacity;
++    size_t size;
++};
++
+ struct memory_stream
+ {
+     IRandomAccessStream IRandomAccessStream_iface;
+@@ -194,15 +204,16 @@ struct memory_stream
+     IClosable IClosable_iface;
+     LONG ref;
+ 
+-    BYTE *buffer;
+-    size_t capacity;
+-    size_t size;
++    struct memory_data *data;
+     size_t pos;
+     BOOL closed;
+ };
+ 
++static HRESULT memory_stream_create( struct memory_data *shared, size_t pos, struct memory_stream **out );
++
+ static void memory_stream_read( struct memory_stream *impl, IBuffer *buffer, UINT32 count )
+ {
++    struct memory_data *shared = impl->data;
+     IBufferByteAccess *access;
+     BYTE *data;
+ 
+@@ -210,13 +221,15 @@ static void memory_stream_read( struct memory_stream *impl, IBuffer *buffer, UIN
+     IBufferByteAccess_Buffer( access, &data );
+     IBufferByteAccess_Release( access );
+ 
+-    count = (impl->size >= impl->pos) ? min( count, impl->size - impl->pos ) : 0;
+-    memcpy( data, &impl->buffer[impl->pos], count );
++    AcquireSRWLockShared( &shared->lock );
++    count = (shared->size >= impl->pos) ? min( count, shared->size - impl->pos ) : 0;
++    if (count) memcpy( data, &shared->buffer[impl->pos], count );
+     impl->pos += count;
++    ReleaseSRWLockShared( &shared->lock );
+     IBuffer_put_Length( buffer, count );
+ }
+ 
+-static HRESULT memory_stream_require_capacity( struct memory_stream *impl, size_t capacity )
++static HRESULT memory_data_require_capacity( struct memory_data *impl, size_t capacity )
+ {
+     BYTE *new_buffer;
+ 
+@@ -251,6 +264,7 @@ static HRESULT WINAPI memory_stream_random_access_QueryInterface( IRandomAccessS
+ 
+     if (IsEqualGUID( iid, &IID_IUnknown )
+             || IsEqualGUID( iid, &IID_IInspectable )
++            || IsEqualGUID( iid, &IID_IAgileObject )
+             || IsEqualGUID( iid, &IID_IRandomAccessStream ))
+     {
+         *out = iface;
+@@ -294,7 +308,14 @@ static ULONG WINAPI memory_stream_random_access_Release( IRandomAccessStream *if
+     TRACE( "iface %p, ref %lu.\n", iface, ref );
+ 
+     if (!ref)
+-        free( impl->buffer );
++    {
++        if (!InterlockedDecrement( &impl->data->ref ))
++        {
++            free( impl->data->buffer );
++            free( impl->data );
++        }
++        free( impl );
++    }
+ 
+     return ref;
+ }
+@@ -307,14 +328,16 @@ static HRESULT WINAPI memory_stream_random_access_GetIids( IRandomAccessStream *
+ 
+ static HRESULT WINAPI memory_stream_random_access_GetRuntimeClassName( IRandomAccessStream *iface, HSTRING *class_name )
+ {
+-    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, class_name %p.\n", iface, class_name );
++    return WindowsCreateString( RuntimeClass_Windows_Storage_Streams_InMemoryRandomAccessStream,
++                                wcslen( RuntimeClass_Windows_Storage_Streams_InMemoryRandomAccessStream ), class_name );
+ }
+ 
+ static HRESULT WINAPI memory_stream_random_access_GetTrustLevel( IRandomAccessStream *iface, TrustLevel *trust_level )
+ {
+-    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+-    return E_NOTIMPL;
++    TRACE( "iface %p, trust_level %p.\n", iface, trust_level );
++    *trust_level = BaseTrust;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI memory_stream_random_access_get_Size( IRandomAccessStream *iface, UINT64 *value )
+@@ -329,7 +352,9 @@ static HRESULT WINAPI memory_stream_random_access_get_Size( IRandomAccessStream
+         return RO_E_CLOSED;
+     }
+ 
+-    *value = impl->size;
++    AcquireSRWLockShared( &impl->data->lock );
++    *value = impl->data->size;
++    ReleaseSRWLockShared( &impl->data->lock );
+     return S_OK;
+ }
+ 
+@@ -344,29 +369,39 @@ static HRESULT WINAPI memory_stream_random_access_put_Size( IRandomAccessStream
+         return RO_E_CLOSED;
+ 
+     /* Native truncates the size to 32 bits, which is not replicated here if size_t is 64 bits. */
+-    if (FAILED(hr = memory_stream_require_capacity( impl, value )))
+-        return hr;
+-
+-    impl->size = value;
+-    return S_OK;
++    AcquireSRWLockExclusive( &impl->data->lock );
++    if (SUCCEEDED(hr = memory_data_require_capacity( impl->data, value )))
++        impl->data->size = value;
++    ReleaseSRWLockExclusive( &impl->data->lock );
++    return hr;
+ }
+ 
+ static HRESULT WINAPI memory_stream_random_access_GetInputStreamAt( IRandomAccessStream *iface, UINT64 position,
+         IInputStream **stream )
+ {
+-    FIXME( "iface %p, position %I64u, stream %p stub!\n", iface, position, stream );
++    struct memory_stream *impl = impl_from_IRandomAccessStream( iface ), *clone;
++    HRESULT hr;
++
++    TRACE( "iface %p, position %I64u, stream %p.\n", iface, position, stream );
+ 
+     *stream = NULL;
+-    return E_NOTIMPL;
++    if (impl->closed) return RO_E_CLOSED;
++    if (SUCCEEDED(hr = memory_stream_create( impl->data, position, &clone ))) *stream = &clone->IInputStream_iface;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI memory_stream_random_access_GetOutputStreamAt( IRandomAccessStream *iface, UINT64 position,
+         IOutputStream **stream )
+ {
+-    FIXME( "iface %p, position %I64u, stream %p stub!\n", iface, position, stream );
++    struct memory_stream *impl = impl_from_IRandomAccessStream( iface ), *clone;
++    HRESULT hr;
++
++    TRACE( "iface %p, position %I64u, stream %p.\n", iface, position, stream );
+ 
+     *stream = NULL;
+-    return E_NOTIMPL;
++    if (impl->closed) return RO_E_CLOSED;
++    if (SUCCEEDED(hr = memory_stream_create( impl->data, position, &clone ))) *stream = &clone->IOutputStream_iface;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI memory_stream_random_access_get_Position( IRandomAccessStream *iface, UINT64 *value )
+@@ -394,10 +429,15 @@ static HRESULT WINAPI memory_stream_random_access_Seek( IRandomAccessStream *ifa
+ 
+ static HRESULT WINAPI memory_stream_random_access_CloneStream( IRandomAccessStream *iface, IRandomAccessStream **stream )
+ {
+-    FIXME( "iface %p, stream %p stub!\n", iface, stream );
++    struct memory_stream *impl = impl_from_IRandomAccessStream( iface ), *clone;
++    HRESULT hr;
++
++    TRACE( "iface %p, stream %p.\n", iface, stream );
+ 
+     *stream = NULL;
+-    return E_NOTIMPL;
++    if (impl->closed) return RO_E_CLOSED;
++    if (SUCCEEDED(hr = memory_stream_create( impl->data, 0, &clone ))) *stream = &clone->IRandomAccessStream_iface;
++    return hr;
+ }
+ 
+ static HRESULT WINAPI memory_stream_random_access_get_CanRead( IRandomAccessStream *iface, BOOLEAN *value )
+@@ -638,6 +678,7 @@ static HRESULT memory_stream_output_async( IUnknown *invoker, IUnknown *param, P
+ {
+     struct memory_stream *impl = impl_from_IOutputStream( (IOutputStream *)invoker );
+     IBuffer *buffer = (IBuffer *)param;
++    struct memory_data *shared = impl->data;
+     IBufferByteAccess *access;
+     size_t capacity;
+     UINT32 length;
+@@ -649,22 +690,31 @@ static HRESULT memory_stream_output_async( IUnknown *invoker, IUnknown *param, P
+     IBuffer_get_Length( buffer, &length );
+ 
+     if (!length)
++    {
++        result->vt = VT_UI4;
++        result->ulVal = 0;
+         return S_OK;
++    }
+ 
+     capacity = impl->pos + length;
+     if (capacity < impl->pos || capacity < length)
+         return HRESULT_FROM_WIN32( ERROR_DISK_FULL );
+ 
+-    if (FAILED(hr = memory_stream_require_capacity( impl, capacity )))
++    AcquireSRWLockExclusive( &shared->lock );
++    if (FAILED(hr = memory_data_require_capacity( shared, capacity )))
++    {
++        ReleaseSRWLockExclusive( &shared->lock );
+         return hr;
++    }
+ 
+     IBuffer_QueryInterface( buffer, &IID_IBufferByteAccess, (void **)&access );
+     IBufferByteAccess_Buffer( access, &data );
+     IBufferByteAccess_Release( access );
+ 
+-    memcpy( &impl->buffer[impl->pos], data, length );
++    memcpy( &shared->buffer[impl->pos], data, length );
+     impl->pos += length;
+-    impl->size = max( impl->size, impl->pos );
++    shared->size = max( shared->size, impl->pos );
++    ReleaseSRWLockExclusive( &shared->lock );
+ 
+     result->vt = VT_UI4;
+     result->ulVal = length;
+@@ -694,14 +744,15 @@ static HRESULT WINAPI memory_stream_output_FlushAsync( IOutputStream *iface, IAs
+ {
+     struct memory_stream *impl = impl_from_IOutputStream( iface );
+ 
+-    FIXME( "iface %p, operation %p stub!\n", iface, operation );
++    TRACE( "iface %p, operation %p.\n", iface, operation );
+ 
+     *operation = NULL;
+ 
+     if (impl->closed)
+         return RO_E_CLOSED;
+ 
+-    return E_NOTIMPL;
++    return completed_number( &IID_IAsyncOperation_boolean, L"Windows.Foundation.IAsyncOperation`1<Boolean>",
++                             COMPLETED_BOOLEAN, S_OK, TRUE, (void **)operation );
+ }
+ 
+ static const struct IOutputStreamVtbl memory_stream_output_vtbl =
+@@ -719,17 +770,24 @@ static const struct IOutputStreamVtbl memory_stream_output_vtbl =
+     memory_stream_output_FlushAsync,
+ };
+ 
+-static HRESULT memory_stream_create( IRandomAccessStream **out )
++/* with bytes of its own when there are none to share */
++static HRESULT memory_stream_create( struct memory_data *shared, size_t pos, struct memory_stream **out )
+ {
+     struct memory_stream *impl;
+ 
+-    TRACE( "out %p.\n", out );
++    TRACE( "shared %p, pos %Iu, out %p.\n", shared, pos, out );
+ 
+-    if (!(impl = calloc( 1, sizeof(*impl) )))
++    *out = NULL;
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    if (shared) InterlockedIncrement( &shared->ref );
++    else if ((shared = calloc( 1, sizeof(*shared) ))) shared->ref = 1;
++    else
+     {
+-        *out = NULL;
++        free( impl );
+         return E_OUTOFMEMORY;
+     }
++    impl->data = shared;
++    impl->pos = pos;
+ 
+     impl->ref = 1;
+     impl->IRandomAccessStream_iface.lpVtbl = &memory_stream_random_access_vtbl;
+@@ -737,7 +795,7 @@ static HRESULT memory_stream_create( IRandomAccessStream **out )
+     impl->IOutputStream_iface.lpVtbl = &memory_stream_output_vtbl;
+     impl->IClosable_iface.lpVtbl = &memory_stream_closable_vtbl;
+ 
+-    *out = &impl->IRandomAccessStream_iface;
++    *out = impl;
+     return S_OK;
+ }
+ 
+@@ -812,19 +870,17 @@ static HRESULT STDMETHODCALLTYPE memory_stream_activation_factory_GetTrustLevel(
+ static HRESULT STDMETHODCALLTYPE memory_stream_activation_factory_ActivateInstance( IActivationFactory *iface,
+         IInspectable **instance )
+ {
+-    IRandomAccessStream *out;
++    struct memory_stream *out;
+     HRESULT hr;
+ 
+     TRACE( "iface %p, instance %p.\n", iface, instance );
+ 
+     *instance = NULL;
+ 
+-    if (SUCCEEDED(hr = memory_stream_create( &out )))
++    if (SUCCEEDED(hr = memory_stream_create( NULL, 0, &out )))
+     {
+-        hr = IRandomAccessStream_QueryInterface( out, &IID_IInspectable, (void **)instance );
+-        IRandomAccessStream_Release( out );
+-        if (SUCCEEDED(hr))
+-            TRACE( "created InMemoryRandomAccessStream %p.\n", *instance );
++        *instance = (IInspectable *)&out->IRandomAccessStream_iface;
++        TRACE( "created InMemoryRandomAccessStream %p.\n", *instance );
+     }
+ 
+     return hr;

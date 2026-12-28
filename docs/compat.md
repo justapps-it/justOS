@@ -1080,6 +1080,12 @@ quando justOS non ha un'app sua per quel tipo; per i link viene prima il
 programma Linux che li registra in `/usr/share/applications`. `/usr/bin/wine`
 avvia Wine come fa la scrivania, per chi lo chiama per nome.
 
+**Copia e incolla dei programmi WinRT.** Le app fatte con WinUI non usano
+`SetClipboardData` ma `Windows.ApplicationModel.DataTransfer.Clipboard`, che
+Wine non ha: la patch `zz-z-data-transfer` lo aggiunge sopra gli stessi appunti
+degli altri programmi, con testo, HTML, RTF, link, immagini, file e formati
+propri, nei due sensi. La prova è `scripts/gui/src/clipboard-winrt.c`.
+
 **Un wineserver solo.** I programmi aperti dalla scrivania girano come utente
 (uid 1000), quelli del terminale, gli installatori `.msi` e la preparazione
 del prefisso come root. Wine metteva l'uid nella cartella del suo server
