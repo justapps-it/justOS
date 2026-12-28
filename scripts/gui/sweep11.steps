@@ -11,12 +11,12 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial export SWEEP_DEBUG=trace+module,trace+loaddll,trace+seh
+serial export SWEEP_DEBUG=warn+module,trace+imports,trace+loaddll,trace+seh
 serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
 until 760 zotero-opened
 wait 60
 shot zotero1
-serial ./sh -c "echo log-zotero; grep -a -e 'No implementation' -e 'ntdll.dll\..*= *0x' -e 'code=c0000005' -e 'Loaded.*ntdll' -e 'Loaded.*zotero' /home/zotero.log | grep -a -e 'No implementation' -e code= -e Loaded -e '0x[0-9a-fA-F]*$' | grep -a -v '0x00006[Ff]4923[4-9a-fA-F]' | sort | uniq -c | cut -c1-200 | head -n 60; echo end-zotero"
+serial ./sh -c "echo log-zotero; l=/home/zotero.log; p=$(grep -a -m1 'Loaded.*ntdll.dll' $l | sed 's/.* at //' | cut -c1-10); echo base $p; grep -a -e '--- .*ntdll.dll[.]' $l | grep -a -v $p | sed 's/^[^-]*//' | sort -u | head -n 30; grep -a -e 'No implementation' -e 'code=c0000005' $l | cut -c1-200 | head -n 30; echo end-zotero"
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k

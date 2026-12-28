@@ -1,0 +1,36 @@
+winui3-windows-zz-skip-pointer-frame
+
+user32: SkipPointerFrameMessages. Qt's Windows platform plugin imports it;
+without it GOG Galaxy stopped with an exception before showing a window.
+
+diff --git a/dlls/user32/input.c b/dlls/user32/input.c
+index 244a9d6..73998a0 100644
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -918,3 +918,13 @@ BOOL WINAPI GetPointerDevice( HANDLE device, POINTER_DEVICE_INFO *info )
+     SetLastError( ERROR_INVALID_PARAMETER );
+     return FALSE;
+ }
++
++/***********************************************************************
++ *		SkipPointerFrameMessages (USER32.@)
++ */
++BOOL WINAPI SkipPointerFrameMessages( UINT32 pointer_id )
++{
++    /* there are no queued frame messages to drop: each pointer comes alone */
++    TRACE( "%u\n", pointer_id );
++    return TRUE;
++}
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index b427a72..cd1d4cf 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -1139,7 +1139,7 @@
+ @ stdcall ShutdownBlockReasonDestroy(long)
+ # @ stub ShutdownBlockReasonQuery
+ # @ stub SignalRedirectionStartComplete
+-# @ stub SkipPointerFrameMessages
++@ stdcall SkipPointerFrameMessages(long)
+ # @ stub SoftModalMessageBox
+ # @ stub SoundSentry
+ @ stdcall SubtractRect(ptr ptr ptr)
