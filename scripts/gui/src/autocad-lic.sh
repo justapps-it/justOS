@@ -84,6 +84,19 @@ for f in $(find $D/users/root/AppData/Local/Autodesk/ODIS $T -maxdepth 1 -iname 
     n=$(tr -d '\000' < "$f" | grep -a -c -i -e '1603' -e '\[error\]' -e '<error>')
     [ "$n" -gt 0 ] && { echo "-- $f $n"; tr -d '\000' < "$f" | grep -a -i -B3 -e '1603' -e '\[error\]' -e '<error>' | cut -c1-280 | head -n 60; }
 done
+echo "== the client's side of list"
+WINEDEBUG=trace+winhttp,trace+wininet timeout 60 ./wine64 "$H" list 2>&1 | grep -a -i -e 'http' -e 'status' -e 'request' | cut -c1-260 | tail -n 40
+echo "== the service, traced"
+./wineserver -k
+sleep 5
+WINEDEBUG=err+all,fixme+all,warn+module,trace+seh ./wine64 sc start AdskLicensingService > /home/svc.log 2>&1 &
+sleep 90
+timeout 90 ./wine64 "$H" list 2>&1 | head -n 5 | cut -c1-300
+sleep 10
+grep -a -e 'err:' -e 'fixme:' -e 'warn:module' -e 'code=c' /home/svc.log | sed 's/^[0-9a-f]*://; s/[0-9A-F]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 70
+echo "== around the C++ exceptions"
+grep -a -A6 'code=e06d7363' /home/svc.log | tail -n 60 | cut -c1-220
+tr -d '\000' < "$L" | grep -a -v 'bucket not found' | tail -n 12 | cut -c1-300
 } > $O 2>&1
 grep -a -v '^$' $O | tail -n 800
 echo lic-$(echo done)
