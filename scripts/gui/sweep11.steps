@@ -19,20 +19,22 @@ serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
 until 760 zotero-opened
 wait 60
 shot zotero1
-serial ./sh -c "echo log-zotero; cd /usr/lib/wine; ./wine64 /home/impname.exe 'C:\Program Files\Zotero\zotero.exe' 5660c 2>/dev/null; echo end-zotero"
+serial ./sh -c "cd /usr/lib/wine; export WINEDEBUG=-all; ./wine64 'C:\Program Files\Zotero\zotero.exe' >/dev/null 2>&1; ./wine64 'C:\Program Files\Zotero\zotero.exe' >/dev/null 2>&1 & echo second"
+wait 90
+shot zotero2
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
 wait 10
 serial cd sys:/usr/bin
-serial export SWEEP_DEBUG=err+all,trace+seh,trace+loaddll
+serial export SWEEP_DEBUG=err+all,trace+seh,trace+process,trace+loaddll
 serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
 until 760 gog-opened
 wait 60
 shot gog1
 wait 120
 shot gog2
-serial ./sh -c "echo log-gog; cd /usr/lib/wine; ./wine64 tasklist | cut -c1-40; for f in /home/.wine/drive_c/ProgramData/GOG.com/Galaxy/logs/*.log; do echo == $f; grep -a -i -e error -e fail -e warn -e critical $f | cut -c1-220 | tail -n 25; tail -n 8 $f | cut -c1-220; done; echo end-gog"
+serial ./sh -c "echo log-gog; l=/home/gog.log; grep -a -e nhandled -e 'code=c0' -e 'code=8' -e TerminateProcess -e 'exit code' $l | cut -c1-170 | head -n 30; grep -a 'code=c0\|code=8000' -A0 $l | head -n 3 >/dev/null; ls -R '/home/.wine/drive_c/ProgramData/GOG.com/Galaxy' | grep -i -e dmp -e crash | head; echo end-gog"
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
