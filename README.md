@@ -24,8 +24,8 @@
 
 > [!WARNING]
 > **This is a work in progress, not a release.** Its last full build passed on
-> 25 December 2026; what was added since is tested piece by piece. Word, which
-> opens on `main`, does not start here yet. To use justOS, take the
+> 25 December 2026; what was added since is tested piece by piece. To use
+> justOS, take the
 > [latest release](https://github.com/justapps-it/justOS/releases/latest);
 > the system itself is described in the
 > [README of `main`](https://github.com/justapps-it/justOS/blob/main/README.md).
@@ -39,7 +39,7 @@
 justOS has its own kernel, drivers and desktop: there is no Windows underneath,
 and no Linux either. Windows programs run through
 [Wine](https://www.winehq.org). This branch moves justOS from Debian's Wine 10
-to **Wine 11.23, built whole from its sources with 148 patches of ours**, and
+to **Wine 11.23, built whole from its sources with 169 patches of ours**, and
 teaches the kernel and the desktop what those programs expect.
 
 You double-click an `.exe`, an `.msi` or an `.msix`, and the program opens in a
@@ -84,6 +84,9 @@ package and photographed on justOS:
 <td width="50%"><img src="docs/screenshots/winapps/keepassxc.jpg" alt="KeePassXC, running on justOS" width="100%"><br><sub>KeePassXC</sub></td>
 </tr>
 <tr>
+<td colspan="2"><img src="docs/screenshots/winapps/word.jpg" alt="Microsoft Word, asking for a Microsoft account, running on justOS" width="100%"><br><sub>Microsoft Word, from Microsoft 365, asking for the account</sub></td>
+</tr>
+<tr>
 <td width="50%"><img src="docs/screenshots/winapps/spotify.jpg" alt="Spotify, at its login page, running on justOS" width="100%"><br><sub>Spotify, at its login page</sub></td>
 <td width="50%"><img src="docs/screenshots/winapps/epic.jpg" alt="Epic Games Launcher, at its login page, running on justOS" width="100%"><br><sub>Epic Games Launcher, at its login page</sub></td>
 </tr>
@@ -111,7 +114,13 @@ function of every program.
 - **Notifications** of Windows programs are justOS's own.
 - **Drag and drop:** files dragged from Files land in Windows programs.
 - **Clipboard:** pictures, formatted text and files are copied between
-  Windows and Linux programs.
+  Windows and Linux programs, those made with WinUI included.
+- **Open and Save** windows of programs made with WinUI, and accented letters
+  (è, ç, £) in every Windows program.
+- **The Linux version when there is one:** opening the Windows installer of a
+  program the Store has for Linux installs that one instead, which needs no
+  Wine. Opening the installer again gets the Windows one. Websites are told
+  the system is Linux.
 - **The pointer** takes the shape the program asks for, or its own picture.
 - **App packages** (`.msix`, `.appx`) install with a double click.
 - **Films and music** play in programs that use Windows' own player.
@@ -123,11 +132,11 @@ function of every program.
 
 | Program | Where it stops |
 | --- | --- |
-| Microsoft Word (Microsoft 365) | installs, does not start with the new Wine |
+| Microsoft Word (Microsoft 365) | installs, opens and asks for a Microsoft account; we have not signed in, so writing in it is not tested. Without an account it closes |
 | Windows Terminal | does not open |
 | AutoCAD 2027 | the installer does not finish |
 | Autodesk Fusion | installs, does not open |
-| Apple Music | its package installs, closes while opening; we are on it |
+| Apple Music | its package installs and its licence window opens; it closed after "Agree", and the fix is being tested |
 | Epic Games Launcher | opens at its login page and updates itself; we have not logged in, so its shop and games are not tested |
 | Programs from the Microsoft Store (UWP) | not supported |
 
