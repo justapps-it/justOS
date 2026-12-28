@@ -1,8 +1,5 @@
-# Why Zotero crashes as it starts and GOG Galaxy shows no window. size=80G.
-# download impname.exe cc:scripts/gui/src/impname.c
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
 # download gogsetup.exe winget:GOG.Galaxy
-# download zoterosetup.exe winget:DigitalScholar.Zotero
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -11,21 +8,6 @@ serial ./wine64 wineboot --init
 wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
-serial cd sys:/usr/bin
-serial ./sh -c "cd /usr/lib/wine; ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayInclude /d 'ntdll' /f"
-wait 60
-serial export SWEEP_DEBUG=err+all
-serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
-until 760 zotero-opened
-wait 60
-shot zotero1
-serial ./sh -c "cd /usr/lib/wine; export WINEDEBUG=-all; ./wine64 'C:\Program Files\Zotero\zotero.exe' >/dev/null 2>&1; ./wine64 'C:\Program Files\Zotero\zotero.exe' >/dev/null 2>&1 & echo second"
-wait 90
-shot zotero2
-wait 20
-serial cd sys:/usr/lib/wine
-serial ./wineserver -k
-wait 10
 serial cd sys:/usr/bin
 serial export SWEEP_DEBUG=err+all,trace+seh,trace+process,trace+loaddll
 serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
