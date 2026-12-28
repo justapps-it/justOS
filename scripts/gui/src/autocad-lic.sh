@@ -72,8 +72,6 @@ WINEDEBUG=err+all,warn+seh,trace+seh timeout 60 ./wine64 "$A" -i securesite-test
 echo "agent ended $?"
 grep -a -i -e 'err:' -e 'unhandled' -e 'code=c' -e 'e06d7363' /home/agent.log | cut -c1-200 | sort | uniq -c | sort -rn | head -n 30
 tail -n 20 /home/agent.log | cut -c1-200
-# the package has to fail and be rolled back first
-sleep 900
 echo "== the first action that failed, in every log"
 for f in $(ls -tr $T/*.log 2>/dev/null); do
     n=$(tr -d '\000' < $f | grep -a -n -m1 'return value 3\|Error 1603\|error 1603' | cut -d: -f1)
