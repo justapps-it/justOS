@@ -1102,6 +1102,12 @@ GIF si aprono, si girano, si tagliano, si ridimensionano e si salvano.
 Mancano i metadati, le miniature e le immagini fatte da una superficie
 Direct3D.
 
+**Le schede di rete.** Le ioctl `SIOCGIF…`, `/sys/class/net` e
+`/proc/net/dev` (`linux/netdev.rs`) dicono nome, tipo, indirizzo e stato di ogni
+interfaccia. Senza, Wine dava schede di tipo e stato sconosciuti, e i programmi
+che tengono solo quelle accese (Node, WebRTC di Chromium) non trovavano la
+rete. I contatori di traffico sono sempre a zero.
+
 **Programmi di KDE.** Kdenlive, Kate e gli altri che si registrano su D-Bus
 all'avvio si chiudono subito se non c'è un bus di sessione. Il primo che si
 apre dal desktop lo avvia (`linux/dbus.rs`: il `dbus-daemon` di Debian, che
