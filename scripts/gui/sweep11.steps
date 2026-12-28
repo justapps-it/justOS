@@ -1,0 +1,37 @@
+# Why Zotero crashes as it starts and GOG Galaxy shows no window. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download gogsetup.exe winget:GOG.Galaxy
+# download zoterosetup.exe winget:DigitalScholar.Zotero
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial export SWEEP_DEBUG=trace+module,trace+loaddll,trace+seh
+serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
+until 760 zotero-opened
+wait 60
+shot zotero1
+serial ./sh -c "echo log-zotero; grep -a -e 'No implementation' -e 'ntdll.dll\..*= *0x' -e 'code=c0000005' -e 'Loaded.*ntdll' -e 'Loaded.*zotero' /home/zotero.log | grep -a -e 'No implementation' -e code= -e Loaded -e '0x[0-9a-fA-F]*$' | grep -a -v '0x00006[Ff]4923[4-9a-fA-F]' | sort | uniq -c | cut -c1-200 | head -n 60; echo end-zotero"
+wait 20
+serial cd sys:/usr/lib/wine
+serial ./wineserver -k
+wait 10
+serial cd sys:/usr/bin
+serial export SWEEP_DEBUG=err+all,warn+module
+serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
+until 760 gog-opened
+wait 60
+shot gog1
+serial ./sh -c "echo log-gog; grep -a -e 'err:' -e 'No implementation' -e 'nhandled' /home/gog.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | sort | uniq -c | sort -rn | cut -c1-200 | head -n 60; echo end-gog"
+wait 20
+serial cd sys:/usr/lib/wine
+serial ./wineserver -k
+wait 10
+serial cd sys:/usr/bin
+serial shutdown
+wait 5
