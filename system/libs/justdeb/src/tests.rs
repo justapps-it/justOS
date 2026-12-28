@@ -308,6 +308,14 @@ fn resolver_upgrades() {
     installed.extend(index::installed("Package: zuser\nStatus: install ok installed\nVersion: 1\nArchitecture: amd64\nDepends: libz (<< 2)\n"));
     let e = resolve::plan(&installed, &i, alloc::vec![i.candidate("needsz").unwrap()]).unwrap_err();
     assert_eq!(e, Problem::Upgrade { upgraded: "libz".into(), installed: "zuser".into(), what: "libz (<< 2)".into() });
+    // Unless a newer one of it goes with the new one: both, like dbus-x11
+    // with dbus-bin (each wants the other's own version).
+    let more = "Package: zuser\nVersion: 2\nArchitecture: amd64\nSize: 1\nFilename: z\nDepends: libz (= 2.0)\n\nPackage: zuser\nVersion: 1\nArchitecture: amd64\nSize: 1\nFilename: z\nDepends: libz (<< 2)\n";
+    let mut j = index();
+    j.add(index::compact(more), 0);
+    let plan = resolve::plan(&installed, &j, alloc::vec![j.candidate("needsz").unwrap()]).unwrap();
+    assert_eq!(names(&plan), ["libz", "needsz", "zuser"]);
+    assert_eq!(plan.upgrades.len(), 2);
     assert_eq!(resolve::by_name(&i, "virt").unwrap().name, "virtgiver");
     assert!(resolve::by_name(&i, "mail-transport-agent").is_err());
     assert!(resolve::by_name(&i, "nothere").is_err());

@@ -3057,8 +3057,9 @@ impl Client {
     }
 
     /// Follows justOS's clipboard: a new copy cancels the client's source,
-    /// and is offered to it, with the keyboard or not: Wine keeps the
-    /// clipboard in its desktop process (explorer.exe), which has no window.
+    /// and is offered to it when it has the keyboard. Wine's clients always
+    /// hear of it: it keeps the clipboard in its desktop process
+    /// (explorer.exe), which has no window.
     fn sync_clip(&mut self) {
         if self.objects_of(Iface::DataDevice).is_empty() && self.clip.source.is_none() {
             return;
@@ -3081,6 +3082,11 @@ impl Client {
             if self.objs.contains_key(&src) {
                 self.out.event(src, 2);
             }
+        }
+        // The others hear of it with the keyboard, as the protocol has it:
+        // Qt 6 falls over a selection that comes while it is starting.
+        if !self.windows && self.keyboard.is_none() {
+            return;
         }
         let (text, serial) = bridge::clip_get();
         self.clip.told = serial;
@@ -4000,6 +4006,28 @@ mod tests {
         from.give_selection();
         assert!(events(&mut from).is_empty());
         drop(r);
+    }
+
+    /// A Linux program hears of what is on the clipboard with the keyboard,
+    /// not while it is starting.
+    #[test]
+    fn the_clipboard_comes_with_the_keyboard() {
+        let (mut from, mut to) = (wine(), wine());
+        to.windows = false;
+        from.add(21, Iface::DataSource, 3, Data::Source(vec!["image/png".into()]));
+        to.add(20, Iface::DataDevice, 3, Data::None);
+        from.set_selection(21);
+        events(&mut to);
+        to.sync_clip();
+        assert!(events(&mut to).is_empty());
+        to.focus_keyboard(Some(10));
+        events(&mut to);
+        to.sync_clip();
+        assert_eq!(events(&mut to).last().map(|e| (e.0, e.1)), Some((20, 5)));
+        to.focus_keyboard(None);
+        events(&mut to);
+        to.sync_clip();
+        assert!(events(&mut to).is_empty(), "once a copy");
     }
 
     /// A Wine client with the globals the tests use: 3 the compositor, 4
