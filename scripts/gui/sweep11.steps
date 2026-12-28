@@ -11,23 +11,25 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial export SWEEP_DEBUG=warn+module,trace+imports,trace+loaddll,trace+seh
+serial ./sh -c "cd /usr/lib/wine; ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayInclude /d 'ntdll.NtWriteVirtualMemory;ntdll.NtProtectVirtualMemory' /f"
+wait 60
+serial export SWEEP_DEBUG=trace+relay,trace+loaddll,trace+seh
 serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
 until 760 zotero-opened
 wait 60
 shot zotero1
-serial ./sh -c "echo log-zotero; l=/home/zotero.log; p=$(grep -a -m1 'Loaded.*ntdll.dll' $l | sed 's/.* at //' | cut -c1-10); echo base $p; grep -a -e '--- .*ntdll.dll[.]' $l | grep -a -v $p | sed 's/^[^-]*//' | sort -u | head -n 30; grep -a -e 'No implementation' -e 'code=c0000005' $l | cut -c1-200 | head -n 30; echo end-zotero"
+serial ./sh -c "echo log-zotero; grep -a -e 'Call ntdll.NtWriteVirtual' -e 'Call ntdll.NtProtectVirtual' -e 'code=c0000005' -e 'Loaded.*zotero' -e 'Loaded.*ntdll' /home/zotero.log | grep -a -v '(ffffffffffffffff,' | cut -c1-200 | head -n 70; echo end-zotero"
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
 wait 10
 serial cd sys:/usr/bin
-serial export SWEEP_DEBUG=err+all,warn+module
+serial export SWEEP_DEBUG=err+all,trace+seh,trace+loaddll
 serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
 until 760 gog-opened
 wait 60
 shot gog1
-serial ./sh -c "echo log-gog; grep -a -e 'err:' -e 'No implementation' -e 'nhandled' /home/gog.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | sort | uniq -c | sort -rn | cut -c1-200 | head -n 60; echo end-gog"
+serial ./sh -c "echo log-gog; l=/home/gog.log; grep -a -e 'code=' $l | grep -a -v -e code=e06d7363 -e code=406d1388 -e code=4001000 | cut -c1-200 | head -n 12; grep -a 'Loaded L' $l | sed 's/^.*Loaded L//' | sort -u -k3 | cut -c1-120 | head -n 260; echo end-gog"
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
