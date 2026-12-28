@@ -1,0 +1,339 @@
+ntdll-xpress
+
+RtlDecompressBufferEx with Windows 8's XPRESS and XPRESS_HUFF, as [MS-XCA]
+describes them. WinDirStat keeps its texts compressed with the latter, and
+showed the names of the strings in their place.
+
+diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+index 0803638..bb9db57 100644
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -624,6 +624,7 @@
+ @ stdcall RtlDecodePointer(ptr)
+ @ stdcall RtlDecodeSystemPointer(ptr) RtlDecodePointer
+ @ stdcall RtlDecompressBuffer(long ptr long ptr long ptr)
++@ stdcall RtlDecompressBufferEx(long ptr long ptr long ptr ptr)
+ @ stdcall RtlDecompressFragment(long ptr long ptr long long ptr ptr)
+ @ stdcall RtlDefaultNpAcl(ptr)
+ @ stdcall RtlDelete(ptr)
+diff --git a/dlls/ntdll/rtl.c b/dlls/ntdll/rtl.c
+index ff047ff..141e1ca 100644
+--- a/dlls/ntdll/rtl.c
++++ b/dlls/ntdll/rtl.c
+@@ -1082,6 +1082,15 @@ NTSTATUS WINAPI RtlGetCompressionWorkSpaceSize(USHORT format, PULONG compress_wo
+                 *decompress_workspace = 0x1000;
+             return STATUS_SUCCESS;
+ 
++        case COMPRESSION_FORMAT_XPRESS:
++        case COMPRESSION_FORMAT_XPRESS_HUFF:
++            /* neither is used here, but Windows has them */
++            if (compress_workspace)
++                *compress_workspace = 0x1000;
++            if (decompress_workspace)
++                *decompress_workspace = 0x1000;
++            return STATUS_SUCCESS;
++
+         case COMPRESSION_FORMAT_NONE:
+         case COMPRESSION_FORMAT_DEFAULT:
+             return STATUS_INVALID_PARAMETER;
+@@ -1326,6 +1335,189 @@ out:
+ 
+ }
+ 
++/* copy a match of the output onto its end, a byte at a time as the two may overlap */
++static NTSTATUS xpress_copy(const UCHAR *dst, UCHAR **cur, const UCHAR *end, ULONG offset, ULONG length)
++{
++    UCHAR *ptr = *cur;
++
++    if (offset > ptr - dst) return STATUS_BAD_COMPRESSION_BUFFER;
++    length = min(length, end - ptr);
++    for (; length; length--, ptr++) *ptr = ptr[-(LONG_PTR)offset];
++    *cur = ptr;
++    return STATUS_SUCCESS;
++}
++
++/* the length of a match which didn't fit its token: a byte, two or four */
++static BOOL xpress_long_length(const UCHAR **src, const UCHAR *end, ULONG base, ULONG *length)
++{
++    const UCHAR *ptr = *src;
++
++    if (ptr == end) return FALSE;
++    if ((*length = *ptr++) == 0xff)
++    {
++        if (end - ptr < 2) return FALSE;
++        *length = ptr[0] | (ptr[1] << 8);
++        ptr += 2;
++        if (!*length)
++        {
++            if (end - ptr < 4) return FALSE;
++            *length = ptr[0] | (ptr[1] << 8) | (ptr[2] << 16) | ((ULONG)ptr[3] << 24);
++            ptr += 4;
++        }
++        if (*length < base) return FALSE;
++    }
++    else *length += base;
++    *src = ptr;
++    return TRUE;
++}
++
++/* [MS-XCA] 2.4, the plain LZ77 */
++static NTSTATUS xpress_decompress(UCHAR *dst, ULONG dst_size, const UCHAR *src, ULONG src_size, ULONG *final_size)
++{
++    const UCHAR *src_end = src + src_size, *dst_end = dst + dst_size, *half = NULL;
++    ULONG flags = 0, count = 0, length, token;
++    UCHAR *cur = dst;
++    NTSTATUS status;
++
++    while (cur < dst_end)
++    {
++        if (!count)
++        {
++            if (src_end - src < 4) break;
++            flags = src[0] | (src[1] << 8) | (src[2] << 16) | ((ULONG)src[3] << 24);
++            src += 4;
++            count = 32;
++        }
++        count--;
++        if (src == src_end) break;
++        if (!(flags & (1u << count)))
++        {
++            *cur++ = *src++;
++            continue;
++        }
++        if (src_end - src < 2) return STATUS_BAD_COMPRESSION_BUFFER;
++        token = src[0] | (src[1] << 8);
++        src += 2;
++        if ((length = token & 7) == 7)
++        {
++            /* two lengths share a byte */
++            if (half)
++            {
++                length = *half >> 4;
++                half = NULL;
++            }
++            else
++            {
++                if (src == src_end) return STATUS_BAD_COMPRESSION_BUFFER;
++                half = src++;
++                length = *half & 15;
++            }
++            if (length == 15)
++            {
++                if (!xpress_long_length(&src, src_end, 15 + 7, &length)) return STATUS_BAD_COMPRESSION_BUFFER;
++            }
++            else length += 7;
++        }
++        if ((status = xpress_copy(dst, &cur, dst_end, (token >> 3) + 1, length + 3))) return status;
++    }
++    if (final_size) *final_size = cur - dst;
++    return STATUS_SUCCESS;
++}
++
++struct xpress_bits
++{
++    const UCHAR *src, *end;
++    ULONG bits;  /* the next ones are the highest */
++    int extra;   /* how many of them there are past the first 16 */
++};
++
++static ULONG xpress_word(struct xpress_bits *in)
++{
++    ULONG ret = 0;
++
++    /* the last symbols may need bits past the end */
++    if (in->src < in->end) ret = *in->src++;
++    if (in->src < in->end) ret |= *in->src++ << 8;
++    return ret;
++}
++
++static void xpress_skip_bits(struct xpress_bits *in, ULONG count)
++{
++    in->bits <<= count;
++    if ((in->extra -= count) < 0)
++    {
++        in->bits |= xpress_word(in) << -in->extra;
++        in->extra += 16;
++    }
++}
++
++/* [MS-XCA] 2.2, LZ77 with Huffman codes: a table for every 64K of output */
++static NTSTATUS xpress_huff_decompress(UCHAR *dst, ULONG dst_size, const UCHAR *src, ULONG src_size, ULONG *final_size)
++{
++    USHORT first[17], symbols[512], count[16], next[16];
++    const UCHAR *src_end = src + src_size, *dst_end = dst + dst_size, *block_end;
++    ULONG i, code, symbol, length, bits, offset;
++    struct xpress_bits in;
++    UCHAR *cur = dst;
++    NTSTATUS status;
++
++    while (cur < dst_end)
++    {
++        if (src == src_end) break;
++        if (src_end - src < 256 + 4) return STATUS_BAD_COMPRESSION_BUFFER;
++
++        /* the lengths of the codes, which follow each other by length and symbol */
++        memset(count, 0, sizeof(count));
++        for (i = 0; i < 512; i++) count[(src[i / 2] >> (i % 2 * 4)) & 15]++;
++        for (i = 1, code = first[1] = 0; i < 16; i++)
++        {
++            next[i] = first[i];
++            first[i + 1] = first[i] + count[i];
++            code += count[i] << (15 - i);
++        }
++        if (code != 1 << 15) return STATUS_BAD_COMPRESSION_BUFFER;
++        for (i = 0; i < 512; i++)
++            if ((length = (src[i / 2] >> (i % 2 * 4)) & 15)) symbols[next[length]++] = i;
++
++        in.src = src + 256;
++        in.end = src_end;
++        in.bits = xpress_word(&in) << 16;
++        in.bits |= xpress_word(&in);
++        in.extra = 16;
++        block_end = cur + min(0x10000, dst_end - cur);
++        while (cur < block_end)
++        {
++            for (length = 1, code = 0;; length++)
++            {
++                code = (code << 1) | ((in.bits >> (32 - length)) & 1);
++                if (code < count[length]) break;
++                code -= count[length];
++            }
++            symbol = symbols[first[length] + code];
++            xpress_skip_bits(&in, length);
++
++            if (symbol < 256)
++            {
++                *cur++ = symbol;
++                continue;
++            }
++            if (symbol == 256 && in.src == src_end && !in.bits) goto done;
++
++            bits = (symbol - 256) >> 4;
++            if ((length = symbol & 15) == 15 && !xpress_long_length(&in.src, src_end, 15, &length))
++                return STATUS_BAD_COMPRESSION_BUFFER;
++            offset = 1 << bits;
++            if (bits) offset += in.bits >> (32 - bits);
++            xpress_skip_bits(&in, bits);
++            if ((status = xpress_copy(dst, &cur, dst_end, offset, length + 3))) return status;
++        }
++        src = in.src;
++    }
++done:
++    if (final_size) *final_size = cur - dst;
++    return STATUS_SUCCESS;
++}
++
+ /******************************************************************************
+  *  RtlDecompressFragment	[NTDLL.@]
+  */
+@@ -1353,6 +1545,30 @@ NTSTATUS WINAPI RtlDecompressFragment(USHORT format, PUCHAR uncompressed, ULONG
+ }
+ 
+ 
++/******************************************************************************
++ *  RtlDecompressBufferEx	[NTDLL.@]
++ */
++NTSTATUS WINAPI RtlDecompressBufferEx(USHORT format, PUCHAR uncompressed, ULONG uncompressed_size,
++                                      PUCHAR compressed, ULONG compressed_size, PULONG final_size,
++                                      PVOID workspace)
++{
++    TRACE("0x%04x, %p, %lu, %p, %lu, %p, %p\n", format, uncompressed,
++          uncompressed_size, compressed, compressed_size, final_size, workspace);
++
++    switch (format & COMPRESSION_FORMAT_MASK)
++    {
++        case COMPRESSION_FORMAT_XPRESS:
++            return xpress_decompress(uncompressed, uncompressed_size, compressed, compressed_size, final_size);
++
++        case COMPRESSION_FORMAT_XPRESS_HUFF:
++            return xpress_huff_decompress(uncompressed, uncompressed_size, compressed, compressed_size, final_size);
++
++        default:
++            return RtlDecompressFragment(format, uncompressed, uncompressed_size,
++                                         compressed, compressed_size, 0, final_size, workspace);
++    }
++}
++
+ /******************************************************************************
+  *  RtlDecompressBuffer		[NTDLL.@]
+  */
+@@ -1362,8 +1578,8 @@ NTSTATUS WINAPI RtlDecompressBuffer(USHORT format, PUCHAR uncompressed, ULONG un
+     TRACE("0x%04x, %p, %lu, %p, %lu, %p\n", format, uncompressed,
+         uncompressed_size, compressed, compressed_size, final_size);
+ 
+-    return RtlDecompressFragment(format, uncompressed, uncompressed_size,
+-                                 compressed, compressed_size, 0, final_size, NULL);
++    return RtlDecompressBufferEx(format, uncompressed, uncompressed_size,
++                                 compressed, compressed_size, final_size, NULL);
+ }
+ 
+ /******************************************************************************
+diff --git a/dlls/ntdll/tests/rtl.c b/dlls/ntdll/tests/rtl.c
+index c9f5303..7f6b585 100644
+--- a/dlls/ntdll/tests/rtl.c
++++ b/dlls/ntdll/tests/rtl.c
+@@ -5562,6 +5562,44 @@ static void test_pointer_encoding(void)
+     ok( v == expected, "got %p, expected %p.\n", v, expected );
+ }
+ 
++static void test_RtlDecompressBufferEx(void)
++{
++    /* the examples of [MS-XCA] */
++    static UCHAR letters[] =
++    {
++        0x3f, 0x00, 0x00, 0x00, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
++        'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'
++    };
++    static UCHAR repeated[] = {0xff, 0xff, 0xff, 0x1f, 'a', 'b', 'c', 0x17, 0x00, 0x0f, 0xff, 0x26, 0x01};
++    static UCHAR workspace[0x10000];
++    NTSTATUS (WINAPI *pRtlDecompressBufferEx)( USHORT, UCHAR *, ULONG, UCHAR *, ULONG, ULONG *, void * );
++    ULONG size, i, compress_size, decompress_size;
++    UCHAR buffer[512];
++    NTSTATUS status;
++
++    pRtlDecompressBufferEx = (void *)GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "RtlDecompressBufferEx" );
++    if (!pRtlDecompressBufferEx)
++    {
++        win_skip( "RtlDecompressBufferEx is not available\n" );
++        return;
++    }
++
++    status = RtlGetCompressionWorkSpaceSize( COMPRESSION_FORMAT_XPRESS_HUFF, &compress_size, &decompress_size );
++    ok( !status && compress_size && decompress_size, "got %#lx, %lu, %lu\n", status, compress_size, decompress_size );
++
++    size = 0xdeadbeef;
++    status = pRtlDecompressBufferEx( COMPRESSION_FORMAT_XPRESS, buffer, sizeof(buffer), letters, sizeof(letters), &size, workspace );
++    ok( !status, "got %#lx\n", status );
++    ok( size == 26 && !memcmp( buffer, letters + 4, 26 ), "got size %lu\n", size );
++
++    size = 0xdeadbeef;
++    status = pRtlDecompressBufferEx( COMPRESSION_FORMAT_XPRESS, buffer, sizeof(buffer), repeated, sizeof(repeated), &size, workspace );
++    ok( !status, "got %#lx\n", status );
++    ok( size == 300, "got size %lu\n", size );
++    for (i = 0; i < 300; i++) if (buffer[i] != "abc"[i % 3]) break;
++    ok( i == 300, "wrong byte at %lu\n", i );
++}
++
+ START_TEST(rtl)
+ {
+     InitFunctionPtrs();
+@@ -5597,6 +5635,7 @@ START_TEST(rtl)
+     test_RtlCompressBuffer();
+     test_RtlGetCompressionWorkSpaceSize();
+     test_RtlDecompressBuffer();
++    test_RtlDecompressBufferEx();
+     test_RtlIsCriticalSectionLocked();
+     test_RtlInitializeCriticalSectionEx();
+     test_RtlLeaveCriticalSection();
+diff --git a/include/winternl.h b/include/winternl.h
+index e4eb491..7322290 100644
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -5180,6 +5180,7 @@ NTSYSAPI PRTL_USER_PROCESS_PARAMETERS WINAPI RtlDeNormalizeProcessParams(RTL_USE
+ NTSYSAPI void      WINAPI RtlDeactivateActivationContext(DWORD,ULONG_PTR);
+ NTSYSAPI PVOID     WINAPI RtlDecodePointer(PVOID);
+ NTSYSAPI NTSTATUS  WINAPI RtlDecompressBuffer(USHORT,PUCHAR,ULONG,PUCHAR,ULONG,PULONG);
++NTSYSAPI NTSTATUS  WINAPI RtlDecompressBufferEx(USHORT,PUCHAR,ULONG,PUCHAR,ULONG,PULONG,PVOID);
+ NTSYSAPI NTSTATUS  WINAPI RtlDecompressFragment(USHORT,PUCHAR,ULONG,PUCHAR,ULONG,ULONG,PULONG,PVOID);
+ NTSYSAPI NTSTATUS  WINAPI RtlDefaultNpAcl(PACL*);
+ NTSYSAPI NTSTATUS  WINAPI RtlDeleteAce(PACL,DWORD);

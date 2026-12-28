@@ -3608,10 +3608,10 @@ index 0000000..29a636a
 +}
 diff --git a/dlls/windows.web.http/http.h b/dlls/windows.web.http/http.h
 new file mode 100644
-index 0000000..2293233
+index 0000000..cbd54c7
 --- /dev/null
 +++ b/dlls/windows.web.http/http.h
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,292 @@
 +/*
 + * WinRT Windows.Web.Http classes
 + *
@@ -3644,6 +3644,7 @@ index 0000000..2293233
 +#define WIDL_using_Windows_Web_Http_Headers
 +#include "private.h"
 +#include "http_private.h"
++#include "weakreference.h"
 +
 +/* Every object is a struct object with a pointer to its methods for each of its
 + * interfaces, all with the same first six. An interface's vtable starts with
@@ -3673,7 +3674,8 @@ index 0000000..2293233
 +    {
 +        const void *vtbl;
 +        struct object *object;
-+    } iface[MAX_IFACES];
++    } iface[MAX_IFACES], weak_source;
++    struct weak_reference *weak; /* once one was asked for */
 +};
 +
 +extern HRESULT WINAPI object_QueryInterface( void *iface, REFIID iid, void **out );
@@ -7493,10 +7495,10 @@ index 0000000..78af37b
 +}
 diff --git a/dlls/windows.web.http/object.c b/dlls/windows.web.http/object.c
 new file mode 100644
-index 0000000..62574fe
+index 0000000..25fdb40
 --- /dev/null
 +++ b/dlls/windows.web.http/object.c
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,699 @@
 +/*
 + * WinRT Windows.Web.Http classes: what all of the objects have in common
 + *
@@ -7520,6 +7522,114 @@ index 0000000..62574fe
 +
 +WINE_DEFAULT_DEBUG_CHANNEL(http);
 +
++/* A weak reference outlives its object: the last release of the object clears
++ * the pointer to it under the lock, before its memory goes. */
++struct weak_reference
++{
++    IWeakReference IWeakReference_iface;
++    LONG ref;
++    SRWLOCK lock;
++    struct object *object;
++};
++
++static inline struct weak_reference *impl_from_IWeakReference( IWeakReference *iface )
++{
++    return CONTAINING_RECORD( iface, struct weak_reference, IWeakReference_iface );
++}
++
++static HRESULT WINAPI weak_reference_QueryInterface( IWeakReference *iface, REFIID iid, void **out )
++{
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IWeakReference ))
++    {
++        IWeakReference_AddRef( (*out = iface) );
++        return S_OK;
++    }
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI weak_reference_AddRef( IWeakReference *iface )
++{
++    return InterlockedIncrement( &impl_from_IWeakReference( iface )->ref );
++}
++
++static ULONG WINAPI weak_reference_Release( IWeakReference *iface )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI weak_reference_Resolve( IWeakReference *iface, REFIID iid, IInspectable **out )
++{
++    struct weak_reference *impl = impl_from_IWeakReference( iface );
++    struct object *object;
++    HRESULT hr = S_OK;
++    LONG ref = 0, old;
++
++    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
++
++    *out = NULL;
++    AcquireSRWLockShared( &impl->lock );
++    /* one on its way out isn't brought back */
++    if ((object = impl->object))
++        for (ref = ReadNoFence( &object->ref ); ref; ref = old)
++            if ((old = InterlockedCompareExchange( &object->ref, ref + 1, ref )) == ref) break;
++    ReleaseSRWLockShared( &impl->lock );
++    if (ref)
++    {
++        hr = object_QueryInterface( &object->iface[0], iid, (void **)out );
++        object_Release( &object->iface[0] );
++    }
++    return hr;
++}
++
++static const struct IWeakReferenceVtbl weak_reference_vtbl =
++{
++    weak_reference_QueryInterface,
++    weak_reference_AddRef,
++    weak_reference_Release,
++    /* IWeakReference methods */
++    weak_reference_Resolve,
++};
++
++static HRESULT WINAPI weak_source_GetWeakReference( IWeakReferenceSource *iface, IWeakReference **out )
++{
++    struct object *object = impl_from( iface );
++    struct weak_reference *weak, *other;
++
++    TRACE( "iface %p, out %p.\n", iface, out );
++
++    *out = NULL;
++    if (!(weak = ReadPointerNoFence( (void **)&object->weak )))
++    {
++        if (!(weak = calloc( 1, sizeof(*weak) ))) return E_OUTOFMEMORY;
++        weak->IWeakReference_iface.lpVtbl = &weak_reference_vtbl;
++        weak->ref = 1; /* the object's own */
++        weak->object = object;
++        if ((other = InterlockedCompareExchangePointer( (void **)&object->weak, weak, NULL )))
++        {
++            free( weak );
++            weak = other;
++        }
++    }
++    IWeakReference_AddRef( (*out = &weak->IWeakReference_iface) );
++    return S_OK;
++}
++
++static const struct IWeakReferenceSourceVtbl weak_source_vtbl =
++{
++    (void *)object_QueryInterface,
++    (void *)object_AddRef,
++    (void *)object_Release,
++    /* IWeakReferenceSource methods */
++    weak_source_GetWeakReference,
++};
++
 +HRESULT WINAPI object_QueryInterface( void *iface, REFIID iid, void **out )
 +{
 +    struct object *object = impl_from( iface );
@@ -7533,6 +7643,7 @@ index 0000000..62574fe
 +        *out = &object->iface[0];
 +    for (i = 0; !*out && i < MAX_IFACES && class->ifaces[i].iid; i++)
 +        if (IsEqualGUID( iid, class->ifaces[i].iid )) *out = &object->iface[i];
++    if (IsEqualGUID( iid, &IID_IWeakReferenceSource ) && object->weak_source.vtbl) *out = &object->weak_source;
 +    if (!*out)
 +    {
 +        FIXME( "%s of %s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ), debugstr_w( class->name ) );
@@ -7554,6 +7665,13 @@ index 0000000..62574fe
 +
 +    if (!ref)
 +    {
++        if (object->weak)
++        {
++            AcquireSRWLockExclusive( &object->weak->lock );
++            object->weak->object = NULL;
++            ReleaseSRWLockExclusive( &object->weak->lock );
++            IWeakReference_Release( &object->weak->IWeakReference_iface );
++        }
 +        if (object->class->destroy) object->class->destroy( object );
 +        free( object );
 +    }
@@ -7600,6 +7718,8 @@ index 0000000..62574fe
 +        object->iface[i].vtbl = class->ifaces[i].vtbl;
 +        object->iface[i].object = object;
 +    }
++    object->weak_source.vtbl = &weak_source_vtbl;
++    object->weak_source.object = object;
 +    return object;
 +}
 +
