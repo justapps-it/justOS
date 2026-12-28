@@ -37,6 +37,12 @@ Chromium) and converted to QOI with `tools/assets/qoi.py`:
 | gnucash.qoi | gnucash-icon | gnucash-common (256) |
 | digikam.qoi | digikam | digikam-data (256) |
 | bleachbit.qoi | bleachbit | bleachbit |
+| kate.qoi | kate | kate-data (256) |
+| okular.qoi | okular | kf6-breeze-icon-theme (svg) |
+| rawtherapee.qoi | rawtherapee | rawtherapee (256) |
+| pdfarranger.qoi | com.github.jeromerobert.pdfarranger | pdfarranger (256) |
+| meld.qoi | org.gnome.Meld | meld (svg) |
+| scummvm.qoi | org.scummvm.scummvm | scummvm-data (svg) |
 | calibre.qoi | calibre | calibre-gui (256) |
 | qbittorrent.qoi | qbittorrent | qbittorrent (128) |
 | transmission.qoi | transmission-common | transmission.svg |
