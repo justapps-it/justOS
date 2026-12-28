@@ -1,4 +1,5 @@
 # Why Zotero crashes as it starts and GOG Galaxy shows no window. size=80G.
+# download impname.exe cc:scripts/gui/src/impname.c
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
 # download gogsetup.exe winget:GOG.Galaxy
 # download zoterosetup.exe winget:DigitalScholar.Zotero
@@ -13,12 +14,12 @@ serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine; ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayInclude /d 'ntdll' /f"
 wait 60
-serial export SWEEP_DEBUG=trace+relay,trace+loaddll,trace+seh,trace+unwind
+serial export SWEEP_DEBUG=err+all
 serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
 until 760 zotero-opened
 wait 60
 shot zotero1
-serial ./sh -c "echo log-zotero; l=/home/zotero.log; c=$(grep -a -m1 'code=c0000005.*000000000005660C' $l | cut -d: -f1); echo child $c; grep -a -e ^$c: $l > /home/z.child; n=$(grep -a -n -m1 'code=c0000005' /home/z.child | cut -d: -f1); echo at $n; head -n $n /home/z.child | tail -n 45 | cut -c1-190; tail -n +$n /home/z.child | grep -a -e RtlVirtualUnwind -e ' rsp=' -e 'call_seh\|rip=' | head -n 25 | cut -c1-190; echo end-zotero"
+serial ./sh -c "echo log-zotero; cd /usr/lib/wine; ./wine64 /home/impname.exe 'C:\Program Files\Zotero\zotero.exe' 5660c 2>/dev/null; echo end-zotero"
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
