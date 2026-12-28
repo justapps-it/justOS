@@ -1,0 +1,23 @@
+win32u-vulkan-maintenance4
+
+A program that asks for Vulkan 1.2 and VK_KHR_maintenance4 (Blender) crashed
+when it asked what memory a buffer needs: the driver has the function with
+its KHR name alone, and win32u called the one of Vulkan 1.3.
+
+diff --git a/dlls/win32u/vulkan.c b/dlls/win32u/vulkan.c
+index 045a53a..0dad5d6 100644
+--- a/dlls/win32u/vulkan.c
++++ b/dlls/win32u/vulkan.c
+@@ -801,6 +801,12 @@ static VkResult win32u_vkCreateDevice( VkPhysicalDevice client_physical_device,
+     ALL_VK_DEVICE_FUNCS
+ #undef USE_VK_FUNC
+ 
++    /* a program of an older version of Vulkan has these with VK_KHR_maintenance4 alone */
++    if (!device->p_vkGetDeviceBufferMemoryRequirements)
++        device->p_vkGetDeviceBufferMemoryRequirements = device->p_vkGetDeviceBufferMemoryRequirementsKHR;
++    if (!device->p_vkGetDeviceImageMemoryRequirements)
++        device->p_vkGetDeviceImageMemoryRequirements = device->p_vkGetDeviceImageMemoryRequirementsKHR;
++
+     for (i = 0; i < create_info->queueCreateInfoCount; i++) init_device_queues( device, create_info->pQueueCreateInfos + i, client_device );
+ 
+     TRACE( "Created device %p, host_device %p.\n", device, device->host.device );
