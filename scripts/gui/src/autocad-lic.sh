@@ -34,11 +34,16 @@ timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
 P=$T/Autodesk_AutoCAD_Private_2027_install.log
 n=0
 until tr -d '\000' < $P 2>/dev/null | grep -aq licRegister; do
-    n=$((n + 1)); [ $n -gt 900 ] && break; sleep 2
+    n=$((n + 1)); [ $n -gt 5400 ] && break; sleep 1
+    # the installer closed (or gave up) before
+    [ $((n % 60)) = 0 ] && ! ./wine64 tasklist | grep -a -q '^Installer.exe' && break
 done
 sleep 20
 echo "== private n=$n"
 tr -d '\000' < $P | grep -a -n -i -A12 licRegister | cut -c1-600
+echo "== the last packages"
+ls -t $T/*_install.log | head -n 6
+for l in $(ls -t $T/*_install.log | head -n 3); do tail_of $l 6; done
 echo "== traces of the custom action"
 wc -l /home/cust.txt
 # the second time the action comes it runs (the first time it is only put in

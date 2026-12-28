@@ -36,8 +36,72 @@ pub struct Pipe {
     buf: IrqLock<VecDeque<u8>>,
     readers: AtomicU32,
     writers: AtomicU32,
+    /// How many times each end was opened, while anyone has it: a reader
+    /// that came first to a named pipe (fifo.rs) has not lost its writer.
+    read_opens: AtomicU32,
+    write_opens: AtomicU32,
     /// Told whenever the pipe fills, empties or loses an end.
     wq: Arc<WaitQueue>,
+}
+
+impl Pipe {
+    pub fn new() -> Arc<Pipe> {
+        Arc::new(Pipe {
+            buf: IrqLock::new(VecDeque::new()),
+            readers: AtomicU32::new(0),
+            writers: AtomicU32::new(0),
+            read_opens: AtomicU32::new(0),
+            write_opens: AtomicU32::new(0),
+            wq: Arc::default(),
+        })
+    }
+
+    /// How many times the end the caller (a writer or not) needs was
+    /// opened, and whether anyone has it.
+    pub fn meet(&self, writer: bool) -> (u32, bool) {
+        let (opens, now) = if writer { (&self.read_opens, &self.readers) } else { (&self.write_opens, &self.writers) };
+        (opens.load(Ordering::Relaxed), now.load(Ordering::Relaxed) > 0)
+    }
+
+    /// Tells who waits for the other end that it is there.
+    pub fn opened(&self) {
+        self.wq.notify_all();
+    }
+
+    /// Whether whoever wrote is gone: nothing more will come.
+    fn ended(&self) -> bool {
+        self.writers.load(Ordering::Relaxed) == 0 && self.write_opens.load(Ordering::Relaxed) > 0
+    }
+
+    fn add(&self, reads: bool, writes: bool) {
+        if reads {
+            self.readers.fetch_add(1, Ordering::Relaxed);
+            self.read_opens.fetch_add(1, Ordering::Relaxed);
+        }
+        if writes {
+            self.writers.fetch_add(1, Ordering::Relaxed);
+            self.write_opens.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn leave(&self, reads: bool, writes: bool) {
+        // A named pipe nobody has open is as new: what was left in it goes.
+        let mut buf = self.buf.lock();
+        let left = |n: &AtomicU32, mine: bool| if mine { n.fetch_sub(1, Ordering::Relaxed) - 1 } else { n.load(Ordering::Relaxed) };
+        if left(&self.readers, reads) + left(&self.writers, writes) == 0 {
+            buf.clear();
+            self.write_opens.store(0, Ordering::Relaxed);
+        }
+        drop(buf);
+        self.wq.notify_all();
+    }
+
+    fn readiness(&self, reads: bool, writes: bool) -> (bool, bool, bool) {
+        let ended = reads && self.ended();
+        let unread = writes && self.readers.load(Ordering::Relaxed) == 0;
+        let len = self.buf.lock().len();
+        (reads && (len > 0 || ended), writes && (len < PIPE_SIZE || unread), ended || unread)
+    }
 }
 
 const PIPE_SIZE: usize = 64 * 1024;
@@ -60,6 +124,8 @@ pub enum Kind {
     Console,
     PipeRead(Arc<Pipe>),
     PipeWrite(Arc<Pipe>),
+    /// A named pipe opened for both.
+    PipeBoth(Arc<Pipe>),
     Event(Arc<EventFd>),
     /// Shared memory: memfd_create, or /dev/shm.
     Memfd { shm: Arc<super::shm::Shm>, pos: IrqLock<u64> },
@@ -109,12 +175,9 @@ pub struct Desc {
 impl Desc {
     pub fn new(kind: Kind, flags: u32) -> Arc<Desc> {
         match &kind {
-            Kind::PipeRead(p) => {
-                p.readers.fetch_add(1, Ordering::Relaxed);
-            }
-            Kind::PipeWrite(p) => {
-                p.writers.fetch_add(1, Ordering::Relaxed);
-            }
+            Kind::PipeRead(p) => p.add(true, false),
+            Kind::PipeWrite(p) => p.add(false, true),
+            Kind::PipeBoth(p) => p.add(true, true),
             _ => {}
         }
         Arc::new(Desc { kind, flags: AtomicU32::new(flags) })
@@ -129,14 +192,9 @@ impl Drop for Desc {
     fn drop(&mut self) {
         super::locks::dropped(self);
         match &self.kind {
-            Kind::PipeRead(p) => {
-                p.readers.fetch_sub(1, Ordering::Relaxed);
-                p.wq.notify_all();
-            }
-            Kind::PipeWrite(p) => {
-                p.writers.fetch_sub(1, Ordering::Relaxed);
-                p.wq.notify_all();
-            }
+            Kind::PipeRead(p) => p.leave(true, false),
+            Kind::PipeWrite(p) => p.leave(false, true),
+            Kind::PipeBoth(p) => p.leave(true, true),
             Kind::Socket(s) => s.close(),
             Kind::Unix(u) => u.close(),
             // Watchers learn that a file written through it is complete.
@@ -346,7 +404,7 @@ pub fn sys_pipe2(ptr: u64, flags: u32) -> i64 {
         Ok(b) => b,
         Err(e) => return e,
     };
-    let p = Arc::new(Pipe { buf: IrqLock::new(VecDeque::new()), readers: AtomicU32::new(0), writers: AtomicU32::new(0), wq: Arc::default() });
+    let p = Pipe::new();
     let nb = flags & O_NONBLOCK;
     let cloexec = flags & O_CLOEXEC != 0;
     let r = install(Desc::new(Kind::PipeRead(p.clone()), nb), cloexec);
@@ -917,6 +975,15 @@ fn open_path(path: &Path, text: &str, flags: u32, mode: u32) -> i64 {
         }
         return install(Desc::new(Kind::Dir { path: path.clone(), names: IrqLock::new(Some(names)) }, keep), cloexec);
     }
+    if flags & O_CREAT != 0 && flags & O_EXCL != 0 && super::fifo::exists(path) {
+        return -err::EEXIST;
+    }
+    if let Some(r) = super::fifo::open(path, flags) {
+        return match r {
+            Ok(d) => install(d, cloexec),
+            Err(e) => e,
+        };
+    }
     let writable = flags & (O_WRONLY | O_RDWR) != 0;
     match fs::stat(path) {
         Ok(st) if st.kind == justfs::Kind::Dir => {
@@ -1003,7 +1070,7 @@ impl Waits {
     /// sets).
     pub fn add(&mut self, d: &Desc, depth: u32) {
         match &d.kind {
-            Kind::PipeRead(p) | Kind::PipeWrite(p) => self.queue(&p.wq),
+            Kind::PipeRead(p) | Kind::PipeWrite(p) | Kind::PipeBoth(p) => self.queue(&p.wq),
             Kind::Event(e) => self.queue(&e.wq),
             Kind::Wayland(b) => self.queue(&b.wq),
             Kind::Inotify(i) => self.queue(&i.wq),
@@ -1115,7 +1182,7 @@ pub fn read_desc(d: &Desc, buf: &mut [u8]) -> i64 {
             buf.len() as i64
         }
         Kind::Console => super::tty::read(d, buf),
-        Kind::PipeRead(p) => {
+        Kind::PipeRead(p) | Kind::PipeBoth(p) => {
             let r = wait_until(d, || !p.buf.lock().is_empty() || p.writers.load(Ordering::Relaxed) == 0);
             if let Err(e) = r {
                 return e;
@@ -1213,7 +1280,7 @@ pub fn write_desc(d: &Desc, data: &[u8]) -> i64 {
             data.len() as i64
         }
         Kind::Null | Kind::Zero | Kind::Random => data.len() as i64,
-        Kind::PipeWrite(p) => {
+        Kind::PipeWrite(p) | Kind::PipeBoth(p) => {
             let mut done = 0;
             while done < data.len() {
                 if p.readers.load(Ordering::Relaxed) == 0 {
@@ -1417,6 +1484,11 @@ fn stat_info(path: &Path, st: Result<fs::Stat, justfs::Error>) -> Result<StatInf
     if matches!(st, Err(justfs::Error::NotFound)) && super::unix::is_bound(path) {
         return Ok(StatInfo { mode: 0o140777, size: 0, time: crate::time::unix_now(), ino: 4, rdev: 0, nlink: 1 });
     }
+    if matches!(st, Err(justfs::Error::NotFound)) {
+        if let Some(s) = super::fifo::stat(path) {
+            return Ok(s);
+        }
+    }
     // A generated /proc folder (glibc's opendir checks with fstat that it
     // opened a folder).
     if matches!(st, Err(justfs::Error::NotFound)) && virtual_dir(&path.inner).is_some() {
@@ -1491,7 +1563,7 @@ pub fn stat_of_desc(d: &Desc) -> Result<StatInfo, i64> {
         Kind::Null => device(0o020666, 0x103),
         Kind::Zero => device(0o020666, 0x105),
         Kind::Random => device(0o020666, 0x109),
-        Kind::PipeRead(_) | Kind::PipeWrite(_) => simple(0o010600),
+        Kind::PipeRead(_) | Kind::PipeWrite(_) | Kind::PipeBoth(_) => simple(0o010600),
         Kind::Socket(_) | Kind::Unix(_) | Kind::Netlink(_) => simple(0o140777),
         Kind::Event(_) | Kind::Epoll(_) | Kind::Inotify(_) | Kind::Timer(_) | Kind::Signal(_) | Kind::Pid(_) | Kind::NtObject(_) => simple(0o100600),
         Kind::NtSync(_) => device(0o020666, super::ntsync::RDEV),
@@ -1655,7 +1727,7 @@ pub fn sys_faccessat(dirfd: i32, path_ptr: u64, mode: u64) -> i64 {
                 0
             }
         }
-        Ok((p, _)) if super::unix::is_bound(&p) => 0,
+        Ok((p, _)) if super::unix::is_bound(&p) || super::fifo::exists(&p) => 0,
         Ok(_) => -err::ENOENT,
         Err(e) => e,
     }
@@ -1732,6 +1804,22 @@ pub fn sys_getdents64(fd: i32, ptr: u64, cap: u64) -> i64 {
     off as i64
 }
 
+/// The place of a file about to be made, which must not be there while its
+/// folder must.
+pub fn new_name(dirfd: i32, path_ptr: u64) -> Result<Path, i64> {
+    if virtual_stat(&super::path_text_at(dirfd, path_ptr)?, false).is_some() {
+        return Err(-err::EEXIST);
+    }
+    let (p, _) = path_arg(dirfd, path_ptr)?;
+    if fs::lstat(&p).is_ok() || super::unix::is_bound(&p) || super::fifo::exists(&p) {
+        return Err(-err::EEXIST);
+    }
+    if !fs::is_dir(&p.parent()) {
+        return Err(-err::ENOENT);
+    }
+    Ok(p)
+}
+
 pub fn sys_mkdirat(dirfd: i32, path_ptr: u64, mode: u32) -> i64 {
     let text = super::path_text_at(dirfd, path_ptr).unwrap_or_default();
     if virtual_stat(&text, false).is_some() {
@@ -1764,6 +1852,7 @@ pub fn sys_fchmodat(dirfd: i32, path_ptr: u64, mode: u32, flags: u64) -> i64 {
     }
     match path_arg(dirfd, path_ptr) {
         Ok((p, _)) if flags & AT_SYMLINK_NOFOLLOW != 0 && lstat_of_path(&p).is_ok_and(|s| s.mode & 0o170000 == 0o120000) => -err::EOPNOTSUPP,
+        Ok((p, _)) if super::fifo::chmod(&p, mode) => 0,
         Ok((p, _)) => match fs::set_mode(&p, (mode & 0o7777) as u16) {
             Ok(()) => 0,
             Err(e) => -errno(user::fs_error(e)),
@@ -1796,7 +1885,7 @@ pub fn sys_unlinkat(dirfd: i32, path_ptr: u64, rmdir: bool) -> i64 {
     }
     match path_arg(dirfd, path_ptr) {
         // A local socket's name.
-        Ok((p, _)) if !rmdir && super::unix::unlink(&p) => 0,
+        Ok((p, _)) if !rmdir && (super::unix::unlink(&p) || super::fifo::unlink(&p)) => 0,
         Ok((p, _)) => {
             if let Ok(st) = fs::lstat(&p) {
                 let dir = st.kind == justfs::Kind::Dir;
@@ -1826,6 +1915,9 @@ pub fn sys_renameat(olddir: i32, old: u64, newdir: i32, new: u64) -> i64 {
         (Ok((a, _)), Ok((b, _))) => (a, b),
         (Err(e), _) | (_, Err(e)) => return e,
     };
+    if super::fifo::rename(&from, &to) {
+        return 0;
+    }
     // The same file under the same name, or a link to it: nothing to do
     // (POSIX). Under another case of its name ("a.txt" → "A.txt", the
     // volumes do not tell them apart): renamed in place, never removed
@@ -2057,7 +2149,7 @@ pub fn sys_ioctl(fd: i32, req: u64, arg: u64) -> i64 {
         FIOCLEX => 0,
         FIONREAD => {
             let n = match &d.kind {
-                Kind::PipeRead(p) => p.buf.lock().len() as u32,
+                Kind::PipeRead(p) | Kind::PipeBoth(p) => p.buf.lock().len() as u32,
                 Kind::Socket(s) => s.pending() as u32,
                 Kind::Netlink(n) => n.pending() as u32,
                 Kind::Unix(u) => u.pending() as u32,
@@ -2103,14 +2195,9 @@ pub fn readiness(d: &Desc) -> (bool, bool, bool) {
 /// Like [`readiness`], with a nesting depth cap for epoll sets.
 pub fn readiness_depth(d: &Desc, depth: u8) -> (bool, bool, bool) {
     match &d.kind {
-        Kind::PipeRead(p) => {
-            let gone = p.writers.load(Ordering::Relaxed) == 0;
-            (!p.buf.lock().is_empty() || gone, false, gone)
-        }
-        Kind::PipeWrite(p) => {
-            let gone = p.readers.load(Ordering::Relaxed) == 0;
-            (false, p.buf.lock().len() < PIPE_SIZE || gone, gone)
-        }
+        Kind::PipeRead(p) => p.readiness(true, false),
+        Kind::PipeWrite(p) => p.readiness(false, true),
+        Kind::PipeBoth(p) => p.readiness(true, true),
         Kind::Event(e) => (e.count.load(Ordering::Relaxed) > 0, true, false),
         Kind::Wayland(b) => (b.ready(), false, false),
         Kind::Socket(s) => s.readiness(),
@@ -2141,7 +2228,7 @@ pub fn readiness_depth(d: &Desc, depth: u8) -> (bool, bool, bool) {
 /// console, epoll sets), and such watches are served level-triggered.
 pub fn edges(d: &Desc, want: u32) -> Option<u64> {
     match &d.kind {
-        Kind::PipeRead(p) | Kind::PipeWrite(p) => Some(p.wq.notified()),
+        Kind::PipeRead(p) | Kind::PipeWrite(p) | Kind::PipeBoth(p) => Some(p.wq.notified()),
         Kind::Event(e) => Some(e.wq.notified()),
         Kind::Wayland(b) => Some(b.wq.notified()),
         Kind::Inotify(i) => Some(i.wq.notified()),
@@ -2168,6 +2255,7 @@ pub fn kind_name(d: &Desc) -> &'static str {
         Kind::Console => "console",
         Kind::PipeRead(_) => "pipe-r",
         Kind::PipeWrite(_) => "pipe-w",
+        Kind::PipeBoth(_) => "pipe-rw",
         Kind::Event(_) => "eventfd",
         Kind::Wayland(_) => "wayland",
         Kind::Memfd { .. } => "memfd",

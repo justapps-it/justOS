@@ -398,7 +398,7 @@ fn wait(world: &Arc<World>, arg: u64, all: bool) -> Result<i64, i64> {
         if deadline.is_some_and(|d| now >= d) {
             break -err::ETIMEDOUT;
         }
-        if let Some(e) = super::signal::interrupted_then(leave) {
+        if let Some(e) = super::signal::interrupted() {
             break e;
         }
         // Signals wake the thread too; the nap is only a safety net.

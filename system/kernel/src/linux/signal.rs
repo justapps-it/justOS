@@ -443,8 +443,8 @@ enum Check {
     Clear,
     /// A handler is to run.
     Run,
-    /// The process ends, with this code.
-    End(i64),
+    /// The process ends.
+    End,
     /// The process stops (the signal is taken).
     Stop(u32),
 }
@@ -453,7 +453,7 @@ enum Check {
 fn check() -> Check {
     loop {
         if user::kill_requested() {
-            return Check::End(-130);
+            return Check::End;
         }
         park();
         if QUEUED.load(Ordering::Relaxed) == 0 {
@@ -471,7 +471,7 @@ fn check() -> Check {
                     remove(st, i);
                     return Check::Stop(sig);
                 }
-                Action::Terminate => return Check::End(-(128 + sig as i64)),
+                Action::Terminate => return Check::End,
                 Action::Handle => return Check::Run,
             }
         })
@@ -490,22 +490,16 @@ fn end(code: i64) -> ! {
     user::terminate(code)
 }
 
-/// For blocking calls, while they wait: ends the process if it is being
-/// stopped or a signal ends it (after `before_end`), and returns the error
-/// the call should fail with when a handler is to run.
-pub fn interrupted_then(before_end: impl FnOnce()) -> Option<i64> {
+/// For blocking calls, while they wait: the error the call should stop with
+/// when a handler is to run, or the process to end. It ends as the call
+/// returns ([`deliver`]), not here: what the call holds must be let go
+/// first. A descriptor one thread was reading would stay open for ever, and
+/// who has the other end of the pipe or socket would not see it close.
+pub fn interrupted() -> Option<i64> {
     match check() {
         Check::Clear | Check::Stop(_) => None,
-        Check::Run => Some(-ERESTART),
-        Check::End(code) => {
-            before_end();
-            end(code)
-        }
+        Check::Run | Check::End => Some(-ERESTART),
     }
-}
-
-pub fn interrupted() -> Option<i64> {
-    interrupted_then(|| {})
 }
 
 /// Whether a signal (or a stop) is waiting for the calling thread, without

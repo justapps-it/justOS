@@ -324,7 +324,7 @@ fn futex_wait(addr: u64, shared: bool, val: u32, deadline: Option<u64>, bitset: 
         if deadline.is_some_and(|d| now >= d) {
             break -err::ETIMEDOUT;
         }
-        if let Some(e) = super::signal::interrupted_then(|| WAITERS.lock().retain(|x| x.tid != me)) {
+        if let Some(e) = super::signal::interrupted() {
             break e;
         }
         // Signals wake the thread too; the nap is only a safety net.
