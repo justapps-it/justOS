@@ -42,7 +42,19 @@ Chromium) and converted to QOI with `tools/assets/qoi.py`:
 | rawtherapee.qoi | rawtherapee | rawtherapee (256) |
 | pdfarranger.qoi | com.github.jeromerobert.pdfarranger | pdfarranger (256) |
 | meld.qoi | org.gnome.Meld | meld (svg) |
-| scummvm.qoi | org.scummvm.scummvm | scummvm-data (svg) |
+| scummvm.qoi | scummvm-data | org.scummvm.scummvm (svg) |
+| smplayer.qoi | smplayer | smplayer (256) |
+| kid3.qoi | kid3-qt | kid3-qt (svg) |
+| codeblocks.qoi | codeblocks-common | codeblocks (64) |
+| texstudio.qoi | texstudio | texstudio (svg) |
+| ghostwriter.qoi | ghostwriter | ghostwriter (256) |
+| sigil.qoi | sigil-data | sigil (512) |
+| homebank.qoi | homebank | homebank (256) |
+| gramps.qoi | gramps | org.gramps_project.Gramps (256) |
+| qalculate.qoi | qalculate-gtk | qalculate (256) |
+| avogadro.qoi | avogadro | org.openchemistry.Avogadro2 (256) |
+| supertuxkart.qoi | supertuxkart | supertuxkart (256) |
+| wesnoth.qoi | wesnoth-1.18-data | wesnoth-1.18-icon (256) |
 | calibre.qoi | calibre | calibre-gui (256) |
 | qbittorrent.qoi | qbittorrent | qbittorrent (128) |
 | transmission.qoi | transmission-common | transmission.svg |
