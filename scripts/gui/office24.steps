@@ -32,7 +32,7 @@ wait 60
 shot office-closed
 serial cd sys:/usr/bin
 serial ./sh -c "echo licenses; grep -a -c 'SoftwareLicensing' /home/.wine/system.reg; ls '/home/.wine/drive_c/Program Files/Microsoft Office/root/Licenses16' | grep -i O365Pro | head -n 8; cat '/home/.wine/drive_c/Program Files/Microsoft Office/root/Licenses16/'O365ProPlusR*.xrm-ms | grep -a -o 'infoStr name=.[A-Za-z]*' | sort | uniq -c"
-serial export WINEDEBUG=err+all,fixme+all,trace+slc,warn+module,warn+combase,trace+process,trace+seh
+serial export WINEDEBUG=err+all,fixme+all,trace+slc,warn+combase,trace+process,trace+seh
 serial ./sh -c "cd /usr/lib/wine; ./wine64 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE' 2>&1 | head -c 8000000000 > /home/word.log; echo word-$(echo exit)" &
 wait 90
 shot word1
@@ -40,9 +40,6 @@ wait 90
 shot word2
 wait 180
 shot word3
-key ret
-wait 60
-shot word5
 serial export WINEDEBUG=-all
 serial cd sys:/usr/lib/wine
 serial ./wine64 tasklist
@@ -63,18 +60,19 @@ wait 10
 serial ./sh -c "echo wlogs; find /home/.wine/drive_c/users -name '*.log' -size +0 -mmin -12 | while read f; do echo file-$f; tr -d '\000' < $f | grep -a -i -E 'unexpected|error|fail' | cut -c1-500 | tail -n 25; done"
 wait 20
 shot word4
-# With an account's activation (shared computer), a setting of Office's own.
+# "Accedi": Microsoft's page for the account.
+click 694 462
+wait 60
+shot signin1
+wait 60
+shot signin2
 serial cd sys:/usr/lib/wine
-serial ./wineserver -k
-wait 10
-serial ./wine64 reg add HKLM\Software\Microsoft\Office\ClickToRun\Configuration /v SharedComputerLicensing /d 1 /f
-wait 10
+serial export WINEDEBUG=-all
+serial ./wine64 reg query HKLM\Software\Microsoft\Office\ClickToRun\Configuration /v SharedComputerLicensing
+serial ./wine64 tasklist
+wait 15
 serial cd sys:/usr/bin
-serial ./sh -c "cd /usr/lib/wine; ./wine64 'C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE' > /dev/null 2>&1" &
-wait 120
-shot shared1
-wait 90
-shot shared2
-serial cd sys:/usr/lib/wine
+serial ./sh -c "echo signing; grep -a -E 'err:|Failed to find library|import_dll' /home/word.log | sed 's/^[0-9a-f]*://' | cut -c1-230 | sort | uniq -c | sort -rn | head -n 60; tail -n 60 /home/word.log | cut -c1-230"
+wait 10
 serial shutdown
 wait 30

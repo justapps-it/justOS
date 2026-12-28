@@ -1,0 +1,173 @@
+# Linux programs from Debian that also exist for Windows: which of them open
+# here (more of them than linuxapps.steps), so that the store can bring them instead of the Windows one
+# (gui/apps/linuxver.rs). size=60G.
+# Krita is not here: it asks for an X server itself, whatever Qt is told.
+serial cd sys:/usr/bin
+serial export M=ok
+serial deb get -y vlc
+serial ./sh -c "echo vlc-in-$M; ls /usr/share/applications | grep -i vlc"
+until 900 vlc-in-ok
+serial ./sh -c "echo open /usr/share/applications/vlc.desktop > /dev/justos/open"
+wait 45
+shot vlc
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial ./sh -c "printf '[Desktop Entry]\\nType=Application\\nName=VLCLog\\nExec=sh /home/vlclog.sh\\n' > /home/vlclog.desktop; printf 'WAYLAND_DEBUG=1 vlc -vv > /home/vlc.log 2>&1\\n' > /home/vlclog.sh; echo open /home/vlclog.desktop > /dev/justos/open"
+wait 40
+serial ./sh -c "wc -l /home/vlc.log; grep -v 'plugin\|looking for\|no .* module' /home/vlc.log | cut -c1-200 | tail -n 160"
+wait 5
+shot vlc2
+key meta_l-q
+wait 3
+serial deb get -y kdenlive
+serial ./sh -c "echo kdenlive-in-$M; ls /usr/share/applications | grep -i kdenlive"
+until 900 kdenlive-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.kde.kdenlive.desktop > /dev/justos/open"
+wait 45
+shot kdenlive
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y freecad
+serial ./sh -c "echo freecad-in-$M; ls /usr/share/applications | grep -i freecad"
+until 900 freecad-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.freecad.FreeCAD.desktop > /dev/justos/open"
+wait 45
+shot freecad
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y scribus
+serial ./sh -c "echo scribus-in-$M; ls /usr/share/applications | grep -i scribus"
+until 900 scribus-in-ok
+serial ./sh -c "echo open /usr/share/applications/scribus.desktop > /dev/justos/open"
+wait 45
+shot scribus
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y strawberry
+serial ./sh -c "echo strawberry-in-$M; ls /usr/share/applications | grep -i strawberry"
+until 900 strawberry-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.strawberrymusicplayer.strawberry.desktop > /dev/justos/open"
+wait 45
+shot strawberry
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y stellarium
+serial ./sh -c "echo stellarium-in-$M; ls /usr/share/applications | grep -i stellarium"
+until 900 stellarium-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.stellarium.Stellarium.desktop > /dev/justos/open"
+wait 45
+shot stellarium
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y sqlitebrowser
+serial ./sh -c "echo sqlitebrowser-in-$M; ls /usr/share/applications | grep -i sqlitebrowser"
+until 900 sqlitebrowser-in-ok
+serial ./sh -c "echo open /usr/share/applications/sqlitebrowser.desktop > /dev/justos/open"
+wait 45
+shot sqlitebrowser
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y nextcloud-desktop
+serial ./sh -c "echo nextcloud-desktop-in-$M; ls /usr/share/applications | grep -i nextcloud"
+until 900 nextcloud-desktop-in-ok
+serial ./sh -c "echo open /usr/share/applications/com.nextcloud.desktopclient.nextcloud.desktop > /dev/justos/open"
+wait 45
+shot nextcloud-desktop
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y openscad
+serial ./sh -c "echo openscad-in-$M; ls /usr/share/applications | grep -i openscad"
+until 900 openscad-in-ok
+serial ./sh -c "echo open /usr/share/applications/openscad.desktop > /dev/justos/open"
+wait 45
+shot openscad
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y lmms
+serial ./sh -c "echo lmms-in-$M; ls /usr/share/applications | grep -i lmms"
+until 900 lmms-in-ok
+serial ./sh -c "echo open /usr/share/applications/lmms.desktop > /dev/justos/open"
+wait 45
+shot lmms
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y mumble
+serial ./sh -c "echo mumble-in-$M; ls /usr/share/applications | grep -i mumble"
+until 900 mumble-in-ok
+serial ./sh -c "echo open /usr/share/applications/info.mumble.Mumble.desktop > /dev/justos/open"
+wait 45
+shot mumble
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y gnucash
+serial ./sh -c "echo gnucash-in-$M; ls /usr/share/applications | grep -i gnucash"
+until 900 gnucash-in-ok
+serial ./sh -c "echo open /usr/share/applications/gnucash.desktop > /dev/justos/open"
+wait 45
+shot gnucash
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y digikam
+serial ./sh -c "echo digikam-in-$M; ls /usr/share/applications | grep -i digikam"
+until 900 digikam-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.kde.digikam.desktop > /dev/justos/open"
+wait 45
+shot digikam
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y remmina
+serial ./sh -c "echo remmina-in-$M; ls /usr/share/applications | grep -i remmina"
+until 900 remmina-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.remmina.Remmina.desktop > /dev/justos/open"
+wait 45
+shot remmina
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y musescore3
+serial ./sh -c "echo musescore3-in-$M; ls /usr/share/applications | grep -i mscore"
+until 900 musescore3-in-ok
+serial ./sh -c "echo open /usr/share/applications/mscore3.desktop > /dev/justos/open"
+wait 45
+shot musescore3
+key meta_l-q
+wait 3
+key ret
+wait 2
+serial deb get -y bleachbit
+serial ./sh -c "echo bleachbit-in-$M; ls /usr/share/applications | grep -i bleachbit"
+until 900 bleachbit-in-ok
+serial ./sh -c "echo open /usr/share/applications/org.bleachbit.BleachBit.desktop > /dev/justos/open"
+wait 45
+shot bleachbit
+key meta_l-q
+wait 3
+key ret
+wait 2

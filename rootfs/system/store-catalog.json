@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updated": "2026-12-13",
+  "updated": "2026-12-28",
   "apps": [
     {
       "id": "libreoffice",
@@ -361,6 +361,229 @@
       "deb": "remmina",
       "desktop": "org.remmina.Remmina.desktop",
       "size": "circa 30 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "obs-studio",
+      "name": "OBS Studio",
+      "category": "Multimedia",
+      "developer": "OBS Project",
+      "license": "GPL-2.0",
+      "about": "Registra lo schermo e trasmette in diretta.",
+      "details": "OBS Studio registra lo schermo, le finestre, il microfono e la webcam, e trasmette in diretta su Twitch, YouTube e altri servizi. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#302E31",
+      "tags": [
+        "registrare",
+        "schermo",
+        "streaming",
+        "diretta",
+        "video"
+      ],
+      "deb": "obs-studio",
+      "desktop": "com.obsproject.Studio.desktop",
+      "size": "circa 200 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "shotcut",
+      "name": "Shotcut",
+      "category": "Multimedia",
+      "developer": "Meltytech",
+      "license": "GPL-3.0",
+      "about": "Monta video.",
+      "details": "Shotcut taglia e unisce video su più tracce, con filtri, transizioni e testi, ed esporta nei formati comuni. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#115C77",
+      "tags": [
+        "video",
+        "montaggio",
+        "editor",
+        "filmati"
+      ],
+      "deb": "shotcut",
+      "desktop": "org.shotcut.Shotcut.desktop",
+      "size": "circa 250 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "handbrake",
+      "name": "HandBrake",
+      "category": "Multimedia",
+      "developer": "HandBrake Team",
+      "license": "GPL-2.0",
+      "about": "Converte video.",
+      "details": "HandBrake converte i video in MP4, MKV e WebM, con preimpostazioni per telefoni, tablet e TV. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#C1272D",
+      "tags": [
+        "video",
+        "convertire",
+        "mp4",
+        "mkv"
+      ],
+      "deb": "handbrake",
+      "desktop": "fr.handbrake.ghb.desktop",
+      "size": "circa 150 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "darktable",
+      "name": "darktable",
+      "category": "Creatività",
+      "developer": "darktable project",
+      "license": "GPL-3.0",
+      "about": "Sviluppa foto RAW, come Lightroom.",
+      "details": "darktable cataloga e sviluppa le foto in formato RAW senza toccare gli originali: esposizione, colore, rumore, maschere. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#3C3C3C",
+      "tags": [
+        "foto",
+        "raw",
+        "lightroom",
+        "fotografia"
+      ],
+      "deb": "darktable",
+      "desktop": "org.darktable.darktable.desktop",
+      "size": "circa 110 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "calibre",
+      "name": "calibre",
+      "category": "Ufficio",
+      "developer": "Kovid Goyal",
+      "license": "GPL-3.0",
+      "about": "Raccoglie e converte libri elettronici.",
+      "details": "calibre tiene in ordine gli e-book, li legge, li converte tra i formati (EPUB, MOBI, PDF) e li copia sul lettore. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#45290A",
+      "tags": [
+        "ebook",
+        "libri",
+        "epub",
+        "kindle",
+        "lettura"
+      ],
+      "deb": "calibre",
+      "desktop": "calibre-gui.desktop",
+      "size": "circa 400 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "qbittorrent",
+      "name": "qBittorrent",
+      "category": "Internet",
+      "developer": "qBittorrent project",
+      "license": "GPL-2.0",
+      "about": "Scarica torrent.",
+      "details": "qBittorrent scarica e condivide torrent, con ricerca, categorie, priorità e limiti di velocità. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#2F67BA",
+      "tags": [
+        "torrent",
+        "scaricare",
+        "download",
+        "magnet"
+      ],
+      "deb": "qbittorrent",
+      "desktop": "org.qbittorrent.qBittorrent.desktop",
+      "size": "circa 100 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "transmission",
+      "name": "Transmission",
+      "category": "Internet",
+      "developer": "Transmission Project",
+      "license": "GPL-2.0",
+      "about": "Scarica torrent, senza complicazioni.",
+      "details": "Transmission è un programma per i torrent piccolo e semplice. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#B50D0D",
+      "tags": [
+        "torrent",
+        "scaricare",
+        "download",
+        "magnet"
+      ],
+      "deb": "transmission-gtk",
+      "desktop": "transmission-gtk.desktop",
+      "size": "circa 45 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "putty",
+      "name": "PuTTY",
+      "category": "Internet",
+      "developer": "Simon Tatham",
+      "license": "MIT",
+      "about": "Si collega ad altri computer con SSH.",
+      "details": "PuTTY apre un terminale su un altro computer con SSH, Telnet o la porta seriale. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#2B2B6B",
+      "tags": [
+        "ssh",
+        "telnet",
+        "seriale",
+        "terminale"
+      ],
+      "deb": "putty",
+      "desktop": "putty.desktop",
+      "size": "circa 5 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "keepassxc",
+      "name": "KeePassXC",
+      "category": "Strumenti",
+      "developer": "KeePassXC Team",
+      "license": "GPL-3.0",
+      "about": "Custodisce le password.",
+      "details": "KeePassXC tiene le password in un archivio cifrato sul computer, ne genera di sicure e apre gli archivi di KeePass (.kdbx). Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#4C9A2A",
+      "tags": [
+        "password",
+        "sicurezza",
+        "keepass",
+        "kdbx"
+      ],
+      "deb": "keepassxc",
+      "desktop": "org.keepassxc.KeePassXC.desktop",
+      "size": "circa 100 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "wireshark",
+      "name": "Wireshark",
+      "category": "Sviluppatori",
+      "developer": "Wireshark Foundation",
+      "license": "GPL-2.0",
+      "about": "Guarda che cosa passa sulla rete.",
+      "details": "Wireshark cattura e analizza il traffico di rete, protocollo per protocollo, e apre i file .pcap. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#1679A7",
+      "tags": [
+        "rete",
+        "pacchetti",
+        "pcap",
+        "analisi"
+      ],
+      "deb": "wireshark",
+      "desktop": "org.wireshark.Wireshark.desktop",
+      "size": "circa 200 MB",
+      "platform": "linux"
+    },
+    {
+      "id": "libreoffice-calc",
+      "name": "LibreOffice Calc",
+      "category": "Ufficio",
+      "developer": "The Document Foundation",
+      "license": "MPL-2.0",
+      "about": "Fogli di calcolo, anche di Excel.",
+      "details": "Il foglio di calcolo di LibreOffice: apre e salva i file di Microsoft Excel (.xlsx, .xls) e OpenDocument, con formule, grafici e tabelle pivot. Dall'archivio di Debian 13, con le firme di Debian: lo store scarica anche i pacchetti che servono e li installa con dpkg.",
+      "color": "#43A047",
+      "tags": [
+        "excel",
+        "fogli",
+        "calcolo",
+        "xlsx",
+        "ufficio"
+      ],
+      "deb": "libreoffice-calc libreoffice-gtk3 libreoffice-l10n-it",
+      "desktop": "libreoffice-calc.desktop",
+      "size": "circa 400 MB",
       "platform": "linux"
     },
     {
