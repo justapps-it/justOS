@@ -14,9 +14,26 @@ serial ./sh /home/sweep.sh gog gogsetup.exe /VERYSILENT /NORESTART
 until 760 gog-opened
 wait 60
 shot gog1
-wait 120
-shot gog2
-serial ./sh -c "echo log-gog; l=/home/gog.log; grep -a -e nhandled -e 'code=c0' -e 'code=8' -e TerminateProcess -e 'exit code' $l | cut -c1-170 | head -n 30; grep -a 'code=c0\|code=8000' -A0 $l | head -n 3 >/dev/null; ls -R '/home/.wine/drive_c/ProgramData/GOG.com/Galaxy' | grep -i -e dmp -e crash | head; echo end-gog"
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g0.log 2>&1 & sleep 100; echo run0-end"
+wait 110
+shot gogf0
+serial ./sh -c "echo log-run0; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g0.log | cut -c1-220 | head -n 8; echo end-run0"
+wait 10
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --no-sandbox'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g1.log 2>&1 & sleep 100; echo run1-end"
+wait 110
+shot gogf1
+serial ./sh -c "echo log-run1; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g1.log | cut -c1-220 | head -n 8; echo end-run1"
+wait 10
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --no-sandbox --disable-gpu'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g2.log 2>&1 & sleep 100; echo run2-end"
+wait 110
+shot gogf2
+serial ./sh -c "echo log-run2; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g2.log | cut -c1-220 | head -n 8; echo end-run2"
+wait 10
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; export WINEDEBUG=err+seh QTWEBENGINE_CHROMIUM_FLAGS='--enable-logging=stderr --no-sandbox --single-process'; ./wine64 'C:\Program Files\GOG Galaxy\GalaxyClient.exe' > /home/g3.log 2>&1 & sleep 100; echo run3-end"
+wait 110
+shot gogf3
+serial ./sh -c "echo log-run3; grep -a -e FATAL -e 'Check failed' -e 'Unhandled exc' -e ':ERROR:' /home/g3.log | cut -c1-220 | head -n 8; echo end-run3"
+wait 10
 wait 20
 serial cd sys:/usr/lib/wine
 serial ./wineserver -k
