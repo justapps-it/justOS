@@ -57,8 +57,20 @@ timeout 60 ./wine64 "$H" register --help 2>&1 | head -n 40 | cut -c1-200
 ./wine64 tasklist | tr -d '\r' | grep -a -i -e licens -e adp -e msiexec
 echo "== service"
 tr -d '\000' < $D/ProgramData/Autodesk/AdskLicensingService/Log/AdskLicensingService.log | grep -a -v 'bucket not found' | tail -n 60 | cut -c1-260
+echo "== the licensing service's errors"
+L="$D/ProgramData/Autodesk/AdskLicensingService/Log/AdskLicensingService.log"
+tr -d '\000' < "$L" | grep -a -v -e 'bucket not found' -e 'GetFeatures' |
+    grep -a -i -B2 -e '\[E\]' -e '\[W\]' -e ' 500' -e 'fail' -e 'exception' | cut -c1-280 | tail -n 80
+timeout 60 ./wine64 "$H" list 2>&1 | head -n 5 | cut -c1-300
+echo "== and what it said then"
+tr -d '\000' < "$L" | grep -a -v -e 'bucket not found' -e 'GetFeatures' | tail -n 30 | cut -c1-280
+echo "== the first action that failed, in every log"
+for f in $(ls -tr $T/*.log 2>/dev/null); do
+    n=$(tr -d '\000' < $f | grep -a -n -m1 'return value 3\|Error 1603\|error 1603' | cut -d: -f1)
+    [ -n "$n" ] && { echo "-- $f"; tr -d '\000' < $f | sed -n "$((n > 25 ? n - 25 : 1)),$((n + 3))p" | cut -c1-280; }
+done | head -n 150
 echo "== the packages"
 find $T/odis_download_dest -maxdepth 5 \( -iname '*private*' -o -iname '*.pit' \) | head -n 40
 } > $O 2>&1
-grep -a -v '^$' $O | tail -n 700
+grep -a -v '^$' $O | tail -n 800
 echo lic-$(echo done)
