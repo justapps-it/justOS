@@ -1,0 +1,54 @@
+zzz-combase-agile-reference-without-proxy
+
+RoGetAgileReference failed for an interface with no registered proxy. Windows
+marshals those of Windows Runtime objects from their metadata, so keep such an
+object and give it back to the context that made it.
+
+diff --git a/dlls/combase/roapi.c b/dlls/combase/roapi.c
+index 5c9dc79..c70e15f 100644
+--- a/dlls/combase/roapi.c
++++ b/dlls/combase/roapi.c
+@@ -249,6 +249,8 @@ struct agile_reference
+     CRITICAL_SECTION cs;
+     IUnknown *obj;
+     BOOLEAN is_agile;
++    /* no proxy for the interface: the object can only be given back where it was made */
++    BOOLEAN local;
+     IUnknown *ctx;
+     LONG ref;
+ };
+@@ -360,6 +362,15 @@ static HRESULT WINAPI agile_ref_Resolve(IAgileReference *iface, REFIID riid, voi
+     if (FAILED(hr = CoGetContextToken((ULONG_PTR *)&cur_ctx)))
+         return hr;
+ 
++    if (impl->local)
++    {
++        if (cur_ctx == impl->ctx)
++            return IUnknown_QueryInterface(impl->obj, riid, obj);
++        ERR("no proxy to take %s to another context\n", debugstr_guid(riid));
++        *obj = NULL;
++        return E_NOINTERFACE;
++    }
++
+     EnterCriticalSection(&impl->cs);
+     if (impl->option == AGILEREFERENCE_DELAYEDMARSHAL && impl->marshal_stream == NULL)
+     {
+@@ -457,7 +468,17 @@ HRESULT WINAPI RoGetAgileReference(enum AgileReferenceOptions option, REFIID rii
+     }
+     else if (option == AGILEREFERENCE_DEFAULT)
+     {
+-        if (FAILED(hr = marshal_object_in_agile_reference(impl, riid, obj)))
++        hr = marshal_object_in_agile_reference(impl, riid, obj);
++        /* Windows marshals the interfaces of a Windows Runtime object from its
++         * metadata; without that, keep the object for its own context */
++        if (hr == E_NOINTERFACE && object_has_interface(obj, &IID_IInspectable))
++        {
++            WARN("no proxy for %s, only usable where it was made\n", debugstr_guid(riid));
++            impl->local = TRUE;
++            impl->obj = obj;
++            IUnknown_AddRef(impl->obj);
++        }
++        else if (FAILED(hr))
+         {
+             free(impl);
+             return hr;
