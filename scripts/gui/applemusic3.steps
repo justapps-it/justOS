@@ -31,7 +31,7 @@ wait 180
 serial export WINEDEBUG=-all
 wait 10
 serial ./sh /home/amlog.sh
-wait 90
+until 600 == end
 shot after
 wait 20
 serial cd sys:/usr/lib/wine
