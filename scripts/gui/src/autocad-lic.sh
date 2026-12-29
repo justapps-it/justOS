@@ -13,7 +13,7 @@ keep_pit() { [ -f $D/acad.pit ] || cp "$(find $T -iname AutoCADConfig.pit 2>/dev
 
 {
 n=0
-until grep -aqs 'analytics session end' $T/installbuilder_installer_*.log; do
+until grep -aqs 'analytics session end' $T/installbuilder_installer*.log; do
     n=$((n + 1)); [ $n -gt 360 ] && break; keep_pit; sleep 20
 done
 sleep 60
@@ -36,12 +36,18 @@ timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
 P=$T/Autodesk_AutoCAD_Private_2027_install.log
 n=0
 until tr -d '\000' < $P 2>/dev/null | grep -aq licRegister; do
-    n=$((n + 1)); [ $n -gt 5400 ] && break; keep_pit; sleep 1
+    n=$((n + 1)); [ $n -gt 3000 ] && break; keep_pit; sleep 1
     # the installer closed (or gave up) before
     [ $((n % 60)) = 0 ] && ! ./wine64 tasklist | grep -a -q '^Installer.exe' && break
 done
 sleep 20
 echo "== private n=$n"
+echo "== what runs, and what was last written"
+./wine64 tasklist | tr -d '\r' | cut -c1-40
+find $T $D/ProgramData/Autodesk -name '*.log' -mmin -15 2>/dev/null | head -n 20
+ls -t $T/*_install.log | head -n 1 | while read l; do tail_of "$l" 15; done
+echo "== the last of the custom action trace"
+tail -n 40 /home/cust.txt | cut -c1-300
 tr -d '\000' < $P | grep -a -n -i -A12 licRegister | cut -c1-600
 echo "== the last packages"
 ls -t $T/*_install.log | head -n 6
