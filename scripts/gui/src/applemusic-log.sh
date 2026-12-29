@@ -8,10 +8,14 @@ echo "unhandled $u crash $(at 'code=c0000005.*AMP')"
 # the thread that reports the error, and its last C++ throws before it
 t=$(sed -n "${u:-1}p" $f | cut -d: -f1)
 head -n ${u:-1} $f | grep -a "^$t:" > /home/t.log
-x=$(grep -a -n 'dispatch_exception code=e06d7363' /home/t.log | tail -n 3 | cut -d: -f1)
-for n in $x; do
-    echo "== before the throw at $n"
-    head -n $n /home/t.log | grep -a -v -e 'seh:' | clean | tail -n 14
-    echo "== the throw"
-    sed -n "$n,$((n + 14))p" /home/t.log | grep -a -e 'info\[' -e 'code=' | clean | head -n 6
-done
+# the error information it was made with, and what led to it
+p=$(grep -a 'restricted_GetErrorDetails' /home/t.log | tail -n 1 | sed 's/.*GetErrorDetails \([0-9A-F]*\),.*/\1/')
+o=$(grep -a -n -m1 "$p" $f | cut -d: -f1)
+t2=$(sed -n "${o:-1}p" $f | cut -d: -f1)
+echo "== information $p first at $o, thread $t2"
+head -n ${o:-1} $f | grep -a "^$t2:" > /home/o.log
+grep -a -v -e 'seh:' /home/o.log | clean | tail -n 30
+echo "== the throws before it"
+grep -a -A6 'dispatch_exception code=e06d7363' /home/o.log | grep -a -e 'code=' -e 'info\[[13]' | clean | tail -n 9
+echo "== the libraries"
+for b in $(grep -a 'info\[3\]=' /home/o.log | tail -n 3 | sed 's/.*info\[3\]=//' | sort -u); do grep -a -i "loaded .* at $b" $f | head -n 1 | sed 's/.*Loaded //' | cut -c1-220; done
