@@ -800,21 +800,21 @@ Provati: `cmd` e il Blocco note a 32 bit. Un programma con licenza chiede
 l'accesso con l'account di chi lo usa, come su Windows: justOS non aggira
 nessun controllo.
 
-**AutoCAD 2027.** L'installatore web arriva molto avanti: mostra la sua
-finestra con la barra, estrae ODIS (trova le sue librerie grazie al
-`privatePath` di `Setup.exe.config`, `ntdll-privatepath.patch`),
-controlla le firme di Autodesk e avvia l'installatore vero (`Installer.exe`,
-DDA). La sua interfaccia, un'app Electron, si chiude pochi secondi dopo aver
-cominciato a disegnarsi, e l'installazione si ferma lì. Per arrivarci il
-kernel ha imparato quello che il server di Wine usa per leggere e scrivere la
-memoria dei programmi Windows (ReadProcessMemory e WriteProcessMemory, che
-la sandbox di Chromium usa per preparare i suoi processi): `ptrace`,
-`SO_PASSCRED` e `prctl(PR_SET_PTRACER)`. In più `mmap` accetta le riserve
-enormi di Chromium (1,3 TiB di indirizzi, liberati saltando le tabelle
-vuote) e `int3` arriva come eccezione di breakpoint invece che come
-protezione generale. I giornali dell'installatore sono in
-`C:\users\root\AppData\Local\Autodesk\ODIS` (`Setup.log`, `DDA.log`,
-`DDA-UI.log`).
+**AutoCAD 2027.** L'installatore web si apre, scarica e installa i
+pacchetti, ma non arriva alla fine. Registrando la licenza (l'azione
+`licRegister`) il servizio licenze di Autodesk a volte risponde «500 Internal
+Server Error», anche alla semplice richiesta `list`: l'installazione torna
+indietro con l'errore 1603. Altre volte arriva al 97% e si ferma lì. Il motivo
+di nessuna delle due cose è ancora noto, e AutoCAD non si apre. Le prove sono
+`scripts/gui/autocadlong.steps`; i giornali sono in
+`C:\users\root\AppData\Local\Autodesk\ODIS` e in
+`C:\ProgramData\Autodesk\AdskLicensingService\Log`.
+
+Per arrivare fin qui sono serviti `ntdll-privatepath.patch`
+(il `privatePath` di `Setup.exe.config`), `services-token-elevated.patch` e,
+nel kernel, quello che il server di Wine usa per leggere e scrivere la memoria
+dei programmi Windows (`ptrace`, `SO_PASSCRED`, `prctl(PR_SET_PTRACER)`), le
+riserve di memoria enormi di Chromium e `int3` come breakpoint.
 
 **Browser e programmi di messaggi.** Chromium (l'installatore di
 ungoogled-chromium) si installa e apre le sue pagine, anche con
