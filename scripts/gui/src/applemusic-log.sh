@@ -15,7 +15,11 @@ t2=$(sed -n "${o:-1}p" $f | cut -d: -f1)
 echo "== information $p first at $o, thread $t2"
 head -n ${o:-1} $f | grep -a "^$t2:" > /home/o.log
 grep -a -v -e 'seh:' /home/o.log | clean | tail -n 30
-echo "== the throws before it"
-grep -a -A6 'dispatch_exception code=e06d7363' /home/o.log | grep -a -e 'code=' -e 'info\[[13]' | clean | tail -n 9
-echo "== the libraries"
-for b in $(grep -a 'info\[3\]=' /home/o.log | tail -n 3 | sed 's/.*info\[3\]=//' | sort -u); do grep -a -i "loaded .* at $b" $f | head -n 1 | sed 's/.*Loaded //' | cut -c1-220; done
+# the two throws that led there: the library, and what was asked for before
+for n in $(grep -a -n 'dispatch_exception code=e06d7363' /home/o.log | cut -d: -f1 | tail -n 3 | head -n 2); do
+    b=$(sed -n "$n,$((n + 12))p" /home/o.log | grep -a -m1 'info\[3\]=' | sed 's/.*info\[3\]=//' | tr -d '\r')
+    echo "== throw at $n, from $b"
+    grep -a -m1 -F " at $b:" $f | sed 's/.*Loaded //' | cut -c1-220
+    head -n $n /home/o.log | grep -a -v -e 'seh:' | clean | tail -n 18
+done
+echo "== end"
