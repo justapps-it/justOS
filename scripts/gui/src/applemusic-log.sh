@@ -22,8 +22,14 @@ for n in $(grep -a -n 'dispatch_exception code=e06d7363' /home/o.log | cut -d: -
     grep -a -m1 -F " at $b:" $f | sed 's/.*Loaded //' | cut -c1-220
     head -n $n /home/o.log | grep -a -v -e 'seh:' | clean | tail -n 18
 done
-echo "== names the resource loader and the app's library gave Wine, last first"
-grep -a ':Call .*L"' /home/o.log | grep -a -v -e '\.dll' -e 'Microsoft\.' -e 'Windows\.' | sed 's/^[0-9a-f]*:Call //' | cut -c1-200 | tail -n 30
-echo "== what returned the error"
-grep -a -m4 'retval=[0-9a-f]*80073b17' $f | cut -c1-200
+echo "== what the app says for itself"
+grep -a 'warn:debugstr:' $f | sed 's/.*OutputDebugString[AW] //' | cut -c1-260 | grep -a -i -e error -e fail -e resource -e exception | uniq -c | head -n 20
+echo "== after it formats the error"
+grep -a -m1 -A14 '__stdio_common_vswprintf.*hresult_error' $f | grep -a -v -e wcslen -e Heap -e CriticalSection | cut -c1-260
+echo "== its log files"
+P=/home/.wine/drive_c/users/root/AppData/Local
+for l in $(find $P -newer /home/am2.log -type f 2>/dev/null | head -n 30); do
+    echo "$l" | cut -c30-200
+    tr -d '\000' < "$l" 2>/dev/null | grep -a -i -e 'hresult' -e '80073b17' -e 'resource' | head -n 6 | cut -c1-260
+done
 echo "== end"
