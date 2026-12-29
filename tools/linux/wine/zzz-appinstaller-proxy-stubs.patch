@@ -1,0 +1,183 @@
+zzz-appinstaller-proxy-stubs
+
+A package also names the libraries that carry calls to its interfaces from
+one thread to another (windows.activatableClass.proxyStub): they are
+registered for COM, as Windows does.
+
+diff --git a/programs/appinstaller/main.c b/programs/appinstaller/main.c
+index 1e9c767..54601af 100644
+--- a/programs/appinstaller/main.c
++++ b/programs/appinstaller/main.c
+@@ -75,6 +75,12 @@ struct class
+     WCHAR *name, *dll;
+ };
+ 
++/* An interface whose calls between threads a library of the package carries. */
++struct stub
++{
++    WCHAR *iid, *clsid, *dll;
++};
++
+ struct manifest
+ {
+     WCHAR *name, *publisher, *version, *arch, *resource;
+@@ -84,6 +90,8 @@ struct manifest
+     UINT app_count;
+     struct class *classes;
+     UINT class_count;
++    struct stub *stubs;
++    UINT stub_count;
+     struct list_of dependencies;
+     /* of a bundle: the package for this processor */
+     WCHAR *file, *file_arch;
+@@ -201,7 +209,7 @@ static void read_bundled( IXmlReader *reader, struct manifest *m )
+ static BOOL read_manifest( const BYTE *data, UINT size, struct manifest *m )
+ {
+     struct application *app = NULL;
+-    WCHAR *library = NULL, **text = NULL;
++    WCHAR *library = NULL, *stub_clsid = NULL, **text = NULL;
+     BOOL in_app = FALSE, in_server = FALSE, properties = FALSE;
+     const WCHAR *name, *value;
+     IXmlReader *reader;
+@@ -233,6 +241,15 @@ static BOOL read_manifest( const BYTE *data, UINT size, struct manifest *m )
+         {
+             if (!wcscmp( name, L"Application" )) in_app = FALSE;
+             if (!wcscmp( name, L"Properties" )) properties = FALSE;
++            if (!wcscmp( name, L"ProxyStub" ))
++            {
++                UINT i;
++                for (i = 0; i < m->stub_count; i++)
++                    if (!m->stubs[i].dll && library) m->stubs[i].dll = wcsdup( library );
++                free( library );
++                free( stub_clsid );
++                library = stub_clsid = NULL;
++            }
+             if (!wcscmp( name, L"InProcessServer" ))
+             {
+                 /* The classes that came before the library's name too. */
+@@ -304,7 +321,25 @@ static BOOL read_manifest( const BYTE *data, UINT size, struct manifest *m )
+             library = NULL;
+             in_server = TRUE;
+         }
+-        else if (in_server && !wcscmp( name, L"Path" )) text = &library;
++        else if (!wcscmp( name, L"ProxyStub" ))
++        {
++            free( library );
++            library = NULL;
++            free( stub_clsid );
++            stub_clsid = attribute( reader, L"ClassId" );
++        }
++        else if (stub_clsid && !wcscmp( name, L"Interface" ))
++        {
++            WCHAR *iid = attribute( reader, L"InterfaceId" );
++
++            if (iid)
++            {
++                m->stubs = grow( m->stubs, m->stub_count, sizeof(*m->stubs) );
++                m->stubs[m->stub_count].iid = iid;
++                m->stubs[m->stub_count++].clsid = wcsdup( stub_clsid );
++            }
++        }
++        else if ((in_server || stub_clsid) && !wcscmp( name, L"Path" )) text = &library;
+         else if (in_server && !wcscmp( name, L"ActivatableClass" ))
+         {
+             WCHAR *class = attribute( reader, L"ActivatableClassId" );
+@@ -319,6 +354,7 @@ static BOOL read_manifest( const BYTE *data, UINT size, struct manifest *m )
+     IXmlReader_Release( reader );
+     IStream_Release( stream );
+     free( library );
++    free( stub_clsid );
+     if (FAILED(hr)) WARN( "broken manifest, hr %#lx\n", hr );
+     return SUCCEEDED(hr);
+ }
+@@ -408,6 +444,8 @@ static WCHAR *get_value( HKEY root, const WCHAR *path, const WCHAR *name )
+ #define KEEP_ALIAS    'a'
+ #define KEEP_PROTOCOL 'p'
+ #define KEEP_CLASS    'c'
++#define KEEP_STUB     'b'
++#define KEEP_INTERFACE 'i'
+ 
+ static void keep( HKEY key, WCHAR kind, const WCHAR *what )
+ {
+@@ -469,6 +507,20 @@ static int uninstall( const WCHAR *full )
+                 if (starts_with( value = get_value( HKEY_LOCAL_MACHINE, path, L"DllPath" ), dir ))
+                     RegDeleteTreeW( HKEY_LOCAL_MACHINE, path );
+                 break;
++            case KEEP_STUB:
++            {
++                WCHAR *server = format( L"Software\\Classes\\CLSID\\{%s}\\InprocServer32", what );
++
++                path = format( L"Software\\Classes\\CLSID\\{%s}", what );
++                if (starts_with( value = get_value( HKEY_LOCAL_MACHINE, server, NULL ), dir ))
++                    RegDeleteTreeW( HKEY_LOCAL_MACHINE, path );
++                free( server );
++                break;
++            }
++            case KEEP_INTERFACE:
++                path = format( L"Software\\Classes\\Interface\\{%s}", what );
++                RegDeleteTreeW( HKEY_LOCAL_MACHINE, path );
++                break;
+             }
+         }
+         RegCloseKey( key );
+@@ -694,6 +746,52 @@ static HKEY create_key( const WCHAR *path )
+     return key;
+ }
+ 
++/* As the classes, but for what COM looks up to carry an interface's calls to
++ * another thread. What something else has registered stays as it is. */
++static void register_stubs( const struct manifest *m, const WCHAR *dir, HKEY kept )
++{
++    UINT i;
++
++    for (i = 0; i < m->stub_count; i++)
++    {
++        const struct stub *stub = &m->stubs[i];
++        WCHAR *path, *value;
++        HKEY key;
++        DWORD how;
++
++        if (!stub->dll || !safe_name( stub->dll ) || !safe_name( stub->clsid ) || !safe_name( stub->iid )) continue;
++
++        path = format( L"Software\\Classes\\CLSID\\{%s}\\InprocServer32", stub->clsid );
++        if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, &how ))
++        {
++            if (how == REG_CREATED_NEW_KEY)
++            {
++                value = format( L"%s\\%s", dir, stub->dll );
++                set_value( key, NULL, value );
++                set_value( key, L"ThreadingModel", L"Both" );
++                keep( kept, KEEP_STUB, stub->clsid );
++                free( value );
++            }
++            RegCloseKey( key );
++        }
++        free( path );
++
++        path = format( L"Software\\Classes\\Interface\\{%s}\\ProxyStubClsid32", stub->iid );
++        if (!RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, &how ))
++        {
++            if (how == REG_CREATED_NEW_KEY)
++            {
++                value = format( L"{%s}", stub->clsid );
++                set_value( key, NULL, value );
++                keep( kept, KEEP_INTERFACE, stub->iid );
++                free( value );
++            }
++            RegCloseKey( key );
++        }
++        free( path );
++    }
++}
++
+ static void register_application( const struct manifest *m, const struct application *app, const WCHAR *dir, HKEY kept )
+ {
+     WCHAR *exe = format( L"%s\\%s", dir, app->exe ), *name = NULL, *icon = NULL, *path;
+@@ -899,6 +997,7 @@ static int install_package( const struct zip *zip )
+         free( path );
+         free( dll );
+     }
++    register_stubs( &m, dir, kept );
+     /* who a running program is, for kernelbase */
+     set_value( key, L"PackagePublisher", m.publisher );
+     value = format( L"%s\\Applications", key_path );
