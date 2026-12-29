@@ -7,9 +7,10 @@ m=$(at 'Failed to marshal')
 u=$(at RoReportUnhandled)
 c=$(at 'code=c0000005.*AMP')
 echo "marshal $m unhandled $u crash $c"
-echo "== before the interface that does not pass"
-head -n $((${m:-1} + 8)) $f | tail -n 40 | clean
-echo "== before the error nothing handles"
-head -n ${u:-1} $f | tail -n 40 | clean
-echo "== objects"
-grep -a -h 'object .*methods in' $f | sed 's/^[0-9a-f]*://; s/.*\\//; s/object [0-9A-F]*:/object:/' | sort | uniq -c | head -n 20
+# 0x80073b17: a resource asked for by name, not there
+r=$(at '80073b17')
+echo "first 80073b17 at ${r:-none}"
+echo "== names asked for before it"
+head -n ${r:-1} $f | grep -a -E 'WindowsCreateString[A-Za-z]* \(L|originate|RoGetActivationFactory |:mrm|:resource|ResourceMap|fixme' | grep -a -v -e waylanddrv | tail -n 70 | clean
+echo "== the lines right before it"
+head -n ${r:-1} $f | grep -a -v -e winstring -e 'seh:' | tail -n 25 | clean
