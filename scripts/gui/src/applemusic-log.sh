@@ -23,13 +23,9 @@ for n in $(grep -a -n 'dispatch_exception code=e06d7363' /home/o.log | cut -d: -
     head -n $n /home/o.log | grep -a -v -e 'seh:' | clean | tail -n 18
 done
 echo "== what the app says for itself"
-grep -a 'warn:debugstr:' $f | sed 's/.*OutputDebugString[AW] //' | cut -c1-260 | grep -a -i -e error -e fail -e resource -e exception | uniq -c | head -n 20
-echo "== after it formats the error"
-grep -a -m1 -A14 '__stdio_common_vswprintf.*hresult_error' $f | grep -a -v -e wcslen -e Heap -e CriticalSection | cut -c1-260
-echo "== its log files"
-P=/home/.wine/drive_c/users/root/AppData/Local
-for l in $(find $P -newer /home/am2.log -type f 2>/dev/null | head -n 30); do
-    echo "$l" | cut -c30-200
-    tr -d '\000' < "$l" 2>/dev/null | grep -a -i -e 'hresult' -e '80073b17' -e 'resource' | head -n 6 | cut -c1-260
-done
+grep -a 'warn:debugstr:' $f | sed 's/.*OutputDebugString[AW] //; s/^"\[[^]]*\]\\t//' | cut -c1-230 | head -n 70
+e=$(at '__stdio_common_vswprintf.*hresult_error')
+t=$(sed -n "${e:-1}p" $f | cut -d: -f1)
+echo "== what thread $t does with the error it formats"
+tail -n +${e:-1} $f | grep -a "^$t:" | grep -a ':Call ' | grep -a -v -e wcslen -e Heap -e CriticalSection -e SRW -e memcpy -e memmove -e memcmp | head -n 14 | cut -c1-260
 echo "== end"
