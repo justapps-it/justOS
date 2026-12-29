@@ -1,0 +1,18 @@
+zzz-combase-trace-null-checked-string
+
+Say which string is checked for an embedded null: a resource looked up by name
+passes through here.
+
+diff --git a/dlls/combase/string.c b/dlls/combase/string.c
+index 9a14fde..5df86bc 100644
+--- a/dlls/combase/string.c
++++ b/dlls/combase/string.c
+@@ -285,7 +285,7 @@ HRESULT WINAPI WindowsStringHasEmbeddedNull(HSTRING str, BOOL *out)
+     UINT32 i;
+     struct hstring_private *priv = impl_from_HSTRING(str);
+ 
+-    TRACE("(%p, %p)\n", str, out);
++    TRACE("(%p %s, %p)\n", str, str ? debugstr_wn(priv->header.str, priv->header.length) : "", out);
+ 
+     if (out == NULL)
+         return E_INVALIDARG;
