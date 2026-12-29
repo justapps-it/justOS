@@ -18,6 +18,8 @@ serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\applemusic.msixbundle'; echo msix-$M=$?"
 # The installer also fetches the WebView2 runtime, that the program shows its pages in.
 until 1200 msix-exit=
+serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); grep -a -o '<Resource [^>]*>' $p/AppxManifest.xml | head -n 12; ls $p/*.pri"
+wait 15
 wait 5
 serial export WINEDEBUG=-all
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am1.log 2>&1; echo am1-$M=$?" &
