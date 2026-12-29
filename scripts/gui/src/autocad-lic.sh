@@ -9,10 +9,12 @@ cd /usr/lib/wine
 export WINEDEBUG=-all
 tail_of() { echo "== $1"; tr -d '\000' < "$1" | grep -a -v -i -e unpacking -e 'Env. var' | tail -n "$2" | cut -c1-260; }
 
+keep_pit() { [ -f $D/acad.pit ] || cp "$(find $T -iname AutoCADConfig.pit 2>/dev/null | head -n 1)" $D/acad.pit 2>/dev/null; }
+
 {
 n=0
 until grep -aqs 'analytics session end' $T/installbuilder_installer_*.log; do
-    n=$((n + 1)); [ $n -gt 360 ] && break; sleep 20
+    n=$((n + 1)); [ $n -gt 360 ] && break; keep_pit; sleep 20
 done
 sleep 60
 echo "== waiting n=$n"
@@ -34,7 +36,7 @@ timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
 P=$T/Autodesk_AutoCAD_Private_2027_install.log
 n=0
 until tr -d '\000' < $P 2>/dev/null | grep -aq licRegister; do
-    n=$((n + 1)); [ $n -gt 5400 ] && break; sleep 1
+    n=$((n + 1)); [ $n -gt 5400 ] && break; keep_pit; sleep 1
     # the installer closed (or gave up) before
     [ $((n % 60)) = 0 ] && ! ./wine64 tasklist | grep -a -q '^Installer.exe' && break
 done
@@ -49,6 +51,15 @@ wc -l /home/cust.txt
 grep -a -n -e 'InstHelper' /home/cust.txt | cut -c1-900 | head -n 40
 echo "-- its failures"
 grep -a -n -i -e 'licRegister' -e 'err:' -e 'exit_code' -e 'exit code' -e 'ExitProcess' -e 'e06d7363' /home/cust.txt | cut -c1-400 | head -n 150
+f=$(grep -a -n -m1 'Calling function L"licRegister"' /home/cust.txt | cut -d: -f1)
+echo "-- the action itself, from ${f:-nowhere}"
+[ -n "$f" ] && sed -n "$f,\$p" /home/cust.txt | grep -a -v -e waylanddrv -e msiobj -e 'info\[' -e 'dispatch_exception  *r' | cut -c1-700 | head -n 250
+echo "== the registration by hand"
+ls -l $D/acad.pit
+WINEDEBUG=err+all,fixme+all,trace+seh,trace+winhttp timeout 200 ./wine64 "$H" register --pk 001S1 --pv 2027.0.0.F --cf 'C:\acad.pit' --el US > /home/reg.txt 2>&1
+echo "register ended $?"
+grep -a -v -e waylanddrv -e 'info\[' -e 'dispatch_exception r' /home/reg.txt | cut -c1-300 | tail -n 90
+tr -d '\000' < $D/ProgramData/Autodesk/AdskLicensingService/Log/AdskLicensingService.log | grep -a -v -e 'bucket not found' -e ENCODED | tail -n 30 | cut -c1-300
 echo "== helper after"
 timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
 timeout 60 ./wine64 "$H" register --help 2>&1 | head -n 40 | cut -c1-200
@@ -82,19 +93,6 @@ for f in $(find $D/users/root/AppData/Local/Autodesk/ODIS $T -maxdepth 1 -iname 
     n=$(tr -d '\000' < "$f" | grep -a -c -i -e '1603' -e '\[error\]' -e '<error>')
     [ "$n" -gt 0 ] && { echo "-- $f $n"; tr -d '\000' < "$f" | grep -a -i -B3 -e '1603' -e '\[error\]' -e '<error>' | cut -c1-280 | head -n 60; }
 done
-echo "== the client's side of list"
-WINEDEBUG=trace+winhttp,trace+wininet timeout 60 ./wine64 "$H" list 2>&1 | grep -a -i -e 'http' -e 'status' -e 'request' | cut -c1-260 | tail -n 40
-echo "== the service, traced"
-./wineserver -k
-sleep 5
-WINEDEBUG=err+all,fixme+all,warn+module,trace+seh ./wine64 sc start AdskLicensingService > /home/svc.log 2>&1 &
-sleep 90
-timeout 90 ./wine64 "$H" list 2>&1 | head -n 5 | cut -c1-300
-sleep 10
-grep -a -e 'err:' -e 'fixme:' -e 'warn:module' -e 'code=c' /home/svc.log | sed 's/^[0-9a-f]*://; s/[0-9A-F]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 70
-echo "== around the C++ exceptions"
-grep -a -A6 'code=e06d7363' /home/svc.log | tail -n 60 | cut -c1-220
-tr -d '\000' < "$L" | grep -a -v 'bucket not found' | tail -n 12 | cut -c1-300
 } > $O 2>&1
 grep -a -v '^$' $O | tail -n 800
 echo lic-$(echo done)

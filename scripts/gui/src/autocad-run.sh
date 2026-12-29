@@ -8,7 +8,7 @@ cd /usr/lib/wine
 # boots the prefix
 ./wineserver -k
 ./wineserver -w
-export WINEDEBUG=-all,err+all,${ACAD_DEBUG:-trace+msi,trace+process,trace+seh}
+export WINEDEBUG=-all,err+all,${ACAD_DEBUG:-trace+msi,trace+process,trace+seh,trace+winhttp}
 ./wine64 /home/AutoCAD_setup.exe 2>&1 | awk '
     /Handling custom action|MSI_ProcessMessageVerbatim|licRegister/ && /licRegister/ { n = 60000 }
     n > 0 || /InstHelper/ {
