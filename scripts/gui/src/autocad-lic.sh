@@ -46,11 +46,9 @@ ls -t $T/*_install.log | head -n 6
 for l in $(ls -t $T/*_install.log | head -n 3); do tail_of $l 6; done
 echo "== traces of the custom action"
 wc -l /home/cust.txt
-# the second time the action comes it runs (the first time it is only put in
-# the script of the installation)
-from=$(grep -a -n 'licRegister' /home/cust.txt | grep -a -i -e 'custom action' -e PerformAction | tail -n 1 | cut -d: -f1)
-echo "from ${from:-1}"
-tail -n +${from:-1} /home/cust.txt | cut -c1-300 | head -n 420
+grep -a -n -e 'InstHelper' /home/cust.txt | cut -c1-900 | head -n 40
+echo "-- its failures"
+grep -a -n -i -e 'licRegister' -e 'err:' -e 'exit_code' -e 'exit code' -e 'ExitProcess' -e 'e06d7363' /home/cust.txt | cut -c1-400 | head -n 150
 echo "== helper after"
 timeout 60 ./wine64 "$H" list 2>&1 | head -n 20 | cut -c1-300
 timeout 60 ./wine64 "$H" register --help 2>&1 | head -n 40 | cut -c1-200
