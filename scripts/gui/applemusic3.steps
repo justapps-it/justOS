@@ -28,10 +28,9 @@ serial export WINEDEBUG=err+all,trace+winstring,trace+combase,trace+seh
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am2.log 2>&1; echo am2-$M=$?" &
 wait 180
 serial export WINEDEBUG=-all
-serial ./sh -c "f=/home/am2.log; n=$(grep -a -n -m1 'code=c0000005.*AMP' $f | cut -d: -f1); echo crash at $n; echo errors; head -n ${n:-1} $f | grep -a -E 'combase:originate|combase:RoOriginate|:err:|WindowsCreateString.*(Error|error|Cannot|cannot|Failed|failed)' | grep -a -v -E 'originate 0,|waylanddrv' | sed 's/^[0-9a-f]*://' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 70; echo players; head -n ${n:-1} $f | grep -a -o 'WindowsCreateString[A-Za-z]* (L.[^,]*[Pp]layer[^,]*' | sed 's/.*(L//' | uniq -c | tail -n 60"
 wait 10
 serial ./sh -c "f=/home/am2.log; k() { grep -a -n -m1 \"$1\" $f | cut -d: -f1; }; clean() { grep -a -v waylanddrv | sed 's/^[0-9a-f]*:trace://' | cut -c1-190; }; m=$(k 'Failed to marshal'); u=$(k RoReportUnhandled); c=$(k 'code=c0000005.*AMP'); echo marshal $m unhandled $u crash $c; head -n $((${m:-1} + 8)) $f | tail -n 34 | clean; echo ----; head -n ${u:-1} $f | tail -n 45 | clean; echo objects; grep -a -h -A1 'object .*methods in' $f | sed 's/^[0-9a-f]*://' | cut -c1-190 | sort | uniq -c | head -n 20"
-wait 10
+wait 90
 shot after
 wait 20
 serial cd sys:/usr/lib/wine
