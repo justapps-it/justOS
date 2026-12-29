@@ -1,0 +1,46 @@
+# Its licensing service alone (autocad-svc.sh), which is installed first.
+# download lic.sh repo:scripts/gui/src/autocad-svc.sh
+# download run.sh repo:scripts/gui/src/autocad-run.sh
+# Why AutoCAD 2027's installer rolls back: autocad.steps up to the package
+# that registers the licence, with lic.sh watching. AutoCAD 2027's web installer (the file /home/AutoCAD_setup.exe, which
+# gui-test.yml takes from the private test data) under Wine. Runs after
+# setup.steps. Chromium's and Wine's errors go to the serial log.
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial ./wine64 reg query "HKLM\System\CurrentControlSet\Control" /v ServicesPipeTimeout
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+# What Wine says of the custom action that fails, and nothing of the rest.
+serial cd sys:/usr/bin
+serial export ACAD_DEBUG=warn+msi
+serial ./sh /home/run.sh &
+wait 360
+shot ui0
+wait 120
+shot ui1
+serial cd sys:/usr/lib/wine
+# First page: "This installation includes the following update" -> Next
+# (the window is 720x560 at 442,100: Next sits at its bottom right).
+click 1086 606
+wait 30
+shot ui2
+wait 60
+shot ui3
+# Second page: "Choose where to install" (C:\Program Files\Autodesk) -> Install.
+# The installer then downloads and installs the product (about 50 minutes
+# on the runner's VM): a shot every 10 minutes, the free space of C: in the
+# serial log, and at the end whether acad.exe is there.
+click 1086 606
+wait 60
+shot inst0
+serial cd sys:/usr/bin
+serial ./sh /home/lic.sh &
+until 5400 svc-done
+shot end
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 20
