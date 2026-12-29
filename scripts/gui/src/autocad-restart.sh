@@ -25,17 +25,32 @@ sleep 15
 sleep 30
 echo "restart done, list after: $(list)"
 # the end: acad.exe there and nothing written for ten minutes, or a package
-# that went back
+# that went back, or two hours and a half; every ten minutes, where it is
+L="$D/users/root/AppData/Local/Autodesk/ODIS"
+text() { tr -d '\000' < "$1"; }
+state() {
+    echo "== state at $n: acad $([ -f "$A" ] && echo yes || echo no)"
+    f=$(ls -t $T/*.log "$L"/*.log 2>/dev/null | head -n 2)
+    echo "$f" | while read l; do echo "-- $l"; text "$l" | tail -n 3 | cut -c1-220; done
+    ./wine64 tasklist 2>/dev/null | grep -a -i -e msiexec -e adsk -e install -e adp | cut -c1-60
+}
 n=0
-while [ $n -lt 480 ]; do
+while [ $n -lt 300 ]; do
     n=$((n + 1))
     sleep 30
+    [ $((n % 20)) = 0 ] && state
     [ -f "$A" ] && [ -z "$(find $T -name '*_install.log' -mmin -10)" ] && break
-    tr -d '\000' < $T/Autodesk_AutoCAD_Private_2027_install.log 2>/dev/null |
+    text $T/Autodesk_AutoCAD_Private_2027_install.log 2>/dev/null |
         grep -a -q -i 'returned 1603\|Uninstall.*is successful' && break
 done
-sleep 120
-echo "end n=$n acad $([ -f "$A" ] && echo yes || echo no), list: $(list)"
-tr -d '\000' < $T/Autodesk_AutoCAD_Private_2027_install.log 2>/dev/null | grep -a -i -e licRegister -e 'returned 1603' | tail -n 6 | cut -c1-200
-ls -t $T/*_install.log | head -n 4 | while read l; do echo "== $l"; tr -d '\000' < "$l" | tail -n 3 | cut -c1-200; done
+sleep 60
+state
+echo "list: $(list)"
+echo "== licRegister"
+text $T/Autodesk_AutoCAD_Private_2027_install.log | grep -a -i -e licRegister -e 'returned 1603' -e 'MainEngineThread' | tail -n 8 | cut -c1-220
+echo "== the installer's own errors"
+for f in "$L"/*.log; do
+    echo "-- $f"
+    text "$f" | grep -a -i -e '1603' -e '\[error\]' -e '<error>' -e 'rollback' -e 'roll back' | tail -n 15 | cut -c1-260
+done
 echo restart-$(echo over)

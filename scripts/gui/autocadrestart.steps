@@ -41,9 +41,9 @@ serial cd sys:/usr/bin
 serial ./sh /home/lic.sh &
 until 2400 restart-done
 shot mid1
-until 1800 restart-over
+until 5400 restart-over
 shot mid2
-until 9000 restart-over
+until 5400 restart-over
 shot lic
 wait 60
 shot end1
