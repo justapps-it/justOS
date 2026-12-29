@@ -3,6 +3,7 @@
 # Apple Music, which only the Microsoft Store has: a package (.msixbundle) of
 # an ordinary program. It is installed as with a double click, then opened.
 # download applemusic.msixbundle store:9PFHDD62MXS1
+# download amlog.sh repo:scripts/gui/src/applemusic-log.sh
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -29,7 +30,7 @@ serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'
 wait 180
 serial export WINEDEBUG=-all
 wait 10
-serial ./sh -c "f=/home/am2.log; k() { grep -a -n -m1 \"$1\" $f | cut -d: -f1; }; clean() { grep -a -v waylanddrv | sed 's/^[0-9a-f]*:trace://' | cut -c1-190; }; m=$(k 'Failed to marshal'); u=$(k RoReportUnhandled); c=$(k 'code=c0000005.*AMP'); echo marshal $m unhandled $u crash $c; head -n $((${m:-1} + 8)) $f | tail -n 34 | clean; echo ----; head -n ${u:-1} $f | tail -n 45 | clean; echo objects; grep -a -h -A1 'object .*methods in' $f | sed 's/^[0-9a-f]*://' | cut -c1-190 | sort | uniq -c | head -n 20"
+serial ./sh /home/amlog.sh
 wait 90
 shot after
 wait 20
