@@ -22,4 +22,8 @@ for n in $(grep -a -n 'dispatch_exception code=e06d7363' /home/o.log | cut -d: -
     grep -a -m1 -F " at $b:" $f | sed 's/.*Loaded //' | cut -c1-220
     head -n $n /home/o.log | grep -a -v -e 'seh:' | clean | tail -n 18
 done
+echo "== names the resource loader and the app's library gave Wine, last first"
+grep -a ':Call .*L"' /home/o.log | grep -a -v -e '\.dll' -e 'Microsoft\.' -e 'Windows\.' | sed 's/^[0-9a-f]*:Call //' | cut -c1-200 | tail -n 30
+echo "== what returned the error"
+grep -a -m4 'retval=[0-9a-f]*80073b17' $f | cut -c1-200
 echo "== end"
