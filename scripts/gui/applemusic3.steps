@@ -25,7 +25,7 @@ wait 120
 # its licence agreement
 click 960 599
 wait 60
-serial export WINEDEBUG=err+all,trace+winstring,trace+combase,trace+seh
+serial export WINEDEBUG=err+all,trace+winstring,trace+combase,trace+seh,trace+loaddll
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am2.log 2>&1; echo am2-$M=$?" &
 wait 180
 serial export WINEDEBUG=-all
