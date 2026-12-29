@@ -28,7 +28,7 @@ serial export WINEDEBUG=err+all,trace+winstring,trace+combase,trace+seh
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am2.log 2>&1; echo am2-$M=$?" &
 wait 180
 serial export WINEDEBUG=-all
-serial ./sh -c "n=$(grep -a -n -m1 'code=c0000005.*AMP' /home/am2.log | cut -d: -f1); echo crash at $n; head -n ${n:-1} /home/am2.log | grep -a -E ':winstring:|:combase:|code=' | sed 's/^\([0-9a-f]*\):trace:/\1 /; s/ 0x[0-9a-fA-F]*)/)/' | cut -c1-200 | tail -n 420"
+serial ./sh -c "f=/home/am2.log; n=$(grep -a -n -m1 'code=c0000005.*AMP' $f | cut -d: -f1); echo crash at $n; echo errors; head -n ${n:-1} $f | grep -a -E 'combase:originate|combase:RoOriginate|:err:|WindowsCreateString.*(Error|error|Cannot|cannot|Failed|failed)' | grep -a -v -E 'originate 0,|waylanddrv' | sed 's/^[0-9a-f]*://' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 70; echo players; head -n ${n:-1} $f | grep -a -o 'WindowsCreateString[A-Za-z]* (L.[^,]*[Pp]layer[^,]*' | sed 's/.*(L//' | uniq -c | tail -n 60"
 wait 20
 serial cd sys:/usr/lib/wine
 serial shutdown
