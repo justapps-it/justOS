@@ -63,7 +63,7 @@ shot acad2
 wait 240
 shot acad3
 serial export WINEDEBUG=-all
-serial ./sh -c "echo missing; grep -a -E 'import_dll|Failed to find library|unimplemented|could not load|entry point|err:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-230 | sort | uniq -c | sort -rn | head -n 80; echo faults; grep -a -E 'dispatch_exception code|unhandled|FailFast' /home/acad.log | grep -v 406d1388 | cut -c1-200 | tail -n 30; echo stubs; grep -a 'fixme:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 80; cd /usr/lib/wine; ./wine64 tasklist"
+serial ./sh -c "echo missing; grep -a -E 'import_dll|Failed to find library|unimplemented|could not load|entry point|err:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-230 | sort | uniq -c | sort -rn | head -n 80; echo emfile; grep -a -B6 -m2 'Too many open' /home/acad.log | cut -c1-200; echo edge; grep -a -B14 -m1 'msedge_elf' /home/acad.log | cut -c1-200; echo faults; grep -a -E 'dispatch_exception code|unhandled|FailFast' /home/acad.log | grep -v 406d1388 | cut -c1-200 | tail -n 30; echo stubs; grep -a 'fixme:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 80; cd /usr/lib/wine; ./wine64 tasklist"
 wait 30
 shot acad4
 serial cd sys:/usr/lib/wine
