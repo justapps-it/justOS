@@ -1,0 +1,96 @@
+zzz-mshtml-browser-emulation
+
+mshtml reads the FEATURE_BROWSER_EMULATION feature control for the
+document mode. Without it a page in an embedded browser is in IE7 mode,
+where the script of Adobe Creative Cloud's installer is a syntax error
+and its window never shows.
+
+diff --git a/dlls/mshtml/mutation.c b/dlls/mshtml/mutation.c
+index b330bf3..31af78e 100644
+--- a/dlls/mshtml/mutation.c
++++ b/dlls/mshtml/mutation.c
+@@ -67,6 +67,49 @@ static BOOL is_iexplore(void)
+     return ret;
+ }
+ 
++/* The document mode a program asked for with the FEATURE_BROWSER_EMULATION
++ * feature control, COMPAT_MODE_INVALID when it asked for none. Installers
++ * whose window is a web page (Adobe's Creative Cloud) set it, and their
++ * scripts do not run in the old default mode. force says the mode also holds
++ * for a page without a doctype. */
++static compat_mode_t browser_emulation_mode(BOOL *force)
++{
++    static const WCHAR keyW[] = L"Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\"
++                                "FEATURE_BROWSER_EMULATION";
++    const WCHAR *p, *name = NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer;
++    HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
++    DWORD value = 0, size, i;
++    BOOL found = FALSE;
++    HKEY key;
++
++    *force = FALSE;
++    if((p = wcsrchr(name, '/'))) name = p + 1;
++    if((p = wcsrchr(name, '\\'))) name = p + 1;
++
++    for(i = 0; i < ARRAY_SIZE(roots) && !found; i++) {
++        if(RegOpenKeyExW(roots[i], keyW, 0, KEY_QUERY_VALUE, &key))
++            continue;
++        size = sizeof(value);
++        found = !RegGetValueW(key, NULL, name, RRF_RT_REG_DWORD, NULL, &value, &size);
++        if(!found) {
++            size = sizeof(value);
++            found = !RegGetValueW(key, NULL, L"*", RRF_RT_REG_DWORD, NULL, &value, &size);
++        }
++        RegCloseKey(key);
++    }
++    if(!found)
++        return COMPAT_MODE_INVALID;
++
++    *force = value == 8888 || value == 9999 || value == 10001 || value == 11001;
++    if(value >= 11000)
++        return COMPAT_MODE_IE11;
++    if(value >= 10000)
++        return COMPAT_MODE_IE10;
++    if(value >= 9000)
++        return COMPAT_MODE_IE9;
++    return value >= 8000 ? COMPAT_MODE_IE8 : COMPAT_MODE_IE7;
++}
++
+ static PRUnichar *handle_insert_comment(HTMLDocumentNode *doc, const PRUnichar *comment)
+ {
+     unsigned majorv = 0, minorv = 0, compat_version;
+@@ -936,7 +979,8 @@ static void NSAPI nsDocumentObserver_BindToDocument(nsIDocumentObserver *iface,
+ 
+         nsres = nsIContent_QueryInterface(aContent, &IID_nsIDOMDocumentType, (void**)&nsdoctype);
+         if(NS_SUCCEEDED(nsres)) {
+-            compat_mode_t mode = COMPAT_MODE_IE7;
++            compat_mode_t mode = COMPAT_MODE_IE7, emulation;
++            BOOL force;
+ 
+             TRACE("doctype node\n");
+ 
+@@ -957,6 +1001,9 @@ static void NSAPI nsDocumentObserver_BindToDocument(nsIDocumentObserver *iface,
+                     mode = COMPAT_MODE_IE11;
+             }
+ 
++            if((emulation = browser_emulation_mode(&force)) != COMPAT_MODE_INVALID)
++                mode = emulation;
++
+             set_document_mode(This, mode, FALSE, FALSE);
+             nsIDOMDocumentType_Release(nsdoctype);
+         }
+@@ -966,6 +1013,14 @@ static void NSAPI nsDocumentObserver_BindToDocument(nsIDocumentObserver *iface,
+     if(NS_FAILED(nsres))
+         return;
+ 
++    if(This->document_mode == COMPAT_MODE_QUIRKS) {
++        BOOL force;
++        compat_mode_t emulation = browser_emulation_mode(&force);
++
++        if(force)
++            set_document_mode(This, emulation, FALSE, FALSE);
++    }
++
+     check_event_attr(This, nselem);
+     nsIDOMElement_Release(nselem);
+ 
