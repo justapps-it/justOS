@@ -16,7 +16,7 @@ until 900 capcut-opened
 wait 180
 shot capcut1_full
 # "Continue to use"
-click 392 633
+click 392 368
 wait 180
 shot capcut2_full
 serial cd sys:/usr/lib/wine
