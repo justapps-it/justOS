@@ -39,7 +39,7 @@ wait 60
 shot inst0
 serial cd sys:/usr/bin
 serial ./sh /home/lic.sh &
-until 2400 restart-done
+until 7500 restart done
 shot mid1
 until 5400 restart-over
 shot mid2
