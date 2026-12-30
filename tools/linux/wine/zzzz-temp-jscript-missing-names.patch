@@ -3,10 +3,10 @@ zzzz-temp-jscript-missing-names
 Temporary: says which members scripts did not find.
 
 diff --git a/dlls/jscript/engine.c b/dlls/jscript/engine.c
-index c41c42f..db0af0a 100644
+index c41c42f..2ff9c53 100644
 --- a/dlls/jscript/engine.c
 +++ b/dlls/jscript/engine.c
-@@ -1439,6 +1439,7 @@ static HRESULT interp_array(script_ctx_t *ctx)
+@@ -1468,6 +1468,7 @@ static HRESULT interp_member(script_ctx_t *ctx)
      if(SUCCEEDED(hres)) {
          hres = disp_propget(ctx, obj, id, &v);
      }else if(hres == DISP_E_UNKNOWNNAME) {
