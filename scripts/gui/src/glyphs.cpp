@@ -67,7 +67,8 @@ static void textout(HFONT font, wchar_t c, int quality)
     DeleteDC(dc);
 }
 
-static void dwrite(IDWriteFactory *factory, IDWriteFontFace *face, float em, wchar_t c, DWRITE_RENDERING_MODE mode)
+static void dwrite(IDWriteFactory *factory, IDWriteFontFace *face, float em, wchar_t c, DWRITE_RENDERING_MODE mode,
+                   const DWRITE_MATRIX *matrix = 0)
 {
     UINT32 cp = c;
     UINT16 index = 0;
@@ -76,7 +77,7 @@ static void dwrite(IDWriteFactory *factory, IDWriteFontFace *face, float em, wch
     face->GetGlyphIndices(&cp, 1, &index);
     DWRITE_GLYPH_RUN run = {face, em, 1, &index, &advance, &off, FALSE, 0};
     IDWriteGlyphRunAnalysis *a = 0;
-    HRESULT hr = factory->CreateGlyphRunAnalysis(&run, 1.0f, 0, mode, DWRITE_MEASURING_MODE_NATURAL, 0.0f, 0.0f, &a);
+    HRESULT hr = factory->CreateGlyphRunAnalysis(&run, 1.0f, matrix, mode, DWRITE_MEASURING_MODE_NATURAL, 0.0f, 0.0f, &a);
     if (FAILED(hr)) { printf("dwrite mode %d: %08lx\n", mode, hr); return; }
     for (int type = 0; type < 2; type++) {
         RECT r = {0, 0, 0, 0};
@@ -117,6 +118,11 @@ int main(void)
             if (SUCCEEDED(hr)) {
                 dwrite(factory, face, 13.0f, *c, DWRITE_RENDERING_MODE_ALIASED);
                 dwrite(factory, face, 13.0f, *c, DWRITE_RENDERING_MODE_NATURAL);
+                /* As cairo asks, so GTK programs: one em under a matrix of the
+                 * size. It must look like the line above. */
+                static const DWRITE_MATRIX scaled = {13.0f, 0.0f, 0.0f, 13.0f, 0.0f, 0.0f};
+                printf("as cairo:\n");
+                dwrite(factory, face, 1.0f, *c, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, &scaled);
             }
             fflush(stdout);
         }
