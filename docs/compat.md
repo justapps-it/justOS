@@ -1096,6 +1096,16 @@ che il programma propone. La prova è `scripts/gui/src/pickers-winrt.c`.
 lingue scritte nell'`AppxManifest.xml` del programma (`zz-z-manifest-languages`):
 Apple Music le chiede dopo la licenza, e senza risposta si chiudeva.
 
+**Ponti tra le parti di un pacchetto.** Un `AppxManifest.xml` può dire quale
+libreria fa passare le sue interfacce da un thread all'altro (`ProxyStub`):
+l'installazione ora le registra (`zzz-appinstaller-proxy-stubs`). E
+`RoGetAgileReference` non fallisce più su un oggetto WinRT senza proxy: lo
+ridà al contesto che l'ha creato (`zzz-combase-agile-reference-without-proxy`;
+Windows li passa dai metadati, Wine no). Apple Music però si chiude ancora
+dopo «Agree»: legge un puntatore nullo nel proprio codice (`AMP.UI.Views.dll`),
+dopo un errore «risorsa non trovata» (`0x80073b17`) di cui non sappiamo ancora
+il nome.
+
 **Immagini dei programmi WinRT.** `Windows.Graphics.Imaging`
 (`BitmapDecoder`, `BitmapEncoder`, `BitmapTransform`, `SoftwareBitmap`) è in
 `zz-z-w-imaging`, sopra i formati di `windowscodecs`: PNG, JPEG, BMP, TIFF e
