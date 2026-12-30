@@ -1,0 +1,60 @@
+# Again, waiting longer and opening the program itself: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download discordsetup.exe winget:Discord.Discord
+# download capcutsetup.exe winget:ByteDance.CapCut
+# download faststonesetup.exe winget:FastStone.Viewer
+# download pdfxchangesetup.msi winget:TrackerSoftware.PDF-XChangeEditor
+# download stellariumsetup.exe winget:Stellarium.Stellarium
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh discord discordsetup.exe 
+until 900 discord-opened
+wait 120
+shot discord1
+wait 240
+shot discord2
+serial ./sh -c "grep -v 'fixme:' /home/discord.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh capcut capcutsetup.exe /S
+until 900 capcut-opened
+wait 120
+shot capcut1
+wait 240
+shot capcut2
+serial ./sh -c "grep -v 'fixme:' /home/capcut.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh faststone faststonesetup.exe /S
+until 900 faststone-opened
+wait 60
+shot faststone1
+wait 60
+shot faststone2
+serial ./sh -c "grep -v 'fixme:' /home/faststone.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh pdfxchange pdfxchangesetup.msi 
+until 900 pdfxchange-opened
+wait 60
+shot pdfxchange1
+wait 60
+shot pdfxchange2
+serial ./sh -c "grep -v 'fixme:' /home/pdfxchange.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh stellarium stellariumsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 stellarium-opened
+wait 60
+shot stellarium1
+wait 60
+shot stellarium2
+serial ./sh -c "grep -v 'fixme:' /home/stellarium.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
