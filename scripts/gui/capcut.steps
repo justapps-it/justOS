@@ -19,6 +19,14 @@ shot capcut1_full
 click 800 508
 wait 180
 shot capcut2_full
+serial ./sh -c "cd /usr/lib/wine; ./wine64 tasklist | grep -i 'capcut\|ve\|JY' | cut -c1-100; echo cclog; grep -v 'fixme:' /home/capcut.log | grep -i 'err:\|unhandled\|page fault\|unimplemented' | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 20
+# Once more: the warning is for the first start.
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 5; ./wine64 start /unix '/home/.wine/drive_c/users/root/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/CapCut/CapCut.lnk' > /home/capcut2.log 2>&1" &
+wait 240
+shot capcut3_full
+serial ./sh -c "echo cclog2; grep -v 'fixme:' /home/capcut2.log | grep -i 'err:\|unhandled\|page fault\|unimplemented' | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 20
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
