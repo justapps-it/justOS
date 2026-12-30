@@ -1,0 +1,58 @@
+# Programs that sweep2 and sweep10 did not really try: Blender (its download
+# failed), PrusaSlicer (Inno Setup asks a language), Canva (no window: which
+# class is missing) and Zotero started a second time.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download blendersetup.msi winget:BlenderFoundation.Blender
+# download prusasetup.exe winget:Prusa3D.PrusaSlicer
+# download canvasetup.exe winget:Canva.Canva
+# download zoterosetup.exe winget:DigitalScholar.Zotero
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh blender blendersetup.msi 
+until 900 blender-opened
+wait 60
+shot blender1
+wait 90
+shot blender2
+serial ./sh -c "grep -v 'fixme:' /home/blender.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh prusa prusasetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 prusa-opened
+wait 60
+shot prusa1
+wait 90
+shot prusa2
+serial ./sh -c "grep -v 'fixme:' /home/prusa.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh canva canvasetup.exe /S
+until 900 canva-opened
+wait 60
+shot canva1
+wait 90
+shot canva2
+serial ./sh -c "grep -a -B2 'not registered' /home/canva.log | head -n 12 | cut -c1-200; cd /usr/lib/wine; ./wine64 tasklist | grep -a -i canva"
+wait 30
+serial ./sh -c "grep -v 'fixme:' /home/canva.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
+until 900 zotero-opened
+wait 60
+shot zotero1
+wait 90
+shot zotero2
+serial ./sh -c "grep -v 'fixme:' /home/zotero.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 25"
+wait 5
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; sleep 3; ./wine64 start /unix '/home/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Zotero.lnk' > /home/zotero3.log 2>&1; echo zotero-$(echo again)"
+until 300 zotero-again
+wait 90
+shot zotero3
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
