@@ -814,7 +814,9 @@ serviti anche:
 - `zzz-wineinf-vcruntime-version`: Wine diceva di avere già l'ultimo runtime di
   Visual C++, l'installatore non lanciava quello di Microsoft e mancava MFC
   (`mfc140u.dll`), che Wine non ha;
-- `zzz-msvcp-get-new-handler`.
+- `zzz-msvcp-get-new-handler`;
+- nel kernel, 524288 file aperti per processo (il limite di Linux): AutoCAD
+  supera i 65536 nel server di Wine.
 
 Per arrivare fin qui sono serviti `ntdll-privatepath.patch`
 (il `privatePath` di `Setup.exe.config`), `services-token-elevated.patch` e,
@@ -1184,9 +1186,14 @@ non blocca più l'apertura degli altri programmi (`services-start-others`).
 **Ancora aperti.** GOG Galaxy arriva a creare la finestra di accesso, poi il
 Chromium di Qt WebEngine non riesce a disegnarla
 (`skia_output_surface_impl.cc`) e il programma si chiude; provate senza
-successo le impostazioni di disegno di Qt. Zotero al primo avvio cade (chiama
-`GetModuleHandleW` prima di averne l'indirizzo, dal gancio con cui carica le
-DLL) e al secondo si apre.
+successo le impostazioni di disegno di Qt.
+
+**Il primo avvio di Zotero.** Zotero (come i programmi di Mozilla) aggancia il
+caricamento delle DLL e dal gancio chiama `kernel32`. Wine mappava
+`kernel32.dll` e poi `kernelbase.dll`, da cui `kernel32` importa: il gancio
+scattava in mezzo e la chiamata andava a un indirizzo non ancora scritto. Ora
+`kernelbase` si carica per prima (`zzz-ntdll-kernelbase-first`,
+`scripts/gui/zotero.steps`).
 
 **Un wineserver solo.** I programmi aperti dalla scrivania girano come utente
 (uid 1000), quelli del terminale, gli installatori `.msi` e la preparazione
