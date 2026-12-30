@@ -19,7 +19,9 @@ echo '== the script line that fails first'
 ch=$(grep -a -A2 -m1 'to_object object expected' /home/cc.log | grep -a -o 'line 30 char [0-9]*' | head -n 1 | awk '{print $4}')
 for f in $(grep -r -l '_hoverShowDelay' /home/.wine/drive_c /home/ccsetup.exe 2>/dev/null | head -n 3); do
     echo "$f ${ch:-88569}"
-    sed -n 30p "$f" | cut -c$((${ch:-88569} - 250))-$((${ch:-88569} + 250))
+    # jscript counts "char" from the start of the file, not of the line.
+    head -c $((${ch:-88569} + 250)) "$f" | tail -c 500
+    echo
 done
 echo '== what it asked of Internet Explorer'
 for hive in HKCU HKLM; do
