@@ -1,0 +1,22 @@
+# The broken text of GTK programs: what RawTherapee draws it with. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download gtk.sh repo:scripts/gui/src/gtktext.sh
+# download rawtherapeesetup.exe winget:RawTherapee.RawTherapee
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh rawtherapee rawtherapeesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 rawtherapee-opened
+serial cd sys:/usr/bin
+serial ./sh /home/gtk.sh
+until 600 gtktext-done
+shot gtk_full
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
