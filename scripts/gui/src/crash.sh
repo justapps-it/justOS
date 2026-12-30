@@ -4,7 +4,7 @@
 cd /usr/lib/wine || exit 1
 ./wineserver -k
 sleep 3
-WINEDEBUG=err+all,+seh,+loaddll ./wine64 "$1" > /home/crash.log 2>&1 &
+WINEDEBUG=err+all,+seh,+loaddll,+combase,+ole,+module ./wine64 "$1" > /home/crash.log 2>&1 &
 sleep 200
 n=$(grep -a -n -m1 'start_debugger' /home/crash.log | cut -d: -f1)
 echo "debugger asked at line ${n:-never} of $(wc -l < /home/crash.log)"
@@ -19,7 +19,7 @@ m=$(grep -a -n 'dispatch_exception code=c0000005' /home/crash.head | tail -n 1 |
 if [ -n "$m" ]; then
     tid=$(sed -n "${m}p" /home/crash.head | cut -d: -f1)
     echo "== what thread $tid said before"
-    head -n "$m" /home/crash.head | grep -a "^$tid:" | grep -a -v 'loaddll\|:seh:\|RtlReleaseSRW' | tail -n 30 | cut -c1-200
+    head -n "$m" /home/crash.head | grep -a "^$tid:" | grep -a -v 'loaddll\|:seh:\|RtlReleaseSRW' | tail -n 45 | cut -c1-200
     echo "== the exception"
     sed -n "$m,$((m + 12))p" /home/crash.head | cut -c1-200
 fi
