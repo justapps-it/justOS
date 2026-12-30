@@ -2,8 +2,7 @@ zzz-dwrite-bitmap-cache-mode
 
 dwrite kept one cached bitmap a glyph and size, whether it was drawn
 aliased (a bit a pixel) or antialiased, and read the one back with the
-rows of the other. GTK programs (Inkscape, darktable, RawTherapee) measure
-aliased and then draw: their letters lost strokes.
+rows of the other.
 
 diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
 index 114faf2..8bcfc78 100644
