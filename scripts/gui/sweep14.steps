@@ -1,0 +1,60 @@
+# Music, video and photos: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download kodisetup.exe winget:XBMCFoundation.Kodi
+# download stremiosetup.exe winget:Stremio.Stremio
+# download reapersetup.exe winget:Cockos.REAPER
+# download lmmssetup.exe winget:LMMS.LMMS
+# download darktablesetup.exe winget:darktable.darktable
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh kodi kodisetup.exe /S
+until 900 kodi-opened
+wait 60
+shot kodi1
+wait 60
+shot kodi2
+serial ./sh -c "grep -v 'fixme:' /home/kodi.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh stremio stremiosetup.exe /S
+until 900 stremio-opened
+wait 60
+shot stremio1
+wait 60
+shot stremio2
+serial ./sh -c "grep -v 'fixme:' /home/stremio.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh reaper reapersetup.exe /S
+until 900 reaper-opened
+wait 60
+shot reaper1
+wait 60
+shot reaper2
+serial ./sh -c "grep -v 'fixme:' /home/reaper.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh lmms lmmssetup.exe /S
+until 900 lmms-opened
+wait 60
+shot lmms1
+wait 60
+shot lmms2
+serial ./sh -c "grep -v 'fixme:' /home/lmms.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh darktable darktablesetup.exe /S
+until 900 darktable-opened
+wait 60
+shot darktable1
+wait 60
+shot darktable2
+serial ./sh -c "grep -v 'fixme:' /home/darktable.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
