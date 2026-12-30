@@ -1,0 +1,12 @@
+# .NET (Wine Mono): a COM interface given back through a "ref" parameter.
+# download comref.exe cc:scripts/gui/src/comref.cs
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial ./wine64 'Z:\home\comref.exe' | tr ' ' '_'
+until 300 comref-done
+serial shutdown
+wait 30
