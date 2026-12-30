@@ -15,15 +15,20 @@ echo '== before the first error the page does not catch'
 grep -a -v 'DispatchEx_QueryInter\|NOMEMBER L"\(__esModule\|unicode\|enumerable\|dangerouslySetInnerHTML\)"' /home/cc.log > /home/cc.short
 n=$(grep -a -n -m1 'console_error' /home/cc.short | cut -d: -f1)
 [ -n "$n" ] && head -n $n /home/cc.short | tail -n 70 | sed 's/^[0-9a-f]*://; s/obj([0-9A-F]*)/obj/g' | cut -c1-220
-echo '== the script where the page fails: the last exception before its console'
+echo '== the script where the page fails: the error its own handler then reports'
 f=$(grep -r -l '_hoverShowDelay' /home/.wine/drive_c 2>/dev/null | head -n 1)
-n=$(grep -a -n -m1 'console_error' /home/cc.log | cut -d: -f1)
-m=$(head -n "${n:-0}" /home/cc.log | grep -a -n 'unwind_exception' | tail -n 1 | cut -d: -f1)
-# jscript counts lines from 0 and "char" within the line.
-[ -n "$m" ] && [ -n "$f" ] && sed -n "$((m + 1)),$((m + 12))p" /home/cc.log | grep -a -o 'line [0-9]* char [0-9]*' | grep -v ' char 0$\|line 0 ' | head -n 4 | while read -r _ line _ ch; do
-    echo "-- line $line char $ch"
-    sed -n "$((line + 1))p" "$f" | cut -c$((ch > 200 ? ch - 200 : 1))-$((ch + 200))
-done
+n=$(grep -a -n -m1 'message str(L"Object doesn' /home/cc.log | cut -d: -f1)
+m=$(head -n "${n:-0}" /home/cc.log | grep -a -n 'unwind_exception Exception 800a' | tail -n 1 | cut -d: -f1)
+echo "first report at ${n:-none}, thrown at ${m:-none}"
+if [ -n "$m" ] && [ -n "$f" ]; then
+    head -n "$m" /home/cc.log | grep -a 'NOMEMBER\|invoke undefined\|to_object\|unwind' | tail -n 4 | sed 's/^[0-9a-f]*://' | cut -c1-160
+    # jscript counts lines from 0 and "char" within the line.
+    sed -n "$((m + 1)),$((m + 14))p" /home/cc.log | grep -a -o 'print_backtrace.*line [0-9]* char [0-9]*' | cut -c1-200 | grep -v ' char 0$\|line 0 ' | head -n 5 | while read -r bt; do
+        echo "-- $bt"
+        line=$(echo "$bt" | sed 's/.*line \([0-9]*\) char.*/\1/') ch=${bt##* char }
+        sed -n "$((line + 1))p" "$f" | cut -c$((ch > 200 ? ch - 200 : 1))-$((ch + 150))
+    done
+fi
 echo '== what it asked of Internet Explorer'
 for hive in HKCU HKLM; do
     ./wine64 reg query "$hive\\Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_BROWSER_EMULATION" 2>/dev/null
