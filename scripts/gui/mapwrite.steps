@@ -1,6 +1,6 @@
 # Does a read-only view of a file show what WriteFile then puts in it
 # (src/mapwrite.c)? Runs after setup.steps.
-# download mapwrite.exe repo:scripts/gui/src/mapwrite.exe
+# download mapwrite.exe cc:scripts/gui/src/mapwrite.c
 serial export WINEDEBUG=-all
 serial export WAYLAND_DISPLAY=
 serial cd sys:/usr/lib/wine
