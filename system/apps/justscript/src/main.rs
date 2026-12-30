@@ -186,7 +186,7 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
     v.error = error;
     v.load_images(&nodes);
     let mut dirty = true;
-    let mut sidebar = 0;
+    let mut panes = (0, None);
     let mut menu = nav(&nodes);
     let mut menu_text = menus_text(&menu);
     win.set_menus(&menu_text);
@@ -207,6 +207,7 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
             dirty = true;
         }
         if dirty {
+            v.room = win.set_panes(panes.0, panes.1);
             v.frame(&mut win.canvas, &nodes);
             if let Some((old, at)) = &fade {
                 let t = justrt::time::uptime_ms().saturating_sub(*at);
@@ -217,10 +218,10 @@ fn show(mut vm: Vm, title: String, base: String, assets: Vec<(String, Vec<u8>)>)
                 }
             }
             // A sidebar and the content: the window's two panes, as the
-            // system's apps have them.
-            if v.sidebar != sidebar {
-                sidebar = v.sidebar;
-                win.set_sidebar(sidebar);
+            // system's apps have them, and its title row.
+            if (v.sidebar, v.bar) != panes {
+                panes = (v.sidebar, v.bar);
+                win.set_panes(panes.0, panes.1);
             }
             win.present();
             dirty = false;

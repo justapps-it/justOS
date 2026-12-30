@@ -96,6 +96,8 @@ pub const DROPS: u64 = sys::WIN_DROPS;
 /// The gap between a window's sidebar pane and its content's
 /// ([`Window::set_sidebar`]).
 pub const PANE_GAP: i32 = sys::WIN_PANE_GAP;
+/// The height of the title row ([`Window::set_panes`]).
+pub const TITLE_H: i32 = sys::WIN_TITLE_H;
 
 pub struct Window {
     handle: u64,
@@ -250,6 +252,19 @@ impl Window {
     /// system ignores it.
     pub fn set_sidebar(&self, width: i32) {
         call(sys::WIN_SIDEBAR, self.handle, width.max(0) as u64, 0, 0, 0);
+    }
+
+    /// As [`set_sidebar`](Self::set_sidebar), and with `bar` the program
+    /// also draws in the window's title row, between the menus and the
+    /// buttons: the canvas then starts [`TITLE_H`] units higher, and `bar`
+    /// is the part of the row its controls take, from and to (a press on the
+    /// rest moves the window). Returns the room there is for them, once the
+    /// window knows it.
+    pub fn set_panes(&self, width: i32, bar: Option<(i32, i32)>) -> Option<(i32, i32)> {
+        let (from, to) = bar.unwrap_or((0, 0));
+        let on = bar.is_some() as u64;
+        let room = check(call(sys::WIN_SIDEBAR, self.handle, width.max(0) as u64, on, from.max(0) as u64, to.max(0) as u64)).ok()?;
+        (on == 1 && room != 0).then_some(((room >> 32) as i32, (room & 0xFFFF_FFFF) as i32))
     }
 
     /// The next event, waiting up to `ms` milliseconds (0: only look). The

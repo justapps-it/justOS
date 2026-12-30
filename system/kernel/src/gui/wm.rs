@@ -25,7 +25,7 @@ use justshell::wm::{handle_at, MIN_H, MIN_W};
 pub use justshell::wm::{Handle, Mode, R};
 
 /// The title row.
-pub const TITLE_H: i32 = 60;
+pub const TITLE_H: i32 = justdk::syscall::WIN_TITLE_H;
 /// The frame around the content pane, and the gap between panes (the same
 /// for programs' windows: `WIN_PANE_GAP`).
 pub const GAP: i32 = justdk::syscall::WIN_PANE_GAP;
@@ -419,6 +419,15 @@ pub trait App {
     fn sidebar(&self) -> i32 {
         0
     }
+    /// The app draws in the title row too, between the menus and the
+    /// buttons (only with a [`sidebar`](Self::sidebar)): its content area
+    /// starts at the top of the frame, and its controls take the row from
+    /// here to here.
+    fn title_bar(&self) -> Option<(i32, i32)> {
+        None
+    }
+    /// The room for them, in the content area's units: told at each drawing.
+    fn title_room(&mut self, _from: i32, _to: i32) {}
     /// The window is closing (save what needs saving).
     fn close(&mut self) {}
     /// The menus of its title row, left to right. The desktop adds
@@ -681,13 +690,22 @@ impl Window {
     pub fn top(&self) -> i32 {
         if self.app.own_title() {
             GAP
+        } else if self.app.title_bar().is_some() {
+            0
         } else {
             TITLE_H
         }
     }
 
     pub fn title_rect(&self) -> Rect {
-        Rect::new(self.rect.x, self.rect.y, self.rect.w, self.top())
+        let h = if self.app.own_title() { GAP } else { TITLE_H };
+        Rect::new(self.rect.x, self.rect.y, self.rect.w, h)
+    }
+
+    /// Is (`x`, `y`) on the app's own controls in the title row?
+    fn on_title_bar(&self, x: i32, y: i32) -> bool {
+        let (left, top) = (self.body().x, self.rect.y);
+        self.app.title_bar().is_some_and(|(from, to)| (left + from..left + to).contains(&x) && (top + 9..top + TITLE_H - 9).contains(&y))
     }
 
     pub fn body(&self) -> Rect {
@@ -802,7 +820,7 @@ impl Window {
             return Some(Hit::Minimize);
         } else if let Some(i) = self.menu_rects().iter().position(|r| r.contains(x, y)) {
             return Some(Hit::Menu(i));
-        } else if self.title_rect().contains(x, y) {
+        } else if self.title_rect().contains(x, y) && !self.on_title_bar(x, y) {
             return Some(Hit::Title);
         }
         let b = self.body();
@@ -886,8 +904,9 @@ impl Window {
             if split.is_some() {
                 // The panels are the panes.
             } else if side > 0 {
-                let sb = Rect::new(body.x, body.y, side, body.h);
-                let main = Rect::new(body.x + side + GAP, body.y, body.w - side - GAP, body.h);
+                let row = if self.app.title_bar().is_some() { TITLE_H } else { 0 };
+                let sb = Rect::new(body.x, body.y + row, side, body.h - row);
+                let main = Rect::new(body.x + side + GAP, body.y + row, body.w - side - GAP, body.h - row);
                 pane(c, sb, true, false);
                 pane(c, main, false, true);
             } else if full {
@@ -954,6 +973,10 @@ impl Window {
             if !own {
                 self.draw_controls(c, focused);
             }
+        }
+        if self.app.title_bar().is_some() {
+            let from = self.menu_rects().last().map_or(body.x + side + GAP, |r| r.right());
+            self.app.title_room(from + 12 - body.x, self.controls().x - 12 - body.x);
         }
         if clip.overlaps(&body) {
             let saved = c.clip();

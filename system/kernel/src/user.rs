@@ -2488,7 +2488,10 @@ fn call(n: u64, a: [u64; 5]) -> Result<u64, Error> {
             let title = user_str(a[1], a[2])?.to_string();
             crate::gui::window::set_title(task::current_pid(), a[0], &title).map(|_| 0)
         }
-        sys::WIN_SIDEBAR => crate::gui::window::set_sidebar(task::current_pid(), a[0], a[1]).map(|_| 0),
+        sys::WIN_SIDEBAR => {
+            let bar = (a[2] != 0).then_some((a[3], a[4]));
+            crate::gui::window::set_sidebar(task::current_pid(), a[0], a[1], bar)
+        }
         sys::WIN_MENU => {
             let text = user_str(a[1], a[2].min(16 << 10))?.to_string();
             crate::gui::window::set_menus(task::current_pid(), a[0], &text).map(|_| 0)

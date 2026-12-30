@@ -224,7 +224,10 @@ Presa a modello da macOS:
   più stretti). La linea è una sola, quella della cornice: i pannelli non
   ne hanno. Le finestre dei programmi hanno gli stessi pannelli: un
   programma chiede la barra laterale con `WIN_SIDEBAR` (justScript lo fa
-  per uno `split` di barra e contenuto). Si spostano trascinando la riga del titolo; il
+  per uno `split` di barra e contenuto). Con la stessa chiamata può
+  disegnare anche nella riga del titolo, fra i menu e i pulsanti (Point ci
+  mette l'indirizzo o le schede): la sua area parte allora dal bordo della
+  cornice, e dove non ci sono i suoi comandi la riga sposta ancora la finestra. Si spostano trascinando la riga del titolo; il
   **doppio clic** la ingrandisce fino alla barra, che resta visibile (un
   altro doppio clic la riporta com'era). Si ridimensionano da tutti e
   quattro i lati e gli angoli (otto maniglie), fino a 460 × 320 al minimo.

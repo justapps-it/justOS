@@ -742,8 +742,8 @@ pub const ATTRS: [AttrSpec; 46] = [
         Attr::Open,
         "open",
         AttrType::Bool,
-        kinds(&[K::Accordion, K::Panel]),
-        "whether the accordion starts open (false by default); whether the panel is shown",
+        kinds(&[K::Accordion, K::Panel, K::Search]),
+        "whether the accordion starts open (false by default); whether the panel is shown; a search field that takes the keyboard when it appears, and whose handler hears its text once more when the person leaves it",
     ),
     attr(
         Attr::Description,

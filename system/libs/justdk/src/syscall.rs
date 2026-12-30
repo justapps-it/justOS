@@ -147,6 +147,14 @@ pub const THEME_LIGHT: u64 = 1;
 /// after a gap of `WIN_PANE_GAP` (0: one pane, as at first). The program
 /// still draws all of the content area; what it leaves transparent shows the
 /// panes.
+///
+/// (handle, width, 1, from, to) -> the room, `from << 32 | to`: with a
+/// sidebar, the program also draws in the window's title row, between the
+/// menus and the window buttons. The content area then starts at the top of
+/// the frame, `WIN_TITLE_H` units higher, and `from..to` says which part of
+/// the row the program's own controls take: a press elsewhere on it still
+/// moves the window. The answer is where there is room for them (0: not yet
+/// known, or an older system); a `WIN_EV_RESIZE` comes when it changes.
 pub const WIN_SIDEBAR: u64 = 43;
 /// (handle, text, len) -> 0: the menus of the window's title row, after the
 /// program's name, as the system's apps have them ("File", "Modifica"...;
@@ -157,6 +165,8 @@ pub const WIN_SIDEBAR: u64 = 43;
 /// item with keys sends the program those keys (`WIN_EV_KEY`); one without
 /// sends `WIN_EV_MENU`. An empty text takes the menus away.
 pub const WIN_MENU: u64 = 46;
+/// The height of a window's title row.
+pub const WIN_TITLE_H: i32 = 60;
 /// The gap between a window's sidebar and its content (`WIN_SIDEBAR`).
 pub const WIN_PANE_GAP: i32 = 9;
 

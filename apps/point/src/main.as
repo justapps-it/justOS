@@ -98,6 +98,8 @@ let saving = ""          # a download does the same
 let status = ""
 let good = ""            # good news, for the same place
 let extensions = ext.load()
+let editing = false      # the tab on screen, in the title row, is open into its address
+let draft = ""           # what its field said last
 let on_top = store.setting("tabs_on_top", false)   # the tabs: a row over the page, or in the sidebar
 let can_script = is_ok(js.eval("1"))   # not every system's runtime has it
 let javascript = can_script and store.setting("javascript", true)
@@ -188,11 +190,13 @@ fn busy()
     return pending != nil or saving != ""
 
 fn select(i)
+    editing = false
     if i != current and not busy()
         save()
         restore(i)
 
 fn new_tab()
+    editing = false
     if len(tabs) < MAX_TABS and not busy()
         save()
         serial += 1
@@ -201,6 +205,7 @@ fn new_tab()
 
 fn close_tab()
     if len(tabs) > 1 and not busy()
+        editing = false
         remove(tabs, current)
         restore(min(current, len(tabs) - 1))
 
@@ -240,6 +245,7 @@ fn send(target, sent)
 
 # `how`: "visit", "reload" or "back".
 fn begin(target, sent, how)
+    editing = false
     address = target
     status = ""
     good = ""
@@ -846,6 +852,7 @@ fn toggle(i, on)
 
 fn set_on_top(on)
     on_top = on
+    editing = false
     store.set("tabs_on_top", on)
 
 fn set_javascript(on)
@@ -1079,26 +1086,68 @@ fn tab_name(i)
         return title
     return tabs[i].title
 
-# The tabs in a row over the page.
+# The tabs in the window's title row. The one on screen opens, clicked
+# again, into the address of its page.
 fn tab_bar()
     row gap: 6
-        group direction: "row", width: 200 * len(tabs)
-            for i in 0..len(tabs)
-                button short(tab_name(i), 40) icon: "globe", height: 38, selected: i == current -> select(i)
+        if editing
+            tab_group(0, current)
+            search address open: true, placeholder: "Cerca o indirizzo", width: max(240, 460 - 40 * len(tabs)) -> typing()
+            button " " enter: true, width: 0, height: 0, color: "#00000000" -> go()
+            tab_group(current + 1, len(tabs))
+        else
+            tab_group(0, len(tabs))
         if len(tabs) < MAX_TABS
             button "" icon: "plus", height: 34, tooltip: "Nuova scheda" -> new_tab()
         if len(tabs) > 1
             button "" icon: "x", height: 34, tooltip: "Chiudi scheda" -> close_tab()
         button "" icon: "panel-left", height: 34, tooltip: "Schede di lato" -> set_on_top(false)
 
-# The sidebar, as the system's apps have it: the address, what to do with
-# the page, the places and the tabs.
-fn sidebar()
-    let web = not is_about(shown)
+# Beside an open address many tabs are only their symbols.
+fn tab_label(i)
+    if editing and len(tabs) > 5
+        return ""
+    return short(tab_name(i), 40)
+
+fn tab_group(from, to)
+    if to > from
+        group direction: "row", width: 200 * (to - from)
+            for i in from..to
+                button tab_label(i) icon: "globe", height: 38, selected: i == current -> press_tab(i)
+
+# With the tabs in the sidebar the title row has the address.
+fn address_bar()
     row gap: 0
-        search address placeholder: "Cerca o indirizzo", width: SIDE - 24
+        search address placeholder: "Cerca o indirizzo", stretch: true
         # What Enter presses: unseen, and too blank for the menu "Vai".
         button " " enter: true, width: 0, height: 0, color: "#00000000" -> go()
+
+fn press_tab(i)
+    if i == current
+        draft = address
+        editing = true
+    else
+        select(i)
+
+# The field says its text again when the person leaves it.
+fn typing(text)
+    if text == draft
+        editing = false
+        if not busy()
+            address = here()
+    else
+        address = text
+        draft = text
+
+# The address of the page on screen, as the field shows it.
+fn here()
+    if is_about(shown)
+        return ""
+    return shown
+
+# The sidebar, as the system's apps have it: what to do with the page, the places and the tabs.
+fn sidebar()
+    let web = not is_about(shown)
     row gap: 4
         button "" icon: "arrow-left", height: 34, tooltip: "Indietro", enabled: len(back) > 0 -> go_back()
         button "" icon: "arrow-right", height: 34, tooltip: "Avanti", enabled: len(forward) > 0 -> go_forward()
@@ -1106,7 +1155,7 @@ fn sidebar()
         button "" icon: "star", height: 34, tooltip: "Segnalibro", selected: marked(shown), enabled: root != nil -> toggle_bookmark()
         button "" icon: "book-open", height: 34, tooltip: "Lettura", selected: reading, enabled: root != nil -> toggle_reader()
         button "" icon: "app-window", height: 34, tooltip: "Apri con un altro browser", enabled: web -> full_mode()
-    # The address stays; the rest scrolls under it.
+    # These stay; the rest scrolls under them.
     scroll
         group
             button "Inizio" icon: "house", height: 40, selected: shown == HOME -> navigate(HOME)
@@ -1265,12 +1314,14 @@ if len(os.args()) > 0
 
 view
     window "Point" width: 1285, height: 760, every: period() -> tick()
+        if on_top
+            tab_bar()
+        else
+            address_bar()
         split padding: 12
             column width: SIDE, gap: 12
                 sidebar()
             column gap: 10
-                if on_top
-                    tab_bar()
                 if status != ""
                     alert status tone: "danger"
                 if good != ""

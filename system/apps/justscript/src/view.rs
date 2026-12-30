@@ -72,6 +72,8 @@ struct FieldInfo {
     text: String,
     digits: Option<usize>,
     multiline: bool,
+    /// It opened by itself (`open: true`).
+    open: bool,
 }
 
 /// What happened, for the program's loop.
@@ -133,6 +135,16 @@ pub struct View {
     /// The width of the window's sidebar pane for the last frame (0: one
     /// pane): the program hands it to the window (`Window::set_sidebar`).
     pub sidebar: i32,
+    /// The room for the program's controls in the window's title row, when
+    /// the window gives it (`Window::set_panes`): the canvas then starts
+    /// with that row.
+    pub room: Option<(i32, i32)>,
+    /// The part of the row they take, or None: the program has none there.
+    pub bar: Option<(i32, i32)>,
+    /// A field with `open: true` was there in the last frame.
+    was_open: bool,
+    /// The field the person just left, whose handler has to hear of it.
+    left: Option<Id>,
 }
 
 const MAIN: Id = 1 << 62;
@@ -172,6 +184,10 @@ impl View {
             error: None,
             close_panel: None,
             sidebar: 0,
+            room: None,
+            bar: None,
+            was_open: false,
+            left: None,
         }
     }
 
@@ -220,6 +236,13 @@ impl View {
         self.animating = false;
         self.close_panel = None;
         self.sidebar = 0;
+        self.bar = None;
+        // A field that opens takes the keyboard, its text ready to replace.
+        let open = nodes.iter().flat_map(UiNode::iter).find(|n| opens(n)).map(|n| self.id(n));
+        if let (Some(id), false) = (open, self.was_open) {
+            (self.focus, self.all, self.caret, self.entered) = (Some(id), true, true, false);
+        }
+        self.was_open = open.is_some();
         c.px.fill(0);
         c.reset_clip();
         self.clip = c.bounds();
@@ -303,7 +326,7 @@ impl View {
                 self.pressed = hit.map(|h| h.id);
                 let to_field = matches!(hit.map(|h| &h.act), Some(Act::Field(_)) | Some(Act::Eye(_)));
                 if !to_field && self.focus.is_some() {
-                    self.focus = None;
+                    self.left = self.focus.take();
                     out.redraw = true;
                 }
                 let field = hit.map(|h| h.act.clone());
@@ -318,6 +341,9 @@ impl View {
                 }
             }
             Event::Release => {
+                // Said after what the click did, if it did nothing else.
+                let left = self.left.take().and_then(|id| self.fields.iter().find(|f| f.id == id && f.open));
+                out.event = left.map(|f| UiEvent::Change(f.action, UiValue::Text(f.text.clone())));
                 let pressed = self.pressed.take();
                 let Some((x, y)) = self.pointer else { return out };
                 let Some(hit) = self.hits.iter().rev().find(|h| h.rect.contains(x, y)) else { return out };
@@ -400,6 +426,9 @@ impl View {
             Key::Escape => {
                 self.focus = None;
                 out.redraw = true;
+                if f.open {
+                    out.event = Some(UiEvent::Change(f.action, UiValue::Text(f.text)));
+                }
                 return;
             }
             Key::Tab => {
@@ -518,6 +547,30 @@ impl View {
         let shown: Vec<&&UiNode> = body.iter().filter(|c| c.kind != UiKind::Spacer).collect();
         let lone_split = shown.len() == 1 && shown[0].kind == UiKind::Split;
         let docked = panel.filter(|_| area.w >= COMPACT_WIDTH);
+        // A row over the split goes in the window's title row, beside its
+        // menus; a narrow window has it at its top.
+        if let [bar, split] = shown[..] {
+            if bar.kind == UiKind::Row && split.kind == UiKind::Split && kids(split).len() == 2 {
+                if area.w >= COMPACT_WIDTH {
+                    self.bar = Some((0, 0));
+                    let below = match self.room {
+                        Some((from, to)) => {
+                            self.bar = Some(self.title_bar(c, bar, Rect::new(from, area.y, to - from, justui::TITLE_H)));
+                            Rect::new(area.x, area.y + justui::TITLE_H, area.w, area.h - justui::TITLE_H)
+                        }
+                        None => area,
+                    };
+                    self.system_split(c, n, split, below, docked);
+                } else {
+                    let (m, h) = (PANEL_MARGIN, 48);
+                    self.title_bar(c, bar, Rect::new(area.x + m, area.y, area.w - 2 * m, h));
+                    let content = Rect::new(area.x + m, area.y + h, area.w - 2 * m, area.h - h - m);
+                    self.split(c, split, content, Some(content.h), false);
+                    self.after_body(c, n, area, content, None, panel, content);
+                }
+                return;
+            }
+        }
         // A sidebar and the content: the window's own two panes, as the
         // system's apps (a drawer goes on the content's pane).
         if lone_split && kids(shown[0]).len() == 2 && area.w >= COMPACT_WIDTH {
@@ -540,7 +593,7 @@ impl View {
         } else {
             if !bare {
                 let radii = if docked.is_some() { [outer, meet, meet, outer] } else { [outer; 4] };
-                self.kit.pane(c, content, radii, fill.unwrap_or(CONTENT), 0);
+                self.kit.pane(c, content, radii, fill.unwrap_or(pane_fill(CONTENT)), 0);
             }
             let pad = fixed(n, Attr::Padding).unwrap_or(24);
             let view = content.grow(-pad);
@@ -578,6 +631,38 @@ impl View {
         self.after_body(c, n, area, content, docked, panel, inner);
     }
 
+    /// The row `n` of controls in `r`, each in the middle of its height.
+    /// Groups get narrower when there is no room for all, and a field that
+    /// stretches takes what is left. Returns the part of the row they take.
+    fn title_bar(&mut self, c: &mut Canvas, n: &UiNode, r: Rect) -> (i32, i32) {
+        let gap = fixed(n, Attr::Gap).unwrap_or(8);
+        let children = kids(n);
+        let mut sizes: Vec<(i32, i32)> = children.iter().map(|ch| self.measure(ch, r.w, true)).collect();
+        let grows = |ch: &UiNode| matches!(ch.kind, UiKind::Search | UiKind::Input) && ch.flag(Attr::Stretch) == Some(true);
+        let gaps = gap * (children.len() as i32 - 1).max(0);
+        let sum = |kind: &dyn Fn(&UiNode) -> bool, sizes: &[(i32, i32)]| -> i32 {
+            children.iter().zip(sizes).filter(|(ch, _)| kind(ch)).map(|(_, s)| s.0).sum()
+        };
+        let groups = sum(&|ch| ch.kind == UiKind::Group, &sizes);
+        let others = sum(&|ch| ch.kind != UiKind::Group && !grows(ch), &sizes);
+        let room = (r.w - gaps - others).max(0);
+        for (ch, s) in children.iter().zip(&mut sizes) {
+            if grows(ch) {
+                s.0 = (room - groups).max(0);
+            } else if ch.kind == UiKind::Group && groups > room {
+                s.0 = s.0 * room / groups;
+            }
+        }
+        let old = self.clip_to(c, r);
+        let mut x = r.x;
+        for (ch, (w, h)) in children.iter().zip(sizes) {
+            self.draw(c, ch, Rect::new(x, r.y + (r.h - h) / 2, w, h), true);
+            x += w + gap;
+        }
+        self.unclip(c, old);
+        (r.x, (x - gap).clamp(r.x, r.right()))
+    }
+
     /// What goes beside and over the window's content: the drawer, the
     /// toast and the fab.
     #[allow(clippy::too_many_arguments)]
@@ -587,7 +672,7 @@ impl View {
         let panel_w = docked.map(|p| fixed(p, Attr::Width).unwrap_or(SIDE_PANEL_WIDTH).min(inner.w * 3 / 5));
         if let (Some(p), Some(w)) = (docked, panel_w) {
             let r = Rect::new(content.right() + PANEL_GAP, inner.y, w, inner.h);
-            self.kit.pane(c, r, [meet, outer, outer, meet], DRAWER, 0);
+            self.kit.pane(c, r, [meet, outer, outer, meet], pane_fill(DRAWER), 0);
             self.panel_contents(c, p, r.grow(-20));
         }
         // The toast and the fab float over the content.
@@ -685,7 +770,7 @@ impl View {
             });
         }
         if let Some((p, r)) = drawer {
-            self.kit.pane(c, r, [meet, outer, outer, meet], DRAWER, 0);
+            self.kit.pane(c, r, [meet, outer, outer, meet], pane_fill(DRAWER), 0);
             self.panel_contents(c, p, r.grow(-20));
         }
         let mut bottom = content.bottom() - 24;
@@ -1536,8 +1621,8 @@ impl View {
             }
             let fill = match self.color(n, Attr::Fill) {
                 Some(f) => f,
-                None if i == 0 && count > 1 => SIDEBAR,
-                None => CONTENT,
+                None if i == 0 && count > 1 => pane_fill(SIDEBAR),
+                None => pane_fill(CONTENT),
             };
             let cell = Rect::new(x, r.y, w, height);
             self.kit.pane(c, cell, radii, fill, 0);
@@ -1757,7 +1842,7 @@ impl View {
         if let (true, Some(a)) = (enabled, n.action) {
             self.hit(field_rect, id, Act::Field(id));
             let multiline = kind == FieldKind::Input && f.lines > 1;
-            self.fields.push(FieldInfo { id, action: a, text: n.text.clone(), digits, multiline });
+            self.fields.push(FieldInfo { id, action: a, text: n.text.clone(), digits, multiline, open: opens(n) });
         }
         if password {
             self.hit(self.kit.eye_rect(field_rect), id | 1, Act::Eye(id));
@@ -2261,6 +2346,23 @@ fn index(n: &UiNode, counters: &mut [u32; 64], ids: &mut BTreeMap<usize, Id>) {
     for c in &n.children {
         index(c, counters, ids);
     }
+}
+
+/// The fill of a pane drawn here, `dark` in the dark theme: the light one
+/// has the window's own light panes, or a white one that hides what is under
+/// a drawer.
+fn pane_fill(dark: u32) -> u32 {
+    match dark {
+        _ if !justkit::color::light() => dark,
+        SIDEBAR => 0x0A00_0000,
+        DRAWER => 0xF0F7_F7F9,
+        _ => 0x73FF_FFFF,
+    }
+}
+
+/// A search field that opens, with the keyboard, when it appears.
+fn opens(n: &UiNode) -> bool {
+    n.kind == UiKind::Search && n.flag(Attr::Open) == Some(true)
 }
 
 /// Finds, for every field in a row, the button Enter presses: the first

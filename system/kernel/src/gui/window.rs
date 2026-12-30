@@ -39,6 +39,10 @@ pub struct Shared {
     size: (i32, i32),
     /// The sidebar's pane, in units (0: one pane; `WIN_SIDEBAR`).
     sidebar: i32,
+    /// The part of the title row its own controls take, when it draws
+    /// there, and the room the window has for them (`WIN_SIDEBAR`).
+    bar: Option<(i32, i32)>,
+    room: Option<(i32, i32)>,
     /// The menus of its title row (`WIN_MENU`).
     menus: Vec<super::wm::Menu>,
     resizable: bool,
@@ -108,6 +112,8 @@ pub fn create(pid: u32, title: &str, w: i32, h: i32, flags: u64) -> Result<u64, 
         icon,
         size: (w, h),
         sidebar: 0,
+        bar: None,
+        room: None,
         menus: Vec::new(),
         resizable: flags & sys::WIN_RESIZABLE != 0,
         frame: Canvas::new_layer(w, h),
@@ -213,16 +219,26 @@ pub fn set_title(pid: u32, handle: u64, title: &str) -> Result<(), sys::Error> {
 }
 
 /// `WIN_SIDEBAR`: the content in two panes, the sidebar `width` units wide
-/// (0: one pane), as the built-in apps with a sidebar.
-pub fn set_sidebar(pid: u32, handle: u64, width: u64) -> Result<(), sys::Error> {
+/// (0: one pane), as the built-in apps with a sidebar; with `bar`, the
+/// program draws in the title row too. Returns the room there.
+pub fn set_sidebar(pid: u32, handle: u64, width: u64, bar: Option<(u64, u64)>) -> Result<u64, sys::Error> {
     let win = get(handle, pid).ok_or(sys::Error::BadHandle)?;
     let mut s = win.lock();
-    s.sidebar = width.min(MAX_W as u64) as i32;
-    // Drawn again with the next frame.
-    s.generation += 1;
-    drop(s);
-    crate::dev::input::wake_gui_soon();
-    Ok(())
+    let unit = |v: u64| v.min(MAX_W as u64) as i32;
+    let width = unit(width);
+    let bar = bar.filter(|_| width > 0).map(|(from, to)| (unit(from), unit(to)));
+    if bar.is_none() {
+        s.room = None;
+    }
+    let room = s.room.map_or(0, |(from, to)| (from as u64) << 32 | to as u64);
+    if (s.sidebar, s.bar) != (width, bar) {
+        (s.sidebar, s.bar) = (width, bar);
+        // Drawn again with the next frame.
+        s.generation += 1;
+        drop(s);
+        crate::dev::input::wake_gui_soon();
+    }
+    Ok(room)
 }
 
 /// `WIN_MENU`: the menus of the window's title row, from their text (see
@@ -391,6 +407,20 @@ impl App for UserWindow {
         self.shared.lock().sidebar
     }
 
+    fn title_bar(&self) -> Option<(i32, i32)> {
+        self.shared.lock().bar
+    }
+
+    fn title_room(&mut self, from: i32, to: i32) {
+        let mut s = self.shared.lock();
+        let room = Some((from.max(1), to.max(from).max(1)));
+        if s.room != room {
+            s.room = room;
+            // Told with its size, at the next drawing.
+            s.area = (0, 0);
+        }
+    }
+
     fn draw(&mut self, c: &mut Canvas, area: Rect, _blur: &Canvas, _focused: bool) {
         let mut s = self.shared.lock();
         let (w, h) = (area.w, area.h);
@@ -405,7 +435,9 @@ impl App for UserWindow {
             EVENTS.notify_all();
             s = self.shared.lock();
         }
-        c.draw_image(&s.frame, area.x, area.y, 255);
+        // A frame from before the program drew in the title row goes under it.
+        let under = s.bar.is_some() && s.frame.h + sys::WIN_TITLE_H == h;
+        c.draw_image(&s.frame, area.x, area.y + if under { sys::WIN_TITLE_H } else { 0 }, 255);
     }
 
     fn press(&mut self, x: i32, y: i32, double: bool, _area: Rect) -> Action {
