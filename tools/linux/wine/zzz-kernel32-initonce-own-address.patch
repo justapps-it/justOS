@@ -1,0 +1,24 @@
+zzz-kernel32-initonce-own-address
+
+kernel32 answers InitOnceExecuteOnce (and its two neighbours) with an
+address of its own instead of forwarding to kernelbase. Zotero copies its
+imports from kernel32 into the child it starts, and accepts only addresses
+in kernel32 or ntdll; this was the one elsewhere.
+
+diff --git a/dlls/kernel32/kernel32.spec b/dlls/kernel32/kernel32.spec
+index d025fb6..1fc2723 100644
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -982,9 +982,9 @@
+ @ stdcall -import IdnToNameprepUnicode(long wstr long ptr long)
+ @ stdcall -import IdnToUnicode(long wstr long ptr long)
+ @ stdcall InitAtomTable(long)
+-@ stdcall InitOnceBeginInitialize(ptr long ptr ptr) kernelbase.InitOnceBeginInitialize
+-@ stdcall InitOnceComplete(ptr long ptr) kernelbase.InitOnceComplete
+-@ stdcall InitOnceExecuteOnce(ptr ptr ptr ptr) kernelbase.InitOnceExecuteOnce
++@ stdcall -import InitOnceBeginInitialize(ptr long ptr ptr)
++@ stdcall -import InitOnceComplete(ptr long ptr)
++@ stdcall -import InitOnceExecuteOnce(ptr ptr ptr ptr)
+ @ stdcall InitOnceInitialize(ptr) NTDLL.RtlRunOnceInitialize
+ @ stdcall InitializeConditionVariable(ptr) NTDLL.RtlInitializeConditionVariable
+ @ stdcall -import InitializeContext(ptr long ptr ptr)
