@@ -25,7 +25,17 @@ if [ -n "$n" ]; then
         echo "== $what at line ${m:-none}"
         [ -n "$m" ] && sed -n "$m,$((m + 40))p" /home/pbi.head | grep -a '  at ' | grep -v 'wrapper runtime-invoke\|DependencyInjection' | head -n 18 | cut -c1-240
     done
+    echo '== everything thrown, with its line'
+    grep -a -n 'EXCEPTION handling' /home/pbi.head | grep -v 'MonoBtlsPkcs12\|Missing private key' | sed 's/\[[^]]*\] *EXCEPTION handling: //' | cut -c1-200 | tail -n 30
+    m=$(grep -a -n 'TypeInitializationException' /home/pbi.head | grep 'EXCEPTION handling' | head -n 1 | cut -d: -f1)
+    echo "== what comes just before the failed initializer"
+    [ -n "$m" ] && head -n "$m" /home/pbi.head | grep -a 'EXCEPTION\|^ *at [A-Z]' | grep -v 'wrapper\|DependencyInjection' | tail -n 30 | cut -c1-240
     echo '== its message and the resolver'
     sed -n "$n,$((n + 12))p" /home/pbi.log | cut -c1-300
 fi
+echo "== Power BI's own traces"
+find /home/.wine/drive_c/users -path '*Power BI Desktop*' -type f \( -name '*.log' -o -name '*.trace' \) 2>/dev/null | head -n 5 | while read -r t; do
+    echo "-- $t"
+    grep -a -i 'StorageProperties\|TypeInitialization\|InnerException' "$t" | head -n 12 | cut -c1-300
+done
 echo powerbi-errors-done
