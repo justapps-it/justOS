@@ -1090,6 +1090,7 @@ nella barra) torna sul desktop.
 | Telegram, Spotify, Zoom | si aprono fino all'accesso |
 | Steam | si installa e comincia ad aggiornarsi |
 | Discord | parte e apre il browser per l'accesso; l'accesso non è provato |
+| CapCut 10.1 | dopo l'avviso sulla scheda grafica si apre la finestra principale, con i termini da accettare; oltre non è provato (`scripts/gui/capcut.steps`) |
 | Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
 
 Una finestra di un programma che si chiude male (KeePassXC) non resta più
