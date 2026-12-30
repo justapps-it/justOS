@@ -9,11 +9,14 @@ A="$D/Program Files/Autodesk/AutoCAD 2027/acad.exe"
 cd /usr/lib/wine
 export WINEDEBUG=-all
 P=$T/Autodesk_AutoCAD_Private_2027_install.log
-# The installer says it has finished (acad.exe is there long before), or no
-# package has installed for three quarters of an hour (a download can be slow).
+# The installer has finished when the last package (the one that registers the
+# licence) is in and it says so: acad.exe is there long before, and the message
+# alone also ends the installation of Autodesk Access at the start. Stalled:
+# no package has installed for three quarters of an hour (downloads are slow).
 L="$D/users/root/AppData/Local/Autodesk/ODIS"
 finished() {
-    grep -a -q POST_INSTALL_COMPLETE "$L/DDA.log" 2>/dev/null
+    tr -d '\000' < $T/Autodesk_AutoCAD_Private_2027_install.log 2>/dev/null |
+        grep -a -q InstallFinalize && grep -a -q POST_INSTALL_COMPLETE "$L/DDA.log" 2>/dev/null
 }
 stalled() {
     finished || { [ -f "$A" ] && [ -z "$(find $T -name '*_install.log' -mmin -45)" ]; }
