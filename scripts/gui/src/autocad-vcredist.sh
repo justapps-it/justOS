@@ -15,10 +15,12 @@ for x in $(find Autodesk/WI -name setup.xml 2>/dev/null | head -n 4); do
 done
 cd /usr/lib/wine
 ./wine64 reg query 'HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' /v Version
-# the installer asks to restart the computer to finish
+# the installer asks to restart the computer to finish: every program of the
+# installation goes away (they take most of the memory), and Wine starts again
 echo "== restart"
-timeout 120 ./wine64 wineboot --end-session --kill
+./wineserver -k
 sleep 10
 timeout 300 ./wine64 wineboot --restart
-sleep 30
+sleep 60
+grep -e MemTotal -e MemAvailable /proc/meminfo
 echo vcredist-checked
