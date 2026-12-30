@@ -15,6 +15,12 @@ addr=$(printf '%s' "$last" | sed -n 's/.*addr=\([0-9A-F]*\).*/\1/p')
 grep -a 'loaddll:.*Loaded L' /home/crash.log | sed -n 's/.*Loaded L"\(.*\)" at \([0-9A-Fa-f]*\): \([a-z]*\).*/\2 \3 \1/p' > /home/crash.mods
 echo "== modules around $addr"
 (cat /home/crash.mods; echo "$addr ===CRASH===") | awk '{ $1 = toupper($1); print }' | sort | grep -a -B2 -A1 '===CRASH' | cut -c1-200
-echo "== the last lines before"
-grep -a -v 'loaddll\|RtlReleaseSRW\|msoxmlmf\|fixme:' /home/crash.head | tail -n 14 | cut -c1-200
+m=$(grep -a -n 'dispatch_exception code=c0000005' /home/crash.head | tail -n 1 | cut -d: -f1)
+if [ -n "$m" ]; then
+    tid=$(sed -n "${m}p" /home/crash.head | cut -d: -f1)
+    echo "== what thread $tid said before"
+    head -n "$m" /home/crash.head | grep -a "^$tid:" | grep -a -v 'loaddll\|:seh:\|RtlReleaseSRW' | tail -n 30 | cut -c1-200
+    echo "== the exception"
+    sed -n "$m,$((m + 12))p" /home/crash.head | cut -c1-200
+fi
 echo crash-done
