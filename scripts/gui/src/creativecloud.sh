@@ -18,7 +18,7 @@ n=$(grep -a -n -m1 'console_error' /home/cc.short | cut -d: -f1)
 echo '== the script where the page fails: the error its own handler then reports'
 f=$(grep -r -l '_hoverShowDelay' /home/.wine/drive_c 2>/dev/null | head -n 1)
 n=$(grep -a -n -m1 'message str(L"Object doesn' /home/cc.log | cut -d: -f1)
-m=$(head -n "${n:-0}" /home/cc.log | grep -a -n 'unwind_exception Exception 800a' | tail -n 1 | cut -d: -f1)
+m=$(head -n "${n:-0}" /home/cc.log | grep -a -n 'unwind_exception Exception 800a01b6\|unwind_exception Exception 80004005' | tail -n 1 | cut -d: -f1)
 echo "first report at ${n:-none}, thrown at ${m:-none}"
 if [ -n "$m" ] && [ -n "$f" ]; then
     head -n "$m" /home/cc.log | grep -a 'NOMEMBER\|invoke undefined\|to_object\|unwind' | tail -n 4 | sed 's/^[0-9a-f]*://' | cut -c1-160
