@@ -50,18 +50,6 @@ shot end1
 shot end2
 serial ./sh -c "ls -la '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027/acad.exe'; ls '/home/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs' '/home/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs'/AutoCAD*; cd /home/.wine/drive_c/users/root/AppData/Local/Temp; grep -a -l -i rollback *_install.log; ls -t *_install.log | head -n 12"
 wait 10
-serial export WINEDEBUG=err+all,fixme+all,warn+module,trace+seh
-serial ./sh -c "cd '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027' && /usr/lib/wine/wine64 acad.exe /nologo > /home/acad.log 2>&1; echo acad-$(echo exit) $?" &
-wait 120
-shot acad1
-wait 180
-shot acad2
-wait 240
-shot acad3
-serial export WINEDEBUG=-all
-serial ./sh -c "echo missing; grep -a -E 'import_dll|Failed to find library|unimplemented|could not load|entry point|err:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-230 | sort | uniq -c | sort -rn | head -n 80; echo faults; grep -a -E 'dispatch_exception code|unhandled|FailFast' /home/acad.log | grep -v 406d1388 | cut -c1-200 | tail -n 30; echo stubs; grep -a 'fixme:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 80; cd /usr/lib/wine; ./wine64 tasklist"
-wait 30
-shot acad4
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 20
