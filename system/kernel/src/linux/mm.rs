@@ -64,6 +64,11 @@ pub enum Backing {
     Shm(Arc<Shm>, bool),
     /// A file mapped MAP_SHARED: its frames, the same for every mapping.
     SharedFile(Arc<SharedFile>),
+    /// A file mapped MAP_PRIVATE that someone may write: until a page is
+    /// written to, the mapping sees what is put in the file, as on Linux
+    /// (Wine maps a read-only view of a Windows file so, and bbolt, the
+    /// database of AutoCAD's licence service, writes and reads it back).
+    LiveFile(Arc<SharedFile>),
     /// A GPU buffer: the host's memory, where the device shows it.
     Device(Arc<super::drm::Bo>),
 }
@@ -661,12 +666,14 @@ pub fn sys_mmap(addr: u64, len: u64, prot: u32, flags: u32, fd: i32, off: u64) -
             },
             _ => None,
         };
-        let file = if memfd.is_none() && shared {
+        // A private mapping of a file open to write (or already mapped
+        // shared) follows the file too, see [`Backing::LiveFile`].
+        let file = if memfd.is_none() {
             // A read-only view of a file this process opened to write also
             // shares the pages: databases such as bbolt and LMDB write with
             // write() and read through the mapping, which must see it.
             let writer = d.flags.load(Ordering::Relaxed) & (super::fd::O_WRONLY | super::fd::O_RDWR) != 0;
-            match shared_file(fd, prot & PROT_WRITE != 0, writer) {
+            match shared_file(fd, shared && prot & PROT_WRITE != 0, writer) {
                 Ok(f) => f,
                 Err(e) => return e,
             }
@@ -675,7 +682,8 @@ pub fn sys_mmap(addr: u64, len: u64, prot: u32, flags: u32, fd: i32, off: u64) -
         };
         match (memfd, file) {
             (Some(shm), _) => (Backing::Shm(shm, shared), off),
-            (None, Some(file)) => (Backing::SharedFile(file), off),
+            (None, Some(file)) if shared => (Backing::SharedFile(file), off),
+            (None, Some(file)) => (Backing::LiveFile(file), off),
             // A read-only shared mapping of a file that nothing maps to
             // write is as a private one (it cannot write).
             (None, None) => match mapped_file(fd) {
@@ -1029,6 +1037,11 @@ fn fault_in(pid: u32, cr3: u64, addr: u64, write: bool) -> bool {
             Some(f) => (Some((f, 0)), None),
             None => return false,
         },
+        Backing::LiveFile(file) => match file.frame(at / PAGE_SIZE) {
+            Some(f) if write => (None, Some(f)),
+            Some(f) => (Some((f, 0)), None),
+            None => return false,
+        },
         Backing::Device(_) => return false,
     };
     if let Some((f, write)) = shared {
@@ -1212,7 +1225,7 @@ pub fn describe(pid: u32, addr: u64) -> String {
         let (&start, v) = st.vmas.range(..=addr).next_back()?;
         (addr < v.end).then(|| match &v.backing {
             Backing::File(f) => alloc::format!("{}+{:#x}", f.name.rsplit('/').next().unwrap_or(&f.name), addr - start + v.off),
-            Backing::SharedFile(f) => alloc::format!("{}+{:#x}", f.name.rsplit('/').next().unwrap_or(&f.name), addr - start + v.off),
+            Backing::SharedFile(f) | Backing::LiveFile(f) => alloc::format!("{}+{:#x}", f.name.rsplit('/').next().unwrap_or(&f.name), addr - start + v.off),
             _ => alloc::format!("{addr:#x} (memory, +{:#x})", addr - start),
         })
     })
@@ -1226,7 +1239,7 @@ pub fn describe(pid: u32, addr: u64) -> String {
 pub fn anon_code(pid: u32, addr: u64) -> Option<u64> {
     super::with_state_of(pid, |st| {
         let (&start, v) = st.vmas.range(..=addr).next_back()?;
-        let anon = !matches!(v.backing, Backing::File(_) | Backing::SharedFile(_));
+        let anon = !matches!(v.backing, Backing::File(_) | Backing::SharedFile(_) | Backing::LiveFile(_));
         (addr < v.end && anon && v.prot & 4 != 0).then_some(start) // PROT_EXEC
     })
     .flatten()
@@ -1243,6 +1256,7 @@ fn backing_name(v: &Vma) -> String {
         Backing::File(f) => alloc::format!("{} at {:#x} of {:#x}", file(&f.name), v.off, f.size),
         Backing::Shm(m, shared) => alloc::format!("{} ({})", m.name, if *shared { "shared" } else { "private" }),
         Backing::SharedFile(f) => alloc::format!("{} at {:#x} (shared)", file(&f.name), v.off),
+        Backing::LiveFile(f) => alloc::format!("{} at {:#x} (private, follows the file)", file(&f.name), v.off),
         Backing::Device(_) => String::from("device"),
     }
 }
@@ -1277,7 +1291,7 @@ pub fn areas(pid: u32) -> Vec<(u64, u64, u32, u64, String)> {
             }
             let name = match &v.backing {
                 Backing::File(f) => f.name.clone(),
-                Backing::SharedFile(f) => f.name.clone(),
+                Backing::SharedFile(f) | Backing::LiveFile(f) => f.name.clone(),
                 _ => String::new(),
             };
             out.push((s, v.end, v.prot, v.off, name));
