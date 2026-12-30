@@ -19,10 +19,12 @@ if [ -n "$n" ]; then
     head -n "$n" /home/pbi.log > /home/pbi.head
     echo '== the exceptions before it, in order'
     grep -a 'EXCEPTION handling' /home/pbi.head | tail -n 8 | cut -c1-300
-    # The stack of the last one that is not the resolver's own.
-    m=$(grep -a -n 'EXCEPTION handling' /home/pbi.head | grep -v 'DependencyInjection' | tail -n 1 | cut -d: -f1)
-    echo "== where the one at line ${m:-none} was thrown"
-    [ -n "$m" ] && sed -n "$m,$((m + 30))p" /home/pbi.head | grep -a '  at \|EXCEPTION' | grep -v 'wrapper runtime-invoke\|DependencyInjection' | head -n 24 | cut -c1-300
+    # The stacks of the last certificate failure and of what it broke.
+    for what in 'Failed to read certificate' 'TypeInitializationException'; do
+        m=$(grep -a -n "$what" /home/pbi.head | grep 'EXCEPTION handling' | tail -n 1 | cut -d: -f1)
+        echo "== $what at line ${m:-none}"
+        [ -n "$m" ] && sed -n "$m,$((m + 40))p" /home/pbi.head | grep -a '  at ' | grep -v 'wrapper runtime-invoke\|DependencyInjection' | head -n 18 | cut -c1-240
+    done
     echo '== its message and the resolver'
     sed -n "$n,$((n + 12))p" /home/pbi.log | cut -c1-300
 fi
