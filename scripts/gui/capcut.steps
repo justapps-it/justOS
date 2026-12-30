@@ -1,0 +1,24 @@
+# CapCut: past its warning about the graphics card, to its main window.
+# size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download capcutsetup.exe winget:ByteDance.CapCut
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh capcut capcutsetup.exe /S
+until 900 capcut-opened
+wait 180
+shot capcut1_full
+# "Continue to use"
+click 392 633
+wait 180
+shot capcut2_full
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30

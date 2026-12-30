@@ -4,7 +4,7 @@
 cd /usr/lib/wine || exit 1
 ./wineserver -k
 sleep 3
-WINEDEBUG=err+all,+seh,+loaddll,+combase,+ole,+module ./wine64 "$1" > /home/crash.log 2>&1 &
+WINEDEBUG=err+all,+seh,+loaddll,${CRASH_DEBUG:-+combase,+ole,+module} ./wine64 "$1" > /home/crash.log 2>&1 &
 sleep 200
 n=$(grep -a -n -m1 'start_debugger' /home/crash.log | cut -d: -f1)
 echo "debugger asked at line ${n:-never} of $(wc -l < /home/crash.log)"
