@@ -17,9 +17,6 @@ serial cd sys:/usr/bin
 serial ./sh /home/gtk.sh plain 
 until 600 gtktext-plain
 shot plain_full
-serial ./sh /home/gtk.sh fc fontconfig
-until 600 gtktext-fc
-shot fc_full
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30

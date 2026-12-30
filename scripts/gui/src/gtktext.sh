@@ -13,6 +13,8 @@ echo '== glyph calls by format'
 sed -n 's/.*trace:font:NtGdiGetGlyphOutline (0x[0-9a-f]*, [0-9a-f]*, \([0-9a-f]*\), .*/format_\1/p' /home/gtk.log | sort | uniq -c
 echo '== other drawing calls'
 grep -a -o 'trace:[a-z]*:[A-Za-z_0-9]*\(CreateGlyphRunAnalysis\|CreateAlphaTexture\|DrawGlyphRun\|ExtTextOut\|BitmapRenderTarget\|GetGlyphRunOutline\|GetOutline\)[A-Za-z_0-9]*' /home/gtk.log | sort | uniq -c | sort -rn | head
-grep -a -m 4 'NtGdiGetGlyphOutline' /home/gtk.log | cut -c1-160 | tr ' ' '_'
-grep -a 'NtGdiHfontCreate' /home/gtk.log | sed 's/.*NtGdiHfontCreate//' | tr ' ' '_' | sort | uniq -c | sort -rn | head -n 8
+echo '== the calls, in order'
+grep -a 'GlyphRunAnalysis\|AlphaTexture\|DrawGlyphRun' /home/gtk.log | sed 's/^[0-9a-f]*:trace://; s/0000000[0-9A-F]\{9\}/P/g' | head -n 24 | cut -c1-200
+echo '== the rectangles asked for'
+grep -a 'CreateAlphaTexture' /home/gtk.log | sed 's/.*CreateAlphaTexture [^,]*, \([0-9]\), \([^,]*,[^,]*-[^,]*,[^,]*\),.*/type \1 \2/' | sort | uniq -c | sort -rn | head -n 8
 echo "gtktext-$1"
