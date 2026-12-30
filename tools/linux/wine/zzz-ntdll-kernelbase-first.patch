@@ -1,0 +1,27 @@
+zzz-ntdll-kernelbase-first
+
+A starting program loads kernelbase before kernel32, whose imports from it
+are then there as soon as kernel32 is mapped. Zotero hooks the mapping of
+DLLs from its own exe and called GetModuleHandleW while kernelbase was
+being mapped: kernel32 called through an address not filled yet, and the
+first start crashed.
+
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index d697958..0f81387 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -4640,6 +4640,14 @@ void loader_init( CONTEXT *context, void **entry )
+ #endif
+         if (TRACE_ON(relay)) RELAY_SetupDLL( ntdll_module );
+ 
++        /* kernelbase first: kernel32 has its imports from it filled in as soon
++         * as it is mapped. Zotero (and Mozilla programs like it) hooks the
++         * mapping of DLLs and calls kernel32 from the hook, when kernelbase
++         * would be mapped after it. */
++        {
++            WINE_MODREF *kernelbase;
++            load_dll( NULL, L"kernelbase.dll", 0, &kernelbase, FALSE );
++        }
+         if ((status = load_dll( NULL, L"kernel32.dll", 0, &kernel32, FALSE )) != STATUS_SUCCESS)
+         {
+             MESSAGE( "wine: could not load kernel32.dll, status %lx\n", status );
