@@ -33,7 +33,7 @@ serial ./sh /home/sweep.sh spotify spotifysetup.exe /silent
 until 900 spotify-opened
 wait 60
 shot spotify1
-wait 180
+wait 60
 shot spotify2
 serial ./sh -c "grep -v 'fixme:' /home/spotify.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
 wait 5
