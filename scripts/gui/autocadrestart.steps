@@ -1,6 +1,8 @@
 # The licensing service restarted while AutoCAD installs (autocad-restart.sh).
 # download lic.sh repo:scripts/gui/src/autocad-restart.sh
 # download run.sh repo:scripts/gui/src/autocad-run.sh
+# download vc.sh repo:scripts/gui/src/autocad-vcredist.sh
+# download vc_redist.exe https://aka.ms/vs/17/release/vc_redist.x64.exe
 # Why AutoCAD 2027's installer rolls back: autocad.steps up to the package
 # that registers the licence, with lic.sh watching. AutoCAD 2027's web installer (the file /home/AutoCAD_setup.exe, which
 # gui-test.yml takes from the private test data) under Wine. Runs after
@@ -50,6 +52,9 @@ shot end1
 shot end2
 serial ./sh -c "ls -la '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027/acad.exe'; ls '/home/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs' '/home/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs'/AutoCAD*; cd /home/.wine/drive_c/users/root/AppData/Local/Temp; grep -a -l -i rollback *_install.log; ls -t *_install.log | head -n 12"
 wait 10
+serial ./sh /home/vc.sh &
+until 1200 vcredist-exit
+wait 20
 serial export WINEDEBUG=err+all,fixme+all,warn+module,trace+seh
 serial ./sh -c "cd '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027' && /usr/lib/wine/wine64 acad.exe /nologo > /home/acad.log 2>&1; echo acad-$(echo exit) $?" &
 wait 120
