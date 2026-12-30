@@ -9,8 +9,7 @@ serial ./wine64 wineboot --init
 wait 120
 serial ./wine64 'Z:\home\comref.exe' | tr ' ' '_'
 until 300 comref-done
-serial clear
-serial ./wine64 'Z:\\home\\comref32.exe' | tr ' ' '_' | sed 's/comref/comref32/'
+serial ./wine64 'Z:\home\comref32.exe' | tr ' ' '_' | sed 's/comref/comref32/'
 until 300 comref32-done
 serial shutdown
 wait 30
