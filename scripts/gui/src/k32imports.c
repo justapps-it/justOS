@@ -24,7 +24,13 @@ int main( int argc, char **argv )
     for (; d->Name; d++)
     {
         IMAGE_THUNK_DATA *t = (IMAGE_THUNK_DATA *)(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        IMAGE_THUNK_DATA *u = t;
         printf( "imports %s\n", base + d->Name );
+        /* what an unfilled slot calls: the address of its name */
+        for (; u->u1.AddressOfData; u++)
+            if (!IMAGE_SNAP_BY_ORDINAL( u->u1.Ordinal ) && u->u1.AddressOfData >= 0x565c0 && u->u1.AddressOfData < 0x56700)
+                printf( "name at %llx: %s from %s\n", (unsigned long long)u->u1.AddressOfData,
+                        (const char *)((IMAGE_IMPORT_BY_NAME *)(base + u->u1.AddressOfData))->Name, base + d->Name );
         if (_stricmp( base + d->Name, "kernel32.dll" )) continue;
         for (; t->u1.AddressOfData; t++, total++)
         {
