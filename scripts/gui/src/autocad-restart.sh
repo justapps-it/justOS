@@ -62,7 +62,7 @@ while [ $n -lt 300 ]; do
     n=$((n + 1))
     sleep 30
     [ $((n % 20)) = 0 ] && state
-    [ -f "$A" ] && [ -z "$(find $T -name '*_install.log' -mmin -10)" ] && break
+    stalled && break
     text $T/Autodesk_AutoCAD_Private_2027_install.log 2>/dev/null |
         grep -a -q -i 'returned 1603\|Uninstall.*is successful' && break
 done
