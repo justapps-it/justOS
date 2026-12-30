@@ -1,0 +1,24 @@
+zzz-dwrite-bitmap-cache-mode
+
+dwrite kept one cached bitmap a glyph and size, whether it was drawn
+aliased (a bit a pixel) or antialiased, and read the one back with the
+rows of the other. GTK programs (Inkscape, darktable, RawTherapee) measure
+aliased and then draw: their letters lost strokes.
+
+diff --git a/dlls/dwrite/font.c b/dlls/dwrite/font.c
+index 114faf2..8bcfc78 100644
+--- a/dlls/dwrite/font.c
++++ b/dlls/dwrite/font.c
+@@ -196,7 +196,11 @@ static unsigned int get_glyph_bitmap_pitch(DWRITE_RENDERING_MODE1 rendering_mode
+ static HRESULT dwrite_fontface_get_glyph_bitmap(struct dwrite_fontface *fontface, DWRITE_RENDERING_MODE1 rendering_mode,
+         unsigned int *is_1bpp, struct dwrite_glyphbitmap *bitmap)
+ {
+-    struct cache_key key = { .size = bitmap->emsize, .glyph = bitmap->glyph, .mode = DWRITE_MEASURING_MODE_NATURAL };
++    /* An aliased bitmap has a bit a pixel and rows of another length than an
++     * antialiased one: the two are not the same entry. */
++    struct cache_key key = { .size = bitmap->emsize, .glyph = bitmap->glyph,
++            .mode = rendering_mode == DWRITE_RENDERING_MODE1_ALIASED ? DWRITE_MEASURING_MODE_GDI_NATURAL + 1
++            : DWRITE_MEASURING_MODE_NATURAL };
+     struct get_glyph_bitmap_params params;
+     const RECT *bbox = &bitmap->bbox;
+     unsigned int bitmap_size, _1bpp;
