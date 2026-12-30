@@ -1085,9 +1085,11 @@ nella barra) torna sul desktop.
 | KeePassXC 2.8, qBittorrent 5.3 (Qt 6.11) | si aprono e scrivono il loro testo (`scripts/gui/winapps51.steps`) |
 | IrfanView, foobar2000, MPC-HC, PotPlayer, Kodi, Stremio, FastStone Image Viewer, PDF-XChange Editor, Mp3tag | si installano e si aprono (`scripts/gui/sweep*.steps`) |
 | Blender 5.3, FreeCAD, Arduino IDE, Cura, MuseScore, LMMS, REAPER, LTspice, GeoGebra, Figma, Canva | si installano e si aprono |
-| Inkscape, RawTherapee, darktable (GTK) | si aprono; le scritte sono intere dalla correzione di DirectWrite qui sopra |
+| Inkscape, RawTherapee, darktable (GTK) | si aprono; le scritte di Inkscape e RawTherapee sono intere dalla correzione di DirectWrite qui sopra (darktable usa la stessa strada, non rifotografato) |
 | WinRAR, PeaZip, Wireshark, Total Commander, WPS Office | si installano e si aprono |
-| Telegram, Steam, Spotify, Zoom, Discord | si aprono fino all'accesso (Discord lo chiede nel browser) |
+| Telegram, Spotify, Zoom | si aprono fino all'accesso |
+| Steam | si installa e comincia ad aggiornarsi |
+| Discord | parte e apre il browser per l'accesso; l'accesso non è provato |
 | Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
 
 Una finestra di un programma che si chiude male (KeePassXC) non resta più
