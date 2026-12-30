@@ -1,0 +1,69 @@
+# Discord installed as usual, and more programs people use: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download discordsetup.exe winget:Discord.Discord
+# download capcutsetup.exe winget:ByteDance.CapCut
+# download musicbeesetup.exe winget:MusicBee.MusicBee
+# download aimpsetup.exe winget:AIMP.AIMP
+# download linesetup.exe winget:LINE.LINE
+# download mp3tagsetup.exe winget:FlorianHeidenreich.Mp3tag
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh discord discordsetup.exe 
+until 900 discord-opened
+wait 60
+shot discord1
+wait 60
+shot discord2
+serial ./sh -c "grep -v 'fixme:' /home/discord.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh capcut capcutsetup.exe /S
+until 900 capcut-opened
+wait 60
+shot capcut1
+wait 60
+shot capcut2
+serial ./sh -c "grep -v 'fixme:' /home/capcut.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh musicbee musicbeesetup.exe /S
+until 900 musicbee-opened
+wait 60
+shot musicbee1
+wait 60
+shot musicbee2
+serial ./sh -c "grep -v 'fixme:' /home/musicbee.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh aimp aimpsetup.exe /AUTO /SILENT
+until 900 aimp-opened
+wait 60
+shot aimp1
+wait 60
+shot aimp2
+serial ./sh -c "grep -v 'fixme:' /home/aimp.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh line linesetup.exe /S
+until 900 line-opened
+wait 60
+shot line1
+wait 60
+shot line2
+serial ./sh -c "grep -v 'fixme:' /home/line.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh mp3tag mp3tagsetup.exe /S
+until 900 mp3tag-opened
+wait 60
+shot mp3tag1
+wait 60
+shot mp3tag2
+serial ./sh -c "grep -v 'fixme:' /home/mp3tag.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
