@@ -1,0 +1,24 @@
+# Stellarium: installed, then started with exceptions traced (it crashed
+# calling an address that is not code).
+# download stellariumsetup.exe winget:Stellarium.Stellarium
+# download crash.sh repo:scripts/gui/src/crash.sh
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial ./wine64 'Z:\home\stellariumsetup.exe' /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+serial echo stellarium-$(echo setup) $?
+until 900 stellarium-setup
+serial export CRASH_DEBUG=+wgl,+opengl
+serial cd sys:/usr/bin
+serial ./sh /home/crash.sh 'C:\Program Files\Stellarium\stellarium.exe'
+until 600 crash-done
+wait 10
+shot stellarium1_full
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
