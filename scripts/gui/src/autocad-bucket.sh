@@ -38,4 +38,30 @@ echo "== files at the second start"
 files
 echo "== log of the second start"
 text | tail -n +$((total + 1)) | head -n 120
+echo "== the installer on the service's files"
+cat $D/users/root/AppData/Local/Temp/installbuilder_installer*.log $D/users/root/AppData/Local/Temp/AdskLicensing-install.log 2>/dev/null |
+    tr -d '\000' | grep -a -i -e '\.sds' -e 'AdskLicensingService\.data' -e 'ProgramData.*AdskLicensingService' -e 'sc\.exe' -e 'sc start' -e 'sc stop' -e 'net start' |
+    tail -n 40 | cut -c1-300
+# Is the first start's failure only a start with no database? Without the
+# installer: put the database aside and start the service, with Wine's trace.
+./wine64 sc stop AdskLicensingService > /dev/null
+sleep 20
+./wineserver -k
+./wineserver -w
+mv "$S/AdskLicensingService.sds" "$S/sds.kept"
+mv "$S/AdskLicensingService.data" "$S/data.kept"
+WINEDEBUG=-all,trace+file,trace+virtual ./wine64 sc start AdskLicensingService > /home/svc.log 2>&1 &
+sleep 120
+echo "with no database the service answers: $(list)"
+text | tail -n 6
+echo "== the database in Wine's trace"
+grep -a '\.sds' /home/svc.log | head -n 30 | cut -c1-250
+t=$(grep -a -m1 '\.sds' /home/svc.log | cut -d: -f1)
+echo "== the thread that opens it first"
+grep -a "^$t:" /home/svc.log | grep -a -A60 -m1 '\.sds' | cut -c1-200
+./wineserver -k
+./wineserver -w
+WINEDEBUG=-all ./wine64 sc start AdskLicensingService > /dev/null
+sleep 45
+echo "and after one more restart: $(list)"
 echo bucket-$(echo over)
