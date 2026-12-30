@@ -8,22 +8,40 @@ T=$D/users/root/AppData/Local/Temp
 A="$D/Program Files/Autodesk/AutoCAD 2027/acad.exe"
 cd /usr/lib/wine
 export WINEDEBUG=-all
+P=$T/Autodesk_AutoCAD_Private_2027_install.log
+list() {
+    H=$(ls "$D/Program Files (x86)/Common Files/Autodesk Shared/AdskLicensing"/*/helper/AdskLicensingInstHelper.exe 2>/dev/null | head -n 1)
+    [ -n "$H" ] && timeout 90 ./wine64 "$H" list 2>&1 | head -n 1 | cut -c1-200
+}
+# Restarts the service while it answers 500, but never once the package that
+# registers the licence has begun: a restart under it leaves it waiting for ever.
 n=0
-until grep -aqs 'analytics session end' $T/AdskLicensing-install.log; do
-    n=$((n + 1)); [ $n -gt 720 ] && break; sleep 5
+busy=0
+while [ $n -lt 360 ] && [ ! -f $P ]; do
+    n=$((n + 1))
+    sleep 20
+    out=$(list)
+    case "$out" in
+    *500*)
+        [ -f $P ] && break
+        echo "at $n the service answers: $out"
+        ./wine64 sc stop AdskLicensingService > /dev/null
+        sleep 15
+        ./wine64 sc start AdskLicensingService > /dev/null
+        sleep 30
+        echo "after the restart: $(list)"
+        ;;
+    esac
+    # its installer can wait for ever for a helper it started, that holds its pipe
+    if ./wine64 tasklist 2>/dev/null | grep -a -q AdskLicensing-ins; then
+        busy=$((busy + 1))
+        if [ $busy -ge 30 ] || grep -aqs 'analytics session end' $T/AdskLicensing-install.log; then
+            echo "at $n ending ADPClientService"
+            ./wine64 taskkill /f /im ADPClientService.exe
+        fi
+    fi
 done
-sleep 30
-H=$(ls "$D/Program Files (x86)/Common Files/Autodesk Shared/AdskLicensing"/*/helper/AdskLicensingInstHelper.exe | head -n 1)
-list() { timeout 90 ./wine64 "$H" list 2>&1 | head -n 1 | cut -c1-200; }
-echo "restart waited $n, list before: $(list)"
-# its installer waits for a helper it started, that holds its pipe
-./wine64 tasklist | grep -a -q AdskLicensing-ins && ./wine64 taskkill /f /im ADPClientService.exe
-sleep 15
-./wine64 sc stop AdskLicensingService > /dev/null
-sleep 15
-./wine64 sc start AdskLicensingService > /dev/null
-sleep 30
-echo "restart done, list after: $(list)"
+echo "restart done at $n, the licence package $([ -f $P ] && echo began || echo did not begin), list: $(list)"
 # the end: acad.exe there and nothing written for ten minutes, or a package
 # that went back, or two hours and a half; every ten minutes, where it is
 L="$D/users/root/AppData/Local/Autodesk/ODIS"
@@ -33,6 +51,7 @@ state() {
     f=$(ls -t $T/*.log "$L"/*.log 2>/dev/null | head -n 2)
     echo "$f" | while read l; do echo "-- $l"; text "$l" | tail -n 3 | cut -c1-220; done
     ./wine64 tasklist 2>/dev/null | grep -a -i -e msiexec -e adsk -e install -e adp | cut -c1-60
+    [ -f $P ] && { echo "-- the licence package"; text $P | grep -a -e '^Action' -e 'licRegister' -e 'returned' | tail -n 4 | cut -c1-200; }
 }
 n=0
 while [ $n -lt 300 ]; do
