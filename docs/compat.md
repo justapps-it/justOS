@@ -1083,6 +1083,12 @@ nella barra) torna sul desktop.
 | UniGetUI | si installa e apre la sua finestra; non trova sorgenti di pacchetti (niente winget), quindi l'elenco resta vuoto (`scripts/gui/winapps52.steps`) |
 | Rufus 4.16 | si apre; non vede chiavette (0 dispositivi), scriverne una non è provato |
 | KeePassXC 2.8, qBittorrent 5.3 (Qt 6.11) | si aprono e scrivono il loro testo (`scripts/gui/winapps51.steps`) |
+| IrfanView, foobar2000, MPC-HC, PotPlayer, Kodi, Stremio, FastStone Image Viewer, PDF-XChange Editor, Mp3tag | si installano e si aprono (`scripts/gui/sweep*.steps`) |
+| Blender 5.3, FreeCAD, Arduino IDE, Cura, MuseScore, LMMS, REAPER, LTspice, GeoGebra, Figma, Canva | si installano e si aprono |
+| Inkscape, RawTherapee, darktable (GTK) | si aprono; le scritte sono intere dalla correzione di DirectWrite qui sopra |
+| WinRAR, PeaZip, Wireshark, Total Commander, WPS Office | si installano e si aprono |
+| Telegram, Steam, Spotify, Zoom, Discord | si aprono fino all'accesso (Discord lo chiede nel browser) |
+| Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
 
 Una finestra di un programma che si chiude male (KeePassXC) non resta più
 sul desktop: justwl guarda ogni due secondi se il processo c'è ancora.
