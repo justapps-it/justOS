@@ -53,13 +53,19 @@ if [ ! -f "$CACHE/out/$STAMP" ]; then
                 --target=$host --host=$host --with-tls=none --disable-mcs-build --enable-win32-dllmain=yes \
                 --with-libgc-threads=win32 PKG_CONFIG=false mono_cv_clang=no --disable-boehm \
                 mono_feature_disable_cleanup=yes
-            sed -i 's/-lgcc_s//' libtool
+            sed -i 's/-lgcc_s//g' libtool
             for d in eglib culture zlib utils sgen metadata; do make -j"$(nproc)" -C mono/$d; done
             make -j"$(nproc)" -C mono/mini built_sources
-            make -j"$(nproc)" -C mono/mini libmonosgen-2.0.la
+            # gcc's own support code goes inside the DLL: there is no
+            # libgcc_s_dw2-1.dll in Windows. (libtool passes a flag on to
+            # gcc only with -XCClinker.)
+            make -j"$(nproc)" -C mono/mini LDFLAGS="-XCClinker -static-libgcc" libmonosgen-2.0.la
             dll=$CACHE/out/libmono-2.0-$arch.dll
             cp mono/mini/.libs/libmonosgen-2.0.dll "$dll"
             $host-strip "$dll"
+            if $host-objdump -p "$dll" | grep -i -E 'DLL Name: lib(gcc|stdc|winpthread)'; then
+                echo "winemono: $arch: the DLL needs a library Windows has not" >&2; exit 1
+            fi
             # Wine's mark of a DLL of its own (wine-mono's mark-wine-builtin.sh).
             printf 'Wine builtin DLL\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' | dd of="$dll" bs=1 seek=64 count=32 conv=notrunc status=none
         done
