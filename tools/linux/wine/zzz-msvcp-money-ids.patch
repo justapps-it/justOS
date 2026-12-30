@@ -1,0 +1,69 @@
+zzz-msvcp-money-ids
+
+msvcp140 exports the ids of money_get, money_put and moneypunct.
+Autodesk Identity Manager (the sign-in of AutoCAD) imports them; it makes
+the facets itself from the headers, so the ids are all it needs.
+
+diff --git a/dlls/msvcp140/msvcp140.spec b/dlls/msvcp140/msvcp140.spec
+index c80b50b..b09c9c6 100644
+--- a/dlls/msvcp140/msvcp140.spec
++++ b/dlls/msvcp140/msvcp140.spec
+@@ -2607,18 +2607,18 @@
+ # extern ?id@?$messages@D@std@@2V0locale@2@A
+ # extern ?id@?$messages@G@std@@2V0locale@2@A
+ # extern ?id@?$messages@_W@std@@2V0locale@2@A
+-# extern ?id@?$money_get@DV?$istreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A
+-# extern ?id@?$money_get@GV?$istreambuf_iterator@GU?$char_traits@G@std@@@std@@@std@@2V0locale@2@A
+-# extern ?id@?$money_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A
+-# extern ?id@?$money_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A
+-# extern ?id@?$money_put@GV?$ostreambuf_iterator@GU?$char_traits@G@std@@@std@@@std@@2V0locale@2@A
+-# extern ?id@?$money_put@_WV?$ostreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A
+-# extern ?id@?$moneypunct@D$00@std@@2V0locale@2@A
+-# extern ?id@?$moneypunct@D$0A@@std@@2V0locale@2@A
+-# extern ?id@?$moneypunct@G$00@std@@2V0locale@2@A
+-# extern ?id@?$moneypunct@G$0A@@std@@2V0locale@2@A
+-# extern ?id@?$moneypunct@_W$00@std@@2V0locale@2@A
+-# extern ?id@?$moneypunct@_W$0A@@std@@2V0locale@2@A
++@ extern ?id@?$money_get@DV?$istreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A money_get_char_id
++@ extern ?id@?$money_get@GV?$istreambuf_iterator@GU?$char_traits@G@std@@@std@@@std@@2V0locale@2@A money_get_short_id
++@ extern ?id@?$money_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A money_get_wchar_id
++@ extern ?id@?$money_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A money_put_char_id
++@ extern ?id@?$money_put@GV?$ostreambuf_iterator@GU?$char_traits@G@std@@@std@@@std@@2V0locale@2@A money_put_short_id
++@ extern ?id@?$money_put@_WV?$ostreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A money_put_wchar_id
++@ extern ?id@?$moneypunct@D$00@std@@2V0locale@2@A moneypunct_intl_char_id
++@ extern ?id@?$moneypunct@D$0A@@std@@2V0locale@2@A moneypunct_char_id
++@ extern ?id@?$moneypunct@G$00@std@@2V0locale@2@A moneypunct_intl_short_id
++@ extern ?id@?$moneypunct@G$0A@@std@@2V0locale@2@A moneypunct_short_id
++@ extern ?id@?$moneypunct@_W$00@std@@2V0locale@2@A moneypunct_intl_wchar_id
++@ extern ?id@?$moneypunct@_W$0A@@std@@2V0locale@2@A moneypunct_wchar_id
+ @ extern ?id@?$num_get@DV?$istreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A num_get_char_id
+ @ extern ?id@?$num_get@GV?$istreambuf_iterator@GU?$char_traits@G@std@@@std@@@std@@2V0locale@2@A num_get_short_id
+ @ extern ?id@?$num_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A num_get_wchar_id
+diff --git a/dlls/msvcp90/locale.c b/dlls/msvcp90/locale.c
+index 656258e..d70597b 100644
+--- a/dlls/msvcp90/locale.c
++++ b/dlls/msvcp90/locale.c
+@@ -7743,6 +7743,23 @@ istreambuf_iterator_char *__thiscall num_get_char_get_bool(const num_get *this,
+ }
+ 
+ /* ?id@?$num_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A */
++/* The ids of the money facets: a program that instantiates the facets
++ * itself from the headers (Autodesk's identity manager) imports only these. */
++#if _MSVCP_VER >= 140
++locale_id money_get_char_id = {0};
++locale_id money_get_short_id = {0};
++locale_id money_get_wchar_id = {0};
++locale_id money_put_char_id = {0};
++locale_id money_put_short_id = {0};
++locale_id money_put_wchar_id = {0};
++locale_id moneypunct_intl_char_id = {0};
++locale_id moneypunct_char_id = {0};
++locale_id moneypunct_intl_short_id = {0};
++locale_id moneypunct_short_id = {0};
++locale_id moneypunct_intl_wchar_id = {0};
++locale_id moneypunct_wchar_id = {0};
++#endif
++
+ locale_id num_put_char_id = {0};
+ 
+ /* num_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@6B@ */
