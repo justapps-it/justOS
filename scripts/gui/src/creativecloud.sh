@@ -15,13 +15,14 @@ echo '== before the first error the page does not catch'
 grep -a -v 'DispatchEx_QueryInter\|NOMEMBER L"\(__esModule\|unicode\|enumerable\|dangerouslySetInnerHTML\)"' /home/cc.log > /home/cc.short
 n=$(grep -a -n -m1 'console_error' /home/cc.short | cut -d: -f1)
 [ -n "$n" ] && head -n $n /home/cc.short | tail -n 70 | sed 's/^[0-9a-f]*://; s/obj([0-9A-F]*)/obj/g' | cut -c1-220
-echo '== the script line that fails first'
-ch=$(grep -a -A2 -m1 'to_object object expected' /home/cc.log | grep -a -o 'line 30 char [0-9]*' | head -n 1 | awk '{print $4}')
-for f in $(grep -r -l '_hoverShowDelay' /home/.wine/drive_c /home/ccsetup.exe 2>/dev/null | head -n 3); do
-    echo "$f ${ch:-88569}"
-    # jscript counts "char" from the start of the file, not of the line.
-    head -c $((${ch:-88569} + 250)) "$f" | tail -c 500
-    echo
+echo '== the script where the page fails: the last exception before its console'
+f=$(grep -r -l '_hoverShowDelay' /home/.wine/drive_c 2>/dev/null | head -n 1)
+n=$(grep -a -n -m1 'console_error' /home/cc.log | cut -d: -f1)
+m=$(head -n "${n:-0}" /home/cc.log | grep -a -n 'unwind_exception' | tail -n 1 | cut -d: -f1)
+# jscript counts lines from 0 and "char" within the line.
+[ -n "$m" ] && [ -n "$f" ] && sed -n "$((m + 1)),$((m + 12))p" /home/cc.log | grep -a -o 'line [0-9]* char [0-9]*' | grep -v ' char 0$\|line 0 ' | head -n 4 | while read -r _ line _ ch; do
+    echo "-- line $line char $ch"
+    sed -n "$((line + 1))p" "$f" | cut -c$((ch > 200 ? ch - 200 : 1))-$((ch + 200))
 done
 echo '== what it asked of Internet Explorer'
 for hive in HKCU HKLM; do
