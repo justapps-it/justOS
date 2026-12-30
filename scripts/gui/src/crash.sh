@@ -23,6 +23,9 @@ if [ -n "$m" ]; then
     echo "== the exception"
     sed -n "$m,$((m + 12))p" /home/crash.head | cut -c1-200
 fi
+echo "== functions not found, and the debugger's own backtrace"
+grep -a 'warn:wgl\|warn:opengl\|err:wgl\|err:opengl\|Proc(.*not found' /home/crash.head | sed 's/^[0-9a-f]*://' | sort | uniq -c | sort -rn | head -n 15 | cut -c1-220
+grep -a -A24 '^Backtrace:' /home/crash.log | head -n 30 | cut -c1-200
 echo "== still running?"
 ./wine64 tasklist 2>/dev/null | grep -a -i "$(basename "$(echo "$1" | tr '\\' '/')" | cut -c1-12)\|OfficeC2R\|setup" | cut -c1-120
 if [ -z "$m" ]; then
