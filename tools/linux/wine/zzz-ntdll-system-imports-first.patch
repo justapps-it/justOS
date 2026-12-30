@@ -1,0 +1,34 @@
+zzz-ntdll-system-imports-first
+
+The imports of a module from ntdll and kernel32 are filled in before the
+other DLLs it imports are loaded. Zotero (and Mozilla programs like it)
+hooks the loading of DLLs from its own exe and calls GetModuleHandleW from
+the hook: its address was not there yet and the first start crashed.
+
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index d697958..63162b1 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -1476,7 +1476,7 @@ static NTSTATUS fixup_imports( WINE_MODREF *wm, LPCWSTR load_path )
+     const IMAGE_IMPORT_DESCRIPTOR *imports;
+     SINGLE_LIST_ENTRY *dep_after;
+     WINE_MODREF *imp;
+-    int i, nb_imports;
++    int i, pass, nb_imports;
+     DWORD size;
+     NTSTATUS status;
+     ULONG_PTR cookie;
+@@ -1502,8 +1502,12 @@ static NTSTATUS fixup_imports( WINE_MODREF *wm, LPCWSTR load_path )
+      * added to the modref list of the process.
+      */
+     status = STATUS_SUCCESS;
+-    for (i = 0; i < nb_imports; i++)
++    /* ntdll and kernel32 first: they are there already, and a program that
++     * hooks the loading of its other imports (Mozilla's DLL blocklist) calls
++     * them while those load, as it can on Windows. */
++    for (pass = 0; pass < 2; pass++) for (i = 0; i < nb_imports; i++)
+     {
++        if (is_import_dll_system( &wm->ldr, &imports[i] ) != !pass) continue;
+         dep_after = wm->ldr.DdagNode->Dependencies.Tail;
+         if (!import_dll( wm, &imports[i], load_path, &imp ))
+             status = STATUS_DLL_NOT_FOUND;
