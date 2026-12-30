@@ -55,6 +55,10 @@ serial ./sh /home/vc.sh &
 until 600 vcredist-checked
 wait 20
 serial export WINEDEBUG=err+all,fixme+all,warn+module,trace+seh
+# Every exception .NET throws, also a caught one, in a file of its own.
+serial export DOTNET_EnableEventPipe=1
+serial export DOTNET_EventPipeConfig=Microsoft-Windows-DotNETRuntime:0x8000:5
+serial export DOTNET_EventPipeOutputPath='Z:\home\net-{pid}.nettrace'
 serial ./sh -c "cd '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027' && /usr/lib/wine/wine64 acad.exe /nologo > /home/acad.log 2>&1; echo acad-$(echo exit) $?" &
 # It asks questions of its own (a .NET assertion about its status bar): say
 # yes to each and see where it gets.
@@ -66,6 +70,8 @@ shot acad2
 key ret
 wait 90
 shot acad3_full
+serial ./sh -c "echo netexc; ls -l /home/*.nettrace; cat /home/*.nettrace | tr -d '\000' | grep -a -o '[A-Za-z0-9_.]*Exception[[:print:]]\{0,200\}' > /home/netexc.txt; wc -l < /home/netexc.txt; sort /home/netexc.txt | uniq -c | sort -rn | head -n 40; echo netexc-last; tail -n 25 /home/netexc.txt"
+wait 20
 key ret
 wait 120
 shot acad3b
