@@ -739,6 +739,13 @@ recenti vanno lenti (in QEMU con 4 processori il triangolo fa circa 60
 fotogrammi al secondo a 256×256); il kernel non attiva ancora AVX (salva
 solo lo stato SSE), quindi llvmpipe lavora a 128 bit invece che a 256.
 
+**Le scritte dei programmi GTK.** Inkscape, darktable e RawTherapee per
+Windows (GTK con cairo) disegnano ogni lettera con DirectWrite alta 1, sotto
+una matrice grande quanto il carattere. FreeType di Wine la preparava per un
+pixel di altezza e poi la ingrandiva: mancavano i tratti sottili. La scala
+della matrice ora entra nella dimensione del carattere
+(`zzz-dwrite-matrix-scale-hinting.patch`, `scripts/gui/glyphs.steps`).
+
 **.NET e HTML: Wine Mono e Wine Gecko.** `tools/linux/wineaddons.sh` mette
 nell'immagine Wine Mono 11.3.0 e Wine Gecko 2.47.4 (a 64 e a 32 bit), le
 versioni che Wine 11.23 chiede, scaricate da dl.winehq.org e controllate con
