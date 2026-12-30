@@ -1,0 +1,13 @@
+# What a parent writes into a suspended child's memory, the child sees
+# (childwrite.c), as Mozilla's launcher needs for Zotero's first start.
+# download childwrite.exe cc:scripts/gui/src/childwrite.c
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 90
+serial ./wine64 'Z:\home\childwrite.exe'
+wait 30
+serial shutdown
+wait 20
