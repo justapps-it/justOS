@@ -754,6 +754,12 @@ un'etichetta e un pulsante), e una pagina HTML in Wine Internet Explorer
 prefissi fatti prima, con `mscoree` e `mshtml` spenti, li riaccendono quando
 wineboot rilegge il `wine.inf` nuovo.
 
+Di Wine Mono justOS compila da sé il motore (`libmono-2.0-x86.dll` e
+`-x86_64.dll`, `tools/linux/winemono.sh`), con le sue correzioni in
+`tools/linux/winemono/`. La prima: un parametro `ref` che restituisce un
+oggetto COM restava `null` (Power BI Desktop si fermava così;
+`scripts/gui/comref.steps`).
+
 Al kernel è servito leggere i file per intero: `read` e `pread` si
 fermavano a 1 MiB per chiamata. È permesso, ma Linux legge i file normali
 fino in fondo e Wine ci conta: le DLL con un allineamento dei file più

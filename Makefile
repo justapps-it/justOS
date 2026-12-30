@@ -324,6 +324,9 @@ root: live-root $(LINUX)/usr/PACKAGES
 	$(if $(filter 0,$(WINE)),,sh tools/linux/winebuild.sh $(ROOT) $(BUILD)/winebuild)
 	# Wine Mono and Wine Gecko, for .NET programs and HTML in programs.
 	$(if $(filter 0,$(WINE)),,sh tools/linux/wineaddons.sh $(ROOT) $(BUILD)/wineaddons)
+	# Mono's runtime again, from its sources with justOS's changes
+	# (tools/linux/winemono/).
+	$(if $(filter 0,$(WINE)),,sh tools/linux/winemono.sh $(ROOT) $(BUILD)/winemono)
 	# Windows programs (Wine, when there) take justOS's look too.
 	tools/linux/winelook.py $(ROOT)
 	# Venus (Vulkan on virtio-gpu) from Mesa 26: Debian's (Mesa 25.0) lacks

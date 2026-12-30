@@ -68,3 +68,8 @@ if [ ! -f "$CACHE/out/$STAMP" ]; then
     touch "$CACHE/out/$STAMP"
 fi
 cp "$CACHE"/out/libmono-2.0-x86.dll "$CACHE"/out/libmono-2.0-x86_64.dll "$DEST/"
+cat >> "$OUT/usr/share/wine/ADDONS" <<'ADDONS'
+
+justOS builds Wine Mono's libmono-2.0-x86.dll and libmono-2.0-x86_64.dll again
+from that source archive, with the changes in justOS's tools/linux/winemono/.
+ADDONS
