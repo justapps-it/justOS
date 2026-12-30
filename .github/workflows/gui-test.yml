@@ -73,7 +73,7 @@ jobs:
           apt() { for i in 1 2 3; do sudo timeout -k 10 400 apt-get "$@" && return; sudo dpkg --configure -a; done; return 1; }
           apt update
           # winebuild.sh --packages: what Wine is built with (MinGW too).
-          apt install -y nasm qemu-system-x86 musl-tools ovmf ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev $(sh tools/linux/winebuild.sh --packages)
+          apt install -y nasm qemu-system-x86 musl-tools ovmf ninja-build python3-venv libdrm-dev libzstd-dev zlib1g-dev $(sh tools/linux/winebuild.sh --packages) $(sh tools/linux/winemono.sh --packages)
           rustup show
 
       # A steps script with the line "# gpu: venus" runs with a GPU that
@@ -103,6 +103,14 @@ jobs:
           ls -l /dev/udmabuf || true
           rm -rf build/qemu-venus/src/*/build
 
+      # Mono's runtime, built from its sources (tools/linux/winemono.sh).
+      - name: Mono's cache
+        id: mono
+        uses: actions/cache/restore@v4
+        with:
+          path: build/winemono
+          key: winemono-${{ hashFiles('tools/linux/winemono.sh', 'tools/linux/winemono/*.patch') }}
+
       # Wine is built from its sources (tools/linux/winebuild.sh), a quarter
       # of an hour: it is kept between runs, and with ccache a change builds
       # again only what it touches.
@@ -122,6 +130,13 @@ jobs:
           else
             make image IMAGE=build/justos-gui.img SIZE=${{ inputs.size }}
           fi
+
+      - name: Keep Mono
+        if: steps.mono.outputs.cache-hit != 'true' && hashFiles('build/winemono/out/*') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build/winemono
+          key: ${{ steps.mono.outputs.cache-primary-key }}
 
       - name: Keep Wine
         if: steps.wine.outputs.cache-hit != 'true' && hashFiles('build/winebuild/wine-*.tar.xz') != ''
