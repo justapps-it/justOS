@@ -800,15 +800,21 @@ Provati: `cmd` e il Blocco note a 32 bit. Un programma con licenza chiede
 l'accesso con l'account di chi lo usa, come su Windows: justOS non aggira
 nessun controllo.
 
-**AutoCAD 2027.** L'installatore web si apre, scarica e installa i
-pacchetti, ma non arriva alla fine. Registrando la licenza (l'azione
-`licRegister`) il servizio licenze di Autodesk a volte risponde «500 Internal
-Server Error», anche alla semplice richiesta `list`: l'installazione torna
-indietro con l'errore 1603. Altre volte arriva al 97% e si ferma lì. Il motivo
-di nessuna delle due cose è ancora noto, e AutoCAD non si apre. Le prove sono
-`scripts/gui/autocadlong.steps`; i giornali sono in
-`C:\users\root\AppData\Local\Autodesk\ODIS` e in
-`C:\ProgramData\Autodesk\AdskLicensingService\Log`.
+**AutoCAD 2027.** L'installatore web arriva in fondo e chiede di riavviare, e
+AutoCAD apre la sua finestra principale (titolo, «Sign In»), per ora con
+l'interno vuoto. La prova è `scripts/gui/autocadrestart.steps`; i giornali sono
+in `C:\users\root\AppData\Local\Autodesk\ODIS` e in
+`C:\ProgramData\Autodesk\AdskLicensingService\Log`. Per arrivare lì sono
+serviti anche:
+
+- nel kernel, un file mappato `MAP_PRIVATE` che segue quello che si scrive nel
+  file finché la pagina non viene scritta, come su Linux: senza, il servizio
+  licenze di Autodesk (un database bbolt) rispondeva «500 Internal Server
+  Error» e l'installazione tornava indietro (`scripts/gui/mapwrite.steps`);
+- `zzz-wineinf-vcruntime-version`: Wine diceva di avere già l'ultimo runtime di
+  Visual C++, l'installatore non lanciava quello di Microsoft e mancava MFC
+  (`mfc140u.dll`), che Wine non ha;
+- `zzz-msvcp-get-new-handler`.
 
 Per arrivare fin qui sono serviti `ntdll-privatepath.patch`
 (il `privatePath` di `Setup.exe.config`), `services-token-elevated.patch` e,
