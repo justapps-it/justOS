@@ -1,0 +1,60 @@
+# Tools not tried before: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download winrarsetup.exe winget:RARLab.WinRAR
+# download peazipsetup.exe winget:Giorgiotani.Peazip
+# download wiresharksetup.exe winget:WiresharkFoundation.Wireshark
+# download treesizesetup.exe winget:JAMSoftware.TreeSize.Free
+# download stellariumsetup.exe winget:Stellarium.Stellarium
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh winrar winrarsetup.exe /S
+until 900 winrar-opened
+wait 60
+shot winrar1
+wait 60
+shot winrar2
+serial ./sh -c "grep -v 'fixme:' /home/winrar.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh peazip peazipsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 peazip-opened
+wait 60
+shot peazip1
+wait 60
+shot peazip2
+serial ./sh -c "grep -v 'fixme:' /home/peazip.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh wireshark wiresharksetup.exe /S
+until 900 wireshark-opened
+wait 60
+shot wireshark1
+wait 60
+shot wireshark2
+serial ./sh -c "grep -v 'fixme:' /home/wireshark.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh treesize treesizesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 treesize-opened
+wait 60
+shot treesize1
+wait 60
+shot treesize2
+serial ./sh -c "grep -v 'fixme:' /home/treesize.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh stellarium stellariumsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 stellarium-opened
+wait 60
+shot stellarium1
+wait 60
+shot stellarium2
+serial ./sh -c "grep -v 'fixme:' /home/stellarium.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30

@@ -1,0 +1,60 @@
+# Messaging, games and the most used programs: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download telegramsetup.exe winget:Telegram.TelegramDesktop
+# download discordsetup.exe winget:Discord.Discord
+# download zoomsetup.exe winget:Zoom.Zoom
+# download steamsetup.exe winget:Valve.Steam
+# download spotifysetup.exe winget:Spotify.Spotify
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh telegram telegramsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 telegram-opened
+wait 60
+shot telegram1
+wait 60
+shot telegram2
+serial ./sh -c "grep -v 'fixme:' /home/telegram.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh discord discordsetup.exe -s
+until 900 discord-opened
+wait 60
+shot discord1
+wait 60
+shot discord2
+serial ./sh -c "grep -v 'fixme:' /home/discord.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh zoom zoomsetup.exe /silent
+until 900 zoom-opened
+wait 60
+shot zoom1
+wait 60
+shot zoom2
+serial ./sh -c "grep -v 'fixme:' /home/zoom.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh steam steamsetup.exe /S
+until 900 steam-opened
+wait 60
+shot steam1
+wait 60
+shot steam2
+serial ./sh -c "grep -v 'fixme:' /home/steam.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh spotify spotifysetup.exe /silent
+until 900 spotify-opened
+wait 60
+shot spotify1
+wait 60
+shot spotify2
+serial ./sh -c "grep -v 'fixme:' /home/spotify.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30

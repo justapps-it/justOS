@@ -1,0 +1,60 @@
+# Office, engineering and school: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download wpssetup.exe winget:Kingsoft.WPSOffice
+# download ltspicesetup.msi winget:AnalogDevices.LTspice
+# download geogebrasetup.exe winget:GeoGebra.Classic
+# download rawtherapeesetup.exe winget:RawTherapee.RawTherapee
+# download notepadsetup.exe winget:Notepad++.Notepad++
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh wps wpssetup.exe /S
+until 900 wps-opened
+wait 60
+shot wps1
+wait 60
+shot wps2
+serial ./sh -c "grep -v 'fixme:' /home/wps.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh ltspice ltspicesetup.msi 
+until 900 ltspice-opened
+wait 60
+shot ltspice1
+wait 60
+shot ltspice2
+serial ./sh -c "grep -v 'fixme:' /home/ltspice.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh geogebra geogebrasetup.exe /S
+until 900 geogebra-opened
+wait 60
+shot geogebra1
+wait 60
+shot geogebra2
+serial ./sh -c "grep -v 'fixme:' /home/geogebra.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh rawtherapee rawtherapeesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 rawtherapee-opened
+wait 60
+shot rawtherapee1
+wait 60
+shot rawtherapee2
+serial ./sh -c "grep -v 'fixme:' /home/rawtherapee.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh notepad notepadsetup.exe /S
+until 900 notepad-opened
+wait 60
+shot notepad1
+wait 60
+shot notepad2
+serial ./sh -c "grep -v 'fixme:' /home/notepad.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
