@@ -25,7 +25,7 @@ links > /home/links.after
 comm -13 /home/links.before /home/links.after > /home/links.new
 cat /home/links.new
 # Not its uninstaller, manuals or updater; the Start menu's before the desktop's.
-others='uninst|help|manual|documentation|handbook|readme|website|on the web|update|licen|eula|release|config|repair|safe mode|disinst|recovery|viewer|changelog|faq'
+others='uninst|help|manual|documentation|handbook|readme|website|on the web|update|licen|eula|release|config|repair|safe mode|disinst|recovery|log viewer|changelog|faq|donate|printer|pdfsaver'
 menu=$(grep -v -i -E "$others" /home/links.new | grep -i 'start menu')
 # The one with the program's own name, if there is.
 link=$(printf '%s\n' "$menu" | grep -i "$name[^/]*[.]lnk\$" | head -n 1)
