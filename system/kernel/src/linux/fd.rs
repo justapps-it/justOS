@@ -239,13 +239,17 @@ pub fn install(d: Arc<Desc>, cloexec: bool) -> i64 {
     install_from(d, cloexec, 0)
 }
 
-/// Descriptors a process may have (RLIMIT_NOFILE). wineserver keeps one for
-/// every file handle of every Windows program, so a big installer needs
-/// many thousands.
-pub const MAX_OPEN: i32 = 65536;
+/// Descriptors a process may have: the hard limit of RLIMIT_NOFILE, as
+/// systemd sets it on Linux. wineserver keeps one for every file and every
+/// synchronization object of every Windows program (Wine raises its own limit
+/// to the hard one), and AutoCAD goes past 65536.
+pub const MAX_OPEN: i32 = 524288;
+/// The soft limit programs are told: the ones that close every descriptor up
+/// to it, one at a time, before starting another stay quick.
+pub const SOFT_OPEN: i32 = 65536;
 
 pub fn install_from(d: Arc<Desc>, cloexec: bool, min: i32) -> i64 {
-    with_state(|st| {
+    let fd = with_state(|st| {
         // The first gap in the numbers in use from `min` on (walking the
         // map in order, not looking each number up), past those known to be
         // in use: wineserver has thousands.
@@ -265,7 +269,43 @@ pub fn install_from(d: Arc<Desc>, cloexec: bool, min: i32) -> i64 {
             st.fd_low = fd + 1;
         }
         fd as i64
-    })
+    });
+    // So many is either a very big program or a leak: say what they are.
+    if fd == -err::EMFILE || (fd > 0 && fd % SOFT_OPEN as i64 == 0) {
+        report_open();
+    }
+    fd
+}
+
+/// What the caller's descriptors are, in the log.
+fn report_open() {
+    let (count, last) = with_state(|st| {
+        let mut count = alloc::collections::BTreeMap::<&'static str, usize>::new();
+        let mut last = Vec::new();
+        for (d, _) in st.fds.values() {
+            let kind = match &d.kind {
+                Kind::File { .. } => "files",
+                Kind::Dir { .. } => "folders",
+                Kind::PipeRead { .. } | Kind::PipeWrite { .. } | Kind::PipeBoth { .. } => "pipes",
+                Kind::Event { .. } => "eventfds",
+                Kind::Memfd { .. } => "memfds",
+                Kind::Socket { .. } | Kind::Unix { .. } => "sockets",
+                Kind::NtSync { .. } | Kind::NtObject { .. } => "ntsync",
+                _ => "others",
+            };
+            *count.entry(kind).or_default() += 1;
+        }
+        for (d, _) in st.fds.values().rev() {
+            if let Kind::File { path, .. } = &d.kind {
+                last.push(show_path(path));
+                if last.len() == 4 {
+                    break;
+                }
+            }
+        }
+        (count, last)
+    });
+    crate::debug!("linux", "{}: many descriptors open: {count:?}, the newest files: {last:?}", user::current_name());
 }
 
 /// fsync, fdatasync, syncfs: what was written reaches the disk (only files
