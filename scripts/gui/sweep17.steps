@@ -1,0 +1,60 @@
+# Programs people stay on Windows for: work: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download powerbisetup.exe winget:Microsoft.PowerBI
+# download metatradersetup.exe winget:MetaQuotes.MetaTrader5
+# download ssmssetup.exe winget:Microsoft.SQLServerManagementStudio
+# download paintnetsetup.exe winget:dotPDN.PaintDotNet
+# download totalcmdsetup.exe winget:Ghisler.TotalCommander
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh powerbi powerbisetup.exe -quiet -norestart ACCEPT_EULA=1
+until 900 powerbi-opened
+wait 60
+shot powerbi1
+wait 60
+shot powerbi2
+serial ./sh -c "grep -v 'fixme:' /home/powerbi.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh metatrader metatradersetup.exe /auto
+until 900 metatrader-opened
+wait 60
+shot metatrader1
+wait 60
+shot metatrader2
+serial ./sh -c "grep -v 'fixme:' /home/metatrader.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh ssms ssmssetup.exe /install /quiet /norestart
+until 900 ssms-opened
+wait 60
+shot ssms1
+wait 60
+shot ssms2
+serial ./sh -c "grep -v 'fixme:' /home/ssms.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh paintnet paintnetsetup.exe /auto
+until 900 paintnet-opened
+wait 60
+shot paintnet1
+wait 60
+shot paintnet2
+serial ./sh -c "grep -v 'fixme:' /home/paintnet.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh totalcmd totalcmdsetup.exe /AHMGDU
+until 900 totalcmd-opened
+wait 60
+shot totalcmd1
+wait 60
+shot totalcmd2
+serial ./sh -c "grep -v 'fixme:' /home/totalcmd.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
