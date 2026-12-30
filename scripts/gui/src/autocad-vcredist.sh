@@ -12,6 +12,12 @@ for x in $(find Autodesk/WI -name setup.xml 2>/dev/null | head -n 4); do
     echo "-- $x"
     tr -d '\000' < "$x" | grep -a -i -e redist -e 'Visual C' | head -n 6 | cut -c1-300
 done
+# when does AutoCAD's installer think it has nothing to do?
+for x in $(find Autodesk/WI -name 'pkg.vcredist*.xml' 2>/dev/null | head -n 2); do
+    echo "-- $x"
+    tr -d '\000\r' < "$x" | head -c 2500
+    echo
+done
 cd /usr/lib/wine
 ./wine64 /home/vc_redist.exe /install /quiet /norestart
 echo vcredist-exit $?

@@ -9,9 +9,14 @@ A="$D/Program Files/Autodesk/AutoCAD 2027/acad.exe"
 cd /usr/lib/wine
 export WINEDEBUG=-all
 P=$T/Autodesk_AutoCAD_Private_2027_install.log
-# acad.exe there and no package installing for a quarter of an hour
+# The installer says it has finished (acad.exe is there long before), or no
+# package has installed for three quarters of an hour (a download can be slow).
+L="$D/users/root/AppData/Local/Autodesk/ODIS"
+finished() {
+    grep -a -q POST_INSTALL_COMPLETE "$L/DDA.log" 2>/dev/null
+}
 stalled() {
-    [ -f "$A" ] && [ -z "$(find $T -name '*_install.log' -mmin -15)" ]
+    finished || { [ -f "$A" ] && [ -z "$(find $T -name '*_install.log' -mmin -45)" ]; }
 }
 list() {
     H=$(ls "$D/Program Files (x86)/Common Files/Autodesk Shared/AdskLicensing"/*/helper/AdskLicensingInstHelper.exe 2>/dev/null | head -n 1)
@@ -46,9 +51,8 @@ while [ $n -lt 360 ] && [ ! -f $P ] && ! stalled; do
     fi
 done
 echo "restart done at $n, the licence package $([ -f $P ] && echo began || echo did not begin), list: $(list)"
-# the end: acad.exe there and nothing written for ten minutes, or a package
-# that went back, or two hours and a half; every ten minutes, where it is
-L="$D/users/root/AppData/Local/Autodesk/ODIS"
+# the end: the installer finished, or stalled, or a package went back, or two
+# hours and a half; every ten minutes, where it is
 text() { tr -d '\000' < "$1"; }
 state() {
     echo "== state at $n: acad $([ -f "$A" ] && echo yes || echo no)"
@@ -68,6 +72,7 @@ while [ $n -lt 300 ]; do
 done
 sleep 60
 state
+echo "== installer finished: $(finished && echo yes || echo no)"
 # what a stalled installation waits for
 echo "== processes"
 ./wine64 tasklist 2>/dev/null | grep -a '\.exe' | awk '{print $1":"$2}' | tr '\n' ' '
