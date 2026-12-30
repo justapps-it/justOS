@@ -1,0 +1,19 @@
+A "ref" parameter that returns a COM interface (P/Invoke and COM interop)
+carries neither [In] nor [Out] and goes both ways in .NET. Mono wrote it back
+only when marked [Out], so the program kept null: Power BI Desktop asks urlmon
+for its Internet session so, and stops with a NullReferenceException
+(scripts/gui/comref.steps).
+
+--- a/mono/mono/metadata/cominterop.c
++++ b/mono/mono/metadata/cominterop.c
+@@ -1487,7 +1487,9 @@
+ 	}
+ 
+ 	case MARSHAL_ACTION_CONV_OUT: {
+-		if (t->byref && (t->attrs & PARAM_ATTRIBUTE_OUT)) {
++		/* A "ref" parameter carries neither flag and goes both ways, as
++		 * in .NET: only an [In] one is not written back. */
++		if (t->byref && (!(t->attrs & PARAM_ATTRIBUTE_IN) || (t->attrs & PARAM_ATTRIBUTE_OUT))) {
+ 			int ccw_obj;
+ 			guint32 pos_null = 0, pos_ccw = 0, pos_end = 0;
+ 			ccw_obj = mono_mb_add_local (mb, mono_get_object_type ());

@@ -11,8 +11,8 @@ wc -l /home/cc.log
 echo '== members not found, and the exceptions'
 grep -a 'NOMEMBER\|unwind_exception\|to_object object expected\|invoke undefined' /home/cc.log | sed 's/^[0-9a-f]*://; s/obj([0-9A-F]*)/obj/' | cut -c1-200 > /home/cc.short
 grep -a NOMEMBER /home/cc.short | sort | uniq -c | sort -rn | head -n 40
-echo '== just before each exception'
-grep -a -B2 'unwind_exception\|object expected\|invoke undefined' /home/cc.short | uniq | head -n 60
+echo '== before the errors the page does not catch'
+grep -a -B8 'message str(L"Object doesn\|OnScriptError\|console_error' /home/cc.log | grep -a 'NOMEMBER\|unwind_exception\|console\|OnScriptError\|exprval_call' | sed 's/^[0-9a-f]*://; s/obj([0-9A-F]*)/obj/' | cut -c1-200 | head -n 60
 echo '== what it asked of Internet Explorer'
 for hive in HKCU HKLM; do
     ./wine64 reg query "$hive\\Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_BROWSER_EMULATION" 2>/dev/null
