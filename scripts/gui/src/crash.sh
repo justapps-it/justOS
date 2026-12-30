@@ -1,0 +1,20 @@
+#!/bin/sh
+# crash.sh EXE: runs the Windows program EXE with exceptions and loads traced,
+# and says which exception sent it to the debugger and in which module.
+cd /usr/lib/wine || exit 1
+./wineserver -k
+sleep 3
+WINEDEBUG=err+all,+seh,+loaddll ./wine64 "$1" > /home/crash.log 2>&1 &
+sleep 200
+n=$(grep -a -n -m1 'start_debugger' /home/crash.log | cut -d: -f1)
+echo "debugger asked at line ${n:-never} of $(wc -l < /home/crash.log)"
+head -n "${n:-999999999}" /home/crash.log > /home/crash.head
+grep -a 'dispatch_exception code=' /home/crash.head | grep -a -v 'e06d7363\|406d1388\|40010006' | tail -n 6 | cut -c1-200
+last=$(grep -a 'dispatch_exception code=' /home/crash.head | grep -a -v 'e06d7363\|406d1388\|40010006' | tail -n 1)
+addr=$(printf '%s' "$last" | sed -n 's/.*addr=\([0-9A-F]*\).*/\1/p')
+grep -a 'loaddll:.*Loaded L' /home/crash.log | sed -n 's/.*Loaded L"\(.*\)" at \([0-9A-Fa-f]*\): \([a-z]*\).*/\2 \3 \1/p' > /home/crash.mods
+echo "== modules around $addr"
+(cat /home/crash.mods; echo "$addr ===CRASH===") | awk '{ $1 = toupper($1); print }' | sort | grep -a -B2 -A1 '===CRASH' | cut -c1-200
+echo "== the last lines before"
+grep -a -v 'loaddll\|RtlReleaseSRW\|msoxmlmf\|fixme:' /home/crash.head | tail -n 14 | cut -c1-200
+echo crash-done
