@@ -201,7 +201,8 @@ jobs:
               # A library for .NET, compiled with the SDK's C# compiler.
               cc:*.cs) case "$name" in *.exe) # A .NET Framework program, for Wine Mono.
                         command -v mcs > /dev/null || sudo apt-get install -y mono-mcs > /dev/null
-                        mcs -out:"build/dl/$name" "${src#cc:}" ;; *)
+                        case "$name" in *32.exe) plat=x86 ;; *) plat=anycpu ;; esac
+                        mcs -platform:$plat -out:"build/dl/$name" "${src#cc:}" ;; *)
                     command -v dotnet > /dev/null || sudo apt-get install -y dotnet-sdk-8.0 > /dev/null
                     sdk=$(ls -d "$(dirname "$(readlink -f "$(which dotnet)")")"/sdk/* | sort -V | tail -1)
                     refs=$(ls -d "$(dirname "$(dirname "$sdk")")"/packs/Microsoft.NETCore.App.Ref/8*/ref/net8.0 | tail -1)
