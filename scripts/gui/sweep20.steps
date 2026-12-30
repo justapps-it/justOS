@@ -17,7 +17,7 @@ until 900 inkscape-opened
 wait 60
 shot inkscape1
 wait 60
-shot inkscape_full
+shot inkscape2
 serial ./sh -c "grep -v 'fixme:' /home/inkscape.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
 wait 5
 serial ./sh /home/sweep.sh rawtherapee rawtherapeesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
@@ -25,7 +25,7 @@ until 900 rawtherapee-opened
 wait 60
 shot rawtherapee1
 wait 60
-shot rawtherapee_full
+shot rawtherapee2
 serial ./sh -c "grep -v 'fixme:' /home/rawtherapee.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
 wait 5
 serial cd sys:/usr/lib/wine
