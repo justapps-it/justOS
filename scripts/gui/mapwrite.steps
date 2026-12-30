@@ -1,0 +1,13 @@
+# Does a read-only view of a file show what WriteFile then puts in it
+# (src/mapwrite.c)? Runs after setup.steps.
+# download mapwrite.exe repo:scripts/gui/src/mapwrite.exe
+serial export WINEDEBUG=-all
+serial export WAYLAND_DISPLAY=
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial ./wine64 /home/mapwrite.exe
+wait 60
+serial echo mapwrite-done
+serial shutdown
+wait 20
