@@ -1,9 +1,6 @@
-# Apple Music: the names it asks Windows for right before it closes (the second
-# start, its licence already accepted at the first).
-# Apple Music, which only the Microsoft Store has: a package (.msixbundle) of
-# an ordinary program. It is installed as with a double click, then opened.
+# Apple Music installed, then opened and its licence accepted: were the proxy
+# and stub libraries its manifest names registered, and does a window stay?
 # download applemusic.msixbundle store:9PFHDD62MXS1
-# download amlog.sh repo:scripts/gui/src/applemusic-log.sh
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -18,26 +15,16 @@ serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\applemusic.msixbundle'; echo msix-$M=$?"
 # The installer also fetches the WebView2 runtime, that the program shows its pages in.
 until 1200 msix-exit=
-serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); grep -a -o '<Resource [^>]*>' $p/AppxManifest.xml | head -n 12; ls $p/*.pri"
-wait 15
-wait 5
+serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); i=$(grep -a -o -m1 'InterfaceId=.[0-9A-Fa-f-]*' $p/AppxManifest.xml | cut -c14-); echo interface $i; cd /usr/lib/wine; ./wine64 reg query 'HKLM\Software\Classes\Interface\{'$i'}\ProxyStubClsid32'; echo reg-$M=$?"
+wait 30
 serial export WINEDEBUG=-all
 serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am1.log 2>&1; echo am1-$M=$?" &
-wait 120
+wait 150
+shot music
 # its licence agreement
 click 960 599
-wait 60
-serial ./sh -c "cd /usr/lib/wine; ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayFromInclude /d 'MRM;AMP.Utils' /f"
-wait 40
-serial export WINEDEBUG=err+all,trace+winstring,trace+combase,trace+seh,trace+loaddll,trace+relay,warn+debugstr
-serial ./sh -c "IFS=,; p=$(echo '/home/.wine/drive_c/Program Files/WindowsApps/'AppleInc.AppleMusicWin_*x64*); cd /usr/lib/wine; ./wine64 $p/AppleMusic.exe > /home/am2.log 2>&1; echo am2-$M=$?" &
-wait 180
-serial export WINEDEBUG=-all
-wait 10
-serial ./sh /home/amlog.sh
-until 600 == end
+wait 90
 shot after
-wait 20
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
