@@ -11,7 +11,7 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 serial ./sh /home/cc.sh
-wait 150
+wait 200
 shot cc1
 until 900 creativecloud-done
 shot cc2
