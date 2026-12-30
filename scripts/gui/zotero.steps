@@ -11,13 +11,15 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
+serial export SWEEP_DEBUG=+loaddll,+module,+seh
 serial ./sh /home/sweep.sh zotero zoterosetup.exe /S
 until 900 zotero-opened
 wait 60
 shot zotero1
 wait 90
 shot zotero2
-serial ./sh -c "grep -a -v 'fixme:' /home/zotero.log | sed 's/^[0-9a-f]*://' | cut -c1-200 | tail -n 25"
+serial export SWEEP_DEBUG=
+serial ./sh -c "grep -a -B90 -A40 -m1 'code=c0000005' /home/zotero.log | grep -a -v -e fixme -e ':find_' -e 'load_dll looking' | cut -c1-220; echo imports; grep -a -e 'trace:module:import_dll' -e 'trace:loaddll' /home/zotero.log | head -n 60 | cut -c1-200"
 wait 10
 serial cd sys:/usr/lib/wine
 serial shutdown
