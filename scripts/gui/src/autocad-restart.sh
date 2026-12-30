@@ -9,6 +9,10 @@ A="$D/Program Files/Autodesk/AutoCAD 2027/acad.exe"
 cd /usr/lib/wine
 export WINEDEBUG=-all
 P=$T/Autodesk_AutoCAD_Private_2027_install.log
+# acad.exe there and no package installing for a quarter of an hour
+stalled() {
+    [ -f "$A" ] && [ -z "$(find $T -name '*_install.log' -mmin -15)" ]
+}
 list() {
     H=$(ls "$D/Program Files (x86)/Common Files/Autodesk Shared/AdskLicensing"/*/helper/AdskLicensingInstHelper.exe 2>/dev/null | head -n 1)
     [ -n "$H" ] && timeout 90 ./wine64 "$H" list 2>&1 | head -n 1 | cut -c1-200
@@ -17,7 +21,7 @@ list() {
 # registers the licence has begun: a restart under it leaves it waiting for ever.
 n=0
 busy=0
-while [ $n -lt 360 ] && [ ! -f $P ]; do
+while [ $n -lt 360 ] && [ ! -f $P ] && ! stalled; do
     n=$((n + 1))
     sleep 20
     out=$(list)
@@ -64,6 +68,19 @@ while [ $n -lt 300 ]; do
 done
 sleep 60
 state
+# what a stalled installation waits for
+echo "== processes"
+./wine64 tasklist 2>/dev/null | grep -a '\.exe' | awk '{print $1":"$2}' | tr '\n' ' '
+echo
+./wine64 wmic process get ProcessId,CommandLine 2>&1 | tr -d '\r' | cut -c1-300
+for f in Install DDA DLM ProcessManager; do
+    echo "== the end of $f.log"
+    text "$L/$f.log" | grep -a -v -e SmoothProgress -e 'network speed' -e 'CPU utilization' | tail -n 50 | cut -c1-400
+done
+for id in $(text "$L/DDA.log" | grep -a SmoothProgressUpdate | tail -n 40 | grep -a -o '{[0-9A-F-]*}' | sort -u); do
+    echo "== package $id"
+    cat "$L"/Install.log "$L"/DDA.log | tr -d '\000' | grep -a -F "$id" | grep -a -v SmoothProgress | head -n 3 | cut -c1-600
+done
 echo "list: $(list)"
 echo "== licRegister"
 text $T/Autodesk_AutoCAD_Private_2027_install.log | grep -a -i -e licRegister -e 'returned 1603' -e 'MainEngineThread' | tail -n 8 | cut -c1-220
