@@ -29,6 +29,12 @@ if [ -n "$m" ] && [ -n "$f" ]; then
         sed -n "$((line + 1))p" "$f" | cut -c$((ch > 200 ? ch - 200 : 1))-$((ch + 150))
     done
 fi
+echo '== where the script names replaceWith'
+if [ -n "$f" ]; then
+    grep -o '.\{0,160\}replaceWith.\{0,120\}' "$f" | head -n 6 | cut -c1-300
+    echo "files beside it:"; ls "$(dirname "$f")" | head -n 20
+    grep -a -o '<meta[^>]*>\|<script[^>]*>' "$(dirname "$f")"/*.html 2>/dev/null | head -n 12 | cut -c1-200
+fi
 echo '== what it asked of Internet Explorer'
 for hive in HKCU HKLM; do
     ./wine64 reg query "$hive\\Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl\\FEATURE_BROWSER_EMULATION" 2>/dev/null
