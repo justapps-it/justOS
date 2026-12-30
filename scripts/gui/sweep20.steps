@@ -1,0 +1,33 @@
+# The text of GTK programs, photographed at full size: each installed with no questions, opened from its shortcut,
+# photographed. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download inkscapesetup.msi winget:Inkscape.Inkscape
+# download rawtherapeesetup.exe winget:RawTherapee.RawTherapee
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh inkscape inkscapesetup.msi 
+until 900 inkscape-opened
+wait 60
+shot inkscape1
+wait 60
+shot inkscape_full
+serial ./sh -c "grep -v 'fixme:' /home/inkscape.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial ./sh /home/sweep.sh rawtherapee rawtherapeesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 rawtherapee-opened
+wait 60
+shot rawtherapee1
+wait 60
+shot rawtherapee_full
+serial ./sh -c "grep -v 'fixme:' /home/rawtherapee.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-180 | sort | uniq -c | sort -rn | head -n 20"
+wait 5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
