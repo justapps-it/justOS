@@ -56,16 +56,35 @@ until 600 vcredist-checked
 wait 20
 serial export WINEDEBUG=err+all,fixme+all,warn+module,trace+seh
 serial ./sh -c "cd '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027' && /usr/lib/wine/wine64 acad.exe /nologo > /home/acad.log 2>&1; echo acad-$(echo exit) $?" &
-wait 120
-shot acad1
-wait 180
+# It asks questions of its own (a .NET assertion about its status bar): say
+# yes to each and see where it gets.
+wait 150
+shot acad1_full
+key ret
+wait 20
 shot acad2
-wait 240
-shot acad3
-serial export WINEDEBUG=-all
+key ret
+wait 90
+shot acad3_full
+key ret
+wait 120
+shot acad3b
+serial ./sh -c "echo why; grep -a -h -A6 'Unhandled exception\|FATAL' /home/acad.log | cut -c1-200 | head -n 20; find /home/.wine/drive_c -name acad.err -exec tail -n 30 {} + | cut -c1-200"
+wait 20
 serial ./sh -c "echo missing; grep -a -E 'import_dll|Failed to find library|unimplemented|could not load|entry point|err:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/' | cut -c1-230 | sort | uniq -c | sort -rn | head -n 80; echo emfile; grep -a -B6 -m2 'Too many open' /home/acad.log | cut -c1-200; echo edge; grep -a -B14 -m1 'msedge_elf' /home/acad.log | cut -c1-200; grep -e MemAvailable /proc/meminfo; echo faults; grep -a -E 'dispatch_exception code|unhandled|FailFast' /home/acad.log | grep -v 406d1388 | cut -c1-200 | tail -n 30; echo stubs; grep -a 'fixme:' /home/acad.log | sed 's/^[0-9a-f]*://; s/fixme/fxm/; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 80; cd /usr/lib/wine; ./wine64 tasklist"
 wait 30
 shot acad4
+# Once more, with what the first start wrote.
+serial ./sh -c "cd /usr/lib/wine && ./wineserver -k; sleep 5; cd '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027' && /usr/lib/wine/wine64 acad.exe /nologo > /home/acad2.log 2>&1; echo acad2-$(echo exit) $?" &
+wait 180
+shot again1_full
+key ret
+wait 90
+shot again2_full
+key ret
+wait 180
+shot again3
+serial ./sh -c "echo why2; grep -a -h -A6 'Unhandled exception\|FATAL' /home/acad2.log | cut -c1-200 | head -n 20; find /home/.wine/drive_c -name acad.err -exec tail -n 12 {} + | cut -c1-200"
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 20
