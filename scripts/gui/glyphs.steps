@@ -1,0 +1,14 @@
+# Text of GTK programs: the glyphs as GDI and DirectWrite give them.
+# download glyphs.exe cc:scripts/gui/src/glyphs.cpp
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial ./wine64 'Z:\home\glyphs.exe'
+until 300 glyphs-done
+serial shutdown
+wait 30
