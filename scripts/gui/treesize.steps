@@ -17,6 +17,13 @@ wait 90
 shot treesize1
 wait 90
 shot treesize2
+# Without its ribbon there is no menu to choose a folder from: given one, it scans.
+serial cd sys:/usr/lib/wine
+serial ./wineserver -k
+wait 10
+serial ./wine64 "C:\Program Files\JAM Software\TreeSize Free\TreeSizeFree.exe" "C:\windows" &
+wait 120
+shot treesize3_full
 serial ./sh -c "grep -a 'Exception Message\|uiribbon' /home/treesize.log | cut -c1-200 | head -n 12"
 wait 30
 serial cd sys:/usr/lib/wine
