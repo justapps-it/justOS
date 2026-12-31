@@ -11,12 +11,16 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial export WINEDEBUG=err+all,fixme-all,trace+msgbox
 serial cd sys:/usr/bin
-serial export SWEEP_DEBUG=+seh,+shell,+imagelist,+loaddll
+serial cd sys:/usr/lib/wine
+serial ./wine64 reg add "HKCU\Software\Wine\Debug" /v RelayFromInclude /d "TreeSizeFree.exe;treesizefree.exe" /f
+wait 20
+serial cd sys:/usr/bin
+serial export SWEEP_DEBUG=+seh,+shell,+relay
 serial ./sh /home/sweep.sh treesize treesizesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
 until 900 treesize-opened
 wait 60
 shot treesize1
-serial ./sh -c "echo tslog; grep -a -m1 -B60 'code=c0000005' /home/treesize.log | cut -c1-220; echo tsinfo; grep -a -A30 -m1 'code=c0000005' /home/treesize.log | cut -c1-220; grep -a 'Exception Message' /home/treesize.log | head -n 2"
+serial ./sh -c "echo tslog; awk '/code=c0000005/{exit} {print}' /home/treesize.log > /home/before.log; grep -a 'SHGetImageList\|SHGetFileInfo' /home/before.log | cut -c1-200 | tail -n 12; echo calls; grep -a -v 'CriticalSection\|Heap\|Tls\|LastError\|Interlocked\|trace:seh\|MultiByte\|WideChar\|lstrlen' /home/before.log | grep -a ':Call \|trace:shell' | cut -c1-170 | tail -n 70; grep -a -m2 'code=c0000005' /home/treesize.log | cut -c1-200"
 wait 30
 serial cd sys:/usr/lib/wine
 serial shutdown
