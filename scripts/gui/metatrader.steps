@@ -1,5 +1,6 @@
 # MetaTrader 5, the trading program people stay on Windows for: MetaQuotes'
-# web installer, run as a person would (Enter is its "Next"), then what it
+# web installer, under Windows 11 as MetaQuotes's own Linux script sets it,
+# run as a person would (Enter is its "Next"), then what it
 # left, opened. size=80G.
 # download mt5setup.exe https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe
 serial export WAYLAND_DISPLAY=
@@ -8,6 +9,10 @@ serial export WINEDEBUG=-all
 serial cd sys:/usr/lib/wine
 serial ./wine64 wineboot --init
 wait 120
+serial ./wine64 winecfg -v win11
+wait 30
+serial ./wine64 reg query "HKLM\Software\Microsoft\Windows NT\CurrentVersion" /v CurrentBuild
+wait 10
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial export WINEDEBUG=err+all,fixme-all
