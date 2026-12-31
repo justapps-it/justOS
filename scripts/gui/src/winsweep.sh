@@ -15,6 +15,8 @@ links() {
 }
 links > /home/links.before
 export WINEDEBUG=err+all,fixme-all
+# As justOS starts a program for its user (rootfs/usr/bin/wine).
+export WINE_MSI_KEEP_UNPATCHED=1
 # By what the file is, not by its name: winget's downloads may be any kind.
 case $(head -c 4 "/home/$file" | od -An -tx1 | tr -d ' \n') in
 d0cf11e0) timeout 1500 ./wine64 msiexec /i "Z:\\home\\$file" /qn "$@" > "/home/$name.in" 2>&1 ;;
