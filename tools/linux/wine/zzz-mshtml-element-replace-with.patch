@@ -1,0 +1,131 @@
+zzz-mshtml-element-replace-with
+
+mshtml: elements have replaceWith, which Creative Cloud's installer page
+calls when it puts its help texts together (up to four nodes or strings).
+
+diff --git a/dlls/mshtml/htmlelem.c b/dlls/mshtml/htmlelem.c
+index e3920b6..6e9b155 100644
+--- a/dlls/mshtml/htmlelem.c
++++ b/dlls/mshtml/htmlelem.c
+@@ -7294,6 +7294,99 @@ static HRESULT WINAPI htmlelement_private_get_classList(IWineHTMLElementPrivate
+             (IWineDOMTokenList **)class_list);
+ }
+ 
++/* ChildNode.replaceWith: the element gives its place to the given nodes, a
++ * string standing for a text node. */
++static HRESULT WINAPI htmlelement_private_replaceWith(IWineHTMLElementPrivate *iface, VARIANT *node1,
++        VARIANT *node2, VARIANT *node3, VARIANT *node4)
++{
++    HTMLElement *This = impl_from_IWineHTMLElementPrivateVtbl(iface);
++    nsIDOMNode *nodes[4], *parent, *next, *sibling, *ret;
++    VARIANT *args[] = { node1, node2, node3, node4 };
++    unsigned i, count = 0;
++    HRESULT hres = S_OK;
++    nsresult nsres;
++
++    TRACE("iface %p, %s, %s, %s, %s.\n", iface, debugstr_variant(node1), debugstr_variant(node2),
++          debugstr_variant(node3), debugstr_variant(node4));
++
++    nsres = nsIDOMNode_GetParentNode(This->node.nsnode, &parent);
++    if(NS_FAILED(nsres) || !parent)
++        return S_OK;
++
++    for(i = 0; i < ARRAY_SIZE(args) && SUCCEEDED(hres); i++) {
++        VARIANT *v = args[i];
++
++        if(!v || (V_VT(v) == VT_ERROR && V_ERROR(v) == DISP_E_PARAMNOTFOUND))
++            continue;
++
++        if(V_VT(v) == VT_DISPATCH && V_DISPATCH(v)) {
++            IHTMLDOMNode *iface_node;
++            HTMLDOMNode *node;
++
++            if(FAILED(IDispatch_QueryInterface(V_DISPATCH(v), &IID_IHTMLDOMNode, (void**)&iface_node))) {
++                hres = E_INVALIDARG;
++                break;
++            }
++            if((node = unsafe_impl_from_IHTMLDOMNode(iface_node))) {
++                nodes[count] = node->nsnode;
++                nsIDOMNode_AddRef(nodes[count++]);
++            }else {
++                hres = E_INVALIDARG;
++            }
++            IHTMLDOMNode_Release(iface_node);
++        }else {
++            nsIDOMText *text;
++            nsAString str;
++            VARIANT bstr;
++
++            VariantInit(&bstr);
++            hres = VariantChangeType(&bstr, v, 0, VT_BSTR);
++            if(FAILED(hres))
++                break;
++            nsAString_InitDepend(&str, V_BSTR(&bstr));
++            nsres = nsIDOMDocument_CreateTextNode(This->node.doc->dom_document, &str, &text);
++            nsAString_Finish(&str);
++            VariantClear(&bstr);
++            if(NS_SUCCEEDED(nsres))
++                nodes[count++] = (nsIDOMNode*)text;
++            else
++                hres = map_nsresult(nsres);
++        }
++    }
++
++    if(SUCCEEDED(hres)) {
++        /* The first following sibling that is not one of the new nodes: theirs
++         * to go before, once the element is out. */
++        nsres = nsIDOMNode_GetNextSibling(This->node.nsnode, &next);
++        while(NS_SUCCEEDED(nsres) && next) {
++            for(i = 0; i < count && nodes[i] != next; i++);
++            if(i == count)
++                break;
++            nsres = nsIDOMNode_GetNextSibling(next, &sibling);
++            nsIDOMNode_Release(next);
++            next = sibling;
++        }
++
++        nsres = nsIDOMNode_RemoveChild(parent, This->node.nsnode, &ret);
++        if(NS_SUCCEEDED(nsres))
++            nsIDOMNode_Release(ret);
++        for(i = 0; i < count && NS_SUCCEEDED(nsres); i++) {
++            nsres = nsIDOMNode_InsertBefore(parent, nodes[i], next, &ret);
++            if(NS_SUCCEEDED(nsres))
++                nsIDOMNode_Release(ret);
++        }
++        if(NS_FAILED(nsres))
++            hres = map_nsresult(nsres);
++        if(next)
++            nsIDOMNode_Release(next);
++    }
++
++    for(i = 0; i < count; i++)
++        nsIDOMNode_Release(nodes[i]);
++    nsIDOMNode_Release(parent);
++    return hres;
++}
++
+ static const IWineHTMLElementPrivateVtbl WineHTMLElementPrivateVtbl = {
+     htmlelement_private_QueryInterface,
+     htmlelement_private_AddRef,
+@@ -7303,6 +7396,7 @@ static const IWineHTMLElementPrivateVtbl WineHTMLElementPrivateVtbl = {
+     htmlelement_private_GetIDsOfNames,
+     htmlelement_private_Invoke,
+     htmlelement_private_get_classList,
++    htmlelement_private_replaceWith,
+ };
+ 
+ static void Element_init_dispex_info(dispex_data_t *info, compat_mode_t mode)
+diff --git a/dlls/mshtml/mshtml_private_iface.idl b/dlls/mshtml/mshtml_private_iface.idl
+index 1cf9895..2f010fe 100644
+--- a/dlls/mshtml/mshtml_private_iface.idl
++++ b/dlls/mshtml/mshtml_private_iface.idl
+@@ -259,6 +259,9 @@ interface IWineHTMLElementPrivate : IDispatch
+ {
+     [propget, id(1)]
+     HRESULT classList([retval, out] IDispatch **class_list);
++    [id(2)]
++    HRESULT replaceWith([in, optional] VARIANT *node1, [in, optional] VARIANT *node2,
++                        [in, optional] VARIANT *node3, [in, optional] VARIANT *node4);
+ }
+ 
+ const long DISPID_IWINEHTMLFORMPRIVATE_NOVALIDATE = 51;
