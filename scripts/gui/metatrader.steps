@@ -1,0 +1,30 @@
+# MetaTrader 5, the trading program people stay on Windows for: MetaQuotes'
+# web installer, run as a person would (Enter is its "Next"), then what it
+# left, opened. size=80G.
+# download mt5setup.exe https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\mt5setup.exe' >/home/mt5.log 2>&1; echo setup-ended=$?" &
+wait 90
+shot mt1
+key ret
+wait 90
+shot mt2
+wait 240
+shot mt3
+wait 180
+shot mt4
+serial ./sh -c "echo left; ls '/home/.wine/drive_c/Program Files/'; find '/home/.wine/drive_c/Program Files' -iname 'terminal64.exe'; cd /usr/lib/wine; ./wine64 tasklist; grep -v 'winediag\|waylanddrv' /home/mt5.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 40"
+wait 30
+shot mt5
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
