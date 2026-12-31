@@ -30,6 +30,17 @@ fi
 echo "== functions not found, and the debugger's own backtrace"
 grep -a 'warn:wgl\|warn:opengl\|err:wgl\|err:opengl\|Proc(.*not found' /home/crash.head | sed 's/^[0-9a-f]*://' | sort | uniq -c | sort -rn | head -n 15 | cut -c1-220
 grep -a -A24 '^Backtrace:' /home/crash.log | head -n 30 | cut -c1-200
+# WINEDBG_TOO=1: once more under winedbg, for the call stack of the crash.
+if [ -n "${WINEDBG_TOO:-}" ]; then
+    ./wineserver -k
+    sleep 3
+    printf 'set $BreakOnFirstChance = 0\ncont\nbt\nquit\n' > /home/dbg.cmds
+    WINEDEBUG=-all timeout 250 ./wine64 winedbg --file 'Z:\home\dbg.cmds' "$1" > /home/dbg.log 2>&1
+    echo '== under winedbg'
+    grep -a -A24 'Backtrace\|Unhandled' /home/dbg.log | head -n 30 | cut -c1-220
+    tail -n 5 /home/dbg.log | cut -c1-200
+    ./wineserver -k
+fi
 echo "== still running?"
 ./wine64 tasklist 2>/dev/null | grep -a -i "$(basename "$(echo "$1" | tr '\\' '/')" | cut -c1-12)\|OfficeC2R\|setup" | cut -c1-120
 if [ -z "$m" ]; then
