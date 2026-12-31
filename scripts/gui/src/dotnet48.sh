@@ -14,5 +14,5 @@ echo "net-'installed' $?" | tr -d "'"
 ./wine64 winecfg -v win10
 ./wine64 reg add 'HKCU\Software\Wine\DllOverrides' /v mscoree /d native /f > /dev/null
 ./wine64 reg query 'HKLM\Software\Microsoft\NET Framework Setup\NDP\v4\Full' /v Release
-find /home/.wine/drive_c/users -iname '*Framework 4.8*.html' | head -n 1 | while read -r l; do tr -d '\\000' < "$l" | sed 's/<[^>]*>/ /g' | grep -a -i 'error\|result\|fail\|block' | cut -c1-200 | tail -n 15; done
+find /home/.wine/drive_c/users -iname '*Framework 4.8*.html' | head -n 1 | while read -r l; do tr -d '\000' < "$l" | sed 's/<[^>]*>/ /g' | grep -a -i 'error\|result\|fail\|block' | cut -c1-200 | tail -n 15; done
 grep -a 'err:' /home/net.in | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-200 | tail -n 8
