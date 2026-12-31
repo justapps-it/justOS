@@ -522,6 +522,15 @@ pub trait App {
     fn take_move(&mut self) -> bool {
         false
     }
+    /// In full screen its content has all of the screen: no title row.
+    fn bare(&self) -> bool {
+        false
+    }
+    /// The program asked for the whole screen (true) or to go back. Asked
+    /// once.
+    fn take_full(&mut self) -> Option<bool> {
+        None
+    }
     /// The program asked for its window to be minimised (true) or shown
     /// again (false). Asked once.
     fn take_minimize(&mut self) -> Option<bool> {
@@ -568,6 +577,9 @@ pub struct Window {
     /// with ([`App::title_colour`]): when it changes, all the frame is
     /// painted again, not only the content.
     pub frame_colour: Option<u32>,
+    /// The panes the frame was last painted with: the sidebar's width, and
+    /// whether the program draws in the title row.
+    pub panes: (i32, bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -624,6 +636,7 @@ impl Window {
             menu_open: None,
             own: false,
             frame_colour: None,
+            panes: (0, false),
         }
     }
 
@@ -642,6 +655,13 @@ impl Window {
             self.rect.h += if own { -d } else { d };
         }
         true
+    }
+
+    /// A program that asked for other panes: all the frame is painted again.
+    /// Says whether it did.
+    pub fn fit_panes(&mut self) -> bool {
+        let panes = (self.app.sidebar(), self.app.title_bar().is_some());
+        core::mem::replace(&mut self.panes, panes) != panes
     }
 
     /// Whether the colour of the program's own title row changed since the
@@ -672,6 +692,11 @@ impl Window {
         self.mode.is_full()
     }
 
+    /// Full screen, with nothing but its content.
+    fn bare(&self) -> bool {
+        self.full() && self.app.bare()
+    }
+
     /// Maximised or full screen: it does not move or resize by hand.
     pub fn zoomed(&self) -> bool {
         !self.mode.free()
@@ -688,7 +713,9 @@ impl Window {
     }
 
     pub fn top(&self) -> i32 {
-        if self.app.own_title() {
+        if self.bare() {
+            0
+        } else if self.app.own_title() {
             GAP
         } else if self.app.title_bar().is_some() {
             0
@@ -698,7 +725,11 @@ impl Window {
     }
 
     pub fn title_rect(&self) -> Rect {
-        let h = if self.app.own_title() { GAP } else { TITLE_H };
+        let h = match (self.bare(), self.app.own_title()) {
+            (true, _) => 0,
+            (_, true) => GAP,
+            _ => TITLE_H,
+        };
         Rect::new(self.rect.x, self.rect.y, self.rect.w, h)
     }
 
@@ -709,6 +740,9 @@ impl Window {
     }
 
     pub fn body(&self) -> Rect {
+        if self.bare() {
+            return self.rect;
+        }
         let top = self.top();
         Rect::new(self.rect.x + GAP, self.rect.y + top, self.rect.w - 2 * GAP, self.rect.h - top - GAP)
     }
@@ -717,6 +751,9 @@ impl Window {
     /// A floating panel (the keyboard on the screen, the emoji) has only
     /// the close button: it is never minimised or made full screen.
     pub fn controls(&self) -> Rect {
+        if self.bare() {
+            return Rect::EMPTY;
+        }
         let n = if self.app.floating() { 1 } else { 3 };
         if self.app.own_title() {
             // A smaller pill, in the middle of the program's title row,
@@ -750,6 +787,9 @@ impl Window {
     /// the start of the content's panel), as many as fit before the
     /// window buttons.
     pub fn menu_rects(&self) -> Vec<Rect> {
+        if self.bare() {
+            return Vec::new();
+        }
         let t = self.title_rect();
         let pill = self.controls();
         let side = self.app.sidebar().min(self.body().w / 2);
@@ -776,6 +816,9 @@ impl Window {
 
     /// Minimise, full screen, close.
     pub fn buttons(&self) -> [Rect; 3] {
+        if self.bare() {
+            return [Rect::EMPTY; 3];
+        }
         let p = self.controls();
         let b = |i: i32| match self.app.own_title() {
             true => Rect::new(p.x + OWN_PAD_X + i * (OWN_BTN + OWN_GAP), p.y + OWN_PAD_Y, OWN_BTN, OWN_BTN),
@@ -940,7 +983,7 @@ impl Window {
             self.draw_glass(c, blur, focused, clip);
         }
         c.set_clip(saved);
-        if clip.overlaps(&self.bounds()) && !own {
+        if clip.overlaps(&self.bounds()) && !own && !self.bare() {
             let t = self.title_rect();
             let (lh, _) = text::metrics(Font::Strong15);
             let pill = self.controls();
@@ -974,7 +1017,7 @@ impl Window {
                 self.draw_controls(c, focused);
             }
         }
-        if self.app.title_bar().is_some() {
+        if self.app.title_bar().is_some() && !self.bare() {
             let from = self.menu_rects().last().map_or(body.x + side + GAP, |r| r.right());
             self.app.title_room(from + 12 - body.x, self.controls().x - 12 - body.x);
         }

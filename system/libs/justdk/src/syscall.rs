@@ -185,6 +185,9 @@ pub const HTTP: u64 = 44;
 /// followed, and the reply has the address one leads to in [`HTTP_NEXT`].
 pub const HTTP_NO_FOLLOW: &str = "justos-no-follow";
 pub const HTTP_NEXT: &str = "justos-next";
+/// A header of the replies to Point: the `User-Agent` its request had, which
+/// is the one chosen in Impostazioni, for the scripts of the page.
+pub const HTTP_AGENT: &str = "justos-agent";
 /// (buf, cap) -> length: the whole reply of the last `HTTP` that did not
 /// fit, copied once into a buffer large enough (`TooLarge` if it still
 /// isn't, `NotFound` if there is none).
@@ -206,6 +209,58 @@ pub const OPEN_WEB: u64 = 49;
 /// code reads its stack canary and thread data through. `BadAddress` for an
 /// address outside the program's half.
 pub const SET_FS: u64 = 50;
+/// (request, len) -> number: starts a request written as for `HTTP`, without
+/// waiting for the reply; up to [`HTTP_ALONGSIDE`] together (`Full`).
+pub const HTTP_START: u64 = 51;
+/// (number, buf, cap) -> length of the reply, `Timeout` while it has not come,
+/// `Io` when the server can't be reached. A reply longer than `cap` is not
+/// copied and waits for a larger buffer. With a `cap` of 0 and a `buf` of 0
+/// the request is given up.
+pub const HTTP_POLL: u64 = 52;
+pub const HTTP_ALONGSIDE: usize = 12;
+/// (write, ptr, len) -> length: the text on the clipboard. `write` 1 puts it
+/// there; 0 copies it as far as it fits, only for a program in whose window
+/// the user has just clicked or typed (`Denied`).
+pub const CLIPBOARD: u64 = 53;
+/// (what, stream, a, b): sound the program makes itself, mixed with that of
+/// the others. A stream is of stereo frames, two signed 16-bit samples each;
+/// a program has at most [`SOUND_STREAMS`] (`Full`).
+pub const SOUND: u64 = 54;
+pub const SOUND_STREAMS: usize = 16;
+/// a: frames per second -> the stream, stopped.
+pub const SOUND_OPEN: u64 = 0;
+/// a: frames, b: how many -> how many it took (it holds two seconds).
+pub const SOUND_WRITE: u64 = 1;
+/// -> frames heard so far.
+pub const SOUND_HEARD: u64 = 2;
+/// a: 1 plays, 0 stops where it is.
+pub const SOUND_PLAY: u64 = 3;
+/// a: 65536 is as it was written.
+pub const SOUND_VOLUME: u64 = 4;
+/// Forgets what is not heard yet -> how many frames that was.
+pub const SOUND_FLUSH: u64 = 5;
+pub const SOUND_CLOSE: u64 = 6;
+/// a: the frames per second change (what plays faster or slower).
+pub const SOUND_RATE: u64 = 7;
+/// (handle, on) -> 0: the window takes the whole screen without its title
+/// row (1), or goes back to what it was (0). `WIN_EV_RESIZE` says the size.
+/// The user may leave it with the keys of any window in full screen.
+pub const WIN_FULL: u64 = 55;
+/// (what, line, a, b): a connection that stays open, for a program with the
+/// "network" permission. Nothing here waits: `Timeout` means later.
+pub const LINE: u64 = 56;
+pub const LINES: usize = 16;
+/// a, b: address and length of `http://host:port` or `https://…` (with TLS)
+/// -> its number. `Full` past [`LINES`].
+pub const LINE_OPEN: u64 = 0;
+/// a, b: buffer and its size -> bytes read, 0 once the other side has closed;
+/// `Io` when it could not be opened or fell.
+pub const LINE_READ: u64 = 1;
+/// a, b: bytes and how many -> 0 once all are sent.
+pub const LINE_WRITE: u64 = 2;
+pub const LINE_CLOSE: u64 = 3;
+/// (buf, len) -> 0: fills up to 4096 bytes with random numbers fit for keys.
+pub const RANDOM: u64 = 57;
 
 pub const PORT_MSG_MAX: u64 = 64 << 10;
 pub const PORT_QUEUE_MAX: usize = 64;

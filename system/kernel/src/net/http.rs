@@ -21,7 +21,7 @@ const CONNECT_MS: u64 = 15_000;
 const READ_MS: u64 = 30_000;
 /// How long an unused connection is kept open, and how many are.
 const IDLE_MS: u64 = 10_000;
-const IDLE_MAX: usize = 6;
+const IDLE_MAX: usize = 16;
 pub const USER_AGENT: &str = "Mozilla/5.0 (justOS; x86_64)";
 
 static ROOTS: IrqLock<Option<&'static [Root]>> = IrqLock::new(None);
@@ -311,6 +311,38 @@ impl Stream {
                 return Ok(0);
             }
             let r = self.tls.as_mut().unwrap().feed(&raw[..n]);
+            self.flush_tls()?;
+            r.map_err(|e| e.describe().to_string())?;
+        }
+    }
+
+    /// Reads what has come, without waiting: None when nothing has.
+    pub fn try_read(&mut self, out: &mut [u8]) -> Result<Option<usize>, String> {
+        if !self.buf.is_empty() || self.tls.as_ref().is_some_and(|t| t.pending() > 0) {
+            return self.read(out).map(Some);
+        }
+        if self.tls.is_none() {
+            return tcp::try_recv(self.conn, out).map_err(|e| e.to_string()).map(|r| match r {
+                tcp::Read::Data(n) => Some(n),
+                tcp::Read::Eof => Some(0),
+                tcp::Read::Empty => None,
+            });
+        }
+        let mut raw = alloc::vec![0u8; 16384];
+        loop {
+            let t = self.tls.as_mut().unwrap();
+            if t.pending() > 0 {
+                return Ok(Some(t.read(out)));
+            }
+            if t.peer_closed() {
+                return Ok(Some(0));
+            }
+            let n = match tcp::try_recv(self.conn, &mut raw).map_err(|e| e.to_string())? {
+                tcp::Read::Data(n) => n,
+                tcp::Read::Eof => return Ok(Some(0)),
+                tcp::Read::Empty => return Ok(None),
+            };
+            let r = t.feed(&raw[..n]);
             self.flush_tls()?;
             r.map_err(|e| e.describe().to_string())?;
         }

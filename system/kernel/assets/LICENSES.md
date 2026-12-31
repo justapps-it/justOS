@@ -269,3 +269,27 @@ collegate nel programma `justscript` da `system/libs/justjs/build.rs`.
 `system/libs/justwebp/` è il decodificatore del crate image-webp
 (https://github.com/image-rs/image-webp), versione 0.2.5, adattato per justOS
 e usato con licenza MIT o Apache-2.0: i testi sono nella stessa cartella.
+
+## I caratteri delle pagine web di Point
+
+I file in `rootfs/system/gui/page/` sono fatti da
+`tools/assets/gen_pagefonts.py`: Allo, Liberation Serif (normale e grassetto) e
+DejaVu Sans Mono, con le sole lettere latine, greche e cirilliche, i segni e i
+simboli, senza istruzioni di resa. Le licenze sono quelle delle sezioni qui
+sopra, in `tools/assets/fonts`.
+
+## Brotli
+
+`system/libs/justfont/src/brotli-words.gz` (il dizionario) e le tabelle in
+`brotli.rs` vengono da https://github.com/google/brotli, (c) 2009, 2010,
+2013-2016 the Brotli Authors, licenza MIT: `justfont/src/brotli-LICENSE.txt`.
+
+## Tabelle di H.264 e AAC
+
+I decodificatori di `system/libs/justmedia/` sono scritti per justOS; le
+tabelle fisse degli standard in `src/h264/tables.rs` e `src/aac/tables.rs` sono
+disposte come in FFmpeg (https://ffmpeg.org, (c) gli autori di FFmpeg, licenza
+LGPL-2.1 o successiva, qui usata con la GPL-3.0) e, per H.264, in OpenH264
+(https://github.com/cisco/openh264, (c) Cisco Systems, licenza BSD a 2
+clausole: `src/h264/openh264-LICENSE.txt`). I nomi degli autori sono in testa
+ai due file.
