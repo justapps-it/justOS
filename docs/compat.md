@@ -1107,6 +1107,7 @@ nella barra) torna sul desktop.
 | KiCad | la versione Windows si installa (in modo silenzioso vuole `/allusers /S`) e si apre sulla configurazione del primo avvio (`scripts/gui/sweep-kicad.steps`); esiste anche per Linux |
 | Camtasia | si installa ma non parte: Wine Mono non riesce a importare un certificato (`MonoBtlsPkcs12.Import failed`) e il programma dice «Unable to start» |
 | Acrobat Reader | si installa e apre il PDF, poi va in crash nel modulo dei commenti (`Annots.api`), anche con la modalità protetta spenta (`scripts/gui/acrobat.steps`) |
+| RobotStudio | non si installa: il controllo dei requisiti (.NET) va in crash dentro Wine Mono (`scripts/gui/sweep-robotstudio.steps`). Il .NET di Microsoft non è una via: la 4.8 esce subito e la 4.0 non finisce in 40 minuti |
 | Affinity | il pacchetto msix si installa e il processo parte, ma la finestra non compare |
 | TreeSize Free | si apre e analizza la cartella che gli si passa; non ha la barra in alto (il Ribbon di Windows, che Wine non disegna), quindi manca il menu per sceglierla (`scripts/gui/treesize.steps`) |
 | Paint.NET (programma d'installazione) | dice che i suoi file sono danneggiati; la versione portatile funziona |
