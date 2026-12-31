@@ -39,7 +39,7 @@
 justOS has its own kernel, drivers and desktop: there is no Windows underneath,
 and no Linux either. Windows programs run through
 [Wine](https://www.winehq.org). This branch moves justOS from Debian's Wine 10
-to **Wine 11.23, built whole from its sources with 181 patches of ours**, and
+to **Wine 11.23, built whole from its sources with 194 patches of ours**, and
 teaches the kernel and the desktop what those programs expect.
 
 You double-click an `.exe`, an `.msi` or an `.msix`, and the program opens in a
@@ -98,6 +98,10 @@ package and photographed on justOS:
 <td width="50%"><img src="docs/screenshots/winapps/fusion.jpg" alt="Autodesk Fusion, at its sign-in page, running on justOS" width="100%"><br><sub>Autodesk Fusion, at its sign-in page</sub></td>
 <td width="50%"><img src="docs/screenshots/winapps/windirstat.jpg" alt="WinDirStat, running on justOS" width="100%"><br><sub>WinDirStat</sub></td>
 </tr>
+<tr>
+<td width="50%"><img src="docs/screenshots/winapps/capcut.jpg" alt="CapCut, its main window asking to accept its terms, running on justOS" width="100%"><br><sub>CapCut, at its terms of service</sub></td>
+<td width="50%"><img src="docs/screenshots/winapps/creative-cloud.jpg" alt="Adobe Creative Cloud's installer asking to sign in, running on justOS" width="100%"><br><sub>Adobe Creative Cloud's installer, at its sign-in</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
@@ -111,7 +115,10 @@ Money Manager EX, Qalculate!, Signal, Todoist, Bitwarden, Bruno, Insomnia,
 Calibre, DBeaver, Element, Plex, HWiNFO, CPU-Z, Cursor, Blender, RetroArch,
 PPSSPP, Tabby, Scribus, Kdenlive, Flow Launcher, ScreenToGif, Logseq,
 Mattermost, MKVToolNix, Sublime Text, Evernote, Foxit PDF Reader,
-WinSCP and Zotero (which crashes at its first start and opens at the second). IntelliJ IDEA
+WinSCP, Excel, PowerPoint, Access, Publisher, Outlook (up to their Microsoft
+sign-in), Canva, FastStone Image Viewer, PDF-XChange Editor, Arduino IDE,
+Cura, Kodi, Stremio, LMMS, REAPER, Wireshark, Total Commander, WPS Office,
+LTspice, GeoGebra, PotPlayer, Mp3tag, RawTherapee and Zotero (which crashes at its first start and opens at the second). IntelliJ IDEA
 opens at its licence and Figma at its login. Discord, Steam and OBS Studio
 start too: our pictures of them on this branch stop at the updater or at the
 first notice.
@@ -153,7 +160,14 @@ function of every program.
 | --- | --- |
 | Microsoft Word (Microsoft 365) | installs, opens and asks for a Microsoft account; we have not signed in, so writing in it is not tested. Without an account it closes |
 | Windows Terminal | does not open |
-| AutoCAD 2027 | the installer does not finish |
+| AutoCAD 2027 | installs and opens a drawing, then a .NET error dialog appears whose buttons are off the screen: not usable yet |
+| Microsoft Visio | installs, opens its window and closes |
+| Power BI Desktop | opens an empty window |
+| Stellarium | closes after its first window |
+| Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
+| MetaTrader 5, SQL Server Management Studio | their installers do not finish |
+| GOG Galaxy, TeamViewer | close after their licence is accepted |
+| Games with anti-cheat (Valorant, Fortnite) | do not work with Wine |
 | Autodesk Fusion | installs and opens at its sign-in page; we have not signed in |
 | Apple Music | its package installs and its licence window opens; after "Agree" it still closes |
 | Epic Games Launcher | opens at its login page and updates itself; we have not logged in, so its shop and games are not tested |
