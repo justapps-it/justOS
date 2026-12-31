@@ -1,0 +1,21 @@
+zzz-shell32-imagelist-minus-one
+
+shell32: SHGetImageList(-1) gives the small list. TreeSize Free asks for
+it and reads what it gets without checking, so Windows cannot be failing
+it (inferred from the program, not documented).
+
+diff --git a/dlls/shell32/iconcache.c b/dlls/shell32/iconcache.c
+index 873f1a1..240ea3c 100644
+--- a/dlls/shell32/iconcache.c
++++ b/dlls/shell32/iconcache.c
+@@ -1134,6 +1134,10 @@ HRESULT WINAPI SHGetImageList(int iImageList, REFIID riid, void **ppv)
+ {
+     TRACE("(%d, %s, %p)\n", iImageList, debugstr_guid(riid), ppv);
+ 
++    /* TreeSize Free asks for list -1 and uses what it gets without a look:
++     * on Windows that call must give a list. */
++    if (iImageList == -1) iImageList = SHIL_SMALL;
++
+     if (iImageList < 0 || iImageList > SHIL_LAST)
+         return E_FAIL;
+ 
