@@ -1100,6 +1100,7 @@ nella barra) torna sul desktop.
 | MetaTrader 5 | non va: il programma d'installazione dice «A debugger has been found running in your system» (un suo controllo; lo segnalano anche con Wine su Linux e macOS), anche con Wine impostato come Windows 11 (`scripts/gui/metatrader.steps`) |
 | Clip Studio Paint | si installa senza domande e si apre (chiede le impostazioni di privacy) (`scripts/gui/winonly.steps`) |
 | FL Studio | si installa e si apre in prova; in alcune prove si blocca mentre carica (un thread tiene il lock del loader) (`scripts/gui/winonly.steps`) |
+| iTunes | si installa; accettata la licenza si apre la finestra principale (`scripts/gui/winonly2.steps` alla commit 6bbfc140) |
 | Affinity | il pacchetto msix si installa e il processo parte, ma la finestra non compare |
 | TreeSize Free | si apre e analizza la cartella che gli si passa; non ha la barra in alto (il Ribbon di Windows, che Wine non disegna), quindi manca il menu per sceglierla (`scripts/gui/treesize.steps`) |
 | Paint.NET (programma d'installazione) | dice che i suoi file sono danneggiati; la versione portatile funziona |
