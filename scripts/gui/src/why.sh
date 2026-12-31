@@ -9,6 +9,7 @@ echo "why-thread $t"
 grep -a 'Unhandled' "$log" | head -n 2 | cut -c1-200
 grep -a 'loaddll.*: native' "$log" | grep -a -i -v 'windows\\\\system32\\\\[a-z]*140\|api-ms' | sed 's/.*Loaded //' | cut -c1-200 | tail -n 30
 grep -a 'trace:msgbox' "$log" | cut -c1-300 | head -n 6
+grep -a 'EXCEPTION handling' "$log" | cut -c1-300 | tail -n 15
 echo why-calls
 grep -a "^$t:" "$log" | grep -a -v 'THREAD_\|map_image\|get_ptr\|load_path\|LdrGetProcedureAddress\|RtlFindExport\|GetDllHandle\|get_load_order' | cut -c1-220 | tail -n 45
 echo why-end

@@ -12,12 +12,11 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 serial export SWEEP_DEBUG=+msgbox,+loaddll,+mscoree
+serial export WINE_MONO_TRACE=E:all
 serial ./sh /home/sweep.sh camtasia camtasiasetup /quiet /norestart
 until 1800 camtasia-opened
 wait 120
 shot camtasia1_full
-# The warning box: "OK".
-click 800 384
 wait 120
 shot camtasia2_full
 serial ./sh /home/why.sh camtasia
