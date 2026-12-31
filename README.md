@@ -189,6 +189,8 @@ function of every program.
 | Paint.NET's installer | says its files are damaged; the portable Paint.NET works |
 | FL Studio | opens in trial mode, but in some tries it freezes while loading |
 | Affinity | installs and its process runs, but no window appears |
+| Camtasia | installs, but says "Unable to start" (a certificate Wine Mono cannot import) |
+| Acrobat Reader | installs and opens the PDF's window, then crashes |
 | Microsoft Visio | installs, opens its window and closes |
 | Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
