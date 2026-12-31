@@ -1,0 +1,18 @@
+# Why KiCad's installer stops. size=80G.
+# download kicadsetup winget:KiCad.KiCad
+# download diag.sh repo:scripts/gui/src/kicad-diag.sh
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/diag.sh
+until 1500 kicad-status
+wait 60
+shot kicad_full
+serial shutdown
+wait 30
