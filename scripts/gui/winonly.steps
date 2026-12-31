@@ -13,19 +13,10 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh /home/sweep.sh fl flsetup.exe /S
-until 900 fl-opened
-serial ./sh /home/open.sh fl
-wait 120
-shot fl1
-wait 90
-shot fl2
-serial ./sh /home/open.sh say fl
-wait 20
 serial export WINEDEBUG=-all,err+all,+appinstaller
 serial export M=exit
 serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; ./wine64 appinstaller 'Z:\home\affinity.msix' 2>/home/aff.log; echo msix-$M=$?"
-until 900 msix-exit=
+until 2400 msix-exit=
 wait 20
 serial ./sh /home/open.sh affinity
 wait 120
@@ -35,6 +26,15 @@ shot affinity2
 serial ./sh /home/open.sh say affinity
 wait 20
 serial export WINEDEBUG=-all
+serial ./sh /home/sweep.sh fl flsetup.exe /S
+until 900 fl-opened
+serial ./sh /home/open.sh fl
+wait 120
+shot fl1
+wait 90
+shot fl2
+serial ./sh /home/open.sh say fl
+wait 20
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
