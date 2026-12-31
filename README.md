@@ -123,6 +123,9 @@ package and photographed on justOS:
 <tr>
 <td colspan="2"><img src="docs/screenshots/winapps/proficad.jpg" alt="ProfiCAD running on justOS" width="100%"><br><sub>ProfiCAD</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/kicad.jpg" alt="KiCad's first-run setup on justOS" width="100%"><br><sub>KiCad (the Windows version; it also has a Linux one)</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
