@@ -1,8 +1,8 @@
-# Programs people stay on Windows or macOS for: FL Studio, Affinity, Clip
-# Studio Paint. Each installed (a shot while it installs) and opened. size=80G.
+# Programs people stay on Windows or macOS for: FL Studio, Affinity (an MSIX
+# package), Clip Studio Paint. Each installed and opened. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
-# download flsetup.exe winget:ImageLine.FLStudio
-# download affinitysetup.exe winget:Canva.Affinity
+# download flsetup.exe https://support.image-line.com/redirect/flstudio_win_installer
+# download affinity.msix winget:Canva.Affinity
 # download clipsetup.exe winget:Celsys.ClipStudioPaint
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -14,35 +14,34 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 serial ./sh /home/sweep.sh fl flsetup.exe /S
-wait 200
-shot fl-installing
 until 900 fl-opened
-wait 60
+wait 90
 shot fl1
-wait 60
-shot fl2
 serial ./sh -c "grep -a 'err:' /home/fl.log /home/fl.in | grep -a -v 'winediag\|waylanddrv' | cut -c1-200 | head -n 12"
 wait 5
-serial ./sh /home/sweep.sh affinity affinitysetup.exe --silent
-wait 200
-shot affinity-installing
-until 900 affinity-opened
-wait 60
+serial export WINEDEBUG=-all,err+all,+appinstaller
+serial export M=exit
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; ./wine64 appinstaller 'Z:\home\affinity.msix' 2>/home/aff.log; echo msix-$M=$?; ls '/home/.wine/drive_c/Program Files/WindowsApps' | tail -n 3"
+until 900 msix-exit=
+wait 20
+serial export WINEDEBUG=err+all,fixme-all
+serial ./sh -c "cd /usr/lib/wine; E=$(find '/home/.wine/drive_c/Program Files/WindowsApps' -iname 'Affinity*.exe' | head -n 1); echo exe: $E; ./wine64 start /unix \"$E\" >/home/aff2.log 2>&1 &"
+wait 90
 shot affinity1
-wait 60
+wait 90
 shot affinity2
-serial ./sh -c "grep -a 'err:' /home/affinity.log /home/affinity.in | grep -a -v 'winediag\|waylanddrv' | cut -c1-200 | head -n 12"
+serial ./sh -c "grep -a 'err:' /home/aff.log /home/aff2.log | grep -a -v 'winediag\|waylanddrv' | cut -c1-200 | head -n 14"
 wait 5
-serial ./sh /home/sweep.sh clip clipsetup.exe
-wait 200
+serial export WINEDEBUG=-all
+# InstallShield, without questions.
+serial ./sh /home/sweep.sh clip clipsetup.exe /s /v/qn
+wait 300
 shot clip-installing
 until 900 clip-opened
-wait 60
+wait 90
 shot clip1
-wait 60
+wait 90
 shot clip2
-serial ./sh -c "grep -a 'err:' /home/clip.log /home/clip.in | grep -a -v 'winediag\|waylanddrv' | cut -c1-200 | head -n 12"
-wait 5
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
