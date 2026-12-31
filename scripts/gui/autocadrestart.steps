@@ -60,11 +60,12 @@ serial ./sh -c "cd '/home/.wine/drive_c/Program Files/Autodesk/AutoCAD 2027' && 
 # It asks questions of its own (a .NET assertion about its status bar): say
 # yes to each and see where it gets.
 wait 150
+# Never Return here: the assertion dialog's button for it is "Abort".
 shot acad1_full
-key ret
+key i
 wait 20
 shot acad2
-key ret
+key i
 wait 90
 shot acad3_full
 # Its .NET assertion: "Ignore" (the buttons are below the screen), a few
@@ -77,6 +78,10 @@ wait 30
 key i
 wait 60
 shot acad3b
+key esc
+wait 2
+key esc
+wait 2
 type circle
 key ret
 wait 5
