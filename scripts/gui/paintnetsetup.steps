@@ -1,0 +1,37 @@
+# Paint.NET's own installer, run as a person would (the portable one already
+# works), and TreeSize Free, which said "An error occurred". size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download paintnetsetup.exe winget:dotPDN.PaintDotNet
+# download treesizesetup.exe winget:JAMSoftware.TreeSize.Free
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\paintnetsetup.exe' >/home/pdnsetup.log 2>&1; echo setup-ended=$?" &
+wait 90
+shot pdn1
+wait 120
+shot pdn2
+key ret
+wait 90
+shot pdn3
+key ret
+wait 120
+shot pdn4
+serial ./sh -c "echo pdnlog; grep -a -v 'winediag\|waylanddrv\|debug linux' /home/pdnsetup.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | tail -n 30; find /home/.wine/drive_c -iname 'paintdotnet.exe'; find /home/.wine/drive_c/users -iname '*paint*.log' | head"
+wait 30
+serial ./sh /home/sweep.sh treesize treesizesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
+until 900 treesize-opened
+wait 60
+shot treesize1
+serial ./sh -c "echo tslog; grep -a -v 'debug linux\|waylanddrv' /home/treesize.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | tail -n 40"
+wait 30
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
