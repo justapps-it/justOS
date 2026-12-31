@@ -14,9 +14,10 @@ serial ./wine64 'Z:\home\stellariumsetup.exe' /VERYSILENT /SUPPRESSMSGBOXES /LAN
 serial echo stellarium-$(echo setup) $?
 until 900 stellarium-setup
 serial export CRASH_DEBUG=+wgl,+opengl
+serial export WINEDBG_TOO=1
 serial cd sys:/usr/bin
 serial ./sh /home/crash.sh 'C:\Program Files\Stellarium\stellarium.exe'
-until 600 crash-done
+until 1000 crash-done
 wait 10
 shot stellarium1_full
 serial cd sys:/usr/lib/wine
