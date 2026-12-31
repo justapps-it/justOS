@@ -71,12 +71,13 @@ shot acad3_full
 # times, then a circle drawn to see that the program goes on.
 key i
 wait 30
+shot acad3i
 key i
 wait 30
 key i
 wait 60
 shot acad3b
-type _circle
+type circle
 key ret
 wait 5
 type 300,200
