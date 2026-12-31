@@ -167,7 +167,8 @@ function of every program.
 | Microsoft Visio | installs, opens its window and closes |
 | Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
-| MetaTrader 5, SQL Server Management Studio | their installers do not finish |
+| MetaTrader 5 | its installer stops with "A debugger has been found running in your system" (the program's own check; people report the same with Wine on Linux and macOS), also with Wine set to Windows 11 |
+| SQL Server Management Studio | its installer does not finish |
 | GOG Galaxy, TeamViewer | close after their licence is accepted |
 | Games with anti-cheat (Valorant, Fortnite) | do not work with Wine |
 | Autodesk Fusion | installs and opens at its sign-in page; we have not signed in |
