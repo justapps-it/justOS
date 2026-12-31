@@ -30,7 +30,9 @@ why)
     WINEDEBUG=err+all,fixme+all,+seh timeout 1500 /usr/lib/wine/wine64 msiexec /i "$(basename "$msi")" /qn > /home/rsw.log 2>&1
     echo rs-why-done | tr a-z a-z
     grep -a -c 'ENTER:\|LEAVE:' /home/rsw.log
-    sed '/code=c0000005/q' /home/rsw.log | grep -a 'ENTER:\|LEAVE:\|EXCEPTION\|:fixme:\|c0000005' | sed 's/^\[[0-9a-f:]*\] *//' | cut -c1-230 | tail -n 45
+    grep -a -B14 -m3 'ENTER:.*Marshal:QueryInterface' /home/rsw.log | grep -a 'ENTER:\|LEAVE:\|EXCEPTION' | sed 's/^\[[0-9a-f:]*\] *//' | cut -c1-230
+    echo rs-tail
+    grep -a 'ENTER:\|EXCEPTION' /home/rsw.log | sed 's/^\[[0-9a-f:]*\] *//' | cut -c1-230 | tail -n 30
     echo "rs-why-'end'" | tr -d "'"
     ;;
 say)
