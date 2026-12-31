@@ -814,8 +814,10 @@ l'accesso con l'account di chi lo usa, come su Windows: justOS non aggira
 nessun controllo.
 
 **AutoCAD 2027.** L'installatore web arriva in fondo e chiede di riavviare, e
-AutoCAD apre la sua finestra principale (titolo, «Sign In»), per ora con
-l'interno vuoto. La prova è `scripts/gui/autocadrestart.steps`; i giornali sono
+AutoCAD apre la sua finestra principale (titolo, «Sign In»). Non è ancora
+usabile: in una prova ha aperto `Drawing1.dwg` e poi mostrato un errore di
+.NET sulla barra di stato (i pulsanti della finestra finiscono fuori dallo
+schermo), in un'altra l'interno è rimasto vuoto. La prova è `scripts/gui/autocadrestart.steps`; i giornali sono
 in `C:\users\root\AppData\Local\Autodesk\ODIS` e in
 `C:\ProgramData\Autodesk\AdskLicensingService\Log`. Per arrivare lì sono
 serviti anche:
