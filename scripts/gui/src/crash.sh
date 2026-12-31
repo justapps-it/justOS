@@ -4,6 +4,8 @@
 cd /usr/lib/wine || exit 1
 ./wineserver -k
 sleep 3
+# The crash is printed with its backtrace, not shown in a dialog.
+./wine64 reg add 'HKCU\\Software\\Wine\\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1
 WINEDEBUG=err+all,+seh,+loaddll,${CRASH_DEBUG:-+combase,+ole,+module} ./wine64 "$1" > /home/crash.log 2>&1 &
 sleep 200
 n=$(grep -a -n -m1 'start_debugger' /home/crash.log | cut -d: -f1)
