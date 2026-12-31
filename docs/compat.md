@@ -1092,6 +1092,7 @@ nella barra) torna sul desktop.
 | Discord | parte e apre il browser per l'accesso; l'accesso non è provato |
 | Adobe Creative Cloud (installazione) | la finestra di installazione si apre e «Continue» porta Firefox alla pagina di accesso di Adobe; l'accesso non è provato (`scripts/gui/creativecloud.steps`). La sua pagina usa `replaceWith`, aggiunto a mshtml (`zzz-mshtml-element-replace-with.patch`) |
 | Power BI Desktop | si installa e apre una finestra vuota: `Microsoft.PowerBI.Client.Windows.dll` usa i tipi WinRT di `Windows.Foundation.UniversalApiContract`, che Wine Mono non ha (`scripts/gui/powerbi.steps`) |
+| Microsoft Visio | si installa; a volte si chiude subito, a volte apre la sua finestra e poi va in crash dentro Office (`mso98win32client.dll`, puntatore nullo): non va ancora (`scripts/gui/visiocrash.steps`) |
 | CapCut 10.1 | dopo l'avviso sulla scheda grafica si apre la finestra principale, con i termini da accettare; oltre non è provato (`scripts/gui/capcut.steps`) |
 | Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
 
