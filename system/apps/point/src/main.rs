@@ -25,7 +25,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use justgfx::{Canvas, Font, Rect};
 use justkit::color::{accent, dim, faint, fg, light_chosen, muted, text};
-use justkit::kit::{Field, FieldKind, Kit};
+use justkit::kit::{Button, Field, FieldKind, Kit, group_corners, size};
 use justkit::symbols::{Symbols, icon};
 use justlang::tr;
 use justpage::{Page, text::Own};
@@ -43,8 +43,8 @@ const MAX_TABS: usize = 8;
 const BAR: i32 = 48;
 const STRIP: i32 = 36;
 /// How wide the bar at the side is, and its rows are tall.
-const SIDE: i32 = 224;
-const LINE: i32 = 34;
+const SIDE: i32 = 250;
+const LINE: i32 = 40;
 /// Around the page, in the pane it has beside that bar.
 const EDGE: i32 = 8;
 const CORNER: i32 = 12;
@@ -243,7 +243,7 @@ fn main(args: &str) -> i32 {
     let env = |n: &str| justrt::process::env(n).filter(|v| !v.is_empty());
     let language = env("JUST_LANG").unwrap_or_else(|| String::from("it"));
     justlang::set(justlang::Lang::from_code(&language).unwrap_or(justlang::Lang::It));
-    let win = match Window::with_flags("Point", 1080, 700, justui::RESIZABLE) {
+    let win = match Window::with_flags("Point", 1280, 700, justui::RESIZABLE) {
         Ok(w) => w,
         Err(e) => {
             justrt::eprintln!("point: {}", e.as_str());
@@ -327,7 +327,7 @@ impl App {
 
     fn sized(&mut self, w: i32, h: i32) {
         // The window may be too narrow for the bar at the side.
-        self.room = if self.full || !self.store.side || w < 760 { self.win.set_panes(0, None) } else { self.win.set_panes(SIDE, Some(self.taken)) };
+        self.room = if self.full || !self.store.side || w < 860 { self.win.set_panes(0, None) } else { self.win.set_panes(SIDE, Some(self.taken)) };
         // SAFETY: programs have a single thread.
         unsafe { VIEW = ((w - self.left() - self.edge()).max(1), (h - self.top() - self.edge()).max(1)) };
         self.bar = true;
@@ -455,6 +455,9 @@ impl App {
                 self.typing = None;
                 self.arrange();
                 self.tabs[i].repaint();
+                if self.tabs[i].url == "about:settings" {
+                    self.tabs[i].reload(&mut self.net, &self.store);
+                }
             }
             Do::Place(n) => {
                 if let Some(u) = self.places.get(n).cloned() {
@@ -588,9 +591,7 @@ impl App {
                     self.store.toggle_bookmark(&p.url, &p.title);
                 }
             }
-            "tabs" => {
-                self.act(Do::TabsOnTop);
-            }
+            "tabs" => return self.act(Do::TabsOnTop),
             "javascript" => self.store.javascript = !self.store.javascript,
             "extension" => {
                 if let Some(e) = self.store.extensions.get_mut(n) {
@@ -699,7 +700,7 @@ impl App {
 
     fn type_address(&mut self) {
         let url = &self.tabs[self.at].url;
-        self.typing = Some(Line::new(if url == "about:start" { "" } else { url }));
+        self.typing = Some(Line::new(if self.tabs[self.at].own { "" } else { url }));
         self.tabs[self.at].blur();
         self.bar = true;
         self.blink = now_ms();
@@ -1152,21 +1153,18 @@ impl App {
         let mut y = 0;
         // The tabs in a row, and the address.
         let mut cells: Vec<(usize, Rect)> = Vec::new();
-        let mut field = Some(Rect::new(left + 150, y + 7, (w - left - 150 - 82).max(60), 34));
+        let mut field = Some(Rect::new(left + 156, y + 7, (w - left - 156 - 84).max(60), 34));
         if let Some((from, to)) = self.room {
             let mid = justui::TITLE_H / 2;
-            field = Some(Rect::new(from, mid - 17, (to - from).max(60), 34));
+            field = Some(Rect::new(from, mid - 20, (to - from).max(60), 40));
             if self.store.tabs_on_top {
                 let open = self.typing.is_some().then_some(self.at);
-                let (all, end) = row(self.tabs.len(), open, from, to - 72);
-                field = open.map(|i| Rect::new(all[i].0, mid - 17, all[i].1, 34));
-                cells = all.iter().enumerate().filter(|(i, c)| Some(*i) != open && c.1 > 0).map(|(i, c)| (i, Rect::new(c.0, mid - 16, c.1, 32))).collect();
+                let (all, end) = row(self.tabs.len(), open, from, to - 80);
+                field = open.map(|i| Rect::new(all[i].0, mid - 20, all[i].1, 40));
+                cells = all.iter().enumerate().filter(|(i, c)| Some(*i) != open && c.1 > 0).map(|(i, c)| (i, Rect::new(c.0, mid - 19, c.1, 38))).collect();
                 for (i, (name, d)) in [("plus", Do::New), ("panel-left", Do::TabsOnTop)].into_iter().enumerate() {
-                    let b = Rect::new(end + 4 + i as i32 * 34, mid - 16, 32, 32);
-                    if b.contains(px, py) {
-                        c.fill_round(b, 10, fg(9));
-                    }
-                    kit.icon_mid(c, name, 16, b.x + 16, mid, muted());
+                    let b = Rect::new(end + 6 + i as i32 * 38, mid - 17, 34, 34);
+                    tool(c, &kit, b, name, false, true, b.contains(px, py));
                     spots.push((b, d));
                 }
             }
@@ -1176,41 +1174,20 @@ impl App {
             y = STRIP;
             field = field.map(|r| r.offset(0, STRIP));
         }
-        for (i, r) in cells {
-            let t = &self.tabs[i];
-            let hover = r.contains(px, py);
-            if i == self.at {
-                c.fill_round(r, 9, fg(14));
-            } else if hover {
-                c.fill_round(r, 9, fg(6));
-            }
-            let mid = r.y + r.h / 2;
-            match t.icon(16) {
-                Some(p) => c.draw_image(&p, r.x + 9, mid - 8, 256),
-                None => kit.icon_mid(c, "globe", 14, r.x + 17, mid, dim()),
-            }
-            let name = if t.title.is_empty() { short(&t.url) } else { t.title.clone() };
-            let name = if name.is_empty() { tr("Nuova scheda").to_string() } else { name };
-            let show = (hover || i == self.at) && r.w > 70;
-            let wide = r.w - 36 - if show { 22 } else { 0 };
-            justlang::raw(|| kit.text_fit(c, Font::Small, r.x + 31, mid, wide.max(0), &name, if i == self.at { text() } else { muted() }));
+        let shown = cells.len();
+        let front = cells.iter().position(|c| c.0 == self.at);
+        for (n, (i, r)) in cells.into_iter().enumerate() {
+            let radii = group_corners(n, shown, front, size::GROUP_RADIUS, size::SEGMENT_RADIUS, true);
+            tab_face(c, &kit, &self.tabs[i], r, radii, i == self.at, (px, py));
             spots.push((r, Do::Tab(i)));
-            if show {
-                let x = Rect::new(r.right() - 25, mid - 10, 20, 20);
-                if x.contains(px, py) {
-                    c.fill_round(x, 10, fg(14));
-                }
-                kit.icon_mid(c, "x", 12, x.x + 10, x.y + 10, muted());
+            if let Some(x) = close_of(r, i == self.at || r.contains(px, py)) {
                 spots.push((x, Do::Close(i)));
             }
         }
         let t = &self.tabs[self.at];
         let button = |c: &mut Canvas, x: i32, name: &str, d: Do, on: bool, spots: &mut Vec<(Rect, Do)>| {
             let r = Rect::new(x, y + 8, 32, 32);
-            if on && r.contains(px, py) {
-                c.fill_round(r, 10, fg(9));
-            }
-            kit.icon_mid(c, name, 18, r.x + 16, r.y + 16, if on { muted() } else { fg(18) });
+            tool(c, &kit, r, name, false, on, r.contains(px, py));
             if on {
                 spots.push((r, d));
             }
@@ -1218,11 +1195,11 @@ impl App {
         let pane = self.room.is_some();
         if !pane {
             button(c, 8, "panel-left", Do::Side, true, &mut spots);
-            button(c, 42, "arrow-left", Do::Back, t.can_go(-1), &mut spots);
-            button(c, 76, "arrow-right", Do::Forward, t.can_go(1), &mut spots);
-            button(c, 110, if t.loading() { "x" } else { "rotate-cw" }, Do::Reload, true, &mut spots);
+            button(c, 44, "arrow-left", Do::Back, t.can_go(-1), &mut spots);
+            button(c, 80, "arrow-right", Do::Forward, t.can_go(1), &mut spots);
+            button(c, 116, if t.loading() { "x" } else { "rotate-cw" }, Do::Reload, true, &mut spots);
             button(c, w - 40, "ellipsis-vertical", Do::Menu, true, &mut spots);
-            button(c, w - 74, "plus", Do::New, true, &mut spots);
+            button(c, w - 76, "plus", Do::New, true, &mut spots);
         }
         if let Some(r) = field {
             let mid = r.y + r.h / 2;
@@ -1258,7 +1235,7 @@ impl App {
                 }
                 None => {
                     let s = short(&t.url);
-                    if t.own && s.is_empty() {
+                    if t.own {
                         kit.text_mid(c, Font::Body, inner.x, mid, "Cerca o scrivi un indirizzo", faint());
                     } else {
                         // The site stands out from the rest.
@@ -1298,11 +1275,8 @@ impl App {
                 kit.text_mid(c, Font::Small, r.right() - 12 - kit.width(Font::Small, &t), mid, &t, muted());
             }
             for (i, (name, d)) in [("chevron-up", Do::FindBack), ("chevron-down", Do::FindOn), ("x", Do::FindEnd)].into_iter().enumerate() {
-                let b = Rect::new(r.right() + 8 + i as i32 * 34, r.y, 32, 32);
-                if b.contains(px, py) {
-                    c.fill_round(b, 10, fg(9));
-                }
-                kit.icon_mid(c, name, 16, b.x + 16, mid, muted());
+                let b = Rect::new(r.right() + 8 + i as i32 * 36, r.y, 32, 32);
+                tool(c, &kit, b, name, false, true, b.contains(px, py));
                 spots.push((b, d));
             }
         }
@@ -1324,33 +1298,24 @@ impl App {
     fn draw_side(&mut self, w: i32) {
         let kit = self.kit();
         // Under the title and the buttons.
-        let first = justui::TITLE_H + 42;
+        let first = justui::TITLE_H + 46;
         let h = self.win.height();
         let (px, py) = self.pointer;
         let url = self.tabs[self.at].url.clone();
-        // What there is: a title, a place, or a tab.
+        // A place has its icon, name and address.
         enum Row {
-            Title(&'static str),
             Place(&'static str, String, String),
             Tab(usize),
-            New,
-        }
-        let mut rows = Vec::new();
-        for (ic, name, to) in [("house", "Inizio", "about:start"), ("star", "Segnalibri", "about:bookmarks"), ("history", "Cronologia", "about:history"), ("settings", "Impostazioni", "about:settings")] {
-            rows.push(Row::Place(ic, tr(name).to_string(), String::from(to)));
-        }
-        if !self.store.tabs_on_top {
-            rows.push(Row::Title("Schede"));
-            rows.extend((0..self.tabs.len()).map(Row::Tab));
-            rows.push(Row::New);
         }
         let name = |p: &Place| if p.title.is_empty() { short(&p.url) } else { p.title.clone() };
-        if !self.store.bookmarks.is_empty() {
-            rows.push(Row::Title("Segnalibri"));
-            rows.extend(self.store.bookmarks.iter().take(8).map(|p| Row::Place("star", name(p), p.url.clone())));
+        let own = [("house", "Inizio", "about:start"), ("star", "Segnalibri", "about:bookmarks"), ("history", "Cronologia", "about:history"), ("settings", "Impostazioni", "about:settings")];
+        let mut groups: Vec<(&'static str, Vec<Row>)> = vec![("", own.into_iter().map(|(ic, name, to)| Row::Place(ic, tr(name).to_string(), String::from(to))).collect())];
+        if !self.store.tabs_on_top {
+            groups.push(("Schede", (0..self.tabs.len()).map(Row::Tab).collect()));
         }
+        groups.push(("Segnalibri", self.store.bookmarks.iter().take(8).map(|p| Row::Place("star", name(p), p.url.clone())).collect()));
         let mut seen: Vec<&str> = Vec::new();
-        let recent: Vec<Row> = self
+        let recent = self
             .store
             .history
             .iter()
@@ -1361,12 +1326,12 @@ impl App {
             .take(12)
             .map(|p| Row::Place("history", name(p), p.url.clone()))
             .collect();
-        if !recent.is_empty() {
-            rows.push(Row::Title("Recenti"));
-            rows.extend(recent);
-        }
-        let tall = |r: &Row| if matches!(r, Row::Title(_)) { 32 } else { LINE };
-        let all: i32 = rows.iter().map(tall).sum::<i32>() + 16;
+        groups.push(("Recenti", recent));
+        groups.retain(|g| !g.1.is_empty());
+        const BETWEEN: i32 = 3;
+        const TITLE: i32 = 34;
+        const NEW: i32 = 42;
+        let all: i32 = groups.iter().map(|(t, rows)| rows.len() as i32 * (LINE + BETWEEN) + if t.is_empty() { 0 } else { TITLE } + if *t == "Schede" { NEW } else { 0 }).sum::<i32>() + 12;
         self.down = self.down.clamp(0, (all - (h - first)).max(0));
         self.places.clear();
         let c = &mut self.win.canvas;
@@ -1379,65 +1344,56 @@ impl App {
         let old = c.clip();
         let list = Rect::new(0, first, w, h - first);
         c.set_clip(list.intersect(&old));
-        let mut y = first + 4 - self.down;
-        for row in rows {
-            let r = Rect::new(8, y, w - 14, LINE - 2);
-            let mid = r.y + r.h / 2;
-            y += tall(&row);
-            let seen = r.intersect(&list);
-            let hover = seen.contains(px, py);
-            let mut back = |on: bool| {
-                if on || hover {
-                    c.fill_round(r, 10, fg(if on { 14 } else { 6 }));
-                }
+        let (x, wide) = (12, w - 22);
+        let mut y = first + 2 - self.down;
+        for (title, rows) in groups {
+            if !title.is_empty() {
+                kit.section(c, x, y + 12, wide, title, None, muted());
+                y += TITLE;
+            }
+            // A tab says it already, when the page is not Point's.
+            let chosen = |r: &Row| match r {
+                Row::Place(_, _, to) => *to == url && (to.starts_with("about:") || self.store.tabs_on_top),
+                Row::Tab(i) => *i == self.at,
             };
-            match row {
-                Row::Title(t) => {
-                    kit.text_mid(c, Font::Small, r.x + 8, y - 13, t, dim());
-                }
-                Row::Place(ic, name, to) => {
-                    // A tab says it already, when the page is not Point's.
-                    let on = to == url && to.starts_with("about:");
-                    back(on);
-                    kit.icon_mid(c, ic, 15, r.x + 17, mid, if on { accent() } else { dim() });
-                    justlang::raw(|| kit.text_fit(c, Font::Small, r.x + 34, mid, r.w - 42, &name, if on { text() } else { muted() }));
-                    self.spots.push((seen, Do::Place(self.places.len())));
-                    self.places.push(to);
-                }
-                Row::Tab(i) => {
-                    let t = &self.tabs[i];
-                    let on = i == self.at;
-                    back(on);
-                    match t.icon(16) {
-                        Some(p) => c.draw_image(&p, r.x + 9, mid - 8, 256),
-                        None => kit.icon_mid(c, "globe", 15, r.x + 17, mid, dim()),
+            let front = rows.iter().position(chosen);
+            let count = rows.len();
+            for (n, row) in rows.into_iter().enumerate() {
+                let r = Rect::new(x, y, wide, LINE);
+                y += LINE + BETWEEN;
+                let radii = group_corners(n, count, front, size::GROUP_RADIUS, size::SEGMENT_RADIUS, false);
+                let seen = r.intersect(&list);
+                let hover = seen.contains(px, py);
+                match row {
+                    Row::Place(ic, name, to) => {
+                        justlang::raw(|| kit.segment(c, r, radii, &name, icon(ic), front == Some(n), hover, false, false));
+                        self.spots.push((seen, Do::Place(self.places.len())));
+                        self.places.push(to);
                     }
-                    let name = if t.title.is_empty() { short(&t.url) } else { t.title.clone() };
-                    let name = if name.is_empty() { tr("Nuova scheda").to_string() } else { name };
-                    justlang::raw(|| kit.text_fit(c, Font::Small, r.x + 34, mid, r.w - 42 - if hover || on { 22 } else { 0 }, &name, if on { text() } else { muted() }));
-                    self.spots.push((seen, Do::Tab(i)));
-                    if hover || on {
-                        let x = Rect::new(r.right() - 26, mid - 10, 20, 20);
-                        if x.contains(px, py) {
-                            c.fill_round(x, 10, fg(14));
+                    Row::Tab(i) => {
+                        let at = if hover { (px, py) } else { (-1, -1) };
+                        tab_face(c, &kit, &self.tabs[i], r, radii, i == self.at, at);
+                        self.spots.push((seen, Do::Tab(i)));
+                        if let Some(x) = close_of(r, hover || i == self.at) {
+                            self.spots.push((x.intersect(&list), Do::Close(i)));
                         }
-                        kit.icon_mid(c, "x", 12, x.x + 10, x.y + 10, muted());
-                        self.spots.push((x.intersect(&list), Do::Close(i)));
                     }
-                }
-                Row::New => {
-                    back(false);
-                    kit.icon_mid(c, "plus", 15, r.x + 17, mid, dim());
-                    kit.text_mid(c, Font::Small, r.x + 34, mid, "Nuova scheda", muted());
-                    self.spots.push((seen, Do::New));
-                    let b = Rect::new(r.right() - 30, r.y + 2, 28, 28).intersect(&list);
-                    if b.contains(px, py) {
-                        c.fill_round(b, 9, fg(9));
-                    }
-                    kit.icon_mid(c, "panel-top", 15, r.right() - 16, mid, dim());
-                    self.spots.push((b, Do::TabsOnTop));
                 }
             }
+            if title == "Schede" {
+                let small = Button { text: "Nuova scheda", icon: icon("plus"), font: Some(Font::Small), ..Button::default() };
+                let new = Rect::new(x, y + 4, kit.button_size(&small).0, 34);
+                let top = Rect::new(new.right() + 6, y + 4, 34, 34);
+                kit.button(c, new, &Button { hover: new.intersect(&list).contains(px, py), ..small });
+                tool(c, &kit, top, "panel-top", false, true, top.intersect(&list).contains(px, py));
+                self.spots.push((new.intersect(&list), Do::New));
+                self.spots.push((top.intersect(&list), Do::TabsOnTop));
+                y += NEW;
+            }
+        }
+        if all > list.h {
+            let (a, len) = thumb(all as f32, self.down as f32, list.h - 8);
+            c.fill_round(Rect::new(w - 5, first + a, 3, len), 1, fg(18));
         }
         c.set_clip(old);
         let t = &self.tabs[self.at];
@@ -1451,16 +1407,8 @@ impl App {
             ("panel-left", Do::Side, true, false),
         ];
         for (i, (name, d, can, on)) in buttons.into_iter().enumerate() {
-            let b = Rect::new(8 + i as i32 * 35, justui::TITLE_H + 2, 32, 32);
-            if can && b.contains(px, py) {
-                c.fill_round(b, 10, fg(9));
-            }
-            let ink = match (can, on) {
-                (false, _) => fg(18),
-                (_, true) => accent(),
-                _ => muted(),
-            };
-            kit.icon_mid(c, name, 17, b.x + 16, b.y + 16, ink);
+            let b = Rect::new(x + i as i32 * 38, justui::TITLE_H + 4, 34, 34);
+            tool(c, &kit, b, name, on, can, b.contains(px, py));
             if can {
                 self.spots.push((b, d));
             }
@@ -1746,18 +1694,58 @@ impl App {
     }
 }
 
+/// A round button of the bars.
+fn tool(c: &mut Canvas, kit: &Kit<'_>, r: Rect, name: &str, on: bool, can: bool, hover: bool) {
+    kit.button(c, r, &Button { icon: icon(name), selected: on, hover: hover && can, disabled: !can, ..Button::default() });
+}
+
+/// Where the cross of a tab is, when it shows (`near`) and there is room.
+fn close_of(r: Rect, near: bool) -> Option<Rect> {
+    (near && r.w > 84).then(|| Rect::new(r.right() - 32, r.y + r.h / 2 - 11, 22, 22))
+}
+
+/// A tab, as an item of a group of buttons, with the icon of its site.
+fn tab_face(c: &mut Canvas, kit: &Kit<'_>, t: &Tab, r: Rect, radii: [i32; 4], on: bool, pointer: (i32, i32)) {
+    let hover = r.contains(pointer.0, pointer.1);
+    kit.segment(c, r, radii, "", None, on, hover, false, false);
+    let mid = r.y + r.h / 2;
+    let ink = if on { text() } else if hover { dim() } else { muted() };
+    // Only the icon is left of a very narrow one.
+    let x = if r.w < 64 { r.x + (r.w - 18) / 2 } else { r.x + if r.w < 180 { 14 } else { 20 } };
+    match t.icon(16) {
+        Some(p) => c.draw_image(&p, x + 1, mid - 8, 256),
+        None => kit.icon_mid(c, "globe", 18, x + 9, mid, ink),
+    }
+    if r.w < 64 {
+        return;
+    }
+    let close = close_of(r, on || hover);
+    let name = if t.title.is_empty() { short(&t.url) } else { t.title.clone() };
+    let name = if name.is_empty() { tr("Nuova scheda").to_string() } else { name };
+    let font = if on { Font::Strong15 } else { justkit::font(14, justkit::Weight::Medium) };
+    let x = x + 28;
+    let end = close.map_or(r.right() - 12, |b| b.x - 2);
+    justlang::raw(|| kit.text_fit(c, font, x, mid, (end - x).max(0), &name, ink));
+    if let Some(b) = close {
+        if b.contains(pointer.0, pointer.1) {
+            c.fill_round(b, 11, fg(14));
+        }
+        kit.icon_mid(c, "x", 13, b.x + 11, mid, ink);
+    }
+}
+
 /// Where `n` tabs in a row go from `from` up to `to`, each with its width,
 /// and where they end. The one `open` is the field of its address: it is
 /// wide, and the others go when only slivers would be left for them.
 fn row(n: usize, open: Option<usize>, from: i32, to: i32) -> (Vec<(i32, i32)>, i32) {
-    const GAP: i32 = 4;
+    const GAP: i32 = 3;
     let (n, wide) = (n as i32, (to - from).max(60));
-    let mut each = (wide / n.max(1)).min(190);
+    let mut each = (wide / n.max(1)).min(210);
     let mut field = 0;
     if open.is_some() {
         field = if n == 1 { wide.min(460) } else { (wide - 110 * (n - 1)).clamp(240.min(wide), 460) };
-        each = ((wide - field) / (n - 1).max(1)).min(190);
-        if each < 36 {
+        each = ((wide - field) / (n - 1).max(1)).min(210);
+        if each < 42 {
             (each, field) = (0, wide);
         }
     }

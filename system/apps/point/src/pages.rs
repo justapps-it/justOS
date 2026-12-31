@@ -12,18 +12,25 @@ use justpage::{Dom, NodeId};
 /// Where the links of Point's own pages lead: only they may use them.
 pub const OWN: &str = "http://point/";
 
-const LOOK: &str = "<style>:root{color-scheme:light dark;--bg:#f5f5f7;--card:#fff;--ink:#1d1d1f;--dim:#6e6e73;--line:#0001;--blue:#2979ff}\
-@media(prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2c2c2e;--ink:#f5f5f7;--dim:#98989d;--line:#fff1}}\
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui}main{max-width:760px;margin:0 auto;padding:44px 24px 60px}\
-a{color:inherit;text-decoration:none}h1{font-size:30px;margin:0 0 22px}h2{font-size:15px;color:var(--dim);margin:30px 4px 10px;font-weight:600}\
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:14px}.tile{display:block;text-align:center;font-size:13px;padding:12px 6px;border-radius:16px}\
-.tile:hover{background:var(--card)}.tile b{display:block;width:52px;height:52px;line-height:52px;margin:0 auto 8px;border-radius:14px;background:var(--blue);color:#fff;font-size:22px}\
-.tile span,.t,.u{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.list{background:var(--card);border-radius:16px;overflow:hidden}\
-.row{display:flex;align-items:center;gap:14px;padding:12px 16px;border-top:1px solid var(--line)}.row:first-child{border-top:0}.row:hover{background:var(--line)}.g{flex:1;min-width:0}\
-.u{color:var(--dim);font-size:13px}.x{color:var(--dim);padding:4px 10px;border-radius:10px}.x:hover{background:var(--line)}\
-.sw{width:44px;height:26px;border-radius:13px;background:#8886;position:relative;flex:none}.sw i{position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:10px;background:#fff}\
-.on{background:var(--blue)}.on i{left:21px}.b{display:inline-block;background:var(--card);border-radius:12px;padding:10px 18px;margin:0 8px 8px 0}.b:hover{background:var(--line)}\
-.big{font-size:44px;font-weight:700;letter-spacing:-1px;text-align:center;margin:36px 0 34px}.big em{color:var(--blue);font-style:normal}</style>";
+/// just UI: the rows of a list are boxes of their own, round where the list
+/// ends; titles of sections in small capitals; the square knob that turns.
+const LOOK: &str = "<style>:root{color-scheme:light dark;--bg:#f4f4f6;--box:#00000007;--over:#0000000e;--edge:#0000000f;--ink:#1d1d1f;--dim:#6e6e73;--track:#00000024;--on:#1d1d1f;--knob:#fff}\
+@media(prefers-color-scheme:dark){:root{--bg:#15161c;--box:#ffffff09;--over:#ffffff12;--edge:#ffffff14;--ink:#fff;--dim:#8f8f96;--track:#ffffff24;--on:#fff;--knob:#111}}\
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui}main{max-width:1300px;margin:0;padding:26px 28px 48px}\
+a{color:inherit;text-decoration:none}h1{font-size:28px;font-weight:600;margin:0 0 4px}.lead{color:var(--dim);margin:0 0 8px}\
+h2{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--dim);margin:28px 2px 12px;font-weight:600}\
+.t,.u{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.t{font-size:16px;font-weight:600}.u{color:var(--dim);font-size:13px;margin-top:2px}\
+.row{display:flex;align-items:center;gap:16px;min-height:66px;padding:12px 22px;margin-bottom:4px;background:var(--box);border:1px solid var(--edge);border-radius:6px}\
+.row:first-child{border-top-left-radius:24px;border-top-right-radius:24px}.row:last-child{border-bottom-left-radius:24px;border-bottom-right-radius:24px}\
+.row:hover{background:var(--over)}.g{flex:1;min-width:0}.x{color:var(--dim);padding:5px 11px;border-radius:17px}.x:hover{background:var(--over);color:var(--ink)}\
+.i{flex:none;width:20px;height:20px;color:var(--dim)}\
+.sw{width:54px;height:34px;border-radius:17px;background:var(--track);position:relative;flex:none}.sw i{position:absolute;left:5px;top:5px;width:24px;height:24px;border-radius:8px;background:#fff}\
+.on{background:var(--on)}.on i{left:25px;border-radius:12px;background:var(--knob)}\
+.b{display:inline-block;background:var(--over);border:1px solid var(--edge);border-radius:20px;padding:9px 20px;margin:0 6px 8px 0;font-size:14px;font-weight:500}.b:hover{background:var(--track)}</style>";
+
+/// The system's symbols a list has: the star and the clock.
+const STAR: &str = "<svg class=i viewBox=\"0 0 24 24\" fill=none stroke=currentColor stroke-width=2 stroke-linejoin=round><path d=\"M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.5l-5.9 3.2 1.2-6.6L2.5 9.5l6.6-.9z\"/></svg>";
+const CLOCK: &str = "<svg class=i viewBox=\"0 0 24 24\" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=12 r=9.5 /><path d=\"M12 6.5v6l4 2\"/></svg>";
 
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -33,55 +40,42 @@ fn whole(title: &str, body: &str) -> String {
     format!("<!doctype html><title>{}</title>{LOOK}<main>{body}</main>", escape(&tr(title)))
 }
 
-fn tiles(all: &[Place], most: usize) -> String {
-    let mut out = String::from("<div class=grid>");
-    for p in all.iter().take(most) {
-        let h = host(&p.url).trim_start_matches("www.");
-        let name = if p.title.is_empty() { h } else { &p.title };
-        let letter = h.chars().next().unwrap_or('•').to_uppercase().to_string();
-        // A color of its own for each site.
-        let hue = crate::net::hash(h) % 360;
-        out.push_str(&format!("<a class=tile href=\"{}\"><b style=\"background:hsl({hue},55%,48%)\">{letter}</b><span>{}</span></a>", escape(&p.url), escape(name)));
-    }
-    out + "</div>"
-}
-
 pub fn start(store: &Store, before: &[Place]) -> String {
-    let mut b = String::from("<div class=big>P<em>o</em>int</div>");
+    let mut b = format!("<h1>{}</h1><p class=lead>{}</p>", tr("Inizio"), tr("Il web, leggero: la pubblicità è bloccata prima di arrivare."));
     if !before.is_empty() {
-        b.push_str(&format!("<p style=\"text-align:center\"><a class=b href=\"{OWN}reopen\">{} ({})</a></p>", tr("Riapri le schede dell'ultima volta"), before.len()));
+        b.push_str(&format!("<p><a class=b href=\"{OWN}reopen\">{} ({})</a></p>", tr("Riapri le schede dell'ultima volta"), before.len()));
     }
     if !store.bookmarks.is_empty() {
-        b.push_str(&format!("<h2>{}</h2>{}", tr("Segnalibri"), tiles(&store.bookmarks, 18)));
+        b.push_str(&format!("<h2>{}</h2>{}", tr("Segnalibri"), rows(&store.bookmarks, STAR, "")));
     }
     // One place for each site.
     let mut seen: Vec<&str> = Vec::new();
-    let recent: Vec<Place> = store.history.iter().filter(|p| !store.marked(&p.url) && !seen.contains(&host(&p.url)) && { seen.push(host(&p.url)); true }).take(12).cloned().collect();
+    let recent: Vec<Place> = store.history.iter().filter(|p| !store.marked(&p.url) && !seen.contains(&host(&p.url)) && { seen.push(host(&p.url)); true }).take(8).cloned().collect();
     if !recent.is_empty() {
-        b.push_str(&format!("<h2>{}</h2>{}", tr("Recenti"), tiles(&recent, 12)));
+        b.push_str(&format!("<h2>{}</h2>{}", tr("Recenti"), rows(&recent, CLOCK, "")));
     }
     if store.bookmarks.is_empty() && recent.is_empty() {
-        b.push_str(&format!("<p style=\"text-align:center;color:var(--dim)\">{}</p>", tr("Scrivi un indirizzo o qualcosa da cercare.")));
+        b.push_str(&format!("<p class=lead>{}</p>", tr("Scrivi un indirizzo o qualcosa da cercare.")));
     }
     whole("Nuova scheda", &b)
 }
 
-fn rows(all: &[Place], gone: &str) -> String {
+fn rows(all: &[Place], symbol: &str, gone: &str) -> String {
     let mut out = String::from("<div class=list>");
     for (i, p) in all.iter().enumerate() {
         let x = if gone.is_empty() { String::new() } else { format!("<a class=x href=\"{OWN}{gone}/{i}\">✕</a>") };
-        out.push_str(&format!("<div class=row><a class=g href=\"{0}\"><span class=t>{1}</span><span class=u>{0}</span></a>{x}</div>", escape(&p.url), escape(if p.title.is_empty() { &p.url } else { &p.title })));
+        out.push_str(&format!("<div class=row>{symbol}<a class=g href=\"{0}\"><span class=t>{1}</span><span class=u>{0}</span></a>{x}</div>", escape(&p.url), escape(if p.title.is_empty() { &p.url } else { &p.title })));
     }
     out + "</div>"
 }
 
 pub fn history(store: &Store) -> String {
-    let b = if store.history.is_empty() { tr("Nessuna pagina visitata.").to_string() } else { format!("<p><a class=b href=\"{OWN}clear\">{}</a></p>{}", tr("Cancella la cronologia"), rows(&store.history, "")) };
+    let b = if store.history.is_empty() { tr("Nessuna pagina visitata.").to_string() } else { format!("<p><a class=b href=\"{OWN}clear\">{}</a></p>{}", tr("Cancella la cronologia"), rows(&store.history, CLOCK, "")) };
     whole("Cronologia", &format!("<h1>{}</h1>{b}", tr("Cronologia")))
 }
 
 pub fn bookmarks(store: &Store) -> String {
-    let b = if store.bookmarks.is_empty() { tr("Nessun segnalibro: la stella accanto all'indirizzo ne aggiunge uno.").to_string() } else { rows(&store.bookmarks, "unmark") };
+    let b = if store.bookmarks.is_empty() { tr("Nessun segnalibro: la stella accanto all'indirizzo ne aggiunge uno.").to_string() } else { rows(&store.bookmarks, STAR, "unmark") };
     whole("Segnalibri", &format!("<h1>{}</h1>{b}", tr("Segnalibri")))
 }
 
