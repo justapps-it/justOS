@@ -10,7 +10,7 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh /home/sweep.sh kicad kicadsetup /S
+serial ./sh /home/sweep.sh kicad kicadsetup /allusers /S
 until 1800 kicad-opened
 wait 120
 shot kicad1_full
