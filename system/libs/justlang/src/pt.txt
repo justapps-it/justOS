@@ -5618,3 +5618,5 @@ Il computer la vede, ma non contiene un formato che justOS conosce.
 O computador a vê, mas ela não contém um formato que o justOS conheça.
 Barra laterale
 Barra lateral
+Nella riga del titolo, e non nella barra laterale
+Na linha do título, não na barra lateral

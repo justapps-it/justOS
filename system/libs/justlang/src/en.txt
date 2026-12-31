@@ -7026,3 +7026,5 @@ Il computer la vede, ma non contiene un formato che justOS conosce.
 The computer sees it, but it holds no format justOS knows.
 Barra laterale
 Sidebar
+Nella riga del titolo, e non nella barra laterale
+In the title row, not in the sidebar

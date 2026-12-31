@@ -7029,3 +7029,5 @@ Il computer la vede, ma non contiene un formato che justOS conosce.
 Der Computer sieht ihn, aber er enthält kein Format, das justOS kennt.
 Barra laterale
 Seitenleiste
+Nella riga del titolo, e non nella barra laterale
+In der Titelzeile, nicht in der Seitenleiste

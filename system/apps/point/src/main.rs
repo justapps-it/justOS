@@ -45,8 +45,11 @@ const STRIP: i32 = 36;
 /// How wide the bar at the side is, and its rows are tall.
 const SIDE: i32 = 224;
 const LINE: i32 = 34;
+/// Around the page, in the pane it has beside that bar.
+const EDGE: i32 = 8;
+const CORNER: i32 = 12;
 const ZOOMS: [i32; 11] = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250];
-const MENUS: &str = "# File\nNuova scheda\tCtrl+T\tplus\nChiudi la scheda\tCtrl+W\tx\nRiapri la scheda chiusa\tCtrl+Shift+T\trotate-ccw\n-\nSalva la pagina\tCtrl+S\tdownload\n# Modifica\nCopia\tCtrl+C\tcopy\nIncolla\tCtrl+V\tclipboard-paste\n-\nTrova nella pagina\tCtrl+F\tsearch\n# Vista\nRicarica\tCtrl+R\trotate-cw\nBarra laterale\t\tpanel-left\nVista lettura\tCtrl+Shift+R\tbook-open\n-\nIngrandisci\tCtrl++\tzoom-in\nRimpicciolisci\tCtrl+-\tzoom-out\nDimensione normale\tCtrl+0\tscan\n# Vai\nIndietro\tAlt+Left\tarrow-left\nAvanti\tAlt+Right\tarrow-right\nPagina iniziale\tAlt+Home\thouse\n-\nSegnalibri\tCtrl+B\tbookmark\nCronologia\tCtrl+H\thistory\nImpostazioni di Point\tCtrl+,\tsettings\n";
+const MENUS: &str = "# File\nNuova scheda\tCtrl+T\tplus\nChiudi la scheda\tCtrl+W\tx\nRiapri la scheda chiusa\tCtrl+Shift+T\trotate-ccw\n-\nSalva la pagina\tCtrl+S\tdownload\n# Modifica\nCopia\tCtrl+C\tcopy\nIncolla\tCtrl+V\tclipboard-paste\n-\nTrova nella pagina\tCtrl+F\tsearch\n# Vista\nRicarica\tCtrl+R\trotate-cw\nBarra laterale\t\tpanel-left\nSchede in alto\t\tpanel-top\nVista lettura\tCtrl+Shift+R\tbook-open\n-\nIngrandisci\tCtrl++\tzoom-in\nRimpicciolisci\tCtrl+-\tzoom-out\nDimensione normale\tCtrl+0\tscan\n# Vai\nIndietro\tAlt+Left\tarrow-left\nAvanti\tAlt+Right\tarrow-right\nPagina iniziale\tAlt+Home\thouse\n-\nSegnalibri\tCtrl+B\tbookmark\nCronologia\tCtrl+H\thistory\nImpostazioni di Point\tCtrl+,\tsettings\n";
 
 static mut VIEW: (i32, i32) = (1000, 600);
 
@@ -121,6 +124,8 @@ enum Do {
     FindEnd,
     Toast,
     Side,
+    /// The tabs in the title row, or in the bar at the side.
+    TabsOnTop,
     /// One of the places in the bar at the side.
     Place(usize),
 }
@@ -198,6 +203,10 @@ struct App {
     win: Window,
     /// The page has the whole window: no bars.
     full: bool,
+    /// With the bar at the side the window has two panes, and this much of
+    /// its title row is Point's, of which it takes `taken`.
+    room: Option<(i32, i32)>,
+    taken: (i32, i32),
     symbols: Option<&'static Symbols>,
     net: Net,
     store: Store,
@@ -252,6 +261,8 @@ fn main(args: &str) -> i32 {
     let mut app = App {
         win,
         full: false,
+        room: None,
+        taken: (0, 0),
         symbols: symbols(),
         net,
         store,
@@ -300,17 +311,25 @@ impl App {
         if self.full {
             return 0;
         }
-        BAR + if self.tabs.len() > 1 && self.left() == 0 { STRIP } else { 0 } + if self.find.is_some() { 44 } else { 0 }
+        let bars = if self.room.is_some() { justui::TITLE_H } else { BAR + if self.tabs.len() > 1 { STRIP } else { 0 } };
+        bars + if self.find.is_some() { 44 } else { 0 }
     }
 
-    /// How much of the window the bar at the side takes.
+    /// Where the page starts, beside the bar at the side.
     fn left(&self) -> i32 {
-        if self.full || !self.store.side || self.win.width() < 760 { 0 } else { SIDE }
+        if self.room.is_some() { SIDE + justui::PANE_GAP + EDGE } else { 0 }
+    }
+
+    /// What is left free at the right of the page and under it.
+    fn edge(&self) -> i32 {
+        if self.room.is_some() { EDGE } else { 0 }
     }
 
     fn sized(&mut self, w: i32, h: i32) {
+        // The window may be too narrow for the bar at the side.
+        self.room = if self.full || !self.store.side || w < 760 { self.win.set_panes(0, None) } else { self.win.set_panes(SIDE, Some(self.taken)) };
         // SAFETY: programs have a single thread.
-        unsafe { VIEW = ((w - self.left()).max(1), (h - self.top()).max(1)) };
+        unsafe { VIEW = ((w - self.left() - self.edge()).max(1), (h - self.top() - self.edge()).max(1)) };
         self.bar = true;
         self.over = true;
         self.popup = None;
@@ -418,12 +437,22 @@ impl App {
             Do::New => self.open("about:start", true),
             Do::Home => self.go("about:start"),
             Do::Menu => self.main_menu(),
+            // In the title row the tab in front becomes its address.
+            Do::Tab(n) if n == i && self.row_of_tabs() => self.type_address(),
             Do::Tab(n) => self.choose(n),
             Do::Close(n) => self.close(n),
             Do::Address => {}
             Do::Side => {
                 self.store.side = !self.store.side;
                 self.store.save_settings();
+                self.arrange();
+                self.tabs[i].repaint();
+            }
+            Do::TabsOnTop => {
+                self.store.tabs_on_top = !(self.store.side && self.store.tabs_on_top);
+                self.store.side = true;
+                self.store.save_settings();
+                self.typing = None;
                 self.arrange();
                 self.tabs[i].repaint();
             }
@@ -472,6 +501,7 @@ impl App {
             }
             "Ricarica" => self.act(Do::Reload),
             "Barra laterale" => self.act(Do::Side),
+            "Schede in alto" => self.act(Do::TabsOnTop),
             "Vista lettura" => self.act(Do::Reader),
             "Ingrandisci" => self.zoom(1),
             "Rimpicciolisci" => self.zoom(-1),
@@ -557,6 +587,9 @@ impl App {
                     let p = self.store.bookmarks[n].clone();
                     self.store.toggle_bookmark(&p.url, &p.title);
                 }
+            }
+            "tabs" => {
+                self.act(Do::TabsOnTop);
             }
             "javascript" => self.store.javascript = !self.store.javascript,
             "extension" => {
@@ -659,6 +692,11 @@ impl App {
 
     // ------------------------------------------------------------ the bar
 
+    /// The tabs are in the window's title row.
+    fn row_of_tabs(&self) -> bool {
+        self.room.is_some() && self.store.tabs_on_top
+    }
+
     fn type_address(&mut self) {
         let url = &self.tabs[self.at].url;
         self.typing = Some(Line::new(if url == "about:start" { "" } else { url }));
@@ -691,7 +729,7 @@ impl App {
         }
         let r = self.spots.iter().find(|s| s.1 == Do::Address).map_or(Rect::new(100, 8, 400, 32), |s| s.0);
         let h = items.len() as i32 * ROW + 12;
-        self.popup = Some(Popup { at: Rect::new(r.x, r.bottom() + 6, r.w, h), items, chosen: Some(0), first: 0, suggestions: true });
+        self.popup = Some(Popup { at: Rect::new(r.x, (r.bottom() + 6).max(self.top()), r.w.max(320).min(self.win.width() - r.x - 8), h), items, chosen: Some(0), first: 0, suggestions: true });
     }
 
     fn look_for(&mut self, on: isize) {
@@ -840,7 +878,7 @@ impl App {
             self.bar = true;
         }
         let (left, top) = (self.left(), self.top());
-        if y < top || x < left {
+        if y < top || x < left || y >= top + view().1 {
             return;
         }
         let (x, y) = (x - left, y - top);
@@ -1112,37 +1150,59 @@ impl App {
         c.px[..rows].fill(0);
         let mut spots: Vec<(Rect, Do)> = Vec::new();
         let mut y = 0;
-        if self.tabs.len() > 1 && left == 0 {
-            let n = self.tabs.len() as i32;
-            let each = ((w - 12) / n).min(220);
-            for (i, t) in self.tabs.iter().enumerate() {
-                let r = Rect::new(6 + i as i32 * each, 5, each - 4, STRIP - 6);
-                let hover = r.contains(px, py);
-                if i == self.at {
-                    c.fill_round(r, 9, fg(14));
-                } else if hover {
-                    c.fill_round(r, 9, fg(6));
-                }
-                let mid = r.y + r.h / 2;
-                match t.icon(16) {
-                    Some(p) => c.draw_image(&p, r.x + 9, mid - 8, 256),
-                    None => kit.icon_mid(c, "globe", 14, r.x + 17, mid, dim()),
-                }
-                let name = if t.title.is_empty() { short(&t.url) } else { t.title.clone() };
-                let name = if name.is_empty() { tr("Nuova scheda").to_string() } else { name };
-                let show = hover || i == self.at;
-                justlang::raw(|| kit.text_fit(c, Font::Small, r.x + 31, mid, r.w - 36 - if show { 22 } else { 0 }, &name, if i == self.at { text() } else { muted() }));
-                spots.push((r, Do::Tab(i)));
-                if show {
-                    let x = Rect::new(r.right() - 25, mid - 10, 20, 20);
-                    if x.contains(px, py) {
-                        c.fill_round(x, 10, fg(14));
+        // The tabs in a row, and the address.
+        let mut cells: Vec<(usize, Rect)> = Vec::new();
+        let mut field = Some(Rect::new(left + 150, y + 7, (w - left - 150 - 82).max(60), 34));
+        if let Some((from, to)) = self.room {
+            let mid = justui::TITLE_H / 2;
+            field = Some(Rect::new(from, mid - 17, (to - from).max(60), 34));
+            if self.store.tabs_on_top {
+                let open = self.typing.is_some().then_some(self.at);
+                let (all, end) = row(self.tabs.len(), open, from, to - 72);
+                field = open.map(|i| Rect::new(all[i].0, mid - 17, all[i].1, 34));
+                cells = all.iter().enumerate().filter(|(i, c)| Some(*i) != open && c.1 > 0).map(|(i, c)| (i, Rect::new(c.0, mid - 16, c.1, 32))).collect();
+                for (i, (name, d)) in [("plus", Do::New), ("panel-left", Do::TabsOnTop)].into_iter().enumerate() {
+                    let b = Rect::new(end + 4 + i as i32 * 34, mid - 16, 32, 32);
+                    if b.contains(px, py) {
+                        c.fill_round(b, 10, fg(9));
                     }
-                    kit.icon_mid(c, "x", 12, x.x + 10, x.y + 10, muted());
-                    spots.push((x, Do::Close(i)));
+                    kit.icon_mid(c, name, 16, b.x + 16, mid, muted());
+                    spots.push((b, d));
                 }
             }
+        } else if self.tabs.len() > 1 {
+            let each = ((w - 12) / self.tabs.len() as i32).min(220);
+            cells = (0..self.tabs.len()).map(|i| (i, Rect::new(6 + i as i32 * each, 5, each - 4, STRIP - 6))).collect();
             y = STRIP;
+            field = field.map(|r| r.offset(0, STRIP));
+        }
+        for (i, r) in cells {
+            let t = &self.tabs[i];
+            let hover = r.contains(px, py);
+            if i == self.at {
+                c.fill_round(r, 9, fg(14));
+            } else if hover {
+                c.fill_round(r, 9, fg(6));
+            }
+            let mid = r.y + r.h / 2;
+            match t.icon(16) {
+                Some(p) => c.draw_image(&p, r.x + 9, mid - 8, 256),
+                None => kit.icon_mid(c, "globe", 14, r.x + 17, mid, dim()),
+            }
+            let name = if t.title.is_empty() { short(&t.url) } else { t.title.clone() };
+            let name = if name.is_empty() { tr("Nuova scheda").to_string() } else { name };
+            let show = (hover || i == self.at) && r.w > 70;
+            let wide = r.w - 36 - if show { 22 } else { 0 };
+            justlang::raw(|| kit.text_fit(c, Font::Small, r.x + 31, mid, wide.max(0), &name, if i == self.at { text() } else { muted() }));
+            spots.push((r, Do::Tab(i)));
+            if show {
+                let x = Rect::new(r.right() - 25, mid - 10, 20, 20);
+                if x.contains(px, py) {
+                    c.fill_round(x, 10, fg(14));
+                }
+                kit.icon_mid(c, "x", 12, x.x + 10, x.y + 10, muted());
+                spots.push((x, Do::Close(i)));
+            }
         }
         let t = &self.tabs[self.at];
         let button = |c: &mut Canvas, x: i32, name: &str, d: Do, on: bool, spots: &mut Vec<(Rect, Do)>| {
@@ -1155,61 +1215,68 @@ impl App {
                 spots.push((r, d));
             }
         };
-        button(c, left + 8, "panel-left", Do::Side, true, &mut spots);
-        button(c, left + 42, "arrow-left", Do::Back, t.can_go(-1), &mut spots);
-        button(c, left + 76, "arrow-right", Do::Forward, t.can_go(1), &mut spots);
-        button(c, left + 110, if t.loading() { "x" } else { "rotate-cw" }, Do::Reload, true, &mut spots);
-        button(c, w - 40, "ellipsis-vertical", Do::Menu, true, &mut spots);
-        button(c, w - 74, "plus", Do::New, true, &mut spots);
-        let r = Rect::new(left + 150, y + 7, (w - left - 150 - 82).max(60), 34);
-        let mid = r.y + r.h / 2;
-        spots.push((r, Do::Address));
-        let sure = t.url.starts_with("https://");
-        let mark = if self.typing.is_some() || t.own { "search" } else if sure { "lock" } else { "globe" };
-        kit.field(c, r, &Field { kind: FieldKind::Search, focused: self.typing.is_some(), hover: r.contains(px, py), icon: icon(mark), ..Field::default() });
-        let mut right = r.right() - 8;
-        if self.typing.is_none() && !t.own {
-            let on = self.store.marked(&t.url);
-            for (name, d, on) in [("star", Do::Star, on), ("book-open", Do::Reader, t.reader.is_some())] {
-                let b = Rect::new(right - 28, mid - 14, 28, 28);
-                if b.contains(px, py) {
-                    c.fill_round(b, 9, fg(9));
-                }
-                kit.icon_mid(c, name, 16, b.x + 14, mid, if on { accent() } else { dim() });
-                spots.push((b, d));
-                right -= 30;
-            }
+        let pane = self.room.is_some();
+        if !pane {
+            button(c, 8, "panel-left", Do::Side, true, &mut spots);
+            button(c, 42, "arrow-left", Do::Back, t.can_go(-1), &mut spots);
+            button(c, 76, "arrow-right", Do::Forward, t.can_go(1), &mut spots);
+            button(c, 110, if t.loading() { "x" } else { "rotate-cw" }, Do::Reload, true, &mut spots);
+            button(c, w - 40, "ellipsis-vertical", Do::Menu, true, &mut spots);
+            button(c, w - 74, "plus", Do::New, true, &mut spots);
         }
-        let inner = Rect::new(r.x + 34, r.y, right - r.x - 40, r.h);
-        let clip = c.clip();
-        c.set_clip(inner.intersect(&clip));
-        match &self.typing {
-            Some(l) => {
-                let s = l.string();
-                if s.is_empty() {
-                    kit.text_mid(c, Font::Body, inner.x, mid, "Cerca o scrivi un indirizzo", faint());
-                }
-                let place = |i: usize| self.win.fonts.caret(Font::Body, &s, s.char_indices().nth(i).map_or(s.len(), |c| c.0));
-                let x = inner.x - (place(l.at) - (r.w - 46) + 4).max(0);
-                draw_line(c, &kit, x, mid, l, &s, &place, (now_ms() - self.blink) % 1000 < 500);
-            }
-            None => {
-                let s = short(&t.url);
-                if t.own && s.is_empty() {
-                    kit.text_mid(c, Font::Body, inner.x, mid, "Cerca o scrivi un indirizzo", faint());
-                } else {
-                    // The site stands out from the rest.
-                    let from = s.find("://").map_or(0, |i| i + 3);
-                    let host = &s[..from + s[from..].find('/').unwrap_or(s.len() - from)];
-                    justlang::raw(|| kit.text_mid(c, Font::Body, inner.x, mid, host, text()));
-                    let hw = justlang::raw(|| kit.width(Font::Body, host));
-                    justlang::raw(|| kit.text_fit(c, Font::Body, inner.x + hw, mid, inner.w - hw, &s[host.len()..], dim()));
+        if let Some(r) = field {
+            let mid = r.y + r.h / 2;
+            spots.push((r, Do::Address));
+            let sure = t.url.starts_with("https://");
+            let mark = if self.typing.is_some() || t.own { "search" } else if sure { "lock" } else { "globe" };
+            kit.field(c, r, &Field { kind: FieldKind::Search, focused: self.typing.is_some(), hover: r.contains(px, py), icon: icon(mark), ..Field::default() });
+            let mut right = r.right() - 8;
+            if self.typing.is_none() && !t.own && !pane {
+                let on = self.store.marked(&t.url);
+                for (name, d, on) in [("star", Do::Star, on), ("book-open", Do::Reader, t.reader.is_some())] {
+                    let b = Rect::new(right - 28, mid - 14, 28, 28);
+                    if b.contains(px, py) {
+                        c.fill_round(b, 9, fg(9));
+                    }
+                    kit.icon_mid(c, name, 16, b.x + 14, mid, if on { accent() } else { dim() });
+                    spots.push((b, d));
+                    right -= 30;
                 }
             }
+            let inner = Rect::new(r.x + 34, r.y, right - r.x - 40, r.h);
+            let clip = c.clip();
+            c.set_clip(inner.intersect(&clip));
+            match &self.typing {
+                Some(l) => {
+                    let s = l.string();
+                    if s.is_empty() {
+                        kit.text_mid(c, Font::Body, inner.x, mid, "Cerca o scrivi un indirizzo", faint());
+                    }
+                    let place = |i: usize| self.win.fonts.caret(Font::Body, &s, s.char_indices().nth(i).map_or(s.len(), |c| c.0));
+                    let x = inner.x - (place(l.at) - (r.w - 46) + 4).max(0);
+                    draw_line(c, &kit, x, mid, l, &s, &place, (now_ms() - self.blink) % 1000 < 500);
+                }
+                None => {
+                    let s = short(&t.url);
+                    if t.own && s.is_empty() {
+                        kit.text_mid(c, Font::Body, inner.x, mid, "Cerca o scrivi un indirizzo", faint());
+                    } else {
+                        // The site stands out from the rest.
+                        let from = s.find("://").map_or(0, |i| i + 3);
+                        let host = &s[..from + s[from..].find('/').unwrap_or(s.len() - from)];
+                        justlang::raw(|| kit.text_mid(c, Font::Body, inner.x, mid, host, text()));
+                        let hw = justlang::raw(|| kit.width(Font::Body, host));
+                        justlang::raw(|| kit.text_fit(c, Font::Body, inner.x + hw, mid, inner.w - hw, &s[host.len()..], dim()));
+                    }
+                }
+            }
+            c.set_clip(clip);
         }
-        c.set_clip(clip);
+        if pane {
+            y = justui::TITLE_H - BAR;
+        }
         if t.loading() {
-            let r = Rect::new(left, y + BAR - 2, w - left, 2);
+            let r = Rect::new(left, y + BAR - 2, view().0, 2);
             kit.bar(c, r, t.progress(&self.net), fg(6), accent());
         }
         y += BAR;
@@ -1241,15 +1308,23 @@ impl App {
         }
         self.win.canvas.set_clip(old);
         self.spots = spots;
-        self.draw_side(left);
+        if let Some((from, _)) = self.room {
+            // A press on the rest of the title row moves the window.
+            let mine = self.spots.iter().filter(|s| s.0.y < justui::TITLE_H).map(|s| s.0.right()).max();
+            let taken = (from, mine.unwrap_or(from));
+            if taken != self.taken {
+                self.taken = taken;
+                self.win.set_panes(SIDE, Some(taken));
+            }
+            self.draw_side(SIDE);
+        }
     }
 
     /// The bar at the side: places, tabs, bookmarks, and where one was.
     fn draw_side(&mut self, w: i32) {
-        if w == 0 {
-            return;
-        }
         let kit = self.kit();
+        // Under the title and the buttons.
+        let first = justui::TITLE_H + 42;
         let h = self.win.height();
         let (px, py) = self.pointer;
         let url = self.tabs[self.at].url.clone();
@@ -1258,13 +1333,17 @@ impl App {
             Title(&'static str),
             Place(&'static str, String, String),
             Tab(usize),
+            New,
         }
         let mut rows = Vec::new();
         for (ic, name, to) in [("house", "Inizio", "about:start"), ("star", "Segnalibri", "about:bookmarks"), ("history", "Cronologia", "about:history"), ("settings", "Impostazioni", "about:settings")] {
             rows.push(Row::Place(ic, tr(name).to_string(), String::from(to)));
         }
-        rows.push(Row::Title("Schede"));
-        rows.extend((0..self.tabs.len()).map(Row::Tab));
+        if !self.store.tabs_on_top {
+            rows.push(Row::Title("Schede"));
+            rows.extend((0..self.tabs.len()).map(Row::Tab));
+            rows.push(Row::New);
+        }
         let name = |p: &Place| if p.title.is_empty() { short(&p.url) } else { p.title.clone() };
         if !self.store.bookmarks.is_empty() {
             rows.push(Row::Title("Segnalibri"));
@@ -1288,7 +1367,7 @@ impl App {
         }
         let tall = |r: &Row| if matches!(r, Row::Title(_)) { 32 } else { LINE };
         let all: i32 = rows.iter().map(tall).sum::<i32>() + 16;
-        self.down = self.down.clamp(0, (all - h).max(0));
+        self.down = self.down.clamp(0, (all - (h - first)).max(0));
         self.places.clear();
         let c = &mut self.win.canvas;
         // The glass of the window shows under it.
@@ -1298,13 +1377,15 @@ impl App {
             c.px[at..at + (w * s) as usize].fill(0);
         }
         let old = c.clip();
-        c.set_clip(Rect::new(0, 0, w, h).intersect(&old));
-        let mut y = 8 - self.down;
+        let list = Rect::new(0, first, w, h - first);
+        c.set_clip(list.intersect(&old));
+        let mut y = first + 4 - self.down;
         for row in rows {
             let r = Rect::new(8, y, w - 14, LINE - 2);
             let mid = r.y + r.h / 2;
             y += tall(&row);
-            let hover = r.contains(px, py);
+            let seen = r.intersect(&list);
+            let hover = seen.contains(px, py);
             let mut back = |on: bool| {
                 if on || hover {
                     c.fill_round(r, 10, fg(if on { 14 } else { 6 }));
@@ -1320,7 +1401,7 @@ impl App {
                     back(on);
                     kit.icon_mid(c, ic, 15, r.x + 17, mid, if on { accent() } else { dim() });
                     justlang::raw(|| kit.text_fit(c, Font::Small, r.x + 34, mid, r.w - 42, &name, if on { text() } else { muted() }));
-                    self.spots.push((r, Do::Place(self.places.len())));
+                    self.spots.push((seen, Do::Place(self.places.len())));
                     self.places.push(to);
                 }
                 Row::Tab(i) => {
@@ -1334,19 +1415,56 @@ impl App {
                     let name = if t.title.is_empty() { short(&t.url) } else { t.title.clone() };
                     let name = if name.is_empty() { tr("Nuova scheda").to_string() } else { name };
                     justlang::raw(|| kit.text_fit(c, Font::Small, r.x + 34, mid, r.w - 42 - if hover || on { 22 } else { 0 }, &name, if on { text() } else { muted() }));
-                    self.spots.push((r, Do::Tab(i)));
+                    self.spots.push((seen, Do::Tab(i)));
                     if hover || on {
                         let x = Rect::new(r.right() - 26, mid - 10, 20, 20);
                         if x.contains(px, py) {
                             c.fill_round(x, 10, fg(14));
                         }
                         kit.icon_mid(c, "x", 12, x.x + 10, x.y + 10, muted());
-                        self.spots.push((x, Do::Close(i)));
+                        self.spots.push((x.intersect(&list), Do::Close(i)));
                     }
+                }
+                Row::New => {
+                    back(false);
+                    kit.icon_mid(c, "plus", 15, r.x + 17, mid, dim());
+                    kit.text_mid(c, Font::Small, r.x + 34, mid, "Nuova scheda", muted());
+                    self.spots.push((seen, Do::New));
+                    let b = Rect::new(r.right() - 30, r.y + 2, 28, 28).intersect(&list);
+                    if b.contains(px, py) {
+                        c.fill_round(b, 9, fg(9));
+                    }
+                    kit.icon_mid(c, "panel-top", 15, r.right() - 16, mid, dim());
+                    self.spots.push((b, Do::TabsOnTop));
                 }
             }
         }
         c.set_clip(old);
+        let t = &self.tabs[self.at];
+        let marked = self.store.marked(&t.url);
+        let buttons = [
+            ("arrow-left", Do::Back, t.can_go(-1), false),
+            ("arrow-right", Do::Forward, t.can_go(1), false),
+            (if t.loading() { "x" } else { "rotate-cw" }, Do::Reload, true, false),
+            ("star", Do::Star, !t.own, marked),
+            ("book-open", Do::Reader, !t.own, t.reader.is_some()),
+            ("panel-left", Do::Side, true, false),
+        ];
+        for (i, (name, d, can, on)) in buttons.into_iter().enumerate() {
+            let b = Rect::new(8 + i as i32 * 35, justui::TITLE_H + 2, 32, 32);
+            if can && b.contains(px, py) {
+                c.fill_round(b, 10, fg(9));
+            }
+            let ink = match (can, on) {
+                (false, _) => fg(18),
+                (_, true) => accent(),
+                _ => muted(),
+            };
+            kit.icon_mid(c, name, 17, b.x + 16, b.y + 16, ink);
+            if can {
+                self.spots.push((b, d));
+            }
+        }
     }
 
     fn draw(&mut self) {
@@ -1377,13 +1495,18 @@ impl App {
                 Some(p) => self.win.canvas.blit_opaque(&p, 0, 0, area),
                 None => self.win.canvas.fill(area, if light_chosen() { 0xFFFF_FFFF } else { 0xFF1C_1C1E }),
             }
+            self.round_page(area);
             self.draw_over(area);
         }
         let mut films = false;
         if !paint && self.tabs[self.at].films_dirty() {
             let area = Rect::new(left, top, vw, vh);
+            let round = self.room.is_some();
             let lone = self.popup.is_none() && self.toast.is_none();
             if let Some((at, p)) = self.tabs[self.at].draw_films() {
+                // At a corner of the page it is all shown again.
+                let corner = |r: &Rect| (r.x < CORNER || r.right() > vw - CORNER) && (r.y < CORNER || r.bottom() > vh - CORNER);
+                let lone = lone && !(round && at.iter().any(corner));
                 films = !at.is_empty();
                 for r in at.iter().filter(|_| lone) {
                     let to = r.offset(left, top).intersect(&area);
@@ -1391,6 +1514,7 @@ impl App {
                 }
                 if films && !lone {
                     self.win.canvas.blit_opaque(&p, 0, 0, area);
+                    self.round_page(area);
                     self.draw_over(area);
                 }
             }
@@ -1402,9 +1526,35 @@ impl App {
         self.over = false;
     }
 
+    /// In its pane the page has round corners, and a little room around.
+    fn round_page(&mut self, area: Rect) {
+        if self.room.is_none() {
+            return;
+        }
+        let c = &mut self.win.canvas;
+        let old = c.clip();
+        const REACH: i32 = 2 * CORNER;
+        for (x, y) in [(area.x, area.y), (area.right() - REACH, area.y), (area.x, area.bottom() - REACH), (area.right() - REACH, area.bottom() - REACH)] {
+            c.set_clip(Rect::new(x, y, REACH, REACH).intersect(&old));
+            c.mask_squircle(area, [CORNER; 4]);
+        }
+        c.set_clip(old);
+        // What lay over the page may have left its shadow there.
+        let (s, pw) = (c.scale(), (c.w * c.scale()) as usize);
+        for r in [Rect::new(area.x - EDGE, area.y, EDGE, area.h + EDGE), Rect::new(area.right(), area.y, EDGE, area.h + EDGE), Rect::new(area.x, area.bottom(), area.w, EDGE)] {
+            let r = r.intersect(&Rect::new(0, 0, c.w, c.h));
+            for y in (r.y * s) as usize..(r.bottom() * s) as usize {
+                c.px[y * pw + (r.x * s) as usize..y * pw + (r.right() * s) as usize].fill(0);
+            }
+        }
+    }
+
     /// What lies over the page.
     fn draw_over(&mut self, area: Rect) {
         let kit = self.kit();
+        let old = self.win.canvas.clip();
+        let edge = self.edge();
+        self.win.canvas.set_clip(Rect::new(area.x - edge, area.y, area.w + 2 * edge, area.h + edge).intersect(&old));
         let (px, py) = self.pointer;
         self.spots.retain(|s| s.1 != Do::Toast);
         let t = &self.tabs[self.at];
@@ -1450,17 +1600,27 @@ impl App {
                 justlang::raw(|| kit.text_fit(c, Font::Body, x, b.y + ROW / 2, b.right() - 8 - x, &it.text, text()));
             }
         }
+        c.set_clip(old);
     }
 
     // ------------------------------------------------------------ the loop
 
     fn run(&mut self) {
         let mut idle_since = now_ms();
+        let mut light = light_chosen();
         loop {
             let now = now_ms();
-            // How long there is nothing to do.
+            // The theme switched in Impostazioni: all is drawn in the new one.
+            justui::ui::refresh_theme();
+            if light != light_chosen() {
+                light = !light;
+                self.bar = true;
+                self.over = true;
+                self.tabs.iter_mut().for_each(Tab::repaint);
+            }
+            // How long there is nothing to do, but for a look at the theme.
             let i = self.at;
-            let mut wait = 60_000;
+            let mut wait = 1000;
             if self.net.busy() {
                 wait = 12;
             }
@@ -1584,6 +1744,31 @@ impl App {
             }
         }
     }
+}
+
+/// Where `n` tabs in a row go from `from` up to `to`, each with its width,
+/// and where they end. The one `open` is the field of its address: it is
+/// wide, and the others go when only slivers would be left for them.
+fn row(n: usize, open: Option<usize>, from: i32, to: i32) -> (Vec<(i32, i32)>, i32) {
+    const GAP: i32 = 4;
+    let (n, wide) = (n as i32, (to - from).max(60));
+    let mut each = (wide / n.max(1)).min(190);
+    let mut field = 0;
+    if open.is_some() {
+        field = if n == 1 { wide.min(460) } else { (wide - 110 * (n - 1)).clamp(240.min(wide), 460) };
+        each = ((wide - field) / (n - 1).max(1)).min(190);
+        if each < 36 {
+            (each, field) = (0, wide);
+        }
+    }
+    let mut x = from;
+    let all = (0..n as usize).map(|i| {
+        let w = if open == Some(i) { field } else { each };
+        let at = (x, (w - GAP).max(0));
+        x += w;
+        at
+    });
+    (all.collect(), x)
 }
 
 /// Where the thumb of the bar of a page `all` high is, and its height.

@@ -89,7 +89,9 @@ pub fn settings(store: &Store) -> String {
     let row = |what: &str, on: bool, name: &str, about: &str| {
         format!("<a class=row href=\"{OWN}{what}\"><span class=g><span class=t>{}</span><span class=u>{}</span></span><span class=\"sw{}\"><i></i></span></a>", escape(&tr(name)), escape(&tr(about)), if on { " on" } else { "" })
     };
-    let mut b = format!("<h1>{}</h1><h2>{}</h2><div class=list>", tr("Impostazioni di Point"), tr("Pagine"));
+    let mut b = format!("<h1>{}</h1><h2>{}</h2><div class=list>", tr("Impostazioni di Point"), tr("Schede"));
+    b.push_str(&row("tabs", store.side && store.tabs_on_top, "Schede in alto", "Nella riga del titolo, e non nella barra laterale"));
+    b.push_str(&format!("</div><h2>{}</h2><div class=list>", tr("Pagine")));
     b.push_str(&row("javascript", store.javascript, "JavaScript", "Senza, le pagine sono più leggere ma molte non funzionano"));
     b.push_str(&format!("</div><h2>{}</h2><div class=list>", tr("Estensioni")));
     for (i, e) in store.extensions.iter().enumerate() {

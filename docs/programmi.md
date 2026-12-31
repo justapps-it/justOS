@@ -72,7 +72,10 @@ nome e i pulsanti, e il contenuto sui pannelli della finestra. Un programma
 di una colonna disegna sul pannello della finestra; uno `split` di due parti
 (la barra laterale e il contenuto) prende i due pannelli che hanno File e
 Impostazioni (`WIN_SIDEBAR`), con la ricerca, le sezioni e il gruppo di
-pulsanti nella barra come le app di sistema. Quello che stampa e i dati che chiede con `input` vanno nel
+pulsanti nella barra come le app di sistema. Una `row` prima dello
+`split` va nella riga del titolo, fra i menu e i pulsanti della finestra: i
+gruppi si stringono se manca posto, un campo con `stretch: true` prende quello
+che resta. Quello che stampa e i dati che chiede con `input` vanno nel
 Terminale da cui è partito, o, se è partito dal desktop, in una finestra
 d'uscita che resta aperta finché la si chiude e dice com'è finito il
 programma. I moduli che importa si cercano accanto al file. La libreria
@@ -106,6 +109,14 @@ Come è fatto:
 | `src/tab.rs` | una scheda: carica la pagina, esegue gli script a piccoli passi, tiene la cronologia |
 | `src/net.rs` | fino a 10 richieste insieme (`HTTP_START`), cookie, CORS, cache in memoria e su disco |
 | `src/main.rs` | la finestra: schede, barra dell'indirizzo, menu, ricerca nella pagina |
+
+La finestra ha i due pannelli delle app di sistema. Nella barra laterale ci
+sono i comandi della pagina, i luoghi, le schede, i segnalibri e le pagine
+recenti; nella riga del titolo, accanto ai menu, l'indirizzo. Con *Vista* ›
+*Schede in alto* nella riga del titolo ci sono invece le schede: un clic su
+quella aperta la allarga nel suo indirizzo, Esc o un clic altrove la richiude.
+Senza barra laterale, o in una finestra stretta, schede e indirizzo sono sopra
+la pagina.
 
 La pagina appare appena ci sono gli stili, prima dei suoi script. Scorrendo
 si disegna solo la striscia nuova. Non ci sono video e audio nella pagina (un

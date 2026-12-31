@@ -45,6 +45,8 @@ pub struct Store {
     pub zoom: i32,
     /// The bar at the side: places, tabs, bookmarks.
     pub side: bool,
+    /// With it, the tabs are in the title row and not in the bar.
+    pub tabs_on_top: bool,
     pub extensions: Vec<Extension>,
     history_changed: bool,
 }
@@ -150,6 +152,7 @@ impl Store {
             history: places(&format!("{home}/history.json")),
             javascript: settings.get("javascript").as_bool().unwrap_or(true),
             side: settings.get("side").as_bool().unwrap_or(true),
+            tabs_on_top: settings.get("tabsOnTop").as_bool().unwrap_or(false),
             zoom: settings.get("zoom").as_f64().map_or(100, |z| z as i32).clamp(50, 300),
             extensions,
             history_changed: false,
@@ -162,9 +165,10 @@ impl Store {
             Value::Obj(all) => all,
             _ => Vec::new(),
         };
-        v.retain(|(k, _)| k != "javascript" && k != "zoom" && k != "side");
+        v.retain(|(k, _)| k != "javascript" && k != "zoom" && k != "side" && k != "tabsOnTop");
         v.push((String::from("javascript"), Value::Bool(self.javascript)));
         v.push((String::from("side"), Value::Bool(self.side)));
+        v.push((String::from("tabsOnTop"), Value::Bool(self.tabs_on_top)));
         v.push((String::from("zoom"), Value::Num(f64::from(self.zoom))));
         let _ = fs::write(&format!("{}/settings.json", self.home), Value::Obj(v).to_string().as_bytes());
         let off = Value::Arr(self.extensions.iter().filter(|e| !e.on).map(|e| Value::string(&e.name)).collect());
