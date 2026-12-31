@@ -189,7 +189,8 @@ jobs:
                     url=$(curl -fsSL "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/$mp/$ver/$id.installer.yaml" | tr -d "'\"\r" | awk -v ext="$ext" '/Architecture:/ {x = $NF == "x64"} /InstallerUrl:/ {n = 1 + 2 * (tolower($2) ~ ("[.]" ext "$")) + x; if (n > best) {best = n; u = $2}} END {print u}')
                     echo "winget $id $ver: $url"
                     # An installer the package keeps in a zip is taken out of it.
-                    case "$url" in
+                    # (A name ending in / keeps the whole archive, to be unpacked.)
+                    case "$([ "$ext" = zip ] || printf %s "$url")" in
                       *.zip) [ -n "$url" ] && curl -fsSL --retry 3 -o "build/dl/$name.zip" "$url" && unzip -p "build/dl/$name.zip" "*.$ext" > "build/dl/$name"
                              rm -f "build/dl/$name.zip" ;;
                       *) [ -n "$url" ] && curl -fsSL --retry 3 -o "build/dl/$name" "$url" ;;
