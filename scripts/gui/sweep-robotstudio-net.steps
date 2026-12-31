@@ -12,6 +12,9 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
+serial ./sh /home/net.sh
+until 2500 net-installed
+wait 60
 serial ./sh /home/rs.sh install
 until 2500 rs-installed
 shot rs_installed
