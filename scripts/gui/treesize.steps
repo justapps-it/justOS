@@ -1,5 +1,6 @@
 # TreeSize Free, which said "An error occurred": where it stops. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download crash.sh repo:scripts/gui/src/treesize-crash.sh
 # download treesizesetup.exe winget:JAMSoftware.TreeSize.Free
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -16,7 +17,7 @@ serial ./sh /home/sweep.sh treesize treesizesetup.exe /VERYSILENT /SUPPRESSMSGBO
 until 900 treesize-opened
 wait 400
 shot treesize1
-serial ./sh -c "T=$(grep -a -m1 'addr=[0-9A-F]* (TreeSizeFree.exe+00580' /home/treesize.log | cut -d: -f1); echo thread $T; awk '/TreeSizeFree.exe\+00580/{exit} {print}' /home/treesize.log | grep -a \"^$T:\" > /home/before.log; grep -a 'SHGetImageList\|SHGetFileInfo' /home/before.log | cut -c1-200 | tail -n 8; echo calls; grep -a ':Call \|:trace:shell' /home/before.log | grep -v -a 'ret=6f\|CriticalSection\|Heap\|Tls\|LastError\|Interlocked\|MulDiv' | cut -c1-170 | tail -n 70"
+serial ./sh /home/crash.sh
 wait 30
 serial cd sys:/usr/lib/wine
 serial shutdown
