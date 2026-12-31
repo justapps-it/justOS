@@ -1,5 +1,5 @@
-# Stellarium: installed, then started with exceptions traced (it crashed
-# calling an address that is not code).
+# Stellarium: installed, then started with exceptions traced (it used to crash
+# calling address 0, see zzz-msvcp140-atomic-wait-environ.patch).
 # download stellariumsetup.exe winget:Stellarium.Stellarium
 # download crash.sh repo:scripts/gui/src/crash.sh
 serial export WAYLAND_DISPLAY=
@@ -13,11 +13,9 @@ serial export XDG_RUNTIME_DIR=/home/tmp
 serial ./wine64 'Z:\home\stellariumsetup.exe' /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
 serial echo stellarium-$(echo setup) $?
 until 900 stellarium-setup
-serial export CRASH_DEBUG=+wgl,+opengl
-serial export WINEDBG_TOO=1
 serial cd sys:/usr/bin
 serial ./sh /home/crash.sh 'C:\Program Files\Stellarium\stellarium.exe'
-until 1000 crash-done
+until 600 crash-done
 wait 10
 shot stellarium1_full
 serial cd sys:/usr/lib/wine
