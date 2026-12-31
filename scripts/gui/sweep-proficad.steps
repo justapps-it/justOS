@@ -1,0 +1,23 @@
+# ProfiCAD, installed and opened. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download proficadsetup winget:VaclavJedlicka.ProfiCAD
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/sweep.sh proficad proficadsetup /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+until 1800 proficad-opened
+wait 120
+shot proficad1_full
+wait 120
+shot proficad2_full
+serial ./sh -c "grep -a 'err:\|Unhandled' /home/proficad.log /home/proficad.in | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-200 | head -n 25"
+wait 20
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
