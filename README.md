@@ -111,6 +111,9 @@ package and photographed on justOS:
 <tr>
 <td colspan="2"><img src="docs/screenshots/winapps/fl-studio.jpg" alt="FL Studio's welcome window in trial mode, running on justOS" width="100%"><br><sub>FL Studio, in trial mode</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/itunes.jpg" alt="iTunes running on justOS" width="100%"><br><sub>iTunes</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
