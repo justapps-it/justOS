@@ -7,8 +7,8 @@ serial cd sys:/usr/lib/wine
 serial ./wine64 wineboot --init
 wait 120
 serial export WINEDEBUG=err+all,fixme-all,warn+msi
-serial ./sh -c "./wine64 msiexec /i Z:/home/emsetup.msi /qn /l*v Z:/home/em.log > /home/em.err 2>&1; echo msi-exit=$?"
-until 900 msi-exit=
+serial ./sh -c "./wine64 msiexec /i Z:/home/emsetup.msi /qn /l*v Z:/home/em.log > /home/em.err 2>&1; echo msi-'exit'=$?"
+until 1500 msi-exit=
 wait 10
 serial ./sh -c "echo msilog; tr -d '\000' < /home/em.log > /home/em.txt; wc -l /home/em.txt; grep -a -i 'return value 3\|error\|1627\|launchcondition\|requires' /home/em.txt | cut -c1-220 | head -n 30"
 wait 30
