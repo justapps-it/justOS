@@ -1,0 +1,20 @@
+#!/bin/sh
+# winonly-open.sh fl|affinity: opens what winonly.steps installed, and keeps
+# what it says in /home/NAME.run; winonly-open.sh say NAME shows the errors,
+# the exit and whether it still runs.
+cd /usr/lib/wine || exit 1
+if [ "$1" = say ]; then
+    grep -a 'err:\|Unhandled\|unimplemented\|ended ' "/home/$2.run" |
+        grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | head -n 16
+    ./wine64 tasklist 2>/dev/null | grep -a -i 'affinity\|FL64\|FL\.exe'
+    exit 0
+fi
+case $1 in
+fl) exe=$(find '/home/.wine/drive_c/Program Files/Image-Line' -name FL64.exe | head -n 1) ;;
+affinity) exe=$(find '/home/.wine/drive_c/Program Files/WindowsApps' -name Affinity.exe | head -n 1) ;;
+esac
+echo "$1 is $exe"
+./wineserver -k
+sleep 3
+export WINEDEBUG=err+all,fixme-all,warn+combase
+{ ./wine64 "$exe"; echo "ended $?"; } >"/home/$1.run" 2>&1 &
