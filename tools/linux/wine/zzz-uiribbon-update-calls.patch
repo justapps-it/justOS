@@ -1,0 +1,52 @@
+zzz-uiribbon-update-calls
+
+uiribbon: no error from the calls that only update the ribbon (modes,
+properties, invalidations), which Wine does not draw: TreeSize Free stops
+at SetModes.
+
+diff --git a/dlls/uiribbon/uiribbon.c b/dlls/uiribbon/uiribbon.c
+index 7368201..8cdefae 100644
+--- a/dlls/uiribbon/uiribbon.c
++++ b/dlls/uiribbon/uiribbon.c
+@@ -87,7 +87,7 @@ static HRESULT WINAPI UIRibbonFrameworkImpl_Destroy(IUIFramework *iface)
+ {
+     FIXME("(): stub!\n");
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI UIRibbonFrameworkImpl_LoadUI(IUIFramework *iface, HINSTANCE instance, LPCWSTR resourceName)
+@@ -115,28 +115,28 @@ static HRESULT WINAPI UIRibbonFrameworkImpl_SetUICommandProperty(IUIFramework *i
+ {
+     FIXME("(%u, %p, %p): stub!\n", commandId, key, value);
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI UIRibbonFrameworkImpl_InvalidateUICommand(IUIFramework *iface, UINT32 commandId, UI_INVALIDATIONS flags, const PROPERTYKEY *key)
+ {
+     FIXME("(%u, %#x, %p): stub!\n", commandId, flags, key);
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI UIRibbonFrameworkImpl_FlushPendingInvalidations(IUIFramework *iface)
+ {
+     FIXME("(): stub!\n");
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI UIRibbonFrameworkImpl_SetModes(IUIFramework *iface, INT32 iModes)
+ {
+     FIXME("(%d): stub!\n", iModes);
+ 
+-    return E_NOTIMPL;
++    return S_OK;
+ }
+ 
+ static const IUIFrameworkVtbl IUIFramework_Vtbl =
