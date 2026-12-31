@@ -1,0 +1,25 @@
+# Acrobat Reader, installed and opened. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download why.sh repo:scripts/gui/src/why.sh
+# download readersetup winget:Adobe.Acrobat.Reader.64-bit
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial export SWEEP_DEBUG=+loaddll,+mscoree,+module,+seh
+serial ./sh /home/sweep.sh reader readersetup /sAll /rs /msi EULA_ACCEPT=YES
+until 1800 reader-opened
+wait 120
+shot reader1_full
+wait 120
+shot reader2_full
+serial ./sh /home/why.sh reader
+wait 20
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
