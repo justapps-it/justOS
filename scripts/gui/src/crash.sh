@@ -36,7 +36,7 @@ grep -a -A24 '^Backtrace:' /home/crash.log | head -n 30 | cut -c1-200
 if [ -n "${WINEDBG_TOO:-}" ]; then
     ./wineserver -k
     sleep 3
-    printf 'set $BreakOnFirstChance = 0\ncont\nbt\nquit\n' > /home/dbg.cmds
+    printf 'set $BreakOnFirstChance = 0\ncont\nbt\ninfo share\nquit\n' > /home/dbg.cmds
     WINEDEBUG=-all timeout 250 ./wine64 winedbg --file 'Z:\home\dbg.cmds' "$1" > /home/dbg.log 2>&1
     echo '== under winedbg'
     grep -a -A24 'Backtrace\|Unhandled' /home/dbg.log | head -n 30 | cut -c1-220
