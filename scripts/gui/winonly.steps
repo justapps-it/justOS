@@ -13,27 +13,31 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial export WINEDEBUG=-all,err+all,+appinstaller
-serial export M=exit
-serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; ./wine64 appinstaller 'Z:\home\affinity.msix' 2>/home/aff.log; echo msix-$M=$?"
-until 2400 msix-exit=
-wait 20
-serial ./sh /home/open.sh affinity
-wait 120
-shot affinity1
-wait 90
-shot affinity2
-serial ./sh /home/open.sh say affinity
-wait 20
 serial export WINEDEBUG=-all
 serial ./sh /home/sweep.sh fl flsetup.exe /S
 until 900 fl-opened
 serial ./sh /home/open.sh fl
 wait 120
 shot fl1
-wait 90
-shot fl2
+# The microphone: not allowed. Usage data: no thanks.
+click 620 830
+wait 5
+click 874 436
+wait 60
+shot fl2_full
 serial ./sh /home/open.sh say fl
+wait 20
+serial export WINEDEBUG=-all,err+all,+appinstaller
+serial export M=exit
+serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; ./wine64 appinstaller 'Z:\home\affinity.msix' 2>/home/aff.log; echo msix-$M=$?"
+until 2400 msix-exit=
+wait 20
+serial ./sh /home/open.sh affinity
+wait 240
+shot affinity1
+wait 480
+shot affinity2
+serial ./sh /home/open.sh say affinity
 wait 20
 serial cd sys:/usr/lib/wine
 serial shutdown
