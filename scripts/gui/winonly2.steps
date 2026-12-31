@@ -1,20 +1,26 @@
-# eM Client's package stops with 1627 (exit 91): what Windows Installer logs.
-# download emsetup.msi winget:eMClient.eMClient
+# eM Client, which comes as an .msixbundle: installed by appinstaller, then
+# opened from its folder in WindowsApps. size=80G.
+# download emclient.msixbundle winget:eMClient.eMClient
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
 serial cd sys:/usr/lib/wine
 serial ./wine64 wineboot --init
 wait 120
-serial export WINEDEBUG=err+all,fixme-all,warn+msi
-serial ./sh -c "./wine64 msiexec /i Z:/home/emsetup.msi /qn /l*v Z:/home/em.log > /home/em.err 2>&1; echo msi-'exit'=$?"
-until 1500 msi-exit=
+serial export WINEDEBUG=err+all,fixme-all,+appinstaller
+serial ./sh -c "./wine64 appinstaller 'Z:\\home\\emclient.msixbundle' > /home/em.in 2>&1; echo msix-'exit'=$?"
+until 1500 msix-exit=
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all,warn+combase
+serial ./sh -c "e=$(find /home/.wine/drive_c/Program*/WindowsApps -iname 'MailClient.exe' -o -iname 'eMClient.exe' | head -n 1); echo exe=$e; ./wine64 start /unix \"$e\" > /home/em.log 2>&1 &"
+wait 120
+shot em1_full
+wait 90
+shot em2_full
+serial ./sh -c "grep -a 'err:\|Unhandled' /home/em.in /home/em.log | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-200 | head -n 25"
 wait 10
-serial ./sh -c "echo msilog; tr -d '\000' < /home/em.log > /home/em.txt; wc -l /home/em.txt; grep -a -i 'return value 3\|error\|1627\|launchcondition\|requires' /home/em.txt | cut -c1-220 | head -n 30"
-wait 30
-serial ./sh -c "echo msierr; grep -a ':err:\|:warn:msi' /home/em.err | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | tail -n 30"
-wait 30
-serial cd sys:/usr/lib/wine
-serial ./wine64 --version
+serial ./sh -c "ls /home/.wine/drive_c/Program*/WindowsApps/*eMClient* | head -n 40; ./wine64 tasklist | grep -i 'mail\|client'"
+wait 20
 serial shutdown
 wait 30
