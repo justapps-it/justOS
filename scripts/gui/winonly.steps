@@ -23,21 +23,19 @@ shot fl1
 click 620 830
 wait 5
 click 874 436
-wait 60
+wait 10
 shot fl2_full
+# Do clicks reach it? "No thanks" again, then the close cross, then FILE.
+click 874 436
+wait 10
+shot fl3
+click 1222 154
+wait 10
+shot fl4
+click 41 94
+wait 10
+shot fl5_full
 serial ./sh /home/open.sh say fl
-wait 20
-serial export WINEDEBUG=-all,err+all,+appinstaller
-serial export M=exit
-serial ./sh -c "cd /usr/lib/wine; ./wineserver -k; ./wine64 appinstaller 'Z:\home\affinity.msix' 2>/home/aff.log; echo msix-$M=$?"
-until 2400 msix-exit=
-wait 20
-serial ./sh /home/open.sh affinity
-wait 240
-shot affinity1
-wait 480
-shot affinity2
-serial ./sh /home/open.sh say affinity
 wait 20
 serial cd sys:/usr/lib/wine
 serial shutdown
