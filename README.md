@@ -39,7 +39,7 @@
 justOS has its own kernel, drivers and desktop: there is no Windows underneath,
 and no Linux either. Windows programs run through
 [Wine](https://www.winehq.org). This branch moves justOS from Debian's Wine 10
-to **Wine 11.23, built whole from its sources with 195 patches of ours**, and
+to **Wine 11.23, built whole from its sources with 199 patches of ours**, and
 teaches the kernel and the desktop what those programs expect.
 
 You double-click an `.exe`, an `.msi` or an `.msix`, and the program opens in a
@@ -105,6 +105,9 @@ package and photographed on justOS:
 <tr>
 <td colspan="2"><img src="docs/screenshots/winapps/stellarium.jpg" alt="Stellarium showing the night sky, running on justOS" width="100%"><br><sub>Stellarium</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/treesize.jpg" alt="TreeSize Free showing the size of the folders in C:\windows, running on justOS" width="100%"><br><sub>TreeSize Free, given a folder to scan</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
@@ -164,6 +167,8 @@ function of every program.
 | Microsoft Word (Microsoft 365) | installs, opens and asks for a Microsoft account; we have not signed in, so writing in it is not tested. Without an account it closes |
 | Windows Terminal | does not open |
 | AutoCAD 2027 | installs; in one try it opens a drawing and then shows a .NET error dialog whose buttons are off the screen, in another its window stays empty: not usable yet |
+| TreeSize Free | opens and scans a folder it is given, but the bar at its top is missing (Wine does not draw the Windows Ribbon), so there is no menu to choose a folder |
+| Paint.NET's installer | says its files are damaged; the portable Paint.NET works |
 | Microsoft Visio | installs, opens its window and closes |
 | Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
