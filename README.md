@@ -124,7 +124,7 @@ Mattermost, MKVToolNix, Sublime Text, Evernote, Foxit PDF Reader,
 WinSCP, Excel, PowerPoint, Access, Publisher, Outlook (up to their Microsoft
 sign-in), Canva, FastStone Image Viewer, PDF-XChange Editor, Arduino IDE,
 Cura, Kodi, Stremio, LMMS, REAPER, Wireshark, Total Commander, WPS Office,
-LTspice, GeoGebra, PotPlayer, Mp3tag, RawTherapee and Zotero (which crashes at its first start and opens at the second). IntelliJ IDEA
+LTspice, GeoGebra, PotPlayer, Mp3tag, RawTherapee, Clip Studio Paint and Zotero (which crashes at its first start and opens at the second). IntelliJ IDEA
 opens at its licence and Figma at its login. Discord, Steam and OBS Studio
 start too: our pictures of them on this branch stop at the updater or at the
 first notice.
