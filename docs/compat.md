@@ -1090,6 +1090,7 @@ nella barra) torna sul desktop.
 | Telegram, Spotify, Zoom | si aprono fino all'accesso |
 | Steam | si installa e comincia ad aggiornarsi |
 | Discord | parte e apre il browser per l'accesso; l'accesso non è provato |
+| Adobe Creative Cloud (installazione) | la finestra di installazione si apre e chiede di accedere con un account Adobe; oltre non è provato (`scripts/gui/creativecloud.steps`). La sua pagina usa `replaceWith`, aggiunto a mshtml (`zzz-mshtml-element-replace-with.patch`) |
 | CapCut 10.1 | dopo l'avviso sulla scheda grafica si apre la finestra principale, con i termini da accettare; oltre non è provato (`scripts/gui/capcut.steps`) |
 | Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
 
