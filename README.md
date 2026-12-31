@@ -114,6 +114,9 @@ package and photographed on justOS:
 <tr>
 <td colspan="2"><img src="docs/screenshots/winapps/itunes.jpg" alt="iTunes running on justOS" width="100%"><br><sub>iTunes</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/emclient.jpg" alt="eM Client's welcome wizard on justOS" width="100%"><br><sub>eM Client</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
