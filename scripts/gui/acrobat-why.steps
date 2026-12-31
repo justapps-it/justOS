@@ -1,6 +1,7 @@
 # Adobe Acrobat Reader (64-bit, the newest version in winget's manifests),
 # installed silently with its own installer, then opening a PDF (pdf.js's
 # test paper): its pages, scrolling, zoom and the search box.
+# download ac.sh repo:scripts/gui/src/acrobat-open.sh
 # download why.sh repo:scripts/gui/src/why.sh
 # download reader.exe winget:Adobe.Acrobat.Reader.64-bit
 # download paper.pdf https://raw.githubusercontent.com/mozilla/pdf.js/master/web/compressed.tracemonkey-pldi-09.pdf
@@ -29,12 +30,10 @@ serial ./wine64 reg add "HKLM\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureL
 serial ./wine64 reg add "HKLM\SOFTWARE\Policies\Adobe\Adobe Acrobat\DC\FeatureLockDown" /v bIsSCReducedModeEnforcedEx /t REG_DWORD /d 1 /f
 serial ./wine64 reg add "HKLM\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureLockDown" /v bAcroSuppressUpsell /t REG_DWORD /d 1 /f
 wait 10
-serial export WINEDEBUG=err+all,warn+all,fixme+all,+seh,+loaddll,-heap,-font,-ver,-reg,-ntdll,-file,-sync,-msg,-win,-module
-serial ./wine64 cmd /c "start "" "C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe" Z:\home\paper.pdf" > /home/acrobat.log 2>&1
+serial cd sys:/usr/bin
+serial ./sh /home/ac.sh
 wait 240
 shot reader1
-serial export WINEDEBUG=-all
-serial cd sys:/usr/bin
 serial ./sh /home/why.sh acrobat
 wait 40
 serial cd sys:/usr/lib/wine
