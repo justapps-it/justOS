@@ -2,6 +2,8 @@
 # crash.sh EXE: runs the Windows program EXE with exceptions and loads traced,
 # and says which exception sent it to the debugger and in which module.
 cd /usr/lib/wine || exit 1
+# justOS turns winedbg off (winelook.py): on again here, for its backtrace.
+export WINEDLLOVERRIDES=winedbg.exe=b
 ./wineserver -k
 sleep 3
 # The crash is printed with its backtrace, not shown in a dialog.
