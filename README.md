@@ -163,7 +163,7 @@ function of every program.
 | --- | --- |
 | Microsoft Word (Microsoft 365) | installs, opens and asks for a Microsoft account; we have not signed in, so writing in it is not tested. Without an account it closes |
 | Windows Terminal | does not open |
-| AutoCAD 2027 | installs and opens a drawing, then a .NET error dialog appears whose buttons are off the screen: not usable yet |
+| AutoCAD 2027 | installs; in one try it opens a drawing and then shows a .NET error dialog whose buttons are off the screen, in another its window stays empty: not usable yet |
 | Microsoft Visio | installs, opens its window and closes |
 | Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
