@@ -108,6 +108,9 @@ package and photographed on justOS:
 <tr>
 <td colspan="2"><img src="docs/screenshots/winapps/treesize.jpg" alt="TreeSize Free showing the size of the folders in C:\windows, running on justOS" width="100%"><br><sub>TreeSize Free, given a folder to scan</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/fl-studio.jpg" alt="FL Studio's welcome window in trial mode, running on justOS" width="100%"><br><sub>FL Studio, in trial mode</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
@@ -169,6 +172,8 @@ function of every program.
 | AutoCAD 2027 | installs; in one try it opens a drawing and then shows a .NET error dialog whose buttons are off the screen, in another its window stays empty: not usable yet |
 | TreeSize Free | opens and scans a folder it is given, but the bar at its top is missing (Wine does not draw the Windows Ribbon), so there is no menu to choose a folder |
 | Paint.NET's installer | says its files are damaged; the portable Paint.NET works |
+| FL Studio | opens in trial mode, but in some tries it freezes while loading |
+| Affinity | installs and its process runs, but no window appears |
 | Microsoft Visio | installs, opens its window and closes |
 | Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
