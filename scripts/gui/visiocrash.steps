@@ -29,8 +29,10 @@ wait 20
 serial ./wine64 reg add "HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Configuration" /v SharedComputerLicensing /d 1 /f
 wait 10
 serial cd sys:/usr/bin
+serial export CRASH_DEBUG=+relay
+serial export RELAY_FROM=mso98win32client
 serial ./sh /home/crash.sh 'C:\Program Files\Microsoft Office\root\Office16\VISIO.EXE'
-until 600 crash-done
+until 900 crash-done
 wait 10
 shot visio1
 serial cd sys:/usr/lib/wine
