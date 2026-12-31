@@ -1,7 +1,4 @@
-# More programs people stay on Windows or macOS for: iTunes, eM Client.
-# Each installed and opened. size=80G.
-# download sweep.sh repo:scripts/gui/src/winsweep.sh
-# download itunessetup.exe winget:Apple.iTunes
+# eM Client's package stops with 1627 (exit 91): what Windows Installer logs.
 # download emsetup.msi winget:eMClient.eMClient
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -9,27 +6,15 @@ serial export WINEDEBUG=-all
 serial cd sys:/usr/lib/wine
 serial ./wine64 wineboot --init
 wait 120
-serial export WAYLAND_DISPLAY=wayland-0
-serial export XDG_RUNTIME_DIR=/home/tmp
-serial cd sys:/usr/bin
-serial ./sh /home/sweep.sh itunes itunessetup.exe /qn /norestart
-until 900 itunes-opened
-wait 90
-shot itunes1_full
-# Its licence: "Agree".
-click 1040 646
-wait 90
-shot itunes2_full
-wait 90
-shot itunes3_full
-serial ./sh -c "grep -a 'err:\|Unhandled' /home/itunes.log /home/itunes.in | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-200 | head -n 12"
-wait 5
-serial ./sh /home/sweep.sh emclient emsetup.msi /l*v Z:\home\em.log
-until 900 emclient-opened
-serial ./sh -c "echo msilog; tr -d '\000' < /home/em.log | grep -a -i -B8 'return value 3' | cut -c1-220 | head -n 40"
-wait 20
-serial ./sh -c "echo msierr; grep -a 'err:' /home/emclient.in | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | head -n 16"
-wait 20
+serial export WINEDEBUG=err+all,fixme-all,warn+msi
+serial ./sh -c "./wine64 msiexec /i Z:/home/emsetup.msi /qn /l*v Z:/home/em.log > /home/em.err 2>&1; echo msi-exit=$?"
+until 900 msi-exit=
+wait 10
+serial ./sh -c "echo msilog; tr -d '\000' < /home/em.log > /home/em.txt; wc -l /home/em.txt; grep -a -i 'return value 3\|error\|1627\|launchcondition\|requires' /home/em.txt | cut -c1-220 | head -n 30"
+wait 30
+serial ./sh -c "echo msierr; grep -a ':err:\|:warn:msi' /home/em.err | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | tail -n 30"
+wait 30
 serial cd sys:/usr/lib/wine
+serial ./wine64 --version
 serial shutdown
 wait 30
