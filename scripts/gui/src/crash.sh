@@ -40,7 +40,8 @@ if [ -n "${WINEDBG_TOO:-}" ]; then
     WINEDEBUG=-all timeout 250 ./wine64 winedbg --file 'Z:\home\dbg.cmds' "$1" > /home/dbg.log 2>&1
     echo '== under winedbg'
     grep -a -A24 'Backtrace\|Unhandled' /home/dbg.log | head -n 30 | cut -c1-220
-    tail -n 5 /home/dbg.log | cut -c1-200
+    echo '== modules'
+    grep -a '^ *\(PE\|ELF\)\|^[0-9a-fA-F]*-[0-9a-fA-F]*\|^ *\\-PE' /home/dbg.log | cut -c1-120 | head -n 220
     ./wineserver -k
 fi
 echo "== still running?"
