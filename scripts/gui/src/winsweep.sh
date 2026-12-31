@@ -15,9 +15,11 @@ links() {
 }
 links > /home/links.before
 export WINEDEBUG=err+all,fixme-all
-case $file in
-*.msi) timeout 700 ./wine64 msiexec /i "Z:\\home\\$file" /qn "$@" > "/home/$name.in" 2>&1 ;;
-*) timeout 700 ./wine64 "Z:\\home\\$file" "$@" > "/home/$name.in" 2>&1 ;;
+# By what the file is, not by its name: winget's downloads may be any kind.
+case $(head -c 4 "/home/$file" | od -An -tx1 | tr -d ' \n') in
+d0cf11e0) timeout 1500 ./wine64 msiexec /i "Z:\\home\\$file" /qn "$@" > "/home/$name.in" 2>&1 ;;
+504b0304) timeout 1500 ./wine64 appinstaller "Z:\\home\\$file" > "/home/$name.in" 2>&1 ;;
+*) timeout 1500 ./wine64 "Z:\\home\\$file" "$@" > "/home/$name.in" 2>&1 ;;
 esac
 echo "$name-installed $?"
 sleep 10
