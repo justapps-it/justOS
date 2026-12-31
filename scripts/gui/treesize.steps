@@ -11,14 +11,14 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial export WINEDEBUG=err+all,fixme-all,trace+msgbox
 serial cd sys:/usr/bin
-serial export SWEEP_DEBUG=fixme+uiribbon
+serial export SWEEP_DEBUG=+uiribbon,+loaddll,+combase,+ole
 serial ./sh /home/sweep.sh treesize treesizesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
 until 900 treesize-opened
 wait 90
 shot treesize1
 wait 90
 shot treesize2
-serial ./sh -c "grep -a 'uiribbon\|Exception Message' /home/treesize.log | cut -c1-200 | head -n 20"
+serial ./sh -c "grep -a -m1 -B4000 'Exception Message' /home/treesize.log | grep -a -i 'uiribbon\|CoCreate\|E_NOTIMPL\|80004001\|stub\|Exception' | cut -c1-200 | tail -n 30"
 wait 30
 serial cd sys:/usr/lib/wine
 serial shutdown
