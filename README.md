@@ -39,7 +39,7 @@
 justOS has its own kernel, drivers and desktop: there is no Windows underneath,
 and no Linux either. Windows programs run through
 [Wine](https://www.winehq.org). This branch moves justOS from Debian's Wine 10
-to **Wine 11.23, built whole from its sources with 194 patches of ours**, and
+to **Wine 11.23, built whole from its sources with 195 patches of ours**, and
 teaches the kernel and the desktop what those programs expect.
 
 You double-click an `.exe`, an `.msi` or an `.msix`, and the program opens in a
@@ -102,6 +102,9 @@ package and photographed on justOS:
 <td width="50%"><img src="docs/screenshots/winapps/capcut.jpg" alt="CapCut, its main window asking to accept its terms, running on justOS" width="100%"><br><sub>CapCut, at its terms of service</sub></td>
 <td width="50%"><img src="docs/screenshots/winapps/creative-cloud.jpg" alt="Adobe Creative Cloud's installer asking to sign in, running on justOS" width="100%"><br><sub>Adobe Creative Cloud's installer, at its sign-in</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/stellarium.jpg" alt="Stellarium showing the night sky, running on justOS" width="100%"><br><sub>Stellarium</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
@@ -162,8 +165,7 @@ function of every program.
 | Windows Terminal | does not open |
 | AutoCAD 2027 | installs and opens a drawing, then a .NET error dialog appears whose buttons are off the screen: not usable yet |
 | Microsoft Visio | installs, opens its window and closes |
-| Power BI Desktop | opens an empty window |
-| Stellarium | closes after its first window |
+| Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
 | MetaTrader 5, SQL Server Management Studio | their installers do not finish |
 | GOG Galaxy, TeamViewer | close after their licence is accepted |
