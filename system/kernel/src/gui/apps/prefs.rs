@@ -85,6 +85,8 @@ const FLASH_MS: u64 = 1400;
 
 /// The choices for locking after a while without input (minutes; 0: never).
 const LOCK_AFTER: [(u32, &str); 4] = [(0, "Mai"), (2, "2 min"), (5, "5 min"), (15, "15 min")];
+const DISPLAY_OFF: [(u32, &str); 5] = [(0, "Mai"), (1, "1 min"), (3, "3 min"), (10, "10 min"), (30, "30 min")];
+const SLEEP_AFTER: [(u32, &str); 5] = [(0, "Mai"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (60, "1 ora")];
 
 /// The sizes of the interface (pixels per unit; 0: by the screen).
 /// The interface sizes this screen allows (see `gui::scale_choices`).
@@ -209,6 +211,12 @@ const LAYOUTS: [(Layout, &str); 4] =
 const L_NAME: &str = "Il tuo nome";
 const L_DEVICE: &str = "Nome del dispositivo";
 const L_SETUP: &str = "Configurazione iniziale";
+const L_RESET: &str = "Ripristina le impostazioni";
+const L_ERASE: &str = "Inizializza justOS";
+/// A reset pressed once waits this long for the second press (ms), which
+/// counts only after a moment: a double click is one press.
+const ARMED_MS: u64 = 8000;
+const ARMED_FROM: u64 = 800;
 const L_MODES: &str = "Risoluzione";
 const L_ZONE: &str = "Fuso orario";
 const L_IP: &str = "Indirizzo automatico";
@@ -247,6 +255,7 @@ enum Section {
     Look,
     Widgets,
     Screen,
+    Power,
     Sound,
     Bluetooth,
     Keyboard,
@@ -258,12 +267,13 @@ enum Section {
     Updates,
 }
 
-const SECTIONS: [Section; 14] = [
+const SECTIONS: [Section; 15] = [
     Section::General,
     Section::Wifi,
     Section::Look,
     Section::Widgets,
     Section::Screen,
+    Section::Power,
     Section::Sound,
     Section::Bluetooth,
     Section::Keyboard,
@@ -283,6 +293,7 @@ impl Section {
             Section::Look => "Aspetto",
             Section::Widgets => "Widget",
             Section::Screen => "Schermo",
+            Section::Power => "Energia",
             Section::Sound => "Suono",
             Section::Bluetooth => "Bluetooth",
             Section::Keyboard => "Tastiera",
@@ -303,6 +314,7 @@ impl Section {
             Section::Look => "palette",
             Section::Widgets => "layout-grid",
             Section::Screen => "monitor",
+            Section::Power => "battery",
             Section::Sound => "volume-2",
             Section::Bluetooth => "bluetooth",
             Section::Keyboard => "keyboard",
@@ -324,6 +336,7 @@ impl Section {
             Section::Look => PINK,
             Section::Widgets => GREEN,
             Section::Screen => INDIGO,
+            Section::Power => GREEN,
             Section::Sound => RED,
             Section::Bluetooth => BLUE,
             Section::Keyboard => GREY,
@@ -347,6 +360,7 @@ impl Section {
             Section::Updates => "Un aggiornamento si scrive nell'altra copia di justOS: quella in uso resta com'è finché non riavvii, e se la nuova non parte si torna indietro da soli.",
             Section::Apps => "L'app che apre ogni tipo di file con un doppio clic. Per una volta sola: in File, tasto destro › Apri con.",
             Section::Wifi => "Le password delle reti a cui ti colleghi restano su questo computer, dove le app non arrivano. Senza connessione, justOS si collega da solo alla rete conosciuta più forte.",
+            Section::Power => "Spegne lo schermo e mette il computer in sospensione dopo un periodo senza attività, con tempi separati a batteria e collegato alla corrente.",
             _ => "",
         }
     }
@@ -378,6 +392,9 @@ enum Ctl {
     Device,
     /// The first-start setup again, at the next start.
     Setup,
+    /// Back to new: the settings alone, or everything (`true`). It takes a
+    /// second press.
+    Reset(bool),
     /// The wallpapers, a grid of previews.
     Wallpapers,
     /// The resolutions the display offers.
@@ -410,8 +427,15 @@ enum Ctl {
     Password,
     /// When the screen locks by itself.
     LockAfter,
+    /// Auto display-off and auto-sleep timeouts (battery vs AC).
+    DisplayOffBat,
+    DisplayOffAc,
+    SleepAfterBat,
+    SleepAfterAc,
     /// The theme: dark or light.
     Theme,
+    /// Boot intro theme.
+    BootIntro,
     /// The accent: a dot for each colour.
     Accent,
     /// The dynamic bar: always there, or aside under a window.
@@ -608,6 +632,8 @@ pub struct Prefs {
     /// The computer's name being typed.
     device: String,
     editing_device: bool,
+    /// The reset pressed once, and when: the next press does it.
+    armed: Option<(bool, u64)>,
     /// A new password being typed.
     password: String,
     editing_password: bool,
@@ -731,7 +757,7 @@ fn update_label() -> String {
     use crate::update::State;
     match crate::update::state() {
         State::Checking => String::from("Controllo…"),
-        State::Available(v) => format!("Installa {v}"),
+        State::Available(v) | State::Released(v) => format!("Installa {v}"),
         State::Downloading { done, total, .. } => format!("Scarico… {}%", done * 100 / total.max(1)),
         State::Installing { done, total, .. } => format!("Installo… {}%", done * 100 / total.max(1)),
         State::Staged(_) => String::from("Riavvia ora"),
@@ -845,6 +871,7 @@ impl Prefs {
             editing: false,
             device: crate::host::name(),
             editing_device: false,
+            armed: None,
             password: String::new(),
             editing_password: false,
             ip_fields: ip_fields_now(),
@@ -1083,6 +1110,21 @@ impl Prefs {
     // ------------------------------------------------------------------
     // What the sections hold
 
+    /// When the reset was pressed once, if the second press still counts.
+    fn armed(&self, all: bool) -> Option<u64> {
+        let (which, at) = self.armed?;
+        (which == all && crate::time::uptime_ms() < at + ARMED_MS).then_some(at)
+    }
+
+    fn reset_label(&self, all: bool) -> &'static str {
+        match (self.armed(all).is_some(), all) {
+            (true, true) => "Cancella e riavvia",
+            (true, false) => "Conferma",
+            (false, true) => "Inizializza",
+            (false, false) => "Ripristina",
+        }
+    }
+
     /// The cards of section `s`.
     fn cards(&self, s: Section) -> Vec<Card> {
         match s {
@@ -1094,6 +1136,8 @@ impl Prefs {
                 ]),
                 card(vec![
                     row(L_SETUP, "La rifai al prossimo avvio", Ctl::Setup),
+                    row(L_RESET, "File, app e reti restano", Ctl::Reset(false)),
+                    row(L_ERASE, "Cancella file, app installate, reti e impostazioni", Ctl::Reset(true)),
                     row("Versione", "", Ctl::Info(format!("justOS {}", crate::VERSION))),
                 ]),
             ],
@@ -1104,6 +1148,7 @@ impl Prefs {
                 ]),
                 card(vec![row("Barra", "Si nasconde: sotto una finestra si fa da parte; torna col puntatore in basso", Ctl::Bar)]),
                 card(vec![row("Sfondo", "Dietro le finestre e nella schermata di blocco", Ctl::Wallpapers)]),
+                card(vec![row("Intro di avvio", "Schermata iniziale di justOS (Logo: sys:/system/boot/logo.qoi)", Ctl::BootIntro)]),
             ],
             Section::Widgets => self.widget_cards(),
             Section::Screen => {
@@ -1190,7 +1235,7 @@ impl Prefs {
                     State::Checking => (String::from("Controllo…"), String::from("Chiedo l'ultima versione")),
                     State::UpToDate => (String::from("justOS è aggiornato"), format!("La {} è l'ultima versione", crate::VERSION)),
                     State::Available(v) => (String::from("C'è una versione nuova"), format!("justOS {v} è pronto da installare")),
-                    State::Released(v) => (String::from("C'è una versione nuova"), format!("justOS {v} è nelle release su GitHub")),
+                    State::Released(v) => (String::from("C'è una versione nuova"), format!("justOS {v} si installa da qui, dalle release su GitHub")),
                     State::Downloading { version, done, total } => {
                         (format!("Scarico justOS {version}"), format!("{}%", done * 100 / total.max(1)))
                     }
@@ -1251,6 +1296,49 @@ impl Prefs {
                 let pw =
                     if settings::has_password() { "Chiesta per sbloccare il computer" } else { "Nessuna: il computer si sblocca senza" };
                 vec![card(vec![row(L_PASSWORD, pw, Ctl::Password), row("Blocca dopo", "Senza usare il computer", Ctl::LockAfter)])]
+            }
+            Section::Power => {
+                let mut cards = Vec::new();
+                let st = crate::acpi::power::state();
+                let ac_text = match st.ac {
+                    Some(true) => "Alimentatore collegato",
+                    Some(false) => "A batteria",
+                    None => "Rete elettrica",
+                };
+                let mut info_rows = vec![row("Alimentazione", "Stato attuale del computer", Ctl::Info(String::from(ac_text)))];
+                for b in st.batteries.iter().filter(|b| b.present) {
+                    let pct = b.percent().map_or(String::from("—"), |p| format!("{p}%"));
+                    let status = if b.charging() {
+                        "In carica"
+                    } else if b.discharging() {
+                        "In scarica"
+                    } else {
+                        "Carica"
+                    };
+                    let mut detail = format!("{pct} · {status}");
+                    if let Some(mins) = b.minutes_left() {
+                        detail.push_str(&format!(" · {}h {:02}m", mins / 60, mins % 60));
+                    }
+                    let sub = if b.model.is_empty() { String::from("Batteria interna") } else { format!("{} {}", b.vendor, b.model) };
+                    info_rows.push(row("Batteria", &sub, Ctl::Info(detail)));
+                    if let Some(h) = b.health() {
+                        let mut health = format!("{h}%");
+                        if let Some(c) = b.cycles {
+                            health.push_str(&format!(" · {c} cicli"));
+                        }
+                        info_rows.push(row("Salute batteria", "Capacità massima rispetto al nuovo", Ctl::Info(health)));
+                    }
+                }
+                cards.push(card(info_rows));
+                cards.push(card(vec![
+                    row("Spegni schermo (batteria)", "Senza attività a batteria", Ctl::DisplayOffBat),
+                    row("Sospendi (batteria)", "Mette il computer in sospensione", Ctl::SleepAfterBat),
+                ]));
+                cards.push(card(vec![
+                    row("Spegni schermo (corrente)", "Senza attività collegato alla rete", Ctl::DisplayOffAc),
+                    row("Sospendi (corrente)", "Mette il computer in sospensione", Ctl::SleepAfterAc),
+                ]));
+                cards
             }
             Section::Privacy => match &self.privacy_view {
                 Some(perm) => self.perm_cards(perm),
@@ -1430,7 +1518,24 @@ impl Prefs {
             Ctl::LockAfter => {
                 (LOCK_AFTER.iter().map(|(_, l)| *l).collect(), LOCK_AFTER.iter().position(|(m, _)| *m == s.lock_after).unwrap_or(2))
             }
+            Ctl::DisplayOffBat => (
+                DISPLAY_OFF.iter().map(|(_, l)| *l).collect(),
+                DISPLAY_OFF.iter().position(|(m, _)| *m == s.display_off_battery).unwrap_or(2),
+            ),
+            Ctl::DisplayOffAc => (
+                DISPLAY_OFF.iter().map(|(_, l)| *l).collect(),
+                DISPLAY_OFF.iter().position(|(m, _)| *m == s.display_off_ac).unwrap_or(3),
+            ),
+            Ctl::SleepAfterBat => (
+                SLEEP_AFTER.iter().map(|(_, l)| *l).collect(),
+                SLEEP_AFTER.iter().position(|(m, _)| *m == s.sleep_after_battery).unwrap_or(2),
+            ),
+            Ctl::SleepAfterAc => (
+                SLEEP_AFTER.iter().map(|(_, l)| *l).collect(),
+                SLEEP_AFTER.iter().position(|(m, _)| *m == s.sleep_after_ac).unwrap_or(3),
+            ),
             Ctl::Theme => (vec!["Scuro", "Chiaro", "Automatico"], if s.auto_theme { 2 } else { s.light as usize }),
+            Ctl::BootIntro => (vec!["Classico", "Notte", "Minimale", "Logo"], (s.boot_intro as usize).min(3)),
             Ctl::WebAs => (justshell::webid::NAMES.iter().map(|n| n.1).collect(), s.web_as),
             Ctl::Bar => (vec!["Sempre visibile", "Si nasconde"], usize::from(s.bar_autohide)),
             Ctl::OpenKind(i) => {
@@ -1472,6 +1577,7 @@ impl Prefs {
                 (inner, rows * BUTTON_H + (rows - 1) * 8)
             }
             Ctl::Setup => (button_w("Ripeti"), BUTTON_H),
+            Ctl::Reset(all) => (button_w(self.reset_label(*all)), BUTTON_H),
             Ctl::Test => (button_w("Prova"), BUTTON_H),
             Ctl::Output(..) => (button_w("In uso"), BUTTON_H),
             Ctl::Forget(_) => (button_w("Chiedi di nuovo"), BUTTON_H),
@@ -1496,7 +1602,7 @@ impl Prefs {
             }
             Ctl::Volume => (inner.min(300), 26),
             Ctl::Accent => (ACCENTS.len() as i32 * (DOT + DOT_GAP) - DOT_GAP, DOT + 8),
-            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::WebAs | Ctl::Lens | Ctl::OpenKind(_) => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
+            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::DisplayOffBat | Ctl::DisplayOffAc | Ctl::SleepAfterBat | Ctl::SleepAfterAc | Ctl::Fluidity | Ctl::Theme | Ctl::BootIntro | Ctl::Bar | Ctl::WebAs | Ctl::Lens | Ctl::OpenKind(_) => (segmented_w(&Self::choices(ctl).0).min(inner), 36),
             Ctl::Go(..) => (CHEVRON, CHEVRON),
             Ctl::WifiState => {
                 let connected = self.wifi.as_ref().is_some_and(|s| s.state != justwifi::sta::State::Idle);
@@ -1620,7 +1726,7 @@ impl Prefs {
                 let (f, b) = field_and_button(r, "Imposta");
                 vec![f, b]
             }
-            Ctl::Setup | Ctl::Test | Ctl::Output(..) | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
+            Ctl::Setup | Ctl::Reset(_) | Ctl::Test | Ctl::Output(..) | Ctl::Forget(_) | Ctl::Chime | Ctl::Perm(..) | Ctl::Back => vec![r],
             Ctl::Contrast | Ctl::LessMotion | Ctl::Osk | Ctl::SysUpdate | Ctl::AppUpdates => vec![r],
             // The whole row opens the permission's page.
             Ctl::PermView(_) => vec![p.r],
@@ -1631,7 +1737,7 @@ impl Prefs {
             Ctl::Monitors => monitor_tiles(r).iter().map(|t| t.1).collect(),
             Ctl::Volume => vec![volume_bar(r).grow(8)],
             Ctl::Accent => (0..ACCENTS.len() as i32).map(|i| Rect::new(r.x + i * (DOT + DOT_GAP), r.y + (r.h - DOT) / 2, DOT, DOT)).collect(),
-            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::WebAs | Ctl::Lens | Ctl::OpenKind(_) => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
+            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::DisplayOffBat | Ctl::DisplayOffAc | Ctl::SleepAfterBat | Ctl::SleepAfterAc | Ctl::Fluidity | Ctl::Theme | Ctl::BootIntro | Ctl::Bar | Ctl::WebAs | Ctl::Lens | Ctl::OpenKind(_) => ui::segments(r, Self::choices(&p.row.ctl).0.len()),
             Ctl::Wallpapers => {
                 let (sh, _) = text::metrics(Font::Small);
                 let (cols, tw, th) = thumb_grid(r.w);
@@ -1923,6 +2029,7 @@ impl Prefs {
                 ui::button(c, b, label, self.editing_password, hot(1));
             }
             Ctl::Setup => ui::button(c, r, "Ripeti", false, hot(0)),
+            Ctl::Reset(all) => ui::button(c, r, self.reset_label(*all), self.armed(*all).is_some(), hot(0)),
             Ctl::Test => ui::button(c, r, "Prova", false, hot(0)),
             Ctl::Output(_, used) => ui::button(c, r, if *used { "In uso" } else { "Usa" }, *used, hot(0) && !*used),
             Ctl::Forget(_) => ui::button(c, r, "Chiedi di nuovo", false, hot(0)),
@@ -1960,7 +2067,7 @@ impl Prefs {
             Ctl::Osk => ui::button(c, r, "Apri", false, hot(0)),
             Ctl::SysUpdate => {
                 use crate::update::State;
-                let primary = matches!(crate::update::state(), State::Available(_) | State::Staged(_));
+                let primary = matches!(crate::update::state(), State::Available(_) | State::Released(_) | State::Staged(_));
                 ui::button(c, r, &update_label(), primary, hot(0));
             }
             Ctl::AppUpdates => ui::button(c, r, "Apri il Negozio", false, hot(0)),
@@ -1985,7 +2092,7 @@ impl Prefs {
                 ui::kit().icon(c, icon, 18, r.x, r.y + (r.h - 18) / 2, ui::text_dim());
                 ui::slider(c, volume_bar(r), v * 10);
             }
-            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::Fluidity | Ctl::Theme | Ctl::Bar | Ctl::WebAs | Ctl::Lens | Ctl::OpenKind(_) => {
+            Ctl::Scale | Ctl::Layout | Ctl::Language | Ctl::LockAfter | Ctl::DisplayOffBat | Ctl::DisplayOffAc | Ctl::SleepAfterBat | Ctl::SleepAfterAc | Ctl::Fluidity | Ctl::Theme | Ctl::BootIntro | Ctl::Bar | Ctl::WebAs | Ctl::Lens | Ctl::OpenKind(_) => {
                 let (labels, sel) = Self::choices(&p.row.ctl);
                 ui::segmented(c, r, &labels, sel);
             }
@@ -2267,6 +2374,31 @@ impl Prefs {
                 settings::update(|s| s.setup_done = false);
                 self.note = (L_SETUP, "Al prossimo avvio");
             }
+            Ctl::Reset(all) => {
+                let all = *all;
+                let label = if all { L_ERASE } else { L_RESET };
+                let now = crate::time::uptime_ms();
+                match self.armed(all) {
+                    None => {
+                        self.armed = Some((all, now));
+                        self.note = (label, if all { "Non si può annullare: premi ancora" } else { "Premi ancora per confermare" });
+                    }
+                    Some(at) if now < at + ARMED_FROM => {}
+                    Some(_) if all => {
+                        if let Err(e) = crate::reset::ask() {
+                            self.armed = None;
+                            return Action::Notify(String::from(L_ERASE), e, "settings");
+                        }
+                        crate::acpi::reboot();
+                    }
+                    Some(_) => {
+                        self.armed = None;
+                        crate::reset::settings();
+                        self.note = (label, "Fatto");
+                        return Action::Wallpaper;
+                    }
+                }
+            }
             Ctl::Wallpapers => {
                 settings::update(|s| s.wallpaper = String::from(res::WALLPAPERS[k].0));
                 return Action::Wallpaper;
@@ -2333,7 +2465,7 @@ impl Prefs {
             Ctl::SysUpdate => {
                 use crate::update::State;
                 match crate::update::state() {
-                    State::Available(_) => crate::update::install_in_background(),
+                    State::Available(_) | State::Released(_) => crate::update::install_in_background(),
                     State::Staged(_) => crate::acpi::reboot(),
                     State::Checking | State::Downloading { .. } | State::Installing { .. } => {}
                     _ => crate::update::check(false),
@@ -2384,6 +2516,10 @@ impl Prefs {
                 self.note = (L_LAYOUT, "Tastiera cambiata");
             }
             Ctl::LockAfter => settings::update(|s| s.lock_after = LOCK_AFTER[k].0),
+            Ctl::DisplayOffBat => settings::update(|s| s.display_off_battery = DISPLAY_OFF[k].0),
+            Ctl::DisplayOffAc => settings::update(|s| s.display_off_ac = DISPLAY_OFF[k].0),
+            Ctl::SleepAfterBat => settings::update(|s| s.sleep_after_battery = SLEEP_AFTER[k].0),
+            Ctl::SleepAfterAc => settings::update(|s| s.sleep_after_ac = SLEEP_AFTER[k].0),
             Ctl::WebAs => settings::update(|s| s.web_as = k),
             Ctl::Bar => settings::update(|s| s.bar_autohide = k == 1),
             // Every window is drawn again in the new theme.
@@ -2394,6 +2530,7 @@ impl Prefs {
                 });
                 return Action::Wallpaper;
             }
+            Ctl::BootIntro => settings::update(|s| s.boot_intro = k as u32),
             Ctl::Forget(i) => {
                 if let Some(g) = self.privacy.get(*i) {
                     crate::sandbox::forget(&g.id);
@@ -2698,6 +2835,7 @@ impl App for Prefs {
                     Ctl::WifiState | Ctl::Net(_) | Ctl::Known(_) => true,
                     Ctl::NewWidget | Ctl::OwnWidget(_) | Ctl::WSave | Ctl::WLive | Ctl::WIcon => true,
                     Ctl::Setup
+                    | Ctl::Reset(_)
                     | Ctl::Test
                     | Ctl::Output(..)
                     | Ctl::Forget(_)
@@ -2813,7 +2951,7 @@ impl App for Prefs {
                     self.asking = None;
                 }
                 _ => {
-                    ui::edit_text(&mut self.net_password, &ev, 63);
+                    ui::edit_secret(&mut self.net_password, &ev, 63);
                 }
             }
             return Action::Redraw;
@@ -2826,9 +2964,8 @@ impl App for Prefs {
                     self.editing_ip = None;
                 }
                 Key::Tab => self.editing_ip = Some((n + 1) % 3),
-                Key::Char(ch) if !ev.ctrl && !(ch.is_ascii_digit() || ch == '.' || ch == '/') => {}
                 _ => {
-                    ui::edit_text(&mut self.ip_fields[n], &ev, 31);
+                    ui::edit_filtered(&mut self.ip_fields[n], &ev, 31, |c| (c.is_ascii_digit() || c == '.' || c == '/').then_some(c));
                 }
             }
             return Action::Redraw;
@@ -2841,7 +2978,7 @@ impl App for Prefs {
                     self.editing_password = false;
                 }
                 _ => {
-                    ui::edit_text(&mut self.password, &ev, 64);
+                    ui::edit_secret(&mut self.password, &ev, 64);
                 }
             }
             return Action::Redraw;
@@ -2853,15 +2990,9 @@ impl App for Prefs {
                     self.device = crate::host::name();
                     self.editing_device = false;
                 }
-                Key::Backspace => {
-                    self.device.pop();
+                _ => {
+                    ui::edit_filtered(&mut self.device, &ev, crate::host::MAX, crate::host::name_char);
                 }
-                Key::Char(ch) if !ev.ctrl && self.device.len() < crate::host::MAX => {
-                    if let Some(ch) = crate::host::name_char(ch) {
-                        self.device.push(ch);
-                    }
-                }
-                _ => {}
             }
             return Action::Redraw;
         }
@@ -2962,15 +3093,9 @@ impl App for Prefs {
                     return Action::None;
                 }
             }
-            Key::Backspace if self.searching => {
-                self.query.pop();
-                self.pick = 0;
-                self.scroll = 0;
-            }
             // Typing with nothing else to type into searches.
-            Key::Char(ch) if !ev.ctrl && !ev.alt && !ch.is_control() && self.query.chars().count() < 40 => {
+            Key::Backspace | Key::Char(_) if !ev.alt && ui::edit_text(&mut self.query, &ev, 40) => {
                 self.searching = true;
-                self.query.push(ch);
                 self.pick = 0;
                 self.scroll = 0;
             }

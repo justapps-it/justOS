@@ -295,8 +295,8 @@ C'è una versione nuova
 Há uma nova versão
 justOS {} è pronto da installare.
 justOS {} está pronto para instalar.
-justOS {} è nelle release su GitHub.
-justOS {} está nas releases no GitHub.
+justOS {} si installa da qui, dalle release su GitHub.
+O justOS {} instala-se daqui, a partir das versões no GitHub.
 Scarico
 Baixando
 justOS {}: {} di {} ({}%)
@@ -305,6 +305,10 @@ Installo
 Instalando
 Scrivo justOS {} accanto a questo sistema… {}%
 Escrevendo justOS {} ao lado deste sistema… {}%
+Scarico {} di {}…
+A transferir {} de {}…
+Aspetto l'altra installazione…
+À espera da outra instalação…
 Pronto al riavvio
 Pronto para reiniciar
 justOS {} parte al prossimo riavvio.
@@ -1512,8 +1516,8 @@ La {} è l'ultima versione
 A {} é a última versão
 justOS {} è pronto da installare
 justOS {} está pronto para instalar
-justOS {} è nelle release su GitHub
-justOS {} está nas releases no GitHub
+justOS {} si installa da qui, dalle release su GitHub
+O justOS {} instala-se daqui, a partir das versões no GitHub
 {}%, accanto a questo sistema
 {}%, ao lado deste sistema
 justOS {} parte al prossimo riavvio
@@ -5620,3 +5624,227 @@ Barra laterale
 Barra lateral
 Nella riga del titolo, e non nella barra laterale
 Na linha do título, não na barra lateral
+
+Chiavetta: formato non letto
+Pen USB: formato desconhecido
+La chiavetta non risponde
+A pen USB não responde
+
+Il computer non è collegato a internet.
+O computador não está ligado à internet.
+
+La rete non risponde alla ricerca dell'indirizzo (DNS).
+A rede não responde à procura do endereço (DNS).
+
+Non esiste un sito con questo indirizzo.
+Não existe um site com este endereço.
+
+La connessione sicura non è riuscita. Controlla anche data e ora.
+A ligação segura falhou. Verifique também a data e a hora.
+
+Il server non ha risposto in tempo.
+O servidor não respondeu a tempo.
+
+Il server non si raggiunge.
+Não é possível chegar ao servidor.
+
+La pagina non si apre
+A página não abre
+
+Scrivi un indirizzo o qualcosa da cercare.
+Escreva um endereço ou algo para procurar.
+
+È uscito justOS {}: si installa da Info sistema.
+Saiu o justOS {}: instala-se em Informações do sistema.
+
+# system/kernel/src/gui/apps/disks.rs
+{}: in uso dal sistema
+{}: em uso pelo sistema
+
+Conferma MBR
+Confirmar MBR
+
+Conferma
+Confirmar
+
+Formatta
+Formatar
+
+Inizializza MBR
+Inicializar MBR
+
+Verifica
+Verificar
+
+Attenzione: tutti i dati sul disco saranno cancellati (tabella MBR + JustFS).
+Atenção: todos os dados neste disco serão apagados (tabela MBR + JustFS).
+
+Attenzione: tutti i dati sul disco saranno cancellati (nuovo volume JustFS).
+Atenção: todos os dados neste disco serão apagados (novo volume JustFS).
+
+Impossibile smontare: {}
+Não foi possível desmontar: {}
+
+{}: MBR creata e formattata ({}:)
+{}: MBR criada e formatada ({}:)
+
+{}: MBR creata, formattazione fallita ({})
+{}: MBR criada, formatação falhou ({})
+
+{}: tabella MBR creata
+{}: tabela MBR criada
+
+{}: disco azzerato e montato come {}:
+{}: disco apagado e montado como {}:
+
+{}: formattazione fallita ({})
+{}: formatação falhou ({})
+
+{}: nessun problema trovato
+{}: nenhum problema encontrado
+
+{}: {} problemi trovati
+{}: {} problemas encontrados
+
+{}: verifica non riuscita ({})
+{}: verificação falhou ({})
+
+{}: ottimizzati {}
+{}: {} otimizados
+
+{}: TRIM non supportato
+{}: TRIM não suportado
+
+{}: TRIM non riuscito ({})
+{}: TRIM falhou ({})
+
+Il disco selezionato è cambiato: operazione annullata.
+O disco selecionado mudou: operação cancelada.
+
+# system/kernel/src/gui/apps/prefs.rs (Intro di avvio)
+Intro di avvio
+Intro de inicialização
+
+Schermata iniziale di justOS (Logo: sys:/system/boot/logo.qoi)
+Tela inicial do justOS (Logo: sys:/system/boot/logo.qoi)
+
+Classico
+Clássico
+
+Notte
+Noite
+
+Minimale
+Minimalista
+
+Logo
+Logo
+
+# system/kernel/src/gui/apps/prefs.rs (Energia)
+1 min
+1 min
+
+3 min
+3 min
+
+10 min
+10 min
+
+30 min
+30 min
+
+1 ora
+1 hora
+
+Spegne lo schermo e mette il computer in sospensione dopo un periodo senza attività, con tempi separati a batteria e collegato alla corrente.
+Desliga a tela e coloca o computador em suspensão após inatividade, com tempos separados na bateria e na tomada.
+
+Alimentatore collegato
+Carregador conectado
+
+A batteria
+Na bateria
+
+Rete elettrica
+Energia elétrica
+
+Stato attuale del computer
+Estado atual de energia
+
+In scarica
+Descarregando
+
+Carica
+Carregada
+
+Batteria interna
+Bateria interna
+
+Salute batteria
+Saúde da bateria
+
+Capacità massima rispetto al nuovo
+Capacidade máxima em relação à nova
+
+Spegni schermo (batteria)
+Desligar tela (bateria)
+
+Senza attività a batteria
+Sem atividade na bateria
+
+Sospendi (batteria)
+Suspender (bateria)
+
+Mette il computer in sospensione
+Coloca o computador em suspensão
+
+Spegni schermo (corrente)
+Desligar tela (tomada)
+
+Senza attività collegato alla rete
+Sem atividade conectado à tomada
+
+Sospendi (corrente)
+Suspender (tomada)
+
+Ripristina le impostazioni
+Repor as definições
+
+Inizializza justOS
+Repor o justOS
+
+Cancella e riavvia
+Apagar e reiniciar
+
+Inizializza
+Repor
+
+File, app e reti restano
+Ficheiros, apps e redes ficam
+
+Cancella file, app installate, reti e impostazioni
+Apaga ficheiros, apps instaladas, redes e definições
+
+Non si può annullare: premi ancora
+Não se pode anular: prima outra vez
+
+Premi ancora per confermare
+Prima outra vez para confirmar
+
+Aggiornamento sulla chiavetta
+Atualização na pen
+
+justOS {} è pronto da installare: trovalo in Info sistema.
+O justOS {} está pronto a instalar: está em Informações do sistema.
+
+justOS {} è pronto
+justOS {} está pronto
+
+vuota
+vazia
+
+Torna a {}
+Voltar para {}
+
+Batteria {}%
+Bateria {}%

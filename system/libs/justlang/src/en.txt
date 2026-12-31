@@ -1670,8 +1670,8 @@ A new version is available
 justOS {} è pronto da installare.
 justOS {} is ready to install.
 
-justOS {} è nelle release su GitHub.
-justOS {} is in the releases on GitHub.
+justOS {} si installa da qui, dalle release su GitHub.
+justOS {} installs from here, from the releases on GitHub.
 
 Scarico
 Downloading
@@ -1685,6 +1685,10 @@ Installing
 Scrivo justOS {} accanto a questo sistema… {}%
 Writing justOS {} next to this system… {}%
 
+Scarico {} di {}…
+Downloading {} of {}…
+Aspetto l'altra installazione…
+Waiting for the other installation…
 Pronto al riavvio
 Ready to restart
 
@@ -3443,8 +3447,8 @@ La {} è l'ultima versione
 justOS {} è pronto da installare
 justOS {} is ready to install
 
-justOS {} è nelle release su GitHub
-justOS {} is in the releases on GitHub
+justOS {} si installa da qui, dalle release su GitHub
+justOS {} installs from here, from the releases on GitHub
 
 {}%, accanto a questo sistema
 {}%, next to this system
@@ -7028,3 +7032,227 @@ Barra laterale
 Sidebar
 Nella riga del titolo, e non nella barra laterale
 In the title row, not in the sidebar
+
+Chiavetta: formato non letto
+USB stick: unknown format
+La chiavetta non risponde
+The USB stick does not answer
+
+Il computer non è collegato a internet.
+The computer is not connected to the internet.
+
+La rete non risponde alla ricerca dell'indirizzo (DNS).
+The network does not answer when looking up the address (DNS).
+
+Non esiste un sito con questo indirizzo.
+There is no site at this address.
+
+La connessione sicura non è riuscita. Controlla anche data e ora.
+The secure connection failed. Check the date and time too.
+
+Il server non ha risposto in tempo.
+The server did not answer in time.
+
+Il server non si raggiunge.
+The server cannot be reached.
+
+La pagina non si apre
+The page does not open
+
+Scrivi un indirizzo o qualcosa da cercare.
+Type an address or something to search for.
+
+È uscito justOS {}: si installa da Info sistema.
+justOS {} is out: install it from About This System.
+
+# system/kernel/src/gui/apps/disks.rs
+{}: in uso dal sistema
+{}: in use by the system
+
+Conferma MBR
+Confirm MBR
+
+Conferma
+Confirm
+
+Formatta
+Format
+
+Inizializza MBR
+Initialize MBR
+
+Verifica
+Verify
+
+Attenzione: tutti i dati sul disco saranno cancellati (tabella MBR + JustFS).
+Warning: all data on this disk will be erased (MBR table + JustFS).
+
+Attenzione: tutti i dati sul disco saranno cancellati (nuovo volume JustFS).
+Warning: all data on this disk will be erased (new JustFS volume).
+
+Impossibile smontare: {}
+Could not unmount: {}
+
+{}: MBR creata e formattata ({}:)
+{}: MBR created and formatted ({}:)
+
+{}: MBR creata, formattazione fallita ({})
+{}: MBR created, formatting failed ({})
+
+{}: tabella MBR creata
+{}: MBR table created
+
+{}: disco azzerato e montato come {}:
+{}: disk erased and mounted as {}:
+
+{}: formattazione fallita ({})
+{}: formatting failed ({})
+
+{}: nessun problema trovato
+{}: no problems found
+
+{}: {} problemi trovati
+{}: {} problems found
+
+{}: verifica non riuscita ({})
+{}: check failed ({})
+
+{}: ottimizzati {}
+{}: trimmed {}
+
+{}: TRIM non supportato
+{}: TRIM not supported
+
+{}: TRIM non riuscito ({})
+{}: TRIM failed ({})
+
+Il disco selezionato è cambiato: operazione annullata.
+The selected disk changed: operation cancelled.
+
+# system/kernel/src/gui/apps/prefs.rs (Intro di avvio)
+Intro di avvio
+Boot intro
+
+Schermata iniziale di justOS (Logo: sys:/system/boot/logo.qoi)
+justOS startup screen (Logo: sys:/system/boot/logo.qoi)
+
+Classico
+Classic
+
+Notte
+Midnight
+
+Minimale
+Minimal
+
+Logo
+Logo
+
+# system/kernel/src/gui/apps/prefs.rs (Energia)
+1 min
+1 min
+
+3 min
+3 min
+
+10 min
+10 min
+
+30 min
+30 min
+
+1 ora
+1 hour
+
+Spegne lo schermo e mette il computer in sospensione dopo un periodo senza attività, con tempi separati a batteria e collegato alla corrente.
+Turns off the display and puts the computer to sleep after inactivity, with separate timers on battery and on AC power.
+
+Alimentatore collegato
+Power adapter connected
+
+A batteria
+On battery
+
+Rete elettrica
+Mains power
+
+Stato attuale del computer
+Current power state
+
+In scarica
+Discharging
+
+Carica
+Charged
+
+Batteria interna
+Internal battery
+
+Salute batteria
+Battery health
+
+Capacità massima rispetto al nuovo
+Maximum capacity compared to new
+
+Spegni schermo (batteria)
+Turn off display (battery)
+
+Senza attività a batteria
+When idle on battery
+
+Sospendi (batteria)
+Sleep (battery)
+
+Mette il computer in sospensione
+Puts the computer to sleep
+
+Spegni schermo (corrente)
+Turn off display (AC power)
+
+Senza attività collegato alla rete
+When idle on AC power
+
+Sospendi (corrente)
+Sleep (AC power)
+
+Ripristina le impostazioni
+Reset settings
+
+Inizializza justOS
+Erase justOS
+
+Cancella e riavvia
+Erase and restart
+
+Inizializza
+Erase
+
+File, app e reti restano
+Files, apps and networks stay
+
+Cancella file, app installate, reti e impostazioni
+Erases files, installed apps, networks and settings
+
+Non si può annullare: premi ancora
+This cannot be undone: press again
+
+Premi ancora per confermare
+Press again to confirm
+
+Aggiornamento sulla chiavetta
+Update on the stick
+
+justOS {} è pronto da installare: trovalo in Info sistema.
+justOS {} is ready to install: find it in About This Computer.
+
+justOS {} è pronto
+justOS {} is ready
+
+vuota
+empty
+
+Torna a {}
+Go back to {}
+
+Batteria {}%
+Battery {}%
