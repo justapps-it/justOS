@@ -189,6 +189,7 @@ function of every program.
 | Paint.NET's installer | says its files are damaged; the portable Paint.NET works |
 | FL Studio | opens in trial mode, but in some tries it freezes while loading |
 | Affinity | installs and its process runs, but no window appears |
+| ABB RobotStudio | does not install (its .NET requirements check crashes in Wine Mono) |
 | Camtasia | installs, but says "Unable to start" (a certificate Wine Mono cannot import) |
 | Acrobat Reader | installs and opens the PDF's window, then crashes |
 | Microsoft Visio | installs, opens its window and closes |
