@@ -9,6 +9,7 @@ serial cd sys:/usr/lib/wine
 serial ./wine64 wineboot --init
 wait 120
 serial export WINEDEBUG=err+all,fixme-all
+serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\affinity.msix' > /home/af.in 2>&1; echo msix-'exit'=$?"
 until 2400 msix-exit=
 serial export WAYLAND_DISPLAY=wayland-0
