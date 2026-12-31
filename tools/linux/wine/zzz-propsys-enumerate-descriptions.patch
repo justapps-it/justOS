@@ -1,0 +1,280 @@
+zzz-propsys-enumerate-descriptions
+
+propsys: the list of property descriptions (EnumeratePropertyDescriptions,
+PSEnumeratePropertyDescriptions), the columns file managers ask for, and
+what a description says of itself. TreeSize Free stops without the list.
+
+diff --git a/dlls/propsys/propsys.spec b/dlls/propsys/propsys.spec
+index 670f728..ec0a1df 100644
+--- a/dlls/propsys/propsys.spec
++++ b/dlls/propsys/propsys.spec
+@@ -71,7 +71,7 @@
+ @ stdcall PSCreatePropertyStoreFromObject(ptr long ptr ptr)
+ @ stub PSCreatePropertyStoreFromPropertySetStorage
+ @ stub PSCreateSimplePropertyChange
+-@ stub PSEnumeratePropertyDescriptions
++@ stdcall PSEnumeratePropertyDescriptions(long ptr ptr)
+ @ stub PSFormatForDisplay
+ @ stub PSFormatForDisplayAlloc
+ @ stub PSFormatPropertyValue
+diff --git a/dlls/propsys/propsys_main.c b/dlls/propsys/propsys_main.c
+index 49130be..230f53a 100644
+--- a/dlls/propsys/propsys_main.c
++++ b/dlls/propsys/propsys_main.c
+@@ -214,11 +214,13 @@ static HRESULT WINAPI propsys_GetPropertyDescriptionListFromString(IPropertySyst
+     return PSGetPropertyDescriptionListFromString(proplist, riid, ppv);
+ }
+ 
++static HRESULT propdesc_list_create( PROPDESC_ENUMFILTER filter, REFIID riid, void **out );
++
+ static HRESULT WINAPI propsys_EnumeratePropertyDescriptions(IPropertySystem *iface,
+     PROPDESC_ENUMFILTER filter, REFIID riid, void **ppv)
+ {
+-    FIXME("%d %s %p: stub\n", filter, debugstr_guid(riid), ppv);
+-    return E_NOTIMPL;
++    TRACE("(%p, %d, %s, %p)\n", iface, filter, debugstr_guid(riid), ppv);
++    return propdesc_list_create( filter, riid, ppv );
+ }
+ 
+ static HRESULT WINAPI propsys_FormatForDisplay(IPropertySystem *iface,
+@@ -679,8 +681,14 @@ static HRESULT WINAPI propdesc_GetPropertyType( IPropertyDescription *iface, VAR
+ 
+ static HRESULT WINAPI propdesc_GetDisplayName( IPropertyDescription *iface, LPWSTR *name )
+ {
+-    FIXME( "(%p, %p) semi-stub!\n", iface, name );
+-    return IPropertyDescription_GetCanonicalName( iface, name );
++    struct property_description *propdesc = impl_from_IPropertyDescription( iface );
++    const WCHAR *last = wcsrchr( propdesc->canonical_name, '.' );
++
++    TRACE( "(%p, %p)\n", iface, name );
++    last = last ? last + 1 : propdesc->canonical_name;
++    if (!(*name = CoTaskMemAlloc( (wcslen( last ) + 1) * sizeof( WCHAR ) ))) return E_OUTOFMEMORY;
++    wcscpy( *name, last );
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI propdesc_GetEditInvitation( IPropertyDescription *iface, LPWSTR *invite )
+@@ -701,26 +709,45 @@ static HRESULT WINAPI propdesc_GetTypeFlags( IPropertyDescription *iface, PROPDE
+ 
+ static HRESULT WINAPI propdesc_GetViewFlags( IPropertyDescription *iface, PROPDESC_VIEW_FLAGS *flags )
+ {
+-    FIXME( "(%p, %p) stub!\n", iface, flags );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %p)\n", iface, flags );
++    *flags = PDVF_DEFAULT;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI propdesc_GetDefaultColumnWidth( IPropertyDescription *iface, UINT *chars )
+ {
+-    FIXME( "(%p, %p) stub!\n", iface, chars );
+-    return E_NOTIMPL;
++    TRACE( "(%p, %p)\n", iface, chars );
++    *chars = 20;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI propdesc_GetDisplayType( IPropertyDescription *iface, PROPDESC_DISPLAYTYPE *type )
+ {
+-    FIXME( "(%p, %p) stub!\n", iface, type );
+-    return E_NOTIMPL;
++    struct property_description *propdesc = impl_from_IPropertyDescription( iface );
++
++    TRACE( "(%p, %p)\n", iface, type );
++    switch (propdesc->type)
++    {
++    case VT_FILETIME: *type = PDDT_DATETIME; break;
++    case VT_BOOL: *type = PDDT_BOOLEAN; break;
++    case VT_UI1: case VT_UI2: case VT_UI4: case VT_UI8: case VT_I4: case VT_R8: *type = PDDT_NUMBER; break;
++    default: *type = PDDT_STRING;
++    }
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI propdesc_GetColumnState( IPropertyDescription *iface, SHCOLSTATEF *flags )
+ {
+-    FIXME( "(%p, %p) stub!\n", iface, flags );
+-    return E_NOTIMPL;
++    struct property_description *propdesc = impl_from_IPropertyDescription( iface );
++
++    TRACE( "(%p, %p)\n", iface, flags );
++    switch (propdesc->type)
++    {
++    case VT_FILETIME: *flags = SHCOLSTATE_TYPE_DATE; break;
++    case VT_UI1: case VT_UI2: case VT_UI4: case VT_UI8: case VT_I4: case VT_R8: *flags = SHCOLSTATE_TYPE_INT; break;
++    default: *flags = SHCOLSTATE_TYPE_STR;
++    }
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI propdesc_GetGroupingRange( IPropertyDescription *iface, PROPDESC_GROUPING_RANGE *range )
+@@ -865,6 +892,68 @@ static struct system_property_description system_properties[] =
+     {L"System.Devices.AepService.ProtocolId", &PKEY_Devices_AepService_ProtocolId, VT_CLSID},
+     {L"System.Devices.ModelName", &PKEY_Devices_ModelName, VT_LPWSTR},
+     {L"System.Devices.Manufacturer", &PKEY_Devices_Manufacturer, VT_LPWSTR},
++    {L"System.Size", &PKEY_Size, VT_UI8},
++    {L"System.DateModified", &PKEY_DateModified, VT_FILETIME},
++    {L"System.DateCreated", &PKEY_DateCreated, VT_FILETIME},
++    {L"System.DateAccessed", &PKEY_DateAccessed, VT_FILETIME},
++    {L"System.DateImported", &PKEY_DateImported, VT_FILETIME},
++    {L"System.ItemType", &PKEY_ItemType, VT_LPWSTR},
++    {L"System.ItemTypeText", &PKEY_ItemTypeText, VT_LPWSTR},
++    {L"System.ItemDate", &PKEY_ItemDate, VT_FILETIME},
++    {L"System.ItemFolderPathDisplay", &PKEY_ItemFolderPathDisplay, VT_LPWSTR},
++    {L"System.ItemPathDisplay", &PKEY_ItemPathDisplay, VT_LPWSTR},
++    {L"System.ItemName", &PKEY_ItemName, VT_LPWSTR},
++    {L"System.FileAttributes", &PKEY_FileAttributes, VT_UI4},
++    {L"System.FileExtension", &PKEY_FileExtension, VT_LPWSTR},
++    {L"System.FileName", &PKEY_FileName, VT_LPWSTR},
++    {L"System.FileOwner", &PKEY_FileOwner, VT_LPWSTR},
++    {L"System.FileDescription", &PKEY_FileDescription, VT_LPWSTR},
++    {L"System.FileVersion", &PKEY_FileVersion, VT_LPWSTR},
++    {L"System.FileAllocationSize", &PKEY_FileAllocationSize, VT_UI8},
++    {L"System.Author", &PKEY_Author, VT_VECTOR | VT_LPWSTR},
++    {L"System.Title", &PKEY_Title, VT_LPWSTR},
++    {L"System.Subject", &PKEY_Subject, VT_LPWSTR},
++    {L"System.Comment", &PKEY_Comment, VT_LPWSTR},
++    {L"System.Keywords", &PKEY_Keywords, VT_VECTOR | VT_LPWSTR},
++    {L"System.Category", &PKEY_Category, VT_VECTOR | VT_LPWSTR},
++    {L"System.Rating", &PKEY_Rating, VT_UI4},
++    {L"System.Company", &PKEY_Company, VT_LPWSTR},
++    {L"System.Copyright", &PKEY_Copyright, VT_LPWSTR},
++    {L"System.Language", &PKEY_Language, VT_LPWSTR},
++    {L"System.ApplicationName", &PKEY_ApplicationName, VT_LPWSTR},
++    {L"System.ContentType", &PKEY_ContentType, VT_LPWSTR},
++    {L"System.Kind", &PKEY_Kind, VT_VECTOR | VT_LPWSTR},
++    {L"System.Software.ProductName", &PKEY_Software_ProductName, VT_LPWSTR},
++    {L"System.Link.TargetParsingPath", &PKEY_Link_TargetParsingPath, VT_LPWSTR},
++    {L"System.Image.BitDepth", &PKEY_Image_BitDepth, VT_UI4},
++    {L"System.Image.Compression", &PKEY_Image_Compression, VT_UI2},
++    {L"System.Image.Dimensions", &PKEY_Image_Dimensions, VT_LPWSTR},
++    {L"System.Image.HorizontalSize", &PKEY_Image_HorizontalSize, VT_UI4},
++    {L"System.Image.VerticalSize", &PKEY_Image_VerticalSize, VT_UI4},
++    {L"System.Image.HorizontalResolution", &PKEY_Image_HorizontalResolution, VT_R8},
++    {L"System.Image.VerticalResolution", &PKEY_Image_VerticalResolution, VT_R8},
++    {L"System.Photo.DateTaken", &PKEY_Photo_DateTaken, VT_FILETIME},
++    {L"System.Photo.CameraModel", &PKEY_Photo_CameraModel, VT_LPWSTR},
++    {L"System.Photo.CameraManufacturer", &PKEY_Photo_CameraManufacturer, VT_LPWSTR},
++    {L"System.Media.Duration", &PKEY_Media_Duration, VT_UI8},
++    {L"System.Media.Year", &PKEY_Media_Year, VT_UI4},
++    {L"System.Music.AlbumArtist", &PKEY_Music_AlbumArtist, VT_LPWSTR},
++    {L"System.Music.AlbumTitle", &PKEY_Music_AlbumTitle, VT_LPWSTR},
++    {L"System.Music.Artist", &PKEY_Music_Artist, VT_VECTOR | VT_LPWSTR},
++    {L"System.Music.Genre", &PKEY_Music_Genre, VT_VECTOR | VT_LPWSTR},
++    {L"System.Music.TrackNumber", &PKEY_Music_TrackNumber, VT_UI4},
++    {L"System.Audio.EncodingBitrate", &PKEY_Audio_EncodingBitrate, VT_UI4},
++    {L"System.Audio.SampleRate", &PKEY_Audio_SampleRate, VT_UI4},
++    {L"System.Audio.ChannelCount", &PKEY_Audio_ChannelCount, VT_UI4},
++    {L"System.Video.FrameWidth", &PKEY_Video_FrameWidth, VT_UI4},
++    {L"System.Video.FrameHeight", &PKEY_Video_FrameHeight, VT_UI4},
++    {L"System.Video.FrameRate", &PKEY_Video_FrameRate, VT_UI4},
++    {L"System.Video.EncodingBitrate", &PKEY_Video_EncodingBitrate, VT_UI4},
++    {L"System.Video.TotalBitrate", &PKEY_Video_TotalBitrate, VT_UI4},
++    {L"System.Document.PageCount", &PKEY_Document_PageCount, VT_I4},
++    {L"System.Document.WordCount", &PKEY_Document_WordCount, VT_I4},
++    {L"System.Document.LastAuthor", &PKEY_Document_LastAuthor, VT_LPWSTR},
++    {L"System.Document.Template", &PKEY_Document_Template, VT_LPWSTR},
+ };
+ 
+ static HRESULT propdesc_from_system_property( const struct system_property_description *desc, IPropertyDescription **out )
+@@ -919,6 +1008,100 @@ static HRESULT propdesc_get_by_key( const PROPERTYKEY *key, IPropertyDescription
+ }
+ 
+ 
++/* A list of the system properties above; there are no others. */
++struct property_description_list
++{
++    IPropertyDescriptionList IPropertyDescriptionList_iface;
++    LONG ref;
++    UINT count;
++};
++
++static inline struct property_description_list *impl_from_IPropertyDescriptionList( IPropertyDescriptionList *iface )
++{
++    return CONTAINING_RECORD( iface, struct property_description_list, IPropertyDescriptionList_iface );
++}
++
++static HRESULT WINAPI propdesclist_QueryInterface( IPropertyDescriptionList *iface, REFIID iid, void **out )
++{
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( &IID_IUnknown, iid ) || IsEqualGUID( &IID_IPropertyDescriptionList, iid ))
++    {
++        *out = iface;
++        IPropertyDescriptionList_AddRef( iface );
++        return S_OK;
++    }
++    *out = NULL;
++    FIXME( "%s not implemented\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI propdesclist_AddRef( IPropertyDescriptionList *iface )
++{
++    return InterlockedIncrement( &impl_from_IPropertyDescriptionList( iface )->ref );
++}
++
++static ULONG WINAPI propdesclist_Release( IPropertyDescriptionList *iface )
++{
++    struct property_description_list *list = impl_from_IPropertyDescriptionList( iface );
++    ULONG ref = InterlockedDecrement( &list->ref );
++
++    if (!ref) free( list );
++    return ref;
++}
++
++static HRESULT WINAPI propdesclist_GetCount( IPropertyDescriptionList *iface, UINT *count )
++{
++    TRACE( "(%p, %p)\n", iface, count );
++    *count = impl_from_IPropertyDescriptionList( iface )->count;
++    return S_OK;
++}
++
++static HRESULT WINAPI propdesclist_GetAt( IPropertyDescriptionList *iface, UINT index, REFIID riid, void **out )
++{
++    IPropertyDescription *desc;
++    HRESULT hr;
++
++    TRACE( "(%p, %u, %s, %p)\n", iface, index, debugstr_guid( riid ), out );
++    *out = NULL;
++    if (index >= impl_from_IPropertyDescriptionList( iface )->count) return E_INVALIDARG;
++    if (FAILED(hr = propdesc_from_system_property( &system_properties[index], &desc ))) return hr;
++    hr = IPropertyDescription_QueryInterface( desc, riid, out );
++    IPropertyDescription_Release( desc );
++    return hr;
++}
++
++static const IPropertyDescriptionListVtbl property_description_list_vtbl =
++{
++    propdesclist_QueryInterface,
++    propdesclist_AddRef,
++    propdesclist_Release,
++    propdesclist_GetCount,
++    propdesclist_GetAt,
++};
++
++static HRESULT propdesc_list_create( PROPDESC_ENUMFILTER filter, REFIID riid, void **out )
++{
++    struct property_description_list *list;
++    HRESULT hr;
++
++    if (!out) return E_POINTER;
++    *out = NULL;
++    if (!(list = calloc( 1, sizeof( *list ) ))) return E_OUTOFMEMORY;
++    list->IPropertyDescriptionList_iface.lpVtbl = &property_description_list_vtbl;
++    list->ref = 1;
++    list->count = filter == PDEF_NONSYSTEM ? 0 : ARRAY_SIZE( system_properties );
++    hr = IPropertyDescriptionList_QueryInterface( &list->IPropertyDescriptionList_iface, riid, out );
++    IPropertyDescriptionList_Release( &list->IPropertyDescriptionList_iface );
++    return hr;
++}
++
++HRESULT WINAPI PSEnumeratePropertyDescriptions( PROPDESC_ENUMFILTER filter, REFIID riid, void **out )
++{
++    TRACE( "(%d, %s, %p)\n", filter, debugstr_guid( riid ), out );
++    return propdesc_list_create( filter, riid, out );
++}
++
+ HRESULT CALLBACK IPropertyDescription_CoerceToCanonicalValue_Proxy(IPropertyDescription* This, PROPVARIANT *propvar)
+ {
+     FIXME("%p, %p\n", This, propvar);

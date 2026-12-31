@@ -11,7 +11,7 @@ serial ./wine64 wineboot --init
 wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
-serial export WINEDEBUG=err+all,fixme-all
+serial export WINEDEBUG=err+all,fixme-all,trace+msgbox
 serial cd sys:/usr/bin
 serial ./sh -c "cd /usr/lib/wine && ./wine64 'Z:\home\paintnetsetup.exe' >/home/pdnsetup.log 2>&1; echo setup-ended=$?" &
 wait 90
@@ -24,7 +24,7 @@ shot pdn3
 key ret
 wait 120
 shot pdn4
-serial ./sh -c "echo pdnlog; grep -a -v 'winediag\|waylanddrv\|debug linux' /home/pdnsetup.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | tail -n 30; find /home/.wine/drive_c -iname 'paintdotnet.exe'; find /home/.wine/drive_c/users -iname '*paint*.log' | head"
+serial ./sh -c "echo pdnlog; grep -a msgbox /home/pdnsetup.log | cut -c1-600 | head -n 8; grep -a -v 'winediag\|waylanddrv\|debug linux' /home/pdnsetup.log | sed 's/^[0-9a-f]*://; s/[0-9A-Fa-f]\{8,\}/N/g' | cut -c1-200 | tail -n 30; find /home/.wine/drive_c -iname 'paintdotnet.exe'; find /home/.wine/drive_c/users -iname '*paint*.log' | head"
 wait 30
 serial ./sh /home/sweep.sh treesize treesizesetup.exe /VERYSILENT /SUPPRESSMSGBOXES /LANG=english /NORESTART /ALLUSERS
 until 900 treesize-opened
