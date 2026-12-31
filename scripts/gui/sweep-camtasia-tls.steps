@@ -1,0 +1,27 @@
+# Camtasia, installed and opened. size=80G.
+# download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download camtasiasetup winget:TechSmith.Camtasia
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+# Its certificate does not import: Mono's own TLS code instead of BoringSSL.
+serial export MONO_TLS_PROVIDER=legacy
+serial export SWEEP_DEBUG=+msgbox
+serial export WINE_MONO_TRACE=E:all
+serial ./sh /home/sweep.sh camtasia camtasiasetup /quiet /norestart
+until 1800 camtasia-opened
+wait 120
+shot camtasia1_full
+wait 120
+shot camtasia2_full
+serial ./sh -c "grep -a 'EXCEPTION handling\|trace:msgbox' /home/camtasia.log | cut -c1-220 | tail -n 16"
+wait 20
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30

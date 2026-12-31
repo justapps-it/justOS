@@ -1,0 +1,24 @@
+# Affinity (an .msix), installed by appinstaller and opened, with what it
+# says when no window comes. size=80G.
+# download affinity.msix winget:Canva.Affinity
+# download open.sh repo:scripts/gui/src/winonly-open.sh
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WINEDEBUG=err+all,fixme-all
+serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\affinity.msix' > /home/af.in 2>&1; echo msix-'exit'=$?"
+until 2400 msix-exit=
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/open.sh affinity
+wait 420
+shot affinity1_full
+serial ./sh /home/open.sh say affinity
+wait 40
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30

@@ -6,6 +6,11 @@ cd /usr/lib/wine || exit 1
 if [ "$1" = say ]; then
     grep -a 'err:\|Unhandled\|unimplemented\|ended ' "/home/$2.run" |
         grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | head -n 16
+    if [ "$2" = affinity ]; then
+        grep -a 'EXCEPTION handling\|trace:msgbox' /home/affinity.run | sed 's/^\[[0-9a-f:]*\] //' | cut -c1-220 | sort | uniq -c | sort -rn | head -n 12
+        echo af-libs
+        grep -a 'loaddll.*: native' /home/affinity.run | sed 's/.*Loaded //' | grep -a -i -v 'windowsapps.*system\.\|microsoft\.' | cut -c1-160 | tail -n 14
+    fi
     if [ "$2" = fl ]; then
         # the thread the others wait for: its last libraries and DllMain calls
         w=$(grep -a -m1 -o 'blocked by [0-9a-f]*' /home/fl.run | cut -d' ' -f3)
@@ -24,4 +29,8 @@ echo "$1 is $exe"
 sleep 3
 export WINEDEBUG=err+all,fixme+all,warn+combase
 [ "$1" = fl ] && export WINEDEBUG=err+all,fixme+all,+loaddll,+module
+if [ "$1" = affinity ]; then
+    export WINEDEBUG=err+all,fixme+all,warn+combase,+msgbox,+loaddll
+    export WINE_MONO_TRACE=E:all
+fi
 { ./wine64 "$exe"; echo "ended $?"; } >"/home/$1.run" 2>&1 &
