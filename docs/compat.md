@@ -1098,6 +1098,8 @@ nella barra) torna sul desktop.
 | Programmi C++ con gli algoritmi paralleli (Stellarium) | si chiudevano chiamando l'indirizzo 0: in `msvcp140_atomic_wait` di Wine un parametro di nome `environ` è una macro della libreria C e diventava un puntatore a funzione (`zzz-msvcp140-atomic-wait-environ.patch`) |
 | CapCut 10.1 | dopo l'avviso sulla scheda grafica si apre la finestra principale, con i termini da accettare; oltre non è provato (`scripts/gui/capcut.steps`) |
 | MetaTrader 5 | non va: il programma d'installazione dice «A debugger has been found running in your system» (un suo controllo; lo segnalano anche con Wine su Linux e macOS), anche con Wine impostato come Windows 11 (`scripts/gui/metatrader.steps`) |
+| TreeSize Free | si apre e analizza la cartella che gli si passa; non ha la barra in alto (il Ribbon di Windows, che Wine non disegna), quindi manca il menu per sceglierla (`scripts/gui/treesize.steps`) |
+| Paint.NET (programma d'installazione) | dice che i suoi file sono danneggiati; la versione portatile funziona |
 | Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
 
 Una finestra di un programma che si chiude male (KeePassXC) non resta più
