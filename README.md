@@ -120,6 +120,9 @@ package and photographed on justOS:
 <tr>
 <td colspan="2"><img src="docs/screenshots/winapps/tableau.jpg" alt="Tableau Desktop's trial registration on justOS" width="100%"><br><sub>Tableau Desktop, at its trial registration</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/proficad.jpg" alt="ProfiCAD running on justOS" width="100%"><br><sub>ProfiCAD</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
