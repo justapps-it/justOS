@@ -18,12 +18,7 @@ serial cd sys:/usr/bin
 serial ./sh /home/open.sh affinity
 wait 60
 shot affinity1_full
-wait 60
-shot affinity2_full
-wait 120
-shot affinity3_full
-wait 300
-shot affinity4_full
+wait 240
 serial ./sh /home/open.sh say affinity
 wait 40
 serial cd sys:/usr/lib/wine
