@@ -11,7 +11,7 @@ install)
     echo "rs-setup $setup"
     ls "$(dirname "$setup")" | head -n 30
     cd "$(dirname "$setup")" || exit 1
-    WINEDEBUG=err+all,fixme-all timeout 2400 /usr/lib/wine/wine64 ./setup.exe /s '/v/qn /norestart /l*v Z:\home\rsmsi.log' > /home/rs.in 2>&1
+    WINEDEBUG=err+all,fixme-all WINE_MONO_TRACE=E:all timeout 2400 /usr/lib/wine/wine64 ./setup.exe /s '/v/qn /norestart /l*v Z:\home\rsmsi.log' > /home/rs.in 2>&1
     echo "rs-'installed' $?" | tr -d "'"
     ;;
 open)
@@ -21,7 +21,8 @@ open)
     ;;
 say)
     # What InstallShield said in its own log.
-    tr -d '\000\r' < /home/rsmsi.log | grep -a -A8 'InstallShield: .*CLR\|Action start .*CaCheckRequirements' | cut -c1-200 | head -n 24
+    tr -d '\000\r' < /home/rsmsi.log | grep -a -A14 'InstallShield: Exception' | cut -c1-200 | head -n 16
+    grep -a -A10 'EXCEPTION handling: System.ArgumentNullException' /home/rs.in | cut -c1-200 | head -n 14
     grep -a 'err:\|Unhandled\|trace:msgbox' /home/rs.in /home/rs.log | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | head -n 30
     ./wine64 tasklist | grep -i 'robot\|setup\|msiexec'
     ;;

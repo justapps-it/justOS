@@ -25,8 +25,10 @@ a=$(grep -a -n -m1 'ENTER:.*AppInitializer:CreateNativeInterop' $log | cut -d: -
 sed -n "${a:-1},${l:-1}p" $log | grep -a 'EXCEPTION handling\|ENTER:\|LEAVE:' |
     grep -a -v 'Pkcs12\|private key\|read certificate\|StartupExceptionHandler\|Dictionary\|Strings\|EqualityComparer\|System\.Collections' |
     sed 's/^\[[^]]*\] *//;s/)(.*/)/' | uniq | tail -n 24 | cut -c1-210
-# What it asked of Direct3D, and what it was told.
-echo direct3d:
-grep -a 'D3D12CreateDevice\|D3D11CreateDevice\|minimum_feature_level\|feature level\|CreateDXGIFactory\|vkd3d:.*err\|:err:d3d' $log |
-    sed 's/^[0-9a-f]*://' | cut -c1-190 | awk '!seen[$0]++' | head -n 22
+# What EditorInterop (the startup checks) asked of Windows, last (+relay).
+echo calls:
+wc -l < $log
+grep -a "^$th:\(Call\|Ret \)" /home/cam.main |
+    grep -a -v 'CriticalSection\|Heap\|\.mem\|malloc\|free\|strlen\|wcslen\|Fls\|Tls\|LastError\|_lock\|Interlocked\|Pointer\|SRWLock\|_initterm' |
+    sed 's/^[0-9a-f]*://;s/ ret=[0-9a-f]*$//' | uniq | tail -n 40 | cut -c1-180
 echo cam-'end'
