@@ -1105,10 +1105,10 @@ nella barra) torna sul desktop.
 | Tableau Desktop | si installa e si apre fino alla registrazione della prova (`scripts/gui/sweep-tableau.steps`) |
 | ProfiCAD | si installa e si apre su un foglio nuovo (`scripts/gui/sweep-proficad.steps`) |
 | KiCad | la versione Windows si installa (in modo silenzioso vuole `/allusers /S`) e si apre sulla configurazione del primo avvio (`scripts/gui/sweep-kicad.steps`); esiste anche per Linux |
-| Camtasia | si installa ma non parte: Wine Mono non riesce a importare un certificato (`MonoBtlsPkcs12.Import failed`) e il programma dice «Unable to start» |
+| Camtasia | si installa ma non parte: il suo controllo d'avvio nativo (`EditorInterop`, `NativeStartupChecker`) risponde di no e il programma dice «Unable to start». Wine non segnala niente di mancante; con la GPU virtuale (`# gpu: venus`) è uguale. Le eccezioni sui certificati viste prima non c'entrano (`scripts/gui/sweep-camtasia-cert.steps`) |
 | Acrobat Reader | si installa e apre il PDF, poi va in crash nel modulo dei commenti (`Annots.api`), anche con la modalità protetta spenta (`scripts/gui/acrobat.steps`) |
-| RobotStudio | non si installa: il controllo dei requisiti (.NET) va in crash dentro Wine Mono (`scripts/gui/sweep-robotstudio.steps`). Il .NET di Microsoft non è una via: la 4.8 esce subito e la 4.0 non finisce in 40 minuti |
-| Affinity | il pacchetto msix si installa e il processo parte, ma la finestra non compare |
+| RobotStudio | non si installa: il controllo dei requisiti è uno script PowerShell di Windows (l'assistente di InstallShield legge `PowerShellVersion` dal registro e si appoggia a `System.Management.Automation`), un componente di Microsoft che Wine non ha. I due errori di Wine Mono che venivano prima sono corretti (`ccw-assembly-slots.patch`, `ccw-object-interface.patch`) |
+| Affinity | il pacchetto msix si installa e il processo parte, ma la finestra non compare. Senza GPU esce da sé dopo aver scritto «Supports D3D12 Feature Level 12.0: No»; con quella virtuale resta fermo senza finestra. Se con una scheda video vera parta non è verificato. Il primo blocco (`IApplicationData3`) è corretto |
 | TreeSize Free | si apre e analizza la cartella che gli si passa; non ha la barra in alto (il Ribbon di Windows, che Wine non disegna), quindi manca il menu per sceglierla (`scripts/gui/treesize.steps`) |
 | Paint.NET (programma d'installazione) | dice che i suoi file sono danneggiati; la versione portatile funziona |
 | Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
