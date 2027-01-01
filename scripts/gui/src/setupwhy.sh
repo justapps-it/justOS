@@ -22,7 +22,7 @@ if [ -n "$WHY_MORE" ]; then
     echo before:
     # What every thread did between the last trust check and the box.
     end=$(grep -a -n -m1 'trace:msgbox' /home/why.log | cut -d: -f1)
-    from=$(head -n "${end:-1}" /home/why.log | grep -a -n 'WinVerifyTrust returning' | tail -n 1 | cut -d: -f1)
+    from=$(head -n "${end:-1}" /home/why.log | grep -a -n 'WinVerifyTrust returning' | tail -n 2 | head -n 1 | cut -d: -f1)
     echo "lines ${from:-1} to ${end:-1}"
     sed -n "${from:-1},${end:-1}p" /home/why.log |
         grep -a 'crypt\|loaddll\|:err:\|:fixme:\|wintrust' |
@@ -31,4 +31,8 @@ if [ -n "$WHY_MORE" ]; then
 fi
 f=$(find /home/.wine/drive_c/users -name 'sketchup.running' 2>/dev/null | head -n 1)
 [ -n "$f" ] && { echo running:; tr -d '\000\r' < "$f" | head -n 20; }
+if [ -f /home/is.log ]; then
+    echo islog:
+    tr -d '\000\r' < /home/is.log | grep -a -i 'error\|fail\|exit\|return\|require\|not ' | cut -c1-200 | tail -n 30
+fi
 echo why-'end'

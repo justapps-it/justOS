@@ -10,7 +10,7 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh /home/why.sh su.exe /silent
+serial ./sh /home/why.sh su.exe /silent '/debuglogZ:\\home\\is.log'
 until 900 why-end
 shot why_full
 serial cd sys:/usr/lib/wine
