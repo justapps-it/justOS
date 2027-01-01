@@ -1,0 +1,22 @@
+# Temporary: the Windows Runtime names Affinity's assemblies import.
+# Affinity (an .msix), installed by appinstaller and opened, with what it
+# says when no window comes. size=80G.
+# download affinity.msix winget:Canva.Affinity
+# download refs.sh repo:scripts/gui/src/winrtrefs.sh
+# download winrtrefs.exe cc:scripts/gui/src/winrtrefs.cs
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WINEDEBUG=err+all,fixme-all
+serial cd sys:/usr/bin
+serial ./sh -c "cd /usr/lib/wine; ./wine64 appinstaller 'Z:\home\affinity.msix' > /home/af.in 2>&1; echo msix-'exit'=$?"
+until 2400 msix-exit=
+serial cd sys:/usr/bin
+serial ./sh /home/refs.sh
+until 600 refs-done
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
