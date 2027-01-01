@@ -25,7 +25,7 @@ why)
     sleep 3
     msi=$(find /home/rs -name 'ABB RobotStudio*.msi' | head -n 1)
     echo "rs-msi $msi"
-    WINEDEBUG=err+all,fixme-all,+msgbox WINE_MONO_TRACE=E:all timeout 1500 \
+    WINEDEBUG=err+all,fixme-all,+msgbox,+msi WINE_MONO_TRACE=E:all timeout 1500 \
         ./wine64 msiexec /i "$(./winepath -w "$msi")" /qn /norestart /l*v 'Z:\home\rsmsi.log' > /home/rsw.log 2>&1
     echo "rs-msiexec $?"
     echo rs-crash:
@@ -33,9 +33,13 @@ why)
     echo rs-exceptions:
     grep -a 'EXCEPTION handling\|trace:msgbox' /home/rsw.log | sed 's/^\[[^]]*\] //' | cut -c1-220 | awk '!seen[$0]++' | tail -n 8
     echo rs-msilog:
-    # UTF-16 or not: drop the zero bytes.
-    tr -d '\000\r' < /home/rsmsi.log | grep -a -B14 -A3 'returned actual error\|CaCheckRequirements. returned\|Return value 3' |
-        grep -a -v '^Property\|PROPERTY CHANGE' | cut -c1-200 | head -n 30
+    # What the check said and did, from Wine's msi trace.
+    wc -c /home/rsw.log /home/rsmsi.log
+    line=$(grep -a -n -m1 'CaCheckRequirements.*returned' /home/rsw.log)
+    echo "$line" | cut -c1-200
+    head -n "${line%%:*}" /home/rsw.log |
+        grep -a 'MSI_ProcessMessage\|ProcessMessage.*L"\|HANDLE_CustomType\|ACTION_CallDllFunction\|custom_action\|MsiSetProperty.*\(Require\|Error\|ERR\)\|err:' |
+        grep -a -i -B4 -A2 'requirement\|error\|err:\|fail' | sed 's/^[0-9a-f]*://' | cut -c1-220 | tail -n 30
     echo "rs-why-'end'" | tr -d "'"
     ;;
 say)
