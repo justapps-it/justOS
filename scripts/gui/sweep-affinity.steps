@@ -1,3 +1,4 @@
+# gpu: venus
 # Affinity (an .msix), installed by appinstaller and opened, with what it
 # says when no window comes. size=80G.
 # download affinity.msix winget:Canva.Affinity
