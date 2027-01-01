@@ -1,6 +1,6 @@
 # Paint.NET, installed by its own installer and opened. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
-# download pdnsetup winget:dotPDN.PaintDotNet
+# download pdnsetup.exe winget:dotPDN.PaintDotNet
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -10,7 +10,7 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh /home/sweep.sh paint pdnsetup /auto
+serial ./sh /home/sweep.sh paint pdnsetup.exe /auto
 until 1800 paint-opened
 wait 120
 shot paint1_full
