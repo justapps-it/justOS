@@ -31,7 +31,7 @@ why)
     echo rs-crash:
     grep -a -m4 'c0000005\|Unhandled\|page fault\|Native stacktrace\|NULL reference' /home/rsw.log | cut -c1-200
     grep -a 'Could not interpret' /home/rsmsi.log | tr -d '\000' | head -n 1 | cut -c1-200
-    grep -a -o 'ccw-class [^[]*\|ccw-itf [^[]*' /home/rsw.log | uniq | head -n 12
+    uniq /home/ccw.log | grep -a -A8 'CustomActionHelper' | head -n 16
     grep -a -A3 'ENTER:.*Marshal:StructureToPtr<System.Variant>' /home/rsw.log | grep -a -m1 -o '(\[0[0-9a-f],00[^]]*\]'
     echo "rs-why-'end'" | tr -d "'"
     ;;
