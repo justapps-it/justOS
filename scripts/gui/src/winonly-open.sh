@@ -15,10 +15,16 @@ if [ "$1" = say ]; then
         tid=$(echo "$line" | sed 's/^[0-9]*://;s/:.*//')
         head -n "${line%%:*}" /home/affinity.run | grep -a "^$tid:" |
             grep -a -v 'unwind\|RtlVirtualUnwind\|: *r[a-z0-9]*=' | cut -c1-200 | tail -n 22
+        echo af-crash
+        head -n "${line%%:*}" /home/affinity.run | grep -a 'dispatch_exception code=\|Unhandled' |
+            grep -a -v 'code=406d1388\|code=40010006\|code=4001000a' | sed 's/^[0-9a-f]*:trace:seh://' |
+            cut -c1-200 | awk '!seen[$0]++' | tail -n 8
         echo af-logs
-        find /home/.wine/drive_c/users -ipath '*affinity*' \( -iname '*.log' -o -iname '*.txt' -o -iname '*.dmp' \) | head -n 6
-        f=$(find /home/.wine/drive_c/users -ipath '*affinity*' -iname '*.log' | head -n 1)
-        [ -n "$f" ] && tail -n 8 "$f" | cut -c1-200
+        d=/home/.wine/drive_c/users/root/AppData/Roaming/Affinity/Affinity/3.0
+        for f in Log.txt cs.log; do
+            echo "== $f"
+            tr -d '\000\r' < $d/$f | tail -n 8 | cut -c1-200
+        done
     fi
     if [ "$2" = fl ]; then
         # the thread the others wait for: its last libraries and DllMain calls
