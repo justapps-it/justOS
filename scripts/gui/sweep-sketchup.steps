@@ -1,6 +1,5 @@
 # SketchUp, installed and opened. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
-# download sulog.sh repo:scripts/gui/src/sketchuplog.sh
 # download sketchupsetup winget:Trimble.SketchUp.2025
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -19,9 +18,6 @@ wait 120
 shot sketchup2_full
 serial ./sh -c "grep -a 'err:\|Unhandled' /home/sketchup.log /home/sketchup.in | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-200 | head -n 25"
 wait 20
-serial ./sh /home/sulog.sh
-until 300 su-end
-wait 10
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
