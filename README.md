@@ -186,7 +186,6 @@ function of every program.
 | Windows Terminal | does not open |
 | AutoCAD 2027 | installs; in one try it opens a drawing and then shows a .NET error dialog whose buttons are off the screen, in another its window stays empty: not usable yet |
 | TreeSize Free | opens and scans a folder it is given, but the bar at its top is missing (Wine does not draw the Windows Ribbon), so there is no menu to choose a folder |
-| Paint.NET's installer | says its files are damaged; the portable Paint.NET works |
 | FL Studio | opens in trial mode, but in some tries it freezes while loading |
 | Affinity | installs and its process runs, but no window appears (without a real GPU; not verified with one) |
 | ABB RobotStudio | does not install: its installer checks requirements with a Windows PowerShell script, a Microsoft component Wine does not have |
