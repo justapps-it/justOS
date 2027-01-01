@@ -9,9 +9,11 @@ sleep 3
 WINE_MSI_KEEP_UNPATCHED=1 WINEDEBUG=err+all,fixme+all,+server timeout 900 ./wine64 "Z:\\home\\$file" "$@" > /home/h.log 2>&1
 echo h-exit $?
 # Each such reply with the thread's request before it, the last kinds of them.
-awk '/^[0-9a-f]+: [a-z_0-9]+\(/ { req[$1] = $0 }
-     /^[0-9a-f]+: [a-z_0-9]+\(\) = (INVALID_HANDLE|OBJECT_TYPE_MISMATCH)/ {
-         split($2, n, "("); k = n[1]; cnt[k]++; last[k] = req[$1] "  ->  " $0; at[k] = NR }
-     END { for (k in cnt) print at[k] "  x" cnt[k] "  " substr(last[k], 1, 190); print "lines " NR }' /home/h.log |
-    sort -n | tail -n 20
+awk '/INVALID_HANDLE/ && /: [a-z_0-9]+\(\) = / {
+         th = $1; split($2, n, "("); k = th " " n[1]; cnt[k]++; if (cnt[k] <= 2) print NR "  " substr(req[th], 1, 170) "  -> INVALID"; next }
+     /^[0-9a-f]+: [a-z_0-9]+\(/ && !/\) = / { req[$1] = $0 }
+     END { for (k in cnt) print "x" cnt[k] " " k; print "lines " NR }' /home/h.log | tail -n 45
+# The installer's own words around its error.
+echo islog:
+[ -f /home/is.log ] && tr -d '\000\r' < /home/is.log | grep -a -B3 'error 80070006' | cut -c1-200 | tail -n 8
 echo h-'end'
