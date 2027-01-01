@@ -21,9 +21,10 @@ if [ "$1" = say ]; then
         grep -a 'dispatch_exception code=' /home/affinity.run | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
             sed 's/^[0-9a-f]*:trace:seh://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 8
         # What the program's own start did last, and who left.
-        echo af-start
-        grep -a -o '\(ENTER\|LEAVE\):.*' /home/affinity.run | grep -a 'Serif\|Studio\|Environment' | sed 's/)(.*/)/' |
-            uniq | tail -n 30 | cut -c1-170
+        # What happened to its windows: shown, hidden, made see-through.
+        echo af-win
+        grep -a 'trace:win:show_window\|SetLayeredWindowAttributes\|UpdateLayeredWindow\|trace:win:NtUserDestroyWindow\|xdg_toplevel\|wayland_surface_destroy\|wayland_win_data_destroy\|NtUserSetWindowRgn' /home/affinity.run |
+            sed 's/^[0-9a-f]*:trace:[a-z]*://' | uniq | tail -n 40 | cut -c1-170
         echo af-logs
         d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
         for f in Log.txt cs.log; do
@@ -50,7 +51,7 @@ sleep 3
 export WINEDEBUG=err+all,fixme+all,warn+combase
 [ "$1" = fl ] && export WINEDEBUG=err+all,fixme+all,+loaddll,+module
 if [ "$1" = affinity ]; then
-    export WINEDEBUG=err+all,fixme+all,warn+all,+msgbox,+mscoree,+process,+seh,+combase
-    export WINE_MONO_TRACE=T:Serif.Affinity.Application,T:Studio.Application,M:System.Environment:Exit,E:all
+    export WINEDEBUG=err+all,fixme+all,+win,+msgbox,+mscoree,+waylanddrv
+    export WINE_MONO_TRACE=E:all
 fi
 { ./wine64 "$exe"; echo "ended $?"; } >"/home/$1.run" 2>&1 &
