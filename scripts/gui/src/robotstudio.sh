@@ -11,29 +11,13 @@ install)
     echo "rs-setup $setup"
     ls "$(dirname "$setup")" | head -n 30
     cd "$(dirname "$setup")" || exit 1
-    WINEDEBUG=err+all,fixme-all WINE_MONO_TRACE=E:all timeout 2400 /usr/lib/wine/wine64 ./setup.exe /s '/v/qn /norestart /l*v Z:\home\rsmsi.log' > /home/rs.in 2>&1
+    WINEDEBUG=err+all,fixme-all timeout 2400 /usr/lib/wine/wine64 ./setup.exe /s '/v/qn /norestart /l*v Z:\home\rsmsi.log' > /home/rs.in 2>&1
     echo "rs-'installed' $?" | tr -d "'"
     ;;
 open)
     exe=$(find /home/.wine/drive_c/Program* -iname RobotStudio.exe | head -n 1)
     echo "rs-exe $exe"
     WINEDEBUG=err+all,fixme-all,warn+combase,+msgbox ./wine64 start /unix "$exe" > /home/rs.log 2>&1 &
-    ;;
-probe)
-    # The registry paths InstallShield's managed helper names (its text sits
-    # in the .msi), and what Wine's registry has there.
-    msi=$(find /home/rs -name 'ABB RobotStudio*.msi' | head -n 1)
-    echo rs-names:
-    tr -d '\000' < "$msi" | tr -c '[:print:]' '\n' |
-        grep -a -i 'SOFTWARE\\Microsoft\\\(NET\|\.NET\|PowerShell\)\|PowerShellVersion\|PowerShellEngine\|NetFrameworkVersion\|System\.Management\.Automation' |
-        cut -c1-180 | awk '!seen[$0]++' | head -n 16
-    for k in 'NET Framework Setup\NDP\v4\Full' 'PowerShell\3\PowerShellEngine' 'PowerShell\1\PowerShellEngine'; do
-        for view in 32 64; do
-            echo "== $view $k"
-            ./wine64 reg query "HKLM\\Software\\Microsoft\\$k" /reg:$view 2>/dev/null | head -n 10
-        done
-    done
-    echo "rs-probe-'end'" | tr -d "'"
     ;;
 say)
     # What InstallShield said in its own log.
