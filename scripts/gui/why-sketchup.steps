@@ -1,6 +1,6 @@
 # Why sketchup's installer gives up (src/setupwhy.sh). size=80G.
 # download why.sh repo:scripts/gui/src/setupwhy.sh
-# download sketchupsetup winget:Trimble.SketchUp.2025
+# download su.exe winget:Trimble.SketchUp.2025
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -10,7 +10,7 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh /home/why.sh sketchupsetup /silent
+serial ./sh /home/why.sh su.exe /silent
 until 900 why-end
 shot why_full
 serial cd sys:/usr/lib/wine

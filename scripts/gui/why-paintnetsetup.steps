@@ -10,6 +10,7 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
+serial export WHY_MORE=,+crypt,+loaddll
 serial ./sh /home/why.sh pdnsetup.exe /auto
 until 900 why-end
 shot why_full
