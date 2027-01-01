@@ -16,14 +16,16 @@ if [ "$1" = say ]; then
         head -n "${line%%:*}" /home/affinity.run | grep -a "^$tid:" |
             grep -a -v 'unwind\|RtlVirtualUnwind\|: *r[a-z0-9]*=' | cut -c1-200 | tail -n 22
         echo af-crash
-        # The service it did not find, and the type of the C++ exception.
-        l=$(grep -a -n -m1 'dispatch_exception code=6ba\|exception code=0x6ba\|code 0x6ba\|c00006ba' /home/affinity.run | cut -d: -f1)
-        t=$(sed -n "${l:-1}p" /home/affinity.run | cut -d: -f1)
-        head -n "${l:-1}" /home/affinity.run | grep -a "^$t:" |
-            grep -a 'trace:rpc:.*\(RpcStringBindingCompose\|RpcBindingFromStringBinding\|ncalrpc\|ncacn\|endpoint\|NdrClientInitializeNew\|I_RpcGetBuffer\)\|trace:service:.*\(OpenService\|StartService\)\|err:' |
-            cut -c1-200 | tail -n 10
-        echo "line $l thread $t"
-        grep -a -o '\.?A[VU][A-Za-z0-9_@?$]*' /home/affinity.run | awk '!seen[$0]++' | head -n 10
+        # The WinRT classes it asked for before the "no interface" exception.
+        l=$(grep -a -n -m1 'hresult_no_interface' /home/affinity.run | cut -d: -f1)
+        th=$(sed -n "${l:-1}p" /home/affinity.run | cut -d: -f1)
+        echo "line $l thread $th"
+        head -n "${l:-1}" /home/affinity.run | grep -a "^$th:" |
+            grep -a 'RoGetActivationFactory\|RoActivateInstance\|fixme:\|err:\|E_NOINTERFACE\|0x80004002\|not implemented\|QueryInterface' |
+            sed 's/^[0-9a-f]*://' | cut -c1-200 | tail -n 14
+        echo af-missing
+        grep -a 'not implemented\|E_NOINTERFACE\|RoGetActivationFactory.*fail\|Failed to find library\|class not registered' /home/affinity.run |
+            sed 's/^[0-9a-f]*://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 12
         echo af-logs
         d=/home/.wine/drive_c/users/root/AppData/Roaming/Affinity/Affinity/3.0
         for f in Log.txt cs.log; do
@@ -50,7 +52,7 @@ sleep 3
 export WINEDEBUG=err+all,fixme+all,warn+combase
 [ "$1" = fl ] && export WINEDEBUG=err+all,fixme+all,+loaddll,+module
 if [ "$1" = affinity ]; then
-    export WINEDEBUG=err+all,fixme+all,warn+all,+msgbox,+loaddll,+mscoree,+process,+seh,+rpc,+service
+    export WINEDEBUG=err+all,fixme+all,warn+all,+msgbox,+mscoree,+process,+seh,+combase
     export WINE_MONO_TRACE=E:all
 fi
 { ./wine64 "$exe"; echo "ended $?"; } >"/home/$1.run" 2>&1 &
