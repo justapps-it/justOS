@@ -61,6 +61,14 @@ class WinrtRefs
             while (f[e] != 0) e++;
             return Encoding.UTF8.GetString(f, a, e - a);
         };
+        // The contract assemblies those types come from.
+        for (int o = strings + 1, e = o; o < f.Length && e - strings < (heaps & 1) * 1000000 + 200000; o = e + 1)
+        {
+            for (e = o; e < f.Length && f[e] != 0; e++) { }
+            string w = Encoding.UTF8.GetString(f, o, e - o);
+            if (w.StartsWith("Windows.") && w.EndsWith("Contract") || w.StartsWith("System.Runtime.") && w.EndsWith("WindowsRuntime"))
+                found["contract " + w] = Path.GetFileName(path);
+        }
         int scope = coded(2, new[] { 0, 0x1a, 0x23, 1 }), tdor = coded(2, new[] { 2, 1, 0x1b });
         int parent = coded(3, new[] { 2, 1, 0x1a, 6, 0x1b });
         var size = new int[11];
@@ -79,7 +87,7 @@ class WinrtRefs
         {
             int o = start[1] + r * size[1];
             string name = s_(o + scope), ns = s_(o + scope + str);
-            if (ns == "Windows" || ns.StartsWith("Windows."))
+            if (ns == "Windows" || ns.StartsWith("Windows.") || name == "WindowsRuntimeSystemExtensions")
             {
                 types[r + 1] = ns + "." + name;
                 found[ns + "." + name] = Path.GetFileName(path);
