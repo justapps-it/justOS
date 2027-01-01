@@ -189,6 +189,7 @@ function of every program.
 | FL Studio | opens in trial mode, but in some tries it freezes while loading |
 | Affinity | installs and its process runs, but no window appears (without a real GPU; not verified with one) |
 | ABB RobotStudio | does not install: its installer checks requirements with a Windows PowerShell script, a Microsoft component Wine does not have |
+| SketchUp 2025 | does not install: its installer stops with "Invalid handle" while preparing its packages (cause not found yet) |
 | Camtasia | installs, but its own startup check says "Unable to start" (cause not found yet) |
 | Acrobat Reader | installs and opens the PDF's window, then crashes |
 | Microsoft Visio | installs, opens its window and closes |
