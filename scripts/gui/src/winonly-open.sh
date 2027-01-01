@@ -16,21 +16,17 @@ if [ "$1" = say ]; then
         head -n "${line%%:*}" /home/affinity.run | grep -a "^$tid:" |
             grep -a -v 'unwind\|RtlVirtualUnwind\|: *r[a-z0-9]*=' | cut -c1-200 | tail -n 22
         echo af-crash
-        # The WinRT classes it asked for before the "no interface" exception.
-        l=$(grep -a -n -m1 'hresult_no_interface' /home/affinity.run | cut -d: -f1)
-        th=$(sed -n "${l:-1}p" /home/affinity.run | cut -d: -f1)
-        echo "line $l thread $th"
-        head -n "${l:-1}" /home/affinity.run | grep -a "^$th:" |
-            grep -a 'RoGetActivationFactory\|RoActivateInstance\|fixme:\|err:\|E_NOINTERFACE\|0x80004002\|not implemented\|QueryInterface' |
-            sed 's/^[0-9a-f]*://' | cut -c1-200 | tail -n 14
-        echo af-missing
-        grep -a 'not implemented\|E_NOINTERFACE\|RoGetActivationFactory.*fail\|Failed to find library\|class not registered' /home/affinity.run |
-            sed 's/^[0-9a-f]*://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 12
+        # The exceptions of the thread that asked to exit, and its last words.
+        th=$(grep -a -m1 'CorExitProcess' /home/affinity.run | cut -d: -f1)
+        head -n "${line%%:*}" /home/affinity.run | grep -a "^$th:" |
+            grep -a 'dispatch_exception code=\|\.?A[VU]\|Unhandled\|:err:\|:fixme:' |
+            grep -a -v '406d1388\|4001000[6a]\|waylanddrv' | sed 's/^[0-9a-f]*://' | cut -c1-200 | uniq | tail -n 16
+        echo af-types
+        grep -a -o '\.?A[VU][A-Za-z0-9_@?$]*' /home/affinity.run | awk '!seen[$0]++' | head -n 8
         echo af-logs
-        d=/home/.wine/drive_c/users/root/AppData/Roaming/Affinity/Affinity/3.0
-        for f in Log.txt cs.log; do
-            echo "== $f"
-            tr -d '\000\r' < $d/$f | tail -n 8 | cut -c1-200
+        find /home/.wine/drive_c/users/root/.affinity /home/.wine/drive_c/users/root/AppData/Roaming/Affinity -type f \( -iname '*log*' -o -iname '*.dmp' \) | head -n 6
+        for f in $(find /home/.wine/drive_c/users/root/.affinity /home/.wine/drive_c/users/root/AppData -type f -iname 'Log.txt' -ipath '*affinity*'); do
+            tr -d '\000\r' < "$f" | grep -a -i 'error\|exception\|fail\|warn' | tail -n 8 | cut -c1-200
         done
     fi
     if [ "$2" = fl ]; then
