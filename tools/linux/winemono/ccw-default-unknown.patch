@@ -1,0 +1,84 @@
+A class whose default interface is IUnknown-only reaches COM as VT_UNKNOWN.
+
+.NET gives a ClassInterface (None) class whose first interface is
+InterfaceIsIUnknown no IDispatch, so an object returned as a VARIANT is
+VT_UNKNOWN. Mono gave VT_DISPATCH, which InstallShield's managed helper
+rejects ("Could not interpret instance of ...CustomActionHelper"): ABB
+RobotStudio's installer stopped at its requirements check.
+
+--- a/mono/mono/metadata/cominterop.c	2027-01-01 04:36:19.812787620 +0000
++++ b/mono/mono/metadata/cominterop.c	2027-01-01 04:36:19.826327720 +0000
+@@ -2006,6 +2006,63 @@
+ 	return TRUE;
+ }
+ 
++/* The ClassInterface of a class, which its assembly may set for all of them:
++ * None is 0, AutoDispatch (the default) 1, AutoDual 2. */
++static int
++cominterop_class_interface_type (MonoClass *klass)
++{
++	ERROR_DECL (error);
++	MonoClass *attr_class = mono_class_try_load_from_name (mono_defaults.corlib, "System.Runtime.InteropServices", "ClassInterfaceAttribute");
++	MonoClassField *field = attr_class ? mono_class_get_field_from_name_full (attr_class, "_val", NULL) : NULL;
++	int value = 1, from_assembly;
++
++	if (!field)
++		return value;
++	for (from_assembly = 0; from_assembly < 2; from_assembly++) {
++		MonoCustomAttrInfo *cinfo = from_assembly ?
++			mono_custom_attrs_from_assembly_checked (m_class_get_image (klass)->assembly, FALSE, error) :
++			mono_custom_attrs_from_class_checked (klass, error);
++		MonoObject *attr = NULL;
++
++		mono_error_cleanup (error);
++		error_init_reuse (error);
++		if (!cinfo)
++			continue;
++		attr = mono_custom_attrs_get_attr_checked (cinfo, attr_class, error);
++		mono_error_cleanup (error);
++		error_init_reuse (error);
++		if (attr)
++			mono_field_get_value_internal (attr, field, &value);
++		if (!cinfo->cached)
++			mono_custom_attrs_free (cinfo);
++		if (attr)
++			break;
++	}
++	return value;
++}
++
++/* .NET hands a COM caller a VT_UNKNOWN for an object whose default interface
++ * derives from IUnknown only: a ClassInterface (None) class whose first
++ * interface is InterfaceIsIUnknown has no IDispatch to give. */
++static gboolean
++cominterop_default_interface_is_unknown (MonoClass *klass)
++{
++	MonoClass *iter;
++
++	if (cominterop_class_interface_type (klass) != 0)
++		return FALSE;
++	for (iter = klass; iter && iter != mono_defaults.object_class; iter = m_class_get_parent (iter)) {
++		void *pos = NULL;
++		MonoClass *ic;
++
++		while ((ic = mono_class_get_interfaces (iter, &pos))) {
++			if (cominterop_com_visible (ic))
++				return cominterop_get_com_slot_begin (ic) == 3;
++		}
++	}
++	return FALSE;
++}
++
+ void*
+ ves_icall_System_Runtime_InteropServices_Marshal_GetIUnknownForObjectInternal (MonoObjectHandle object, MonoError *error)
+ {
+@@ -2037,7 +2094,8 @@
+ 		MonoComObjectHandle com_object = MONO_HANDLE_NEW_GET (MonoComObject, com_interop_proxy, com_object);
+ 		return cominterop_get_interface_checked (com_object, mono_class_get_idispatch_class (), error);
+ 	}
+-	else if (!cominterop_can_support_dispatch (mono_handle_class (object)) ) {
++	else if (!cominterop_can_support_dispatch (mono_handle_class (object)) ||
++		 cominterop_default_interface_is_unknown (mono_handle_class (object))) {
+ 		cominterop_set_hr_error (error, MONO_E_NOINTERFACE);
+ 		return NULL;
+ 	}

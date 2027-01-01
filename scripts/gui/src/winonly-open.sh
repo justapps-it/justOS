@@ -21,12 +21,14 @@ if [ "$1" = say ]; then
         head -n "${line%%:*}" /home/affinity.run | grep -a "^$th:" |
             grep -a 'dispatch_exception code=\|\.?A[VU]\|Unhandled\|:err:\|:fixme:' |
             grep -a -v '406d1388\|4001000[6a]\|waylanddrv' | sed 's/^[0-9a-f]*://' | cut -c1-200 | uniq | tail -n 16
-        echo af-types
-        grep -a -o '\.?A[VU][A-Za-z0-9_@?$]*' /home/affinity.run | awk '!seen[$0]++' | head -n 8
+        echo af-faults
+        grep -a 'dispatch_exception code=' /home/affinity.run | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
+            sed 's/^[0-9a-f]*:trace:seh://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 8
         echo af-logs
-        find /home/.wine/drive_c/users/root/.affinity /home/.wine/drive_c/users/root/AppData/Roaming/Affinity -type f \( -iname '*log*' -o -iname '*.dmp' \) | head -n 6
-        for f in $(find /home/.wine/drive_c/users/root/.affinity /home/.wine/drive_c/users/root/AppData -type f -iname 'Log.txt' -ipath '*affinity*'); do
-            tr -d '\000\r' < "$f" | grep -a -i 'error\|exception\|fail\|warn' | tail -n 8 | cut -c1-200
+        d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
+        for f in Log.txt cs.log; do
+            echo "== $f"
+            tr -d '\000\r' < $d/$f | grep -a -v '^[[:space:]]' | tail -n 10 | cut -c1-200
         done
     fi
     if [ "$2" = fl ]; then
