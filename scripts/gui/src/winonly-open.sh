@@ -21,10 +21,13 @@ if [ "$1" = say ]; then
         grep -a 'dispatch_exception code=' /home/affinity.run | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
             sed 's/^[0-9a-f]*:trace:seh://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 8
         # What the program's own start did last, and who left.
-        # What happened to its windows: shown, hidden, made see-through.
-        echo af-win
-        grep -a 'trace:win:show_window\|SetLayeredWindowAttributes\|UpdateLayeredWindow\|trace:win:NtUserDestroyWindow\|xdg_toplevel\|wayland_surface_destroy\|wayland_win_data_destroy\|NtUserSetWindowRgn' /home/affinity.run |
-            sed 's/^[0-9a-f]*:trace:[a-z]*://' | uniq | tail -n 40 | cut -c1-170
+        echo af-quit
+        grep -a ':Call .*\(exit\|abort\|terminate\|ExitProcess\|TerminateProcess\)' /home/affinity.run | head -n 12 | cut -c1-160
+        grep -a -o 'Loaded L.* at [0-9A-F]*' /home/affinity.run | awk '{ print $NF, $2 }' | sort > /home/mods.txt
+        for r in $(grep -a ':Call .*\(exit\|abort\|terminate\|ExitProcess\)' /home/affinity.run | head -n 12 | sed -n 's/.* ret=//p'); do
+            r=$(printf '%016X' 0x$r)
+            echo "$r in $(awk -v r="$r" '$1 "" <= r { m = $0 } END { print m }' /home/mods.txt | cut -c1-140)"
+        done
         echo af-logs
         d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
         for f in Log.txt cs.log; do
@@ -46,12 +49,15 @@ fl) exe=$(find '/home/.wine/drive_c/Program Files/Image-Line' -name FL64.exe | h
 affinity) exe=$(find '/home/.wine/drive_c/Program Files/WindowsApps' -name Affinity.exe | head -n 1) ;;
 esac
 echo "$1 is $exe"
+# Only the calls that end a process, to see who makes one quit.
+[ "$1" = affinity ] && ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayInclude /f \
+    /d 'ucrtbase.exit;ucrtbase._exit;ucrtbase.abort;ucrtbase.terminate;msvcrt.exit;msvcrt._exit;kernel32.ExitProcess;kernel32.TerminateProcess;mscoree.CorExitProcess' >/dev/null 2>&1
 ./wineserver -k
 sleep 3
 export WINEDEBUG=err+all,fixme+all,warn+combase
 [ "$1" = fl ] && export WINEDEBUG=err+all,fixme+all,+loaddll,+module
 if [ "$1" = affinity ]; then
-    export WINEDEBUG=err+all,fixme+all,+win,+msgbox,+mscoree,+waylanddrv
+    export WINEDEBUG=err+all,fixme+all,+msgbox,+mscoree,+loaddll,+relay,+seh
     export WINE_MONO_TRACE=E:all
 fi
 { ./wine64 "$exe"; echo "ended $?"; } >"/home/$1.run" 2>&1 &
