@@ -188,9 +188,9 @@ function of every program.
 | TreeSize Free | opens and scans a folder it is given, but the bar at its top is missing (Wine does not draw the Windows Ribbon), so there is no menu to choose a folder |
 | Paint.NET's installer | says its files are damaged; the portable Paint.NET works |
 | FL Studio | opens in trial mode, but in some tries it freezes while loading |
-| Affinity | installs and its process runs, but no window appears |
-| ABB RobotStudio | does not install (its .NET requirements check crashes in Wine Mono) |
-| Camtasia | installs, but says "Unable to start" (a certificate Wine Mono cannot import) |
+| Affinity | installs and its process runs, but no window appears (without a real GPU; not verified with one) |
+| ABB RobotStudio | does not install: its installer checks requirements with a Windows PowerShell script, a Microsoft component Wine does not have |
+| Camtasia | installs, but its own startup check says "Unable to start" (cause not found yet) |
 | Acrobat Reader | installs and opens the PDF's window, then crashes |
 | Microsoft Visio | installs, opens its window and closes |
 | Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
