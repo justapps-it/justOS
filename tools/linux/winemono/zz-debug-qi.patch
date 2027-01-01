@@ -6,10 +6,10 @@ Temporary: which interfaces native code asks a managed object for.
  	if (!mono_domain_get ())
  		mono_thread_attach_external_native_thread (mono_get_root_domain (), FALSE);
  
-+	fprintf (stderr, "ccw-qi %s {%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}\n", m_class_get_name (klass),
++	printf ("ccw-qi %s {%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}\n", m_class_get_name (klass),
 +		 *(const unsigned int *)riid, *(const unsigned short *)(riid + 4), *(const unsigned short *)(riid + 6),
 +		 riid[8], riid[9], riid[10], riid[11], riid[12], riid[13], riid[14], riid[15]);
-+	fflush (stderr);
++	fflush (stdout);
 +
  	/* handle IUnknown special */
  	if (cominterop_class_guid_equal (riid, mono_class_get_iunknown_class ())) {
