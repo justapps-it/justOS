@@ -32,7 +32,8 @@ why)
     grep -a -m4 'c0000005\|Unhandled\|page fault\|Native stacktrace\|NULL reference' /home/rsw.log | cut -c1-200
     echo rs-object:
     # What happens to the object CreateInstance gives back.
-    grep -a '^ccw-qi' /home/rsw.log | uniq | tail -n 12
+    echo "qi-lines $(grep -a -c 'ccw-qi' /home/rsw.log)"
+    grep -a -o 'ccw-qi [^[]*}' /home/rsw.log | uniq | tail -n 12
     grep -a 'Could not interpret' /home/rsmsi.log /home/rsw.log | tr -d '\000' | cut -c1-200 | head -n 2
     sed -n '/native-to-managed.*_Assembly:CreateInstance/,+200p' /home/rsw.log |
         grep -a 'ENTER:\|LEAVE:\|EXCEPTION' | sed 's/^\[[^]]*\] *//' |
