@@ -1,0 +1,31 @@
+Temporary: how the returned class is declared.
+
+--- a/mono/mono/metadata/cominterop.c	2027-01-01 05:59:09.334083373 +0000
++++ b/mono/mono/metadata/cominterop.c	2027-01-01 05:59:09.347435998 +0000
+@@ -2094,6 +2094,26 @@
+ 		MonoComObjectHandle com_object = MONO_HANDLE_NEW_GET (MonoComObject, com_interop_proxy, com_object);
+ 		return cominterop_get_interface_checked (com_object, mono_class_get_idispatch_class (), error);
+ 	}
++	{
++		MonoClass *k = mono_handle_class (object), *ic;
++		if (strstr (m_class_get_name (k), "CustomAction")) {
++			void *pos = NULL;
++			printf ("ccw-class %s.%s public=%d visible=%d classitf=%d parent=%s\n", m_class_get_name_space (k), m_class_get_name (k),
++				 (int)cominterop_can_support_dispatch (k), (int)cominterop_com_visible (k), cominterop_class_interface_type (k),
++				 m_class_get_name (m_class_get_parent (k)));
++			while ((ic = mono_class_get_interfaces (k, &pos)))
++				printf ("ccw-itf %s visible=%d slot=%d methods=%d\n", m_class_get_name (ic), (int)cominterop_com_visible (ic),
++					 cominterop_get_com_slot_begin (ic), (int)mono_class_get_method_count (ic));
++			fflush (stdout);
++		}
++	}
++	if (MONO_HANDLE_IS_NULL (object))
++		return NULL;
++	else if (cominterop_object_is_rcw_handle (object, &real_proxy)) {
++		MonoComInteropProxyHandle com_interop_proxy = MONO_HANDLE_CAST (MonoComInteropProxy, real_proxy);
++		MonoComObjectHandle com_object = MONO_HANDLE_NEW_GET (MonoComObject, com_interop_proxy, com_object);
++		return cominterop_get_interface_checked (com_object, mono_class_get_idispatch_class (), error);
++	}
+ 	else if (!cominterop_can_support_dispatch (mono_handle_class (object)) ||
+ 		 cominterop_default_interface_is_unknown (mono_handle_class (object))) {
+ 		cominterop_set_hr_error (error, MONO_E_NOINTERFACE);
