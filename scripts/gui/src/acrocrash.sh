@@ -24,8 +24,16 @@ head -n "$line" $log | grep -a 'trace:loaddll:.*Loaded L' |
     awk -v a="$addr" '{ b = $1; while (length(b) < 16) b = "0" b; while (length(a) < 16) a = "0" a; if (b <= a && b > best) { best = b; s = $0 } } END { print s }'
 echo calls:
 # Annots.api's calls on that thread just before.
-head -n "$line" $log | grep -a "^$th:\(Call\|Ret \)" | grep -a -c . 
 head -n "$line" $log | grep -a "^$th:\(Call\|Ret \)" |
-    grep -a -v 'CriticalSection\|SRWLock\|Interlocked\|Fls\|Tls\|LastError' |
-    sed 's/^[0-9a-f]*://;s/ ret=[0-9a-f]*$//' | tail -n 46 | cut -c1-190
+    grep -a -v 'CriticalSection\|SRWLock\|Interlocked\|Fls\|Tls\|LastError\|Heap\|free\|alloc\|memcpy\|memset\|memmove\|memcmp\|strlen\|wcslen\|_lock\|Pointer' |
+    sed 's/^[0-9a-f]*://;s/ ret=[0-9a-f]*$//' > /home/acro.calls
+tail -n 30 /home/acro.calls | cut -c1-190
+# What it asked for and did not get, each function once, the last ones.
+echo nothing:
+grep -a '^Ret .*retval=00000000$' /home/acro.calls | awk '{ a[$0] = NR } END { for (k in a) print a[k] " " k }' |
+    sort -n | tail -n 24 | cut -c1-150
+echo functions:
+grep -a '^Call ' /home/acro.calls | sed 's/^Call //;s/(.*//' | tail -n 3000 | awk '{ a[$0] = NR } END { for (k in a) print a[k] " " k }' |
+    sort -n | cut -d' ' -f2 | tail -n 40 | tr '\n' ' '
+echo
 echo a-'end'
