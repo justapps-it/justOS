@@ -1,5 +1,6 @@
 # Camtasia, installed and opened. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
+# download camwhy.sh repo:scripts/gui/src/camwhy.sh
 # download camtasiasetup winget:TechSmith.Camtasia
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -10,7 +11,7 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-# What it reads as a certificate, before the import that fails.
+# What happens between its signature checks and "Unable to start".
 serial export SWEEP_DEBUG=+msgbox
 serial export WINE_MONO_TRACE=N:System.Security.Cryptography.X509Certificates,E:all
 serial ./sh /home/sweep.sh camtasia camtasiasetup /quiet /norestart
@@ -19,7 +20,7 @@ wait 120
 shot camtasia1_full
 wait 120
 shot camtasia2_full
-serial ./sh -c "grep -a 'ENTER:.*X509Certificate2*:\(.ctor\|CreateFromSignedFile\|CreateFromCertFile\|Import\)' /home/camtasia.log | sed 's/^[^]]*\] *//' | cut -c1-260 | head -n 14"
+serial ./sh /home/camwhy.sh
 wait 20
 serial cd sys:/usr/lib/wine
 serial shutdown
