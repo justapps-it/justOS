@@ -1,0 +1,17 @@
+# Which handle SketchUp's installer is refused (src/handles.sh). size=80G.
+# download h.sh repo:scripts/gui/src/handles.sh
+# download su.exe winget:Trimble.SketchUp.2025
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/h.sh su.exe /silent
+until 1800 h-end
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
