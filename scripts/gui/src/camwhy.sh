@@ -21,5 +21,6 @@ sed -n "${a:-1},${l:-1}p" $log | grep -a 'EXCEPTION handling\|ENTER:\|LEAVE:' |
     sed 's/^\[[^]]*\] *//;s/)(.*/)/' | uniq | tail -n 24 | cut -c1-210
 echo faults:
 th=$(grep -a -m1 'trace:msgbox' $log | cut -d: -f1)
-grep -a "^$th:" $log | grep -a 'err:\|fixme:\|status=c0000135\|status=c000007' | sed 's/^[0-9a-f]*://' | cut -c1-200 | uniq | tail -n 10
+grep -a "^$th:" $log | grep -a 'dispatch_exception code=\|\.?A[VU]\|err:' | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
+    sed 's/^[0-9a-f]*://' | cut -c1-220 | uniq | tail -n 10
 echo cam-'end'
