@@ -8,8 +8,9 @@ if [ "$1" = say ]; then
         grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | head -n 16
     if [ "$2" = affinity ]; then
         grep -a 'EXCEPTION handling\|trace:msgbox' /home/affinity.run | sed 's/^\[[0-9a-f:]*\] //' | cut -c1-220 | sort | uniq -c | sort -rn | head -n 12
-        echo af-libs
-        grep -a 'loaddll.*: native' /home/affinity.run | sed 's/.*Loaded //' | grep -a -i -v 'windowsapps.*system\.\|microsoft\.' | cut -c1-160 | tail -n 14
+        echo af-last
+        grep -a 'EXCEPTION handling\|Unhandled\|^  at \|XamlParse\|err:eventlog' /home/affinity.run | grep -a -v 'Pkcs12\|private key' |
+            sed 's/^\[[0-9a-f:]*\] //' | cut -c1-200 | awk '!seen[$0]++' | tail -n 14
     fi
     if [ "$2" = fl ]; then
         # the thread the others wait for: its last libraries and DllMain calls
