@@ -21,13 +21,19 @@ if [ "$1" = say ]; then
         grep -a 'dispatch_exception code=' /home/affinity.run | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
             sed 's/^[0-9a-f]*:trace:seh://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 8
         # What the program's own start did last, and who left.
+        # What the thread that ends it with a failure did and wrote before.
         echo af-quit
-        grep -a ':Call .*\(exit\|abort\|terminate\|ExitProcess\|TerminateProcess\)' /home/affinity.run | head -n 12 | cut -c1-160
-        grep -a -o 'Loaded L.* at [0-9A-F]*' /home/affinity.run | awk '{ print $NF, $2 }' | sort > /home/mods.txt
-        for r in $(grep -a ':Call .*\(exit\|abort\|terminate\|ExitProcess\)' /home/affinity.run | head -n 12 | sed -n 's/.* ret=//p'); do
-            r=$(printf '%016X' 0x$r)
-            echo "$r in $(awk -v r="$r" '$1 "" <= r { m = $0 } END { print m }' /home/mods.txt | cut -c1-140)"
-        done
+        line=$(grep -a -n -m1 ':Call msvcrt.exit(00000001)' /home/affinity.run | cut -d: -f1)
+        th=$(sed -n "${line}p" /home/affinity.run | cut -d: -f1)
+        echo "thread $th"
+        head -n "${line:-0}" /home/affinity.run > /home/quit.txt
+        echo -- wrote:
+        grep -a "^$th:Call msvcrt\.\(f\|v\|__\)\|^$th:Call KERNEL32.Write" /home/quit.txt | tail -n 8 | cut -c1-260
+        echo -- threw:
+        grep -a "$th:\] EXCEPTION\|$th:\] \[ERROR\|Unhandled\|^$th:trace:seh:dispatch_exception code" /home/quit.txt |
+            sed 's/^\[[^]]*\] *//' | uniq | tail -n 14 | cut -c1-230
+        echo -- last:
+        grep -a "$th:\]\|^$th:trace" /home/quit.txt | grep -a -v 'loaddll\|assembly' | tail -n 14 | cut -c1-230
         echo af-logs
         d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
         for f in Log.txt cs.log; do
@@ -51,7 +57,7 @@ esac
 echo "$1 is $exe"
 # Only the calls that end a process, to see who makes one quit.
 [ "$1" = affinity ] && ./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayInclude /f \
-    /d 'ucrtbase.exit;ucrtbase._exit;ucrtbase.abort;ucrtbase.terminate;msvcrt.exit;msvcrt._exit;kernel32.ExitProcess;kernel32.TerminateProcess;mscoree.CorExitProcess' >/dev/null 2>&1
+    /d 'ucrtbase.exit;ucrtbase._exit;ucrtbase.abort;ucrtbase.terminate;msvcrt.exit;msvcrt._exit;kernel32.ExitProcess;kernel32.TerminateProcess;mscoree.CorExitProcess;msvcrt.fputs;msvcrt.fwrite;msvcrt.fprintf;msvcrt.vfprintf;msvcrt.__stdio_common_vfprintf;kernel32.WriteFile;kernel32.WriteConsoleW' >/dev/null 2>&1
 ./wineserver -k
 sleep 3
 export WINEDEBUG=err+all,fixme+all,warn+combase
