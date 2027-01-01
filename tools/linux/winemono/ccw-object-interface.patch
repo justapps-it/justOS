@@ -1,0 +1,87 @@
+QueryInterface for _Object on a managed object.
+
+.NET gives a COM caller the _Object interface (IDispatch, ToString, Equals,
+GetHashCode, GetType) of every object; native hosts ask for it and reach the
+class through GetType. Mono answered E_NOINTERFACE, and InstallShield's
+managed helper failed ("Could not interpret instance of
+InstallShield.ClrHelper.CustomActionHelper"): ABB RobotStudio's installer
+stopped at its requirements check.
+
+--- a/mono/mono/metadata/cominterop.c	2027-01-01 06:55:24.004641184 +0000
++++ b/mono/mono/metadata/cominterop.c	2027-01-01 06:55:24.028328449 +0000
+@@ -2857,8 +2857,15 @@
+ 			mono_custom_attrs_free (cinfo);
+ 	}
+ 
+-	iface = cominterop_get_default_iface(itf);
+-	if (iface == mono_class_get_iunknown_class ()) {
++	/* _Object, asked for by its IID: IDispatch and then these four. */
++	gboolean const object_itf = itf == mono_defaults.object_class;
++
++	iface = object_itf ? itf : cominterop_get_default_iface(itf);
++	if (object_itf) {
++		start_slot = 7;
++		method_count = 4;
++	}
++	else if (iface == mono_class_get_iunknown_class ()) {
+ 		start_slot = 3;
+ 	}
+ 	else if (iface == mono_class_get_idispatch_class ()) {
+@@ -2878,7 +2885,7 @@
+ 	if (!ccw_entry) {
+ 		vtable_size = method_count;
+ 
+-		if (start_slot >= 7) {
++		if (start_slot >= 7 && !object_itf) {
+ 			gboolean is_dispatch_iface = FALSE;
+ 			if (iface == mono_class_get_idispatch_class ()) {
+ 				iface = (itf == mono_class_get_idispatch_class ()) ? klass : itf;
+@@ -2941,7 +2948,23 @@
+ 			vtable [6] = (gpointer)cominterop_ccw_invoke;
+ 		}
+ 
+-		if (mono_class_is_interface (iface)) {
++		if (object_itf) {
++			static const char *const names [] = { "ToString", "Equals", "GetHashCode", "GetType" };
++			static const int params [] = { 0, 1, 0, 0 };
++
++			mono_class_setup_vtable (klass);
++			for (i = 0; i < 4; i++) {
++				MonoMethod *method = mono_class_get_method_from_name_checked (mono_defaults.object_class, names [i], params [i], METHOD_ATTRIBUTE_PUBLIC, error);
++				g_assert (is_ok (error) && method);
++				/* the class's own override of a virtual one */
++				if (method->flags & METHOD_ATTRIBUTE_VIRTUAL)
++					method = m_class_get_vtable (klass) [method->slot];
++				methods [i].method = method;
++				methods [i].dispid = 0;
++			}
++			depth = 1;
++		}
++		else if (mono_class_is_interface (iface)) {
+ 			if (method_count) {
+ 				if (!m_class_get_methods (iface))
+ 					mono_class_setup_methods (iface);
+@@ -3474,6 +3497,23 @@
+ 	if (!mono_domain_get ())
+ 		mono_thread_attach_external_native_thread (mono_get_root_domain (), FALSE);
+ 
++	/* handle _Object, which .NET gives for every object and which has no
++	 * managed declaration here */
++	{
++		static const guint8 iid_object [16] = { 0x7f, 0x4f, 0x07, 0x65, 0xc0, 0x63, 0x4e, 0x30,
++							0xaf, 0x0a, 0xd5, 0x17, 0x41, 0xcb, 0x4a, 0x8d };
++
++		if (!memcmp (riid, iid_object, sizeof (iid_object)) && cominterop_can_support_dispatch (klass)) {
++			*ppv = cominterop_get_ccw_checked (object, mono_defaults.object_class, error);
++			if (!is_ok (error)) {
++				mono_error_cleanup (error);
++				return MONO_E_NOINTERFACE;
++			}
++			cominterop_ccw_addref_impl ((MonoCCWInterface *)*ppv);
++			return MONO_S_OK;
++		}
++	}
++
+ 	/* handle IUnknown special */
+ 	if (cominterop_class_guid_equal (riid, mono_class_get_iunknown_class ())) {
+ 		*ppv = cominterop_get_ccw_checked (object, mono_class_get_iunknown_class (), error);

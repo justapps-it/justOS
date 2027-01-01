@@ -19,22 +19,6 @@ open)
     echo "rs-exe $exe"
     WINEDEBUG=err+all,fixme-all,warn+combase,+msgbox ./wine64 start /unix "$exe" > /home/rs.log 2>&1 &
     ;;
-why)
-    # The requirements check alone, with the installer's own log.
-    ./wineserver -k
-    sleep 3
-    msi=$(find /home/rs -name 'ABB RobotStudio*.msi' | head -n 1)
-    echo "rs-msi $msi"
-    WINEDEBUG=err+all,fixme-all,+msgbox,+msi WINE_MONO_TRACE=N:System.Runtime.InteropServices,T:System.Variant,E:all timeout 1500 \
-        ./wine64 msiexec /i "$(./winepath -w "$msi")" /qn /norestart /l*v 'Z:\home\rsmsi.log' > /home/rsw.log 2>&1
-    echo "rs-msiexec $?"
-    echo rs-crash:
-    grep -a -m4 'c0000005\|Unhandled\|page fault\|Native stacktrace\|NULL reference' /home/rsw.log | cut -c1-200
-    grep -a 'Could not interpret' /home/rsmsi.log | tr -d '\000' | head -n 1 | cut -c1-200
-    uniq /home/ccw.log | grep -a -A8 'CustomActionHelper' | head -n 16
-    grep -a -A3 'ENTER:.*Marshal:StructureToPtr<System.Variant>' /home/rsw.log | grep -a -m1 -o '(\[0[0-9a-f],00[^]]*\]'
-    echo "rs-why-'end'" | tr -d "'"
-    ;;
 say)
     # What InstallShield said in its own log.
     tr -d '\000\r' < /home/rsmsi.log | grep -a -A8 'InstallShield: .*CLR\|Action start .*CaCheckRequirements' | cut -c1-200 | head -n 24
