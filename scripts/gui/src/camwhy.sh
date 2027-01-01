@@ -13,7 +13,13 @@ l=$(grep -a -n -m1 'ENTER:.*StartupExceptionHandler:\(BuildGeneral\|ShowError\|H
 echo "handler at line $l of $(wc -l < $log)"
 head -n "${l:-1}" $log | grep -a 'EXCEPTION handling' | grep -a -v 'Pkcs12\|private key\|read certificate\|resources' |
     sed 's/^.*EXCEPTION handling: //' | cut -c1-230 | uniq | tail -n 5
-echo before:
-head -n "${l:-1}" $log | grep -a 'ENTER:' | grep -a -v 'DictionaryWithDefault\|Strings' |
-    sed 's/^\[[^]]*\] *//;s/)(.*/)/;s/^ENTER:c //' | uniq | tail -n 12 | cut -c1-200
+# Inside CreateNativeInterop, which is what fails.
+echo inside:
+a=$(grep -a -n -m1 'ENTER:.*AppInitializer:CreateNativeInterop' $log | cut -d: -f1)
+sed -n "${a:-1},${l:-1}p" $log | grep -a 'EXCEPTION handling\|ENTER:\|LEAVE:' |
+    grep -a -v 'Pkcs12\|private key\|read certificate\|StartupExceptionHandler\|Dictionary\|Strings\|EqualityComparer\|System\.Collections' |
+    sed 's/^\[[^]]*\] *//;s/)(.*/)/' | uniq | tail -n 24 | cut -c1-210
+echo faults:
+th=$(grep -a -m1 'trace:msgbox' $log | cut -d: -f1)
+grep -a "^$th:" $log | grep -a 'err:\|fixme:\|status=c0000135\|status=c000007' | sed 's/^[0-9a-f]*://' | cut -c1-200 | uniq | tail -n 10
 echo cam-'end'
