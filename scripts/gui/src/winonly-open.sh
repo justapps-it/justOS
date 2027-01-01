@@ -27,13 +27,15 @@ if [ "$1" = say ]; then
         th=$(sed -n "${line}p" /home/affinity.run | cut -d: -f1)
         echo "thread $th"
         head -n "${line:-0}" /home/affinity.run > /home/quit.txt
-        echo -- wrote:
-        grep -a "^$th:Call msvcrt\.\(f\|v\|__\)\|^$th:Call KERNEL32.Write" /home/quit.txt | tail -n 8 | cut -c1-260
-        echo -- threw:
-        grep -a "$th:\] EXCEPTION\|$th:\] \[ERROR\|Unhandled\|^$th:trace:seh:dispatch_exception code" /home/quit.txt |
-            sed 's/^\[[^]]*\] *//' | uniq | tail -n 14 | cut -c1-230
-        echo -- last:
-        grep -a "$th:\]\|^$th:trace" /home/quit.txt | grep -a -v 'loaddll\|assembly' | tail -n 14 | cut -c1-230
+        echo -- threw, any thread:
+        grep -a 'EXCEPTION handling\|Unhandled' /home/quit.txt | grep -a -v 'Pkcs12\|private key' |
+            sed 's/^\[[^]]*\] *//' | uniq | tail -n 6 | cut -c1-260
+        echo -- reports:
+        d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
+        find $d -newer /home/open.sh -type f | grep -a -i 'crash\|report\|log' | head -n 8
+        for f in $(find $d/CrashReports -newer /home/open.sh -type f | head -n 12); do
+            grep -a -o '"\(message\|classifiers\|error.message\|stack\)"[^]}]\{0,300\}\|[A-Za-z.]*Exception[:"][^"\\]\{0,200\}' $f | head -n 6
+        done | awk '!s[$0]++' | head -n 14 | cut -c1-300
         echo af-logs
         d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
         for f in Log.txt cs.log; do
