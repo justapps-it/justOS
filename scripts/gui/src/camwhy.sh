@@ -25,4 +25,15 @@ a=$(grep -a -n -m1 'ENTER:.*AppInitializer:CreateNativeInterop' $log | cut -d: -
 sed -n "${a:-1},${l:-1}p" $log | grep -a 'EXCEPTION handling\|ENTER:\|LEAVE:' |
     grep -a -v 'Pkcs12\|private key\|read certificate\|StartupExceptionHandler\|Dictionary\|Strings\|EqualityComparer\|System\.Collections' |
     sed 's/^\[[^]]*\] *//;s/)(.*/)/' | uniq | tail -n 24 | cut -c1-210
+# The text the startup checker's library holds about what it checks.
+echo strings:
+d='/home/.wine/drive_c/Program Files/TechSmith/Camtasia'
+f=$(grep -a -l 'NativeStartupChecker' "$d"/*.dll | head -n 4)
+echo "$f" | sed 's|.*/||' | tr '\n' ' '
+echo
+grep -a -l 'NativeStartupChecker' "$d"/*.dll | while read -r x; do
+    tr -d '\000' < "$x" | tr -c '[:print:]' '\n' |
+        grep -a -i 'startupcheck\|StartupChecker\|DirectX\|feature level\|Media Foundation\|Media Feature\|not supported\|minimum requirement\|graphics card\|does not meet' |
+        cut -c1-150
+done | awk '!seen[$0]++' | head -n 30
 echo cam-'end'
