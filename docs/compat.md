@@ -1110,7 +1110,7 @@ nella barra) torna sul desktop.
 | RobotStudio | non si installa: il controllo dei requisiti è uno script PowerShell di Windows (l'assistente di InstallShield legge `PowerShellVersion` dal registro e si appoggia a `System.Management.Automation`), un componente di Microsoft che Wine non ha. I due errori di Wine Mono che venivano prima sono corretti (`ccw-assembly-slots.patch`, `ccw-object-interface.patch`) |
 | Affinity | il pacchetto msix si installa e il processo parte, ma la finestra non compare. Senza GPU esce da sé dopo aver scritto «Supports D3D12 Feature Level 12.0: No»; con quella virtuale resta fermo senza finestra. Se con una scheda video vera parta non è verificato. Il primo blocco (`IApplicationData3`) è corretto |
 | TreeSize Free | si apre e analizza la cartella che gli si passa; non ha la barra in alto (il Ribbon di Windows, che Wine non disegna), quindi manca il menu per sceglierla (`scripts/gui/treesize.steps`) |
-| Paint.NET (programma d'installazione) | dice che i suoi file sono danneggiati; la versione portatile funziona |
+| Paint.NET (programma d'installazione) | si installa e si apre su un'immagine nuova (`scripts/gui/sweep-paintnetsetup.steps`). Prima diceva che i suoi file erano danneggiati: confronta il certificato con la sua impronta SHA-256, che Wine non calcolava (`zzz-crypt32-sha256-hash-property.patch`) |
 | Word, PowerPoint, Excel, Access, Publisher, Outlook (Microsoft 365) | si aprono fino alla schermata di accesso, che chiede un abbonamento |
 
 Una finestra di un programma che si chiude male (KeePassXC) non resta più
