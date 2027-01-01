@@ -20,6 +20,9 @@ wait 120
 shot camtasia1_full
 wait 120
 shot camtasia2_full
+# OK on its message box: the program ends and its buffered trace is written.
+click 802 384
+wait 40
 serial ./sh /home/camwhy.sh
 wait 20
 serial cd sys:/usr/lib/wine

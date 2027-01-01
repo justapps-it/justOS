@@ -1,0 +1,111 @@
+zzz-applicationdata-publisher-folders
+
+Windows.Storage.ApplicationData gains IApplicationData3: the publisher's
+shared cache folder and SharedLocalFolder (none, as on Windows without the
+group policy). Affinity asks for it as it starts, got E_NOINTERFACE and
+threw winrt::hresult_no_interface: its window closed at once.
+
+diff --git a/dlls/windows.storage.applicationdata/applicationdata.c b/dlls/windows.storage.applicationdata/applicationdata.c
+index 0cef9d3..a655b62 100644
+--- a/dlls/windows.storage.applicationdata/applicationdata.c
++++ b/dlls/windows.storage.applicationdata/applicationdata.c
+@@ -122,6 +122,7 @@ struct application_data
+ {
+     IApplicationData IApplicationData_iface;
+     IApplicationData2 IApplicationData2_iface;
++    IApplicationData3 IApplicationData3_iface;
+     LONG ref;
+ };
+ 
+@@ -153,6 +154,13 @@ static HRESULT WINAPI application_data_QueryInterface( IApplicationData *iface,
+         return S_OK;
+     }
+ 
++    if (IsEqualGUID( iid, &IID_IApplicationData3 ))
++    {
++        *out = &impl->IApplicationData3_iface;
++        IInspectable_AddRef( *out );
++        return S_OK;
++    }
++
+     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
+     *out = NULL;
+     return E_NOINTERFACE;
+@@ -342,6 +350,69 @@ static const struct IApplicationData2Vtbl application_data2_vtbl =
+     application_data2_get_LocalCacheFolder,
+ };
+ 
++DEFINE_IINSPECTABLE( application_data3, IApplicationData3, struct application_data, IApplicationData_iface )
++
++/* %LOCALAPPDATA%\Publishers\<publisher id>\<name>, shared by the packages
++ * of one publisher */
++static HRESULT WINAPI application_data3_GetPublisherCacheFolder( IApplicationData3 *iface, HSTRING folder_name,
++                                                                 IStorageFolder **value )
++{
++    WCHAR path[MAX_PATH + PACKAGE_FAMILY_NAME_MAX_LENGTH + 32], family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
++    const WCHAR *name = WindowsGetStringRawBuffer( folder_name, NULL ), *publisher;
++    UINT32 len = ARRAY_SIZE(family);
++    DWORD size;
++    LONG ret;
++
++    TRACE( "iface %p, folder_name %s, value %p.\n", iface, debugstr_w(name), value );
++
++    *value = NULL;
++    if (!name[0] || wcspbrk( name, L"\\/:" ) || !wcscmp( name, L"." ) || !wcscmp( name, L".." )) return E_INVALIDARG;
++    size = GetEnvironmentVariableW( L"LOCALAPPDATA", path, MAX_PATH );
++    if (!size || size >= MAX_PATH) return E_FAIL;
++    if ((ret = GetCurrentPackageFamilyName( &len, family ))) return HRESULT_FROM_WIN32( ret );
++    if (!(publisher = wcsrchr( family, '_' ))) return E_FAIL;
++    if (size + wcslen( publisher ) + wcslen( name ) + 16 >= ARRAY_SIZE(path)) return E_INVALIDARG;
++
++    wcscat( path, L"\\Publishers" );
++    CreateDirectoryW( path, NULL );
++    wcscat( path, L"\\" );
++    wcscat( path, publisher + 1 );
++    CreateDirectoryW( path, NULL );
++    wcscat( path, L"\\" );
++    wcscat( path, name );
++    if (!CreateDirectoryW( path, NULL ) && GetLastError() != ERROR_ALREADY_EXISTS) return HRESULT_FROM_WIN32( GetLastError() );
++    return storage_folder_create( path, value );
++}
++
++static HRESULT WINAPI application_data3_ClearPublisherCacheFolderAsync( IApplicationData3 *iface, HSTRING folder_name,
++                                                                        IAsyncAction **operation )
++{
++    FIXME( "iface %p, folder_name %s, operation %p stub!\n", iface,
++           debugstr_w(WindowsGetStringRawBuffer( folder_name, NULL )), operation );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI application_data3_get_SharedLocalFolder( IApplicationData3 *iface, IStorageFolder **value )
++{
++    /* Windows has one only where a group policy allows sharing between users */
++    TRACE( "iface %p, value %p.\n", iface, value );
++    *value = NULL;
++    return S_OK;
++}
++
++static const struct IApplicationData3Vtbl application_data3_vtbl =
++{
++    application_data3_QueryInterface,
++    application_data3_AddRef,
++    application_data3_Release,
++    application_data3_GetIids,
++    application_data3_GetRuntimeClassName,
++    application_data3_GetTrustLevel,
++    application_data3_GetPublisherCacheFolder,
++    application_data3_ClearPublisherCacheFolderAsync,
++    application_data3_get_SharedLocalFolder,
++};
++
+ DEFINE_IINSPECTABLE( application_data_statics, IApplicationDataStatics, struct application_data_statics, IActivationFactory_iface )
+ 
+ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStatics *iface, IApplicationData **value )
+@@ -355,6 +426,7 @@ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStat
+ 
+     impl->IApplicationData_iface.lpVtbl = &application_data_vtbl;
+     impl->IApplicationData2_iface.lpVtbl = &application_data2_vtbl;
++    impl->IApplicationData3_iface.lpVtbl = &application_data3_vtbl;
+     impl->ref = 1;
+ 
+     *value = &impl->IApplicationData_iface;
