@@ -19,6 +19,22 @@ open)
     echo "rs-exe $exe"
     WINEDEBUG=err+all,fixme-all,warn+combase,+msgbox ./wine64 start /unix "$exe" > /home/rs.log 2>&1 &
     ;;
+probe)
+    # The registry paths InstallShield's managed helper names (its text sits
+    # in the .msi), and what Wine's registry has there.
+    msi=$(find /home/rs -name 'ABB RobotStudio*.msi' | head -n 1)
+    echo rs-names:
+    tr -d '\000' < "$msi" | tr -c '[:print:]' '\n' |
+        grep -a -i 'SOFTWARE\\Microsoft\\\(NET\|\.NET\|PowerShell\)\|PowerShellVersion\|PowerShellEngine\|NetFrameworkVersion\|System\.Management\.Automation' |
+        cut -c1-180 | awk '!seen[$0]++' | head -n 16
+    for k in 'NET Framework Setup\NDP\v4\Full' 'PowerShell\3\PowerShellEngine' 'PowerShell\1\PowerShellEngine'; do
+        for view in 32 64; do
+            echo "== $view $k"
+            ./wine64 reg query "HKLM\\Software\\Microsoft\\$k" /reg:$view 2>/dev/null | head -n 10
+        done
+    done
+    echo "rs-probe-'end'" | tr -d "'"
+    ;;
 say)
     # What InstallShield said in its own log.
     tr -d '\000\r' < /home/rsmsi.log | grep -a -A14 'InstallShield: Exception' | cut -c1-200 | head -n 16
