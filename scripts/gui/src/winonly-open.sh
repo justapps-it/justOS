@@ -20,6 +20,12 @@ if [ "$1" = say ]; then
         echo af-faults
         grep -a 'dispatch_exception code=' /home/affinity.run | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
             sed 's/^[0-9a-f]*:trace:seh://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 8
+        echo af-xaml
+        grep -a -A30 -m1 'EXCEPTION handling: System.NotSupportedException: Cannot convert the value in attribute' /home/affinity.run |
+            grep -a 'EXCEPTION\| at \|thread' | grep -a -v runtime-invoke | cut -c1-200 | head -n 22
+        echo af-last
+        grep -a 'EXCEPTION handling\|Unhandled' /home/affinity.run | grep -a -v 'Pkcs12\|private key' |
+            sed 's/^\[[^]]*\] *//' | uniq | tail -n 8 | cut -c1-230
         echo af-logs
         d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
         for f in Log.txt cs.log; do
