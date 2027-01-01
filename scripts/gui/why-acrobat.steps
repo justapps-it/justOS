@@ -32,8 +32,10 @@ serial ./wine64 reg add "HKLM\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureL
 wait 10
 serial ./wine64 cmd /c dir /s /b "C:\Program Files\Adobe\*.exe"
 wait 10
+serial cd sys:/usr/bin
 serial ./sh /home/a.sh
 until 500 a-end
 shot why_full
+serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
