@@ -5,7 +5,9 @@ cd /usr/lib/wine || exit 1
 exe='C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe'
 [ -f '/home/.wine/drive_c/Program Files/Adobe/Acrobat DC/Acrobat/Acrobat.exe' ] ||
     exe='C:\Program Files\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe'
-WINEDEBUG=err+all,fixme+all,+loaddll,+seh ./wine64 "$exe" 'Z:\home\paper.pdf' > /home/acro.log 2>&1 &
+# Only what Annots.api itself calls is traced by +relay.
+./wine64 reg add 'HKCU\Software\Wine\Debug' /v RelayFromInclude /d Annots.api /f
+WINEDEBUG=err+all,fixme+all,+loaddll,+seh,+relay ./wine64 "$exe" 'Z:\home\paper.pdf' > /home/acro.log 2>&1 &
 sleep 200
 log=/home/acro.log
 line=$(grep -a -n -m1 'dispatch_exception code=c0000005' $log | cut -d: -f1)
@@ -20,10 +22,10 @@ echo "module of $addr:"
 head -n "$line" $log | grep -a 'trace:loaddll:.*Loaded L' |
     sed -n 's/.*Loaded L"\(.*\)" at \([0-9A-F]*\): \([a-z]*\)/\2 \3 \1/p' |
     awk -v a="$addr" '{ b = $1; while (length(b) < 16) b = "0" b; while (length(a) < 16) a = "0" a; if (b <= a && b > best) { best = b; s = $0 } } END { print s }'
-echo thrown:
-# The C++ exceptions and other ones of that thread before it, and what it was
-# told is not there.
-head -n "$line" $log | grep -a "^$th:" |
-    grep -a 'dispatch_exception code=\|fixme:\|err:\|warn:seh:dispatch\|Loaded L' |
-    sed 's/^[0-9a-f]*://;s/flags=[0-9]* //' | awk '{k=$0; gsub(/[0-9A-F]{8,}/, "", k); if (!seen[k]++) print}' | tail -n 30 | cut -c1-190
+echo calls:
+# Annots.api's calls on that thread just before.
+head -n "$line" $log | grep -a "^$th:\(Call\|Ret \)" | grep -a -c . 
+head -n "$line" $log | grep -a "^$th:\(Call\|Ret \)" |
+    grep -a -v 'CriticalSection\|SRWLock\|Interlocked\|Fls\|Tls\|LastError' |
+    sed 's/^[0-9a-f]*://;s/ ret=[0-9a-f]*$//' | tail -n 46 | cut -c1-190
 echo a-'end'
