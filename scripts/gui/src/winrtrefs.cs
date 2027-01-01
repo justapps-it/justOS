@@ -23,8 +23,8 @@ class WinrtRefs
         Func<int, int> off = rva => {
             for (int i = 0; i < n; i++)
             {
-                int s = sects + 40 * i, va = U32(s + 12), size = Math.Max(U32(s + 8), U32(s + 16));
-                if (rva >= va && rva < va + size) return rva - va + U32(s + 20);
+                int s = sects + 40 * i, va = U32(s + 12), span = Math.Max(U32(s + 8), U32(s + 16));
+                if (rva >= va && rva < va + span) return rva - va + U32(s + 20);
             }
             throw new Exception("rva");
         };
