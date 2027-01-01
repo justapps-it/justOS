@@ -23,8 +23,7 @@ why)
     # The requirements check alone, with the installer's own log.
     ./wineserver -k
     sleep 3
-    msi=$(find /home/rs -iname '*.msi' -size +1M | grep -i robotstudio | head -n 1)
-    [ -n "$msi" ] || msi=$(find /home/rs -iname '*.msi' | head -n 1)
+    msi=$(find /home/rs -name 'ABB RobotStudio*.msi' | head -n 1)
     echo "rs-msi $msi"
     WINEDEBUG=err+all,fixme-all,+msgbox WINE_MONO_TRACE=E:all timeout 1500 \
         ./wine64 msiexec /i "$(./winepath -w "$msi")" /qn /norestart /l*v 'Z:\home\rsmsi.log' > /home/rsw.log 2>&1
