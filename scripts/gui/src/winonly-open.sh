@@ -10,17 +10,13 @@ if [ "$1" = say ]; then
         grep -a 'EXCEPTION handling\|trace:msgbox' /home/affinity.run | sed 's/^\[[0-9a-f:]*\] //' | cut -c1-220 | sort | uniq -c | sort -rn | head -n 12
         # Who asked to exit: the thread's last words before it did.
         echo af-exit
-        line=$(grep -a -n -m1 'CorExitProcess\|NtTerminateProcess\|RtlExitUserProcess' /home/affinity.run)
-        echo "$line" | cut -c1-200
-        tid=$(echo "$line" | sed 's/^[0-9]*://;s/:.*//')
-        head -n "${line%%:*}" /home/affinity.run | grep -a "^$tid:" |
-            grep -a -v 'unwind\|RtlVirtualUnwind\|: *r[a-z0-9]*=' | cut -c1-200 | tail -n 22
-        echo af-crash
-        # The exceptions of the thread that asked to exit, and its last words.
-        th=$(grep -a -m1 'CorExitProcess' /home/affinity.run | cut -d: -f1)
-        head -n "${line%%:*}" /home/affinity.run | grep -a "^$th:" |
-            grep -a 'dispatch_exception code=\|\.?A[VU]\|Unhandled\|:err:\|:fixme:' |
-            grep -a -v '406d1388\|4001000[6a]\|waylanddrv' | sed 's/^[0-9a-f]*://' | cut -c1-200 | uniq | tail -n 16
+        line=$(grep -a -n -m1 'CorExitProcess' /home/affinity.run)
+        th=$(echo "$line" | cut -d: -f2)
+        head -n "${line%%:*}" /home/affinity.run | grep -a "^$th:" > /home/af.main
+        wc -l < /home/af.main
+        # What the thread did last, each kind of line once.
+        grep -a -v 'trace:seh\|unwind\|GetProcedureAddress\|_QueryInterface\|_AddRef\|_Release\|:rpc:' /home/af.main |
+            sed 's/^[0-9a-f]*://' | awk '{k=$1 $2; if (k!=p) print; p=k}' | cut -c1-190 | tail -n 34
         echo af-faults
         grep -a 'dispatch_exception code=' /home/affinity.run | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
             sed 's/^[0-9a-f]*:trace:seh://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 8
