@@ -20,13 +20,14 @@ grep -a 'fixme:\|err:' /home/why.log | grep -a -v 'winediag\|waylanddrv\|udev\|w
     awk '{k=$1; if (!seen[k]++) print}' | cut -c1-200 | head -n 40
 if [ -n "$WHY_MORE" ]; then
     echo before:
-    # What the thread that showed the box did after its last trust check.
-    line=$(grep -a -n -m1 'trace:msgbox' /home/why.log)
-    th=$(echo "$line" | cut -d: -f2)
-    head -n "${line%%:*}" /home/why.log | grep -a "^$th:" |
-        awk '/WinVerifyTrust returning/{n=0} {a[++n]=$0} END{for(i=1;i<=n;i++)print a[i]}' |
-        grep -a 'crypt\|loaddll\|err:\|fixme:\|file:' | grep -a -v 'CryptMemAlloc\|CryptMemFree\|_Release\|FreeContext\|_Duplicate' |
-        sed 's/^[0-9a-f]*://' | uniq -c | cut -c1-210 | head -n 45
+    # What every thread did between the last trust check and the box.
+    end=$(grep -a -n -m1 'trace:msgbox' /home/why.log | cut -d: -f1)
+    from=$(head -n "${end:-1}" /home/why.log | grep -a -n 'WinVerifyTrust returning' | tail -n 1 | cut -d: -f1)
+    echo "lines ${from:-1} to ${end:-1}"
+    sed -n "${from:-1},${end:-1}p" /home/why.log |
+        grep -a 'crypt\|loaddll\|:err:\|:fixme:\|wintrust' |
+        grep -a -v 'CryptMemAlloc\|CryptMemFree\|_Release\|FreeContext\|_Duplicate\|waylanddrv' |
+        awk '{s=$0; sub(/^[0-9a-f]*:/, "", s); gsub(/[0-9A-F]{8,}/, "", s); if (!seen[s]++) print}' | cut -c1-210 | head -n 45
 fi
 f=$(find /home/.wine/drive_c/users -name 'sketchup.running' 2>/dev/null | head -n 1)
 [ -n "$f" ] && { echo running:; tr -d '\000\r' < "$f" | head -n 20; }
