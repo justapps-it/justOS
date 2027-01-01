@@ -10,7 +10,7 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh /home/h.sh su.exe /silent
+serial ./sh /home/h.sh su.exe /silent '/debuglogZ:\\home\\is.log'
 until 1800 h-end
 serial cd sys:/usr/lib/wine
 serial shutdown
