@@ -19,6 +19,26 @@ open)
     echo "rs-exe $exe"
     WINEDEBUG=err+all,fixme-all,warn+combase,+msgbox ./wine64 start /unix "$exe" > /home/rs.log 2>&1 &
     ;;
+why)
+    # The requirements check alone, with the installer's own log.
+    ./wineserver -k
+    sleep 3
+    msi=$(find /home/rs -iname '*.msi' -size +1M | grep -i robotstudio | head -n 1)
+    [ -n "$msi" ] || msi=$(find /home/rs -iname '*.msi' | head -n 1)
+    echo "rs-msi $msi"
+    WINEDEBUG=err+all,fixme-all,+msgbox WINE_MONO_TRACE=E:all timeout 1500 \
+        ./wine64 msiexec /i "$(./winepath -w "$msi")" /qn /norestart /l*v 'Z:\home\rsmsi.log' > /home/rsw.log 2>&1
+    echo "rs-msiexec $?"
+    echo rs-crash:
+    grep -a -m4 'c0000005\|Unhandled\|page fault\|Native stacktrace\|NULL reference' /home/rsw.log | cut -c1-200
+    echo rs-exceptions:
+    grep -a 'EXCEPTION handling\|trace:msgbox' /home/rsw.log | sed 's/^\[[^]]*\] //' | cut -c1-220 | awk '!seen[$0]++' | tail -n 8
+    echo rs-msilog:
+    # UTF-16 or not: drop the zero bytes.
+    tr -d '\000\r' < /home/rsmsi.log | grep -a -B14 -A3 'returned actual error\|CaCheckRequirements. returned\|Return value 3' |
+        grep -a -v '^Property\|PROPERTY CHANGE' | cut -c1-200 | head -n 30
+    echo "rs-why-'end'" | tr -d "'"
+    ;;
 say)
     grep -a 'err:\|Unhandled\|trace:msgbox' /home/rs.in /home/rs.log | grep -a -v 'winediag\|waylanddrv\|udev\|winebth' | cut -c1-220 | head -n 30
     ./wine64 tasklist | grep -i 'robot\|setup\|msiexec'
