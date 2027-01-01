@@ -1,6 +1,5 @@
 # SketchUp, installed and opened. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
-# download dir.sh repo:scripts/gui/src/sketchupdir.sh
 # download sketchupsetup winget:Trimble.SketchUp.2025
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -11,8 +10,6 @@ wait 120
 serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
-serial ./sh /home/dir.sh
-until 60 made-it
 serial ./sh /home/sweep.sh sketchup sketchupsetup /silent
 until 1800 sketchup-opened
 wait 120
