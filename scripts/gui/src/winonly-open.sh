@@ -20,15 +20,10 @@ if [ "$1" = say ]; then
         echo af-faults
         grep -a 'dispatch_exception code=' /home/affinity.run | grep -a -v '406d1388\|4001000[6a]\|=e0434352' |
             sed 's/^[0-9a-f]*:trace:seh://' | cut -c1-200 | awk '!seen[$0]++' | tail -n 8
-        echo af-xaml
-        for e in 'ArgumentOutOfRangeException' 'FileNotFoundException: Could not load file or assembly .Windows.Foundation'; do
-            echo "-- $e"
-            grep -a -A30 -m1 "EXCEPTION handling: System[.A-Za-z]*$e" /home/affinity.run |
-                grep -a ' at ' | grep -a -v 'runtime-invoke' | sed 's/ \[0x[0-9a-f]*\] in <[0-9a-f]*>:0//' | cut -c1-170 | head -n 16
-        done
-        echo af-last
-        grep -a 'EXCEPTION handling\|Unhandled' /home/affinity.run | grep -a -v 'Pkcs12\|private key' |
-            sed 's/^\[[^]]*\] *//' | uniq | tail -n 8 | cut -c1-230
+        # What the program's own start did last, and who left.
+        echo af-start
+        grep -a -o '\(ENTER\|LEAVE\):.*' /home/affinity.run | grep -a 'Serif\|Studio\|Environment' | sed 's/)(.*/)/' |
+            uniq | tail -n 30 | cut -c1-170
         echo af-logs
         d=/home/.wine/drive_c/users/root/.affinity/Affinity/3.0
         for f in Log.txt cs.log; do
@@ -56,6 +51,6 @@ export WINEDEBUG=err+all,fixme+all,warn+combase
 [ "$1" = fl ] && export WINEDEBUG=err+all,fixme+all,+loaddll,+module
 if [ "$1" = affinity ]; then
     export WINEDEBUG=err+all,fixme+all,warn+all,+msgbox,+mscoree,+process,+seh,+combase
-    export WINE_MONO_TRACE=E:all
+    export WINE_MONO_TRACE=T:Serif.Affinity.Application,T:Studio.Application,M:System.Environment:Exit,E:all
 fi
 { ./wine64 "$exe"; echo "ended $?"; } >"/home/$1.run" 2>&1 &
