@@ -31,6 +31,15 @@ if [ -n "$WHY_MORE" ]; then
 fi
 f=$(find /home/.wine/drive_c/users -name 'sketchup.running' 2>/dev/null | head -n 1)
 [ -n "$f" ] && { echo running:; tr -d '\000\r' < "$f" | head -n 20; }
+case $WHY_MORE in
+*warn*)
+    echo handles:
+    # Who was told its handle is not one.
+    grep -a -i 'c0000008\|80070006\|invalid handle\|0x80070006\|err:ole\|err:rpc\|warn:ole:.*failed\|warn:rpc:.*fail' /home/why.log |
+        grep -a -v 'GetKeyState\|waylanddrv' | sed 's/^[0-9a-f]*://' |
+        awk '{s=$0; gsub(/[0-9A-Fa-f]{8,}/, "", s); if (!seen[s]++) print}' | cut -c1-210 | tail -n 30
+    ;;
+esac
 if [ -f /home/is.log ]; then
     echo islog:
     tr -d '\000\r' < /home/is.log | grep -a -i 'error\|fail\|exit\|return\|require\|not ' | cut -c1-200 | tail -n 30

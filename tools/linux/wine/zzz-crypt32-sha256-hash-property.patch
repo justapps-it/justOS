@@ -1,0 +1,43 @@
+zzz-crypt32-sha256-hash-property
+
+CertGetCertificateContextProperty computes CERT_SHA256_HASH_PROP_ID, as it
+does the SHA-1 and MD5 hashes. Paint.NET's installer compares the signer's
+certificate by it; Wine answered that there was none and Setup said its files
+had been modified or damaged.
+
+diff --git a/dlls/crypt32/cert.c b/dlls/crypt32/cert.c
+index aaba206..637fc31 100644
+--- a/dlls/crypt32/cert.c
++++ b/dlls/crypt32/cert.c
+@@ -561,6 +561,11 @@ static BOOL CertContext_GetProperty(cert_t *cert, DWORD dwPropId,
+              cert->ctx.pbCertEncoded, cert->ctx.cbCertEncoded, pvData,
+              pcbData);
+             break;
++        case CERT_SHA256_HASH_PROP_ID:
++            ret = CertContext_GetHashProp(cert, dwPropId, CALG_SHA_256,
++             cert->ctx.pbCertEncoded, cert->ctx.cbCertEncoded, pvData,
++             pcbData);
++            break;
+         case CERT_SUBJECT_NAME_MD5_HASH_PROP_ID:
+             ret = CertContext_GetHashProp(cert, dwPropId, CALG_MD5,
+              cert->ctx.pCertInfo->Subject.pbData,
+@@ -818,6 +823,7 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
+         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
+         case CERT_OCSP_RESPONSE_PROP_ID:
+         case CERT_RENEWAL_PROP_ID:
++        case CERT_SHA256_HASH_PROP_ID:
+         {
+             if (pvData)
+             {
+diff --git a/include/wincrypt.h b/include/wincrypt.h
+index 907376f..b83e1bf 100644
+--- a/include/wincrypt.h
++++ b/include/wincrypt.h
+@@ -2600,6 +2600,7 @@ static const WCHAR CERT_PHYSICAL_STORE_AUTH_ROOT_NAME[] =
+ 
+ #define CERT_SIGN_HASH_CNG_ALG_PROP_ID             89
+ 
++#define CERT_SHA256_HASH_PROP_ID                   107
+ #define CERT_FIRST_RESERVED_PROP_ID                130
+ #define CERT_LAST_RESERVED_PROP_ID                 0x00007fff
+ #define CERT_FIRST_USER_PROP_ID                    0x00008000
