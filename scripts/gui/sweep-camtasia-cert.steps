@@ -1,7 +1,7 @@
-# gpu: venus
 # Camtasia, installed and opened. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
 # download camwhy.sh repo:scripts/gui/src/camwhy.sh
+# download camrelay.sh repo:scripts/gui/src/camrelay.sh
 # download camtasiasetup winget:TechSmith.Camtasia
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
@@ -13,8 +13,10 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 # What happens between its signature checks and "Unable to start".
-serial export SWEEP_DEBUG=+msgbox
+serial export SWEEP_DEBUG=+msgbox,+relay
 serial export WINE_MONO_TRACE=CamtasiaStudio,EditorInterop,E:all
+serial ./sh /home/camrelay.sh
+wait 30
 serial ./sh /home/sweep.sh camtasia camtasiasetup /quiet /norestart
 until 1800 camtasia-opened
 wait 120
@@ -25,7 +27,8 @@ shot camtasia2_full
 click 802 384
 wait 40
 serial ./sh /home/camwhy.sh
-wait 90
+until 900 cam-end
+wait 10
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
