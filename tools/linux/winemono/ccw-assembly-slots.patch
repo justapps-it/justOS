@@ -1,0 +1,37 @@
+_Assembly's methods in .NET's order for COM callers.
+
+A native host calls an assembly through System.Runtime.InteropServices._Assembly
+(mscorlib.tlb), where add_ModuleResolve and remove_ModuleResolve come right
+after GetObjectData. Mono declares the event last, so every later method was
+two slots early: CreateInstance (typeName) ran the seven-argument overload on
+the wrong arguments and crashed in Marshal.QueryInterface. Seen with the
+managed custom action of ABB RobotStudio's installer.
+
+--- a/mono/mono/metadata/cominterop.c	2027-01-01 00:23:59.057333065 +0000
++++ b/mono/mono/metadata/cominterop.c	2027-01-01 00:23:59.071363767 +0000
+@@ -2954,6 +2954,25 @@
+ 						methods [index--].dispid = 0;
+ 					}
+ 				}
++
++				/* .NET's _Assembly (mscorlib.tlb) has the ModuleResolve
++				 * event's accessors after GetObjectData; mscorlib here
++				 * declares the event last, which moves every later slot. */
++				if (m_class_get_image (iface) == mono_defaults.corlib && !strcmp (m_class_get_name (iface), "_Assembly")) {
++					int at = -1, ev = -1;
++					for (i = 0; i < method_count; i++) {
++						if (!strcmp (methods [i].method->name, "GetObjectData"))
++							at = i + 1;
++						if (!strcmp (methods [i].method->name, "add_ModuleResolve"))
++							ev = i;
++					}
++					if (at > 0 && ev > at && ev + 2 == method_count) {
++						struct ccw_method add = methods [ev], rem = methods [ev + 1];
++						memmove (&methods [at + 2], &methods [at], (ev - at) * sizeof (*methods));
++						methods [at] = add;
++						methods [at + 1] = rem;
++					}
++				}
+ 			}
+ 			depth = 2;
+ 		}
