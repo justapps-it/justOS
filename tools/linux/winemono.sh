@@ -3,6 +3,7 @@
 # source of the release wineaddons.sh puts in the image, with justOS's changes
 # (tools/linux/winemono/*.patch), in place of the two DLLs of that release.
 # The rest of Wine Mono stays as released. Mono is LGPL or MIT X11.
+# Added to it: the assembly of winemono/winrt/, compiled with mcs.
 #
 # The source archive (293 MiB) comes from dl.winehq.org and is checked against
 # its SHA-256. The two DLLs are kept in the cache folder until this script or a
@@ -12,7 +13,7 @@
 #        tools/linux/winemono.sh --packages       the Debian packages needed
 set -eu
 if [ "${1:-}" = --packages ]; then
-    echo gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-x86-64 g++-mingw-w64-i686 autoconf automake libtool gettext make python3
+    echo gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 g++-mingw-w64-x86-64 g++-mingw-w64-i686 autoconf automake libtool gettext make python3 mono-mcs
     exit 0
 fi
 OUT=${1:?usage: winemono.sh <tree> [cache], or --packages}
@@ -73,9 +74,12 @@ if [ ! -f "$CACHE/out/$STAMP" ]; then
     rm -rf "$CACHE/build" "$CACHE/$TAR"
     touch "$CACHE/out/$STAMP"
 fi
+NAME=Windows.Foundation.UniversalApiContract
+mcs -nologo -target:library -optimize -out:"$DEST/../lib/mono/4.5/$NAME.dll" "$HERE/winemono/winrt/$NAME.cs"
 cp "$CACHE"/out/libmono-2.0-x86.dll "$CACHE"/out/libmono-2.0-x86_64.dll "$DEST/"
 cat >> "$OUT/usr/share/wine/ADDONS" <<'ADDONS'
 
 justOS builds Wine Mono's libmono-2.0-x86.dll and libmono-2.0-x86_64.dll again
-from that source archive, with the changes in justOS's tools/linux/winemono/.
+from that source archive, with the changes in justOS's tools/linux/winemono/, and
+adds lib/mono/4.5/Windows.Foundation.UniversalApiContract.dll from there.
 ADDONS

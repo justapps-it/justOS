@@ -1,7 +1,12 @@
-// Temporary probe: the few Windows Runtime types Affinity imports, as plain
-// .NET classes, to see how far it gets with them.
+// The Windows Runtime types that .NET Framework programs take from
+// Windows.Foundation.UniversalApiContract, for Wine Mono, which has no
+// Windows Runtime: without the assembly a program quits as soon as a method
+// naming one of them runs (Affinity 3, right after its main window opens).
+// Built by tools/linux/winemono.sh into Mono's framework folder. Only the
+// types and members programs were seen to import.
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 [assembly: System.Reflection.AssemblyVersion("10.0.0.0")]
 
@@ -61,17 +66,43 @@ namespace Windows.Management.Deployment
     public sealed class DeploymentResult { }
     public sealed class PackageManager
     {
-        // Every package asked for counts as installed: there is nothing to add.
+        // The packages installed (.msix, by appinstaller) of one family,
+        // "Name_publisher": folders of WindowsApps named
+        // Name_version_architecture__publisher.
         public IEnumerable<Windows.ApplicationModel.Package> FindPackagesForUser(string user, string family)
         {
-            return new[] { new Windows.ApplicationModel.Package() };
+            var found = new List<Windows.ApplicationModel.Package>();
+            int i = family == null ? -1 : family.LastIndexOf('_');
+            string apps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+            if (i > 0 && Directory.Exists(apps))
+                foreach (string folder in Directory.GetDirectories(apps, family.Substring(0, i) + "_*__" + family.Substring(i + 1)))
+                    found.Add(new Windows.ApplicationModel.Package());
+            return found;
         }
+
+        // A program asking to add a package of its own gets a failed
+        // deployment, as where policy forbids it.
         public Windows.Foundation.IAsyncOperationWithProgress<DeploymentResult, DeploymentProgress> AddPackageAsync(
             Uri package, IEnumerable<Uri> dependencies, DeploymentOptions options)
         {
-            throw new NotSupportedException();
+            return new Refused();
+        }
+
+        sealed class Refused : Windows.Foundation.IAsyncOperationWithProgress<DeploymentResult, DeploymentProgress>
+        {
+            Windows.Foundation.AsyncOperationWithProgressCompletedHandler<DeploymentResult, DeploymentProgress> completed;
+            public uint Id { get { return 1; } }
+            public Exception ErrorCode { get { return new NotSupportedException("packages cannot be added here"); } }
+            public Windows.Foundation.AsyncStatus Status { get { return Windows.Foundation.AsyncStatus.Error; } }
+            public void Cancel() { }
+            public void Close() { }
+            public Windows.Foundation.AsyncOperationProgressHandler<DeploymentResult, DeploymentProgress> Progress { get; set; }
+            public Windows.Foundation.AsyncOperationWithProgressCompletedHandler<DeploymentResult, DeploymentProgress> Completed
+            {
+                get { return completed; }
+                set { completed = value; if (value != null) value(this, Status); }
+            }
+            public DeploymentResult GetResults() { throw ErrorCode; }
         }
     }
 }
-
-static class Probe { static void Main() { } }
