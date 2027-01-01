@@ -24,12 +24,24 @@ struct Laptop {
     asleep: Mutex<Option<Asleep>>,
     screen: Framebuffer,
     panel: Option<Panel>,
+    /// The picture's memory and its bytes, for the largest of the modes.
+    picture: Option<(*mut u8, usize)>,
 }
 
 struct Asleep {
     mode: Saved,
     gtt: Vec<u32>,
     brightness: u32,
+}
+
+impl Laptop {
+    /// Makes the whole picture black.
+    fn blank(&self) {
+        if let Some((start, bytes)) = self.picture {
+            // SAFETY: mapped for that many bytes in `start`, never unmapped.
+            unsafe { core::ptr::write_bytes(start, 0, bytes) };
+        }
+    }
 }
 
 /// Whether the global GTT's entries map `bytes` from `offset` on to memory
@@ -59,7 +71,7 @@ unsafe extern "C" fn set_mode(ctx: *mut c_void, mode: DisplayMode, out: *mut Fra
         return E_INVAL;
     }
     if let Some(p) = l.panel.filter(|p| p.is_native(&l.regs) != native.is_some()) {
-        let r = p.show(&l.regs, native.is_some());
+        let r = p.show(&l.regs, native.is_some(), || l.blank());
         justdrv::info!("intelgpu: {}x{}: {r:?}, the screen now: {:08x?}", mode.width, mode.height, gm45::save(&l.regs).summary());
         if r.is_err() {
             return E_IO;
@@ -121,8 +133,13 @@ pub fn start(dev: &DeviceInfo, screen: Framebuffer, name: &str) -> bool {
         justdrv::info!("intelgpu: the panel is {}x{}{}", p.width, p.height, if whole { "" } else { ", without memory for it" });
         whole
     });
+    // Without a panel of another size the mode never changes.
+    let picture = panel.and_then(|p| {
+        let bytes = (p.pitch() * p.height).max(screen.pitch * screen.height) as usize;
+        justdrv::map_framebuffer(screen.phys, bytes).map(|start| (start, bytes))
+    });
     let l: &'static Laptop =
-        Box::leak(Box::new(Laptop { pci: Pci(dev.id), regs, gtt, entries, asleep: Mutex::new(None), screen, panel }));
+        Box::leak(Box::new(Laptop { pci: Pci(dev.id), regs, gtt, entries, asleep: Mutex::new(None), screen, panel, picture }));
     let ctx = l as *const Laptop as *mut c_void;
     let desc: &'static DisplayDesc =
         Box::leak(Box::new(DisplayDesc { ctx, modes, set_mode, flush: None, name: justdrv::model_name(name) }));
