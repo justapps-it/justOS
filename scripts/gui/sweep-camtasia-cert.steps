@@ -12,7 +12,7 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 # What happens between its signature checks and "Unable to start".
-serial export SWEEP_DEBUG=+msgbox,+loaddll,+seh,warn+all,fixme+all
+serial export SWEEP_DEBUG=+msgbox,+loaddll,+mfplat,+ole,+dxgi,warn+all,fixme+all
 serial export WINE_MONO_TRACE=CamtasiaStudio,EditorInterop,E:all
 serial ./sh /home/sweep.sh camtasia camtasiasetup /quiet /norestart
 until 1800 camtasia-opened
