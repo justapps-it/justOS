@@ -195,7 +195,7 @@ function of every program.
 | Camtasia | installs, but its own startup check says "Unable to start" (cause not found yet) |
 | Acrobat Reader | installs and opens the PDF's window, then crashes |
 | Microsoft Visio | installs, opens its window and closes |
-| Power BI Desktop | opens an empty window: it needs Windows Runtime types that Wine's .NET (Mono) does not have |
+| Power BI Desktop | opens an empty window with "Something went wrong": its internal database engine quits (cause not found yet) |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
 | MetaTrader 5 | its installer stops with "A debugger has been found running in your system" (the program's own check; people report the same with Wine on Linux and macOS), also with Wine set to Windows 11 |
 | SQL Server Management Studio | its installer does not finish |
