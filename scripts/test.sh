@@ -18,7 +18,9 @@
 # QEMU_OPTS adds options to QEMU's (for example "-cpu max", a processor with
 # AVX for the suites that call this one).
 #
-# Prints the whole session; exits non-zero if the kernel stopped.
+# Prints the whole session; exits non-zero if the kernel stopped. A session
+# that should end with a shutdown and ran out of time instead (something hung,
+# or the time was too short) says so on the last line.
 set -eu
 IMAGE=${1:?usage: test.sh <image> [commands-file] [qemu options...]}
 shift
@@ -46,6 +48,7 @@ esac
 OUT=$(mktemp)
 VARS=
 FIRMWARE=
+ENDED=0
 if [ "${UEFI:-0}" = 1 ]; then
     # A fresh copy of the firmware variables for every run.
     VARS=$(mktemp)
@@ -66,9 +69,12 @@ fi
     done < "$COMMANDS"
     sleep 1
 } | timeout "${QEMU_TIMEOUT:-120}" "$QEMU" -m 512M -display none -no-reboot -monitor none -serial stdio \
-    $FIRMWARE $DRIVE ${QEMU_OPTS:-} "$@" > "$OUT" 2>&1 || true
+    $FIRMWARE $DRIVE ${QEMU_OPTS:-} "$@" > "$OUT" 2>&1 || ENDED=$?
 # Strip colours for readability.
 sed 's/\x1b\[[0-9;]*[A-Za-z]//g; s/\r//g' "$OUT"
+if [ $ENDED = 124 ] && grep -q '^shutdown' "$COMMANDS"; then
+    echo "test.sh: out of time before the end of $COMMANDS: the commands after the last one shown did not run"
+fi
 STATUS=0
 grep -q "justOS stopped" "$OUT" && STATUS=1
 if [ -n "${KEEP_DISK:-}" ]; then cp --sparse=always "$WORK" "$KEEP_DISK"; fi

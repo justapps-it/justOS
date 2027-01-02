@@ -266,7 +266,13 @@ fn run_and_answer(args: &str, asks: Option<(&str, &str)>, choice: &str) -> (i64,
     let Ok(pid) = process::spawn("sandbox", args) else { return (-1, false) };
     let as_expected = match asks {
         Some((name, perm)) => match wait_pending(5000) {
-            Some((_, n, p)) => n == name && p == perm && answer(choice),
+            Some((_, n, p)) if n == name && p == perm => answer(choice),
+            // Another question than that: closed, or the program would wait
+            // for its answer and this one for the program, for ever.
+            Some(_) => {
+                answer("dismiss");
+                false
+            }
             None => false,
         },
         // Nothing to ask: the program ends without a popup.
@@ -341,10 +347,15 @@ fn popup() -> i32 {
     let (code, asked) = run_and_answer("list sys:/home/Documenti", Some(("Nuova", "files:Documenti")), "deny");
     check("a folder asks too", asked && code == 0, format!("{code}"));
 
-    // A Linux program asks under the name its .desktop file gives it.
-    let (code, asked) = run_and_answer(&format!("ask-as {FIREFOX} microphone"), Some(("Firefox", "microphone")), "deny");
-    check("Firefox asks for the microphone", asked && code == 0, format!("{code}"));
-    check("as linux.firefox-esr", kept(FIREFOX_ID, "microphone") == "denied_once", kept(FIREFOX_ID, "microphone"));
+    // A Linux program asks under the name its .desktop file gives it. (The
+    // live CD has none.)
+    if fs::File::open(FIREFOX).is_ok() {
+        let (code, asked) = run_and_answer(&format!("ask-as {FIREFOX} microphone"), Some(("Firefox", "microphone")), "deny");
+        check("Firefox asks for the microphone", asked && code == 0, format!("{code}"));
+        check("as linux.firefox-esr", kept(FIREFOX_ID, "microphone") == "denied_once", kept(FIREFOX_ID, "microphone"));
+    } else {
+        println!("  {DIM}skip  Firefox asks for the microphone: not installed{RESET}");
+    }
 
     // Notifications need the permission too.
     let (code, asked) = run_and_answer("notify", Some(("Nuova", "notifications")), "allow");
