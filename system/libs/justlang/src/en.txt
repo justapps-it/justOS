@@ -8028,6 +8028,9 @@ Battery {}%
 
 # updates
 
+il file {} è cambiato
+the file {} has changed
+
 justOS {} è cambiato
 justOS {} has changed
 

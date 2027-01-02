@@ -312,7 +312,7 @@ fn install_stick(file: &Path, v: &str) -> Result<String, String> {
         can_install()?;
         let image = fs::read_file(file).map_err(|e| format!("{file}: {e}"))?;
         if crate::sysupdate::slot_version(&image).as_deref() != Some(v) {
-            return Err(format!("{file} è cambiato"));
+            return Err(format!("il file {file} è cambiato"));
         }
         let name = format!("justos-{v}-files.tar.gz");
         let packed = match fs::read_file(&file.parent().join(&name)) {

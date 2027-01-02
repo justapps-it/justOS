@@ -7888,6 +7888,9 @@ Akku {} %
 
 # updates
 
+il file {} è cambiato
+die Datei {} hat sich geändert
+
 justOS {} è cambiato
 justOS {} hat sich geändert
 
