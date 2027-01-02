@@ -20,12 +20,30 @@ pub const SSB_TMSLOW_REJECT: u32 = 0x0000_0002;
 pub const SSB_TMSLOW_CLOCK: u32 = 0x0001_0000;
 /// Target State Low: force gated clocks.
 pub const SSB_TMSLOW_FGC: u32 = 0x0002_0000;
-/// Target State Low: 802.11 core PHY clock enable.
-pub const SSB_TMSLOW_80211_PHY_CLKEN: u32 = 0x0008_0000;
-/// Target State Low: 802.11 core PHY reset.
-pub const SSB_TMSLOW_80211_PHY_RESET: u32 = 0x0004_0000;
+/// Target State Low: 802.11 core G-mode (802.11g) enable (`B43_TMSLOW_GMODE`).
+pub const SSB_TMSLOW_80211_GMODE: u32 = 0x2000_0000;
+/// Target State Low: 802.11 core PHY clock enable (`B43_TMSLOW_PHYCLKEN`).
+pub const SSB_TMSLOW_80211_PHY_CLKEN: u32 = 0x0004_0000;
+/// Target State Low: 802.11 core PHY reset (`B43_TMSLOW_PHYRESET`).
+pub const SSB_TMSLOW_80211_PHY_RESET: u32 = 0x0008_0000;
 /// Target State High register inside a core's configuration block.
 pub const SSB_TMSHIGH: u32 = 0x0F9C;
+/// ChipCommon system clock control register (rev >= 3, pre-PMU clock/PLL mode).
+pub const CC_SYSCLKCTL: u32 = 0x00C0;
+/// `CC_SYSCLKCTL`: enable idle low-power mode (clear for fast mode).
+pub const CC_SYSCLKCTL_IDLPEN: u32 = 0x0000_0001;
+/// `CC_SYSCLKCTL`: force PLL on (`ForcePLLOn`).
+pub const CC_SYSCLKCTL_PLLEN: u32 = 0x0000_0004;
+/// ChipCommon clock state status register (rev >= 3).
+pub const CC_CLKSTSTR: u32 = 0x00C4;
+/// Clock Control and Status register (PMU/PLL clock gating for the core).
+pub const SSB_CLKCTLST: u32 = 0x01E0;
+/// `SSB_CLKCTLST`: force ALP (low-power) clock request.
+pub const SSB_CLKCTLST_FORCEALP: u32 = 0x0000_0001;
+/// `SSB_CLKCTLST`: force HT (high-throughput / fast) clock request.
+pub const SSB_CLKCTLST_FORCEHT: u32 = 0x0000_0002;
+/// `SSB_CLKCTLST`: HT clock is available and stable.
+pub const SSB_CLKCTLST_HAVEHT: u32 = 0x0002_0000;
 /// Initiator / Target State Low register.
 pub const SSB_TMSTATELOW: u32 = 0x0F90;
 /// Core Identification Low register.
@@ -33,8 +51,32 @@ pub const SSB_IDLOW: u32 = 0x0FF8;
 /// Core Identification High register.
 pub const SSB_IDHIGH: u32 = 0x0FFC;
 
+/// 802.11 core generic IRQ reason register.
+pub const GEN_IRQ_REASON: u32 = 0x0020;
+/// 802.11 core generic IRQ mask register.
+pub const GEN_IRQ_MASK: u32 = 0x0024;
+/// `GEN_IRQ_MASK` bits: MAC/TX/RX/ucode interrupts.
+pub const GEN_IRQ_ALL: u32 = 0x0000_FFFF;
+/// 802.11 core radio hardware-enable (RF-kill) status, high 32-bit register (rev >= 3: bit 16).
+pub const RADIO_HWENABLED_HI: u32 = 0x0158;
+/// 802.11 core radio hardware-enable (RF-kill) status, low 16-bit register (older cores: bit 4).
+pub const RADIO_HWENABLED_LO: u32 = 0x049A;
 /// 802.11 core MAC control register.
 pub const MAC_CTL: u32 = 0x0120;
+/// `MAC_CTL`: enable G-PHY / 802.11g mode.
+pub const MAC_CTL_GMODE: u32 = 0x8000_0000;
+/// `MAC_CTL`: keep MAC/PHY awake (do not sleep).
+pub const MAC_CTL_AWAKE: u32 = 0x0400_0000;
+/// `MAC_CTL`: hardware power-saving enable (clear to wake core).
+pub const MAC_CTL_HWPS: u32 = 0x0200_0000;
+/// `MAC_CTL`: enable internal hardware register access (`B43_MACCTL_IHR_ENABLED`).
+pub const MAC_CTL_IHR_ENABLED: u32 = 0x0000_0400;
+/// `MAC_CTL`: accept all frames (`B43_MACCTL_PROMISC`) so scan sees beacons and probe responses.
+pub const MAC_CTL_PROMISC: u32 = 0x0100_0000;
+/// `MAC_CTL`: run PSM microcode (`B43_MACCTL_PSM_RUN`).
+pub const MAC_CTL_PSM_RUN: u32 = 0x0000_0002;
+/// `MAC_CTL`: enable MAC engine.
+pub const MAC_CTL_ENABLED: u32 = 0x0000_0001;
 /// 802.11 core MAC command register.
 pub const MAC_CMD: u32 = 0x0124;
 /// 802.11 core PSM object memory control (address/bank).

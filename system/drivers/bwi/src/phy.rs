@@ -5,11 +5,14 @@ use crate::Io;
 /// 802.11 core MMIO registers for indirect PHY & Radio access.
 pub const PHY_VER: u32 = 0x03E0;
 pub const PHY_RADIO: u32 = 0x03E2;
-pub const PHY_ADDR: u32 = 0x03F8;
-pub const PHY_DATA: u32 = 0x03FC;
+/// Current channel reported to the running PSM microcode (`B43_MMIO_CHANNEL`).
+pub const MMIO_CHANNEL: u32 = 0x03F0;
 pub const RADIO_CTL: u32 = 0x03F6;
+pub const RADIO_CTL_ID: u16 = 0x0001;
 pub const RADIO_DATA_HI: u32 = 0x03F8;
 pub const RADIO_DATA_LO: u32 = 0x03FA;
+pub const PHY_ADDR: u32 = 0x03FC;
+pub const PHY_DATA: u32 = 0x03FE;
 
 /// Radio 2050 channel register.
 pub const RADIO2050_CHANNEL: u16 = 0x0043;
@@ -18,6 +21,10 @@ pub const GPHY_RF_CHANNEL: u16 = 0x0008;
 
 /// 2.4 GHz 802.11b/g channels supported by BCM4311/BCM4312.
 pub const CHANNELS_2G: [u8; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+
+/// Broadcom Radio 2050 synthesizer channel codes for 2.4 GHz channels 1..=14
+/// (`b43_radio_channel_codes_bg` from Linux `b43/phy_g.c`).
+pub const RADIO_CHANNEL_CODES_BG: [u8; 14] = [12, 17, 22, 27, 32, 37, 42, 47, 52, 57, 62, 67, 72, 84];
 
 /// Decoded PHY & Radio identity from the 802.11 core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +40,8 @@ pub struct PhyInfo {
 /// Reads PHY version and Radio 2050 ID registers from the 802.11 core.
 pub fn probe<T: Io>(io: &T) -> PhyInfo {
     let ver = io.read16(PHY_VER);
-    // Write 0x0000 to RADIO_CTL to read radio ID words.
-    io.write16(RADIO_CTL, 0x0000);
+    // Write B43_RADIOCTL_ID (0x0001) to RADIO_CTL to read radio ID words.
+    io.write16(RADIO_CTL, RADIO_CTL_ID);
     let lo = io.read16(RADIO_DATA_LO);
     let hi = io.read16(RADIO_DATA_HI);
     let id_raw = ((hi as u32) << 16) | (lo as u32);
@@ -60,15 +67,19 @@ pub fn write<T: Io>(io: &T, reg: u16, val: u16) {
     io.write16(PHY_DATA, val);
 }
 
-/// Tunes Radio 2050 + G-PHY to 2.4 GHz channel `ch` (1..=13).
+/// Tunes Radio 2050 + G-PHY to 2.4 GHz channel `ch` (1..=13) using
+/// `b43_radio_channel_codes_bg` and informs the running PSM via `MMIO_CHANNEL`.
 pub fn set_channel<T: Io>(io: &T, ch: u8) -> bool {
+    let Some(&code) = RADIO_CHANNEL_CODES_BG.get((ch as usize).wrapping_sub(1)) else {
+        return false;
+    };
     if !(1..=13).contains(&ch) {
         return false;
     }
-    // Radio 2050 channel frequency word: 2407 + 5 * ch MHz, encoded as channel index.
     write(io, GPHY_RF_CHANNEL, ch as u16);
+    io.write16(MMIO_CHANNEL, ch as u16);
     io.write16(RADIO_CTL, RADIO2050_CHANNEL);
-    io.write16(RADIO_DATA_LO, ch as u16);
+    io.write16(RADIO_DATA_LO, code as u16);
     io.delay_us(50);
     true
 }
@@ -150,6 +161,21 @@ mod tests {
         assert_eq!(io.phy_addr.get(), GPHY_RF_CHANNEL);
         assert_eq!(io.phy_data.get(), 6);
         assert_eq!(io.radio_ctl.get(), RADIO2050_CHANNEL);
-        assert_eq!(io.radio_lo.get(), 6);
+        assert_eq!(io.radio_lo.get(), 37); // b43_radio_channel_codes_bg[5]
+    }
+
+    #[test]
+    fn register_constants_should_match_linux_b43_literals() {
+        use crate::regs::{MAC_CTL_IHR_ENABLED, SSB_TMSLOW_80211_GMODE, SSB_TMSLOW_80211_PHY_CLKEN, SSB_TMSLOW_80211_PHY_RESET};
+        assert_eq!(SSB_TMSLOW_80211_GMODE, 0x2000_0000);
+        assert_eq!(SSB_TMSLOW_80211_PHY_CLKEN, 0x0004_0000);
+        assert_eq!(SSB_TMSLOW_80211_PHY_RESET, 0x0008_0000);
+        assert_eq!(MAC_CTL_IHR_ENABLED, 0x0000_0400);
+        assert_eq!(PHY_ADDR, 0x03FC);
+        assert_eq!(PHY_DATA, 0x03FE);
+        assert_eq!(RADIO_CTL, 0x03F6);
+        assert_eq!(RADIO_CTL_ID, 0x0001);
+        assert_eq!(RADIO_DATA_HI, 0x03F8);
+        assert_eq!(RADIO_DATA_LO, 0x03FA);
     }
 }
