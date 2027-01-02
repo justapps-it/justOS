@@ -1,0 +1,30 @@
+# Adobe Creative Cloud's installer: how far it gets. size=80G.
+# download cc.sh repo:scripts/gui/src/creativecloud.sh
+# download links.sh repo:scripts/gui/src/cclinks.sh
+# download ccsetup.exe winget:Adobe.CreativeCloud
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 120
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/cc.sh
+wait 200
+shot cc1
+until 900 creativecloud-done
+shot cc2
+# "Continue": the browser for the sign-in.
+click 1220 658
+wait 120
+shot cc3
+# The links the sign-in page can give back to the installer.
+serial cd sys:/usr/bin
+serial ./sh /home/links.sh
+until 300 cc-links-done
+shot cc4
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
