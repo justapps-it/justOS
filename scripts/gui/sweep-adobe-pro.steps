@@ -1,6 +1,6 @@
-# Adobe Acrobat Pro's trial, from the installer Adobe publishes (winget's
-# manifest points at it): does it install and start? size=80G.
-# download pro/ winget:Adobe.Acrobat.Pro
+# Adobe Acrobat Pro's trial, from the installer on Adobe's own server:
+# does it install and start? size=80G.
+# download pro/ https://trials.adobe.com/AdobeProducts/APRO/Acrobat_HelpX/win32/Acrobat_DC_Web_x64_WWMUI.zip
 # download paper.pdf https://raw.githubusercontent.com/mozilla/pdf.js/master/web/compressed.tracemonkey-pldi-09.pdf
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
