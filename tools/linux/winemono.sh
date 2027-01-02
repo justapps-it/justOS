@@ -75,17 +75,16 @@ if [ ! -f "$CACHE/out/$STAMP" ]; then
     touch "$CACHE/out/$STAMP"
 fi
 # The Windows Runtime contract assemblies, and what awaits their operations.
-# The last one is referenced with the ECMA public key (token
-# b77a5c561934e089), as Mono's own framework assemblies are.
+# Signed with the ECMA public key (token b77a5c561934e089), as Mono's own
+# framework assemblies are: System.Runtime.WindowsRuntime is referenced with
+# it, and what it references must be signed too. A reference without a key
+# takes them all the same.
 W=$HERE/winemono/winrt
 LIB=$DEST/../lib/mono/4.5
 printf '\0\0\0\0\0\0\0\0\4\0\0\0\0\0\0\0' > "$CACHE/ecma.pub"
 set --
 for NAME in Windows.Foundation.FoundationContract Windows.Foundation.UniversalApiContract System.Runtime.WindowsRuntime; do
-    KEY=
-    [ $NAME = System.Runtime.WindowsRuntime ] && KEY="-delaysign -keyfile:$CACHE/ecma.pub"
-    # shellcheck disable=SC2086
-    mcs -nologo -target:library -optimize $KEY "$@" -out:"$LIB/$NAME.dll" "$W/$NAME.cs"
+    mcs -nologo -target:library -optimize -delaysign -keyfile:"$CACHE/ecma.pub" "$@" -out:"$LIB/$NAME.dll" "$W/$NAME.cs"
     set -- "$@" -r:"$LIB/$NAME.dll"
 done
 cp "$CACHE"/out/libmono-2.0-x86.dll "$CACHE"/out/libmono-2.0-x86_64.dll "$DEST/"
