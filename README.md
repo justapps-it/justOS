@@ -193,7 +193,7 @@ function of every program.
 | ABB RobotStudio | does not install: its installer checks requirements with a Windows PowerShell script, a Microsoft component Wine does not have |
 | SketchUp 2025 | does not install: its installer stops with "Invalid handle" while preparing its packages (cause not found yet) |
 | Camtasia | installs, but its own startup check says "Unable to start" (cause not found yet) |
-| Acrobat Reader | installs and opens the PDF's window, then crashes |
+| Acrobat Reader | 64-bit: installs and opens the PDF, then crashes. 32-bit: starts, but the page stays blank |
 | Microsoft Visio | installs, opens its window and closes |
 | Power BI Desktop | opens an empty window with "Something went wrong": its internal database engine quits (cause not found yet) |
 | Adobe Creative Cloud | its installer opens and asks for an Adobe account; we have not signed in, so Photoshop and the other programs are not tested |
