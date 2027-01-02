@@ -65,6 +65,9 @@ impl<D: BlockDevice> NtfsFs<D> {
         if self.dev.read_only() {
             return Err("the disk is read only");
         }
+        if self.cut {
+            return Err("it is larger than its disk");
+        }
         let vol = self.attrs(REC_VOLUME).map_err(|_| "its volume record cannot be read")?;
         let info = vol
             .iter()

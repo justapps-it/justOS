@@ -230,3 +230,37 @@ fn opens_what_is_a_little_off() {
         assert_eq!(fs.read_all(id).unwrap(), expected_big(), "{what}");
     }
 }
+
+#[test]
+fn a_folder_inside_itself_ends() {
+    let mut fs = mount("fat16");
+    fs.create_dirs("/ZZQA/ZZQB").unwrap();
+    fs.write_file("/ZZQA/file.txt", b"x").unwrap();
+    fs.sync().unwrap();
+    let mut disk = MemDisk { data: fs.device().data.clone(), read_only: false };
+    let entry = |d: &[u8], name: &[u8]| d.windows(11).position(|w| w == name).unwrap();
+    let (a, b) = (entry(&disk.data, b"ZZQA       "), entry(&disk.data, b"ZZQB       "));
+    // The inner folder starts where the outer one does.
+    disk.data.copy_within(a + 26..a + 28, b + 26);
+    let mut fs = FatFs::mount(disk, &NoClock).unwrap();
+    let a = fs.lookup("/ZZQA").unwrap();
+    let names: Vec<String> = fs.read_dir(a).unwrap().into_iter().map(|e| e.name).collect();
+    assert_eq!(names, ["file.txt"]);
+    fs.check().unwrap();
+}
+
+#[test]
+fn a_file_outside_the_volume_is_not_truncated() {
+    let mut fs = mount("exfat");
+    fs.write_file("/ZZQ", &[1; 100]).unwrap();
+    fs.sync().unwrap();
+    let mut disk = MemDisk { data: fs.device().data.clone(), read_only: false };
+    // The stream entry comes before the name's: its first cluster.
+    let name: Vec<u8> = "ZZQ\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let stream = disk.data.windows(8).position(|w| w == name).unwrap() - 2 - 32;
+    assert_eq!(disk.data[stream], 0xC0);
+    disk.data[stream + 20..stream + 24].copy_from_slice(&0xFFFF_0000u32.to_le_bytes());
+    let mut fs = FatFs::mount(disk, &NoClock).unwrap();
+    let id = fs.lookup("/ZZQ").unwrap();
+    assert_eq!(fs.truncate(id, 0), Err(Error::Corrupt));
+}

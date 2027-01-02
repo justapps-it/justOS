@@ -172,6 +172,8 @@ pub struct NtfsFs<D> {
     rw: Option<write::Rw>,
     /// Why a volume mounted to be written is only read.
     why: Option<&'static str>,
+    /// The disk ends before the volume does.
+    cut: bool,
 }
 
 const LISTINGS: usize = 4;
@@ -214,6 +216,7 @@ impl<D: BlockDevice> NtfsFs<D> {
             unit: None,
             rw: None,
             why: None,
+            cut: false,
         };
         // The MFT's own record, where the boot sector says, tells where
         // the rest of the MFT is. Its first piece is enough to reach any
@@ -244,21 +247,26 @@ impl<D: BlockDevice> NtfsFs<D> {
         let bitmap = fs.data(REC_BITMAP, AT_DATA, &[])?;
         let mut used = 0u64;
         let mut piece = vec![0u8; 64 * 1024];
-        let bytes = fs.geo.clusters.div_ceil(8);
+        // A volume that says it is larger than its disk (a copy cut short,
+        // or damage) is read for what is there, and never written.
+        let have = (fs.dev.block_count() * justfs::BLOCK_SIZE as u64).div_ceil(fs.geo.cluster);
+        fs.cut = fs.geo.clusters > have;
+        let clusters = fs.geo.clusters.min(have);
+        let bytes = clusters.div_ceil(8);
         let mut at = 0;
         while at < bytes {
             let n = (bytes - at).min(piece.len() as u64) as usize;
             fs.read_data(u64::MAX, &bitmap, at, &mut piece[..n])?;
             let mut count = piece[..n].iter().map(|b| b.count_ones() as u64).sum::<u64>();
-            if at + n as u64 == bytes && fs.geo.clusters % 8 != 0 {
+            if at + n as u64 == bytes && clusters % 8 != 0 {
                 // Bits past the last cluster do not count.
-                let extra = piece[n - 1] >> (fs.geo.clusters % 8);
+                let extra = piece[n - 1] >> (clusters % 8);
                 count -= extra.count_ones() as u64;
             }
             used += count;
             at += n as u64;
         }
-        fs.free = fs.geo.clusters.saturating_sub(used);
+        fs.free = clusters.saturating_sub(used);
         // The root must be a folder.
         if !fs.info(REC_ROOT)?.dir {
             return Err(Error::Corrupt);

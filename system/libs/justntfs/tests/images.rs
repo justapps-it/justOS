@@ -4,7 +4,7 @@
 use justfs::{Error, FileSystem, Kind, MemDisk, ROOT};
 use justntfs::NtfsFs;
 
-fn mount(name: &str) -> NtfsFs<MemDisk> {
+fn image(name: &str) -> MemDisk {
     let path = format!("{}/tests/data/{name}.img.gz", env!("CARGO_MANIFEST_DIR"));
     let gz = std::fs::read(path).unwrap();
     let mut data = justzip::gunzip(&gz).unwrap();
@@ -13,7 +13,11 @@ fn mount(name: &str) -> NtfsFs<MemDisk> {
     if rest != 0 {
         data.resize(data.len() + justfs::BLOCK_SIZE - rest, 0);
     }
-    NtfsFs::mount(MemDisk { data, read_only: true }).unwrap()
+    MemDisk { data, read_only: true }
+}
+
+fn mount(name: &str) -> NtfsFs<MemDisk> {
+    NtfsFs::mount(image(name)).unwrap()
 }
 
 fn lines(n: usize) -> Vec<u8> {
@@ -149,4 +153,15 @@ impl Lcg {
         self.0 = self.0.wrapping_mul(1103515245).wrapping_add(12345) & 0x7FFF_FFFF;
         (self.0 >> 16) as u8
     }
+}
+
+#[test]
+fn a_volume_larger_than_its_disk_is_only_read() {
+    let mut disk = image("ntfs4k");
+    // The boot sector's count of sectors.
+    disk.data[0x28..0x30].copy_from_slice(&(1u64 << 60).to_le_bytes());
+    disk.read_only = false;
+    let mut fs = NtfsFs::mount_rw(disk, &justfs::NoClock).unwrap();
+    assert_eq!(fs.read_only_reason(), Some("it is larger than its disk"));
+    assert!(!fs.read_dir(justfs::ROOT).unwrap().is_empty());
 }

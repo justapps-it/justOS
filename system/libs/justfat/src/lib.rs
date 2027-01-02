@@ -86,6 +86,8 @@ const ATTR_DIR: u8 = 0x10;
 const ATTR_ARCHIVE: u8 = 0x20;
 const ATTR_LFN: u8 = 0x0F;
 
+/// The largest folder read, in bytes.
+const MAX_DIR: u64 = 256 << 20;
 const ENTRY: usize = 32;
 
 /// Where things are, in bytes from the start of the volume.
@@ -779,12 +781,11 @@ impl<D: BlockDevice> FatFs<D> {
     /// chain). New clusters are not cleared.
     fn resize(&mut self, id: NodeId, info: &mut Info, want: u32) -> Result<()> {
         self.pos = (0, 0, 0);
-        let have = if info.first == 0 {
+        let have = if info.first == 0 || (info.contiguous && info.size == 0) {
             0
-        } else if info.contiguous {
-            info.size.div_ceil(self.geo.cluster as u64) as u32
         } else {
-            self.chain(info.first, false, 0)?.len() as u32
+            // (Checks that they are clusters of the volume.)
+            self.chain(info.first, info.contiguous, if info.contiguous { info.size } else { 0 })?.len() as u32
         };
         let _ = id;
         if want == have {
@@ -876,6 +877,11 @@ impl<D: BlockDevice> FatFs<D> {
             return Err(Error::NotDir);
         }
         let len = self.length(dir, &info)?;
+        // The most a folder may take (exFAT, 7.4.9): more is damage, and
+        // must not be asked of the memory.
+        if len > MAX_DIR {
+            return Err(Error::Corrupt);
+        }
         let mut data = vec![0u8; len as usize];
         self.read_raw(dir, &info, 0, &mut data)?;
         Ok(data)
@@ -889,9 +895,28 @@ impl<D: BlockDevice> FatFs<D> {
             }
         }
         let data = self.dir_bytes(dir)?;
-        let list = if self.geo.flavor == Flavor::ExFat { names::parse_exfat(&data, dir) } else { names::parse_fat(&data, dir) };
+        let mut list = if self.geo.flavor == Flavor::ExFat { names::parse_exfat(&data, dir) } else { names::parse_fat(&data, dir) };
+        // A folder that starts where one above it does would hold itself,
+        // and whoever goes through it would never end: damage, left out.
+        if list.iter().any(|f| f.info.is_dir()) {
+            let above = self.above(dir)?;
+            list.retain(|f| !f.info.is_dir() || !above.contains(&f.info.first));
+        }
         self.listing = Some((dir, list.clone()));
         Ok(list)
+    }
+
+    /// The first clusters of a folder and of those it is in.
+    fn above(&self, mut dir: NodeId) -> Result<Vec<u32>> {
+        let mut out = Vec::new();
+        loop {
+            let info = self.info(dir)?;
+            out.push(info.first);
+            if dir == ROOT {
+                return Ok(out);
+            }
+            dir = info.parent;
+        }
     }
 
     fn find_entry(&mut self, dir: NodeId, name: &str) -> Result<(NodeId, Found)> {
@@ -1310,6 +1335,12 @@ impl<D: BlockDevice> FileSystem for FatFs<D> {
         let mut todo = vec![ROOT];
         while let Some(dir) = todo.pop() {
             let info = self.info(dir)?;
+            // A folder reached twice is a problem, and is not gone through
+            // again.
+            if dir != ROOT && self.geo.valid(info.first) && bit(&seen, (info.first - 2) as usize) {
+                problems += 1;
+                continue;
+            }
             if !(dir == ROOT && info.first == 0) {
                 for c in self.chain(info.first, info.contiguous, if info.contiguous { info.size } else { 0 })? {
                     let i = (c - 2) as usize;
