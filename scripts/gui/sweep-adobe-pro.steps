@@ -1,0 +1,27 @@
+# Adobe Acrobat Pro's trial, from the installer Adobe publishes (winget's
+# manifest points at it): does it install and start? size=80G.
+# download pro/ winget:Adobe.Acrobat.Pro
+# download paper.pdf https://raw.githubusercontent.com/mozilla/pdf.js/master/web/compressed.tracemonkey-pldi-09.pdf
+serial export WAYLAND_DISPLAY=
+serial export XDG_RUNTIME_DIR=
+serial export WINEDEBUG=-all
+serial cd sys:/usr/lib/wine
+serial ./wine64 wineboot --init
+wait 150
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial export WINEDEBUG=err+all,fixme-all
+serial export WINE_MSI_KEEP_UNPATCHED=1
+serial cd sys:/usr/bin
+serial ./sh -c "ls /home/pro /home/pro/*; cd /usr/lib/wine; ./wine64 'Z:\home\pro\Adobe Acrobat\setup.exe' /sAll /rs /msi EULA_ACCEPT=YES; echo inst-'pro'=$?"
+until 2400 inst-pro=
+wait 30
+shot installed
+serial cd sys:/usr/lib/wine
+serial ./wine64 cmd /c start "" "C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe" Z:\home\paper.pdf
+wait 240
+shot pro1
+wait 60
+shot pro2
+serial shutdown
+wait 30
