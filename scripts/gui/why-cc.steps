@@ -1,5 +1,6 @@
 # Adobe Creative Cloud's installer: how far it gets. size=80G.
-# download cc.sh repo:scripts/gui/src/creativecloud.sh
+# download cc.sh repo:scripts/gui/src/ccurl.sh
+# download url.sh repo:scripts/gui/src/ccbrowser.sh
 # download links.sh repo:scripts/gui/src/cclinks.sh
 # download ccsetup.exe winget:Adobe.CreativeCloud
 serial export WAYLAND_DISPLAY=
@@ -18,7 +19,7 @@ until 900 creativecloud-done
 shot cc2
 # "Continue": the browser for the sign-in.
 click 1220 658
-wait 120
+wait 420
 shot cc3
 # The links the sign-in page can give back to the installer.
 serial cd sys:/usr/bin
