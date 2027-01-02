@@ -199,9 +199,9 @@ fn packages_of(s: &Source, r: &Release, step: &mut dyn FnMut(Step<'_>)) -> Resul
     }
     step(Step::Reading);
     let data = if listed.path.ends_with(".gz") {
-        justzip::gunzip(&data).ok_or_else(|| format!("l'indice di {name} è danneggiato"))?
+        justzip::gunzip_up_to(&data, crate::mem::unpack_room()).ok_or_else(|| format!("l'indice di {name} è danneggiato"))?
     } else if listed.path.ends_with(".xz") {
-        justzip::unxz(&data).ok_or_else(|| format!("l'indice di {name} è danneggiato"))?
+        justzip::unxz_up_to(&data, crate::mem::unpack_room()).ok_or_else(|| format!("l'indice di {name} è danneggiato"))?
     } else {
         data
     };

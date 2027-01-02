@@ -198,6 +198,10 @@ impl Heap {
 
     /// Maps more memory: in the smallest hole it fits in, else past the end.
     fn grow(&mut self, at_least: usize) -> bool {
+        // What cannot be there is refused before it takes every frame.
+        if at_least as u64 > super::frame::stats().0 {
+            return false;
+        }
         let bytes = align_up((at_least as u64).max(GROW_MIN), PAGE_SIZE);
         let hole = (0..self.hole_count).filter(|&i| self.holes[i].1 - self.holes[i].0 >= bytes).min_by_key(|&i| self.holes[i].1 - self.holes[i].0);
         if hole.is_none() && self.top.checked_add(bytes).is_none_or(|end| end > HEAP_BASE + HEAP_MAX) {

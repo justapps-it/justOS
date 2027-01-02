@@ -63,3 +63,23 @@ fn xz_streams() {
     assert!(unxz(&bad).is_none());
     assert!(unxz(TEXT).is_none());
 }
+
+#[test]
+fn files_cut_short_are_refused() {
+    let gz = include_bytes!("../tests/data/text.gz");
+    for cut in 1..=40 {
+        assert!(gunzip(&gz[..gz.len() - cut]).is_none(), "{cut} bytes short");
+    }
+}
+
+#[test]
+fn nothing_unpacks_beyond_its_limit() {
+    let big = vec![0u8; 3 << 20];
+    let z = deflate_zlib(&big);
+    assert_eq!(zlib_up_to(&z, big.len()).map(|d| d.len()), Some(big.len()));
+    assert!(zlib_up_to(&z, 1 << 20).is_none());
+    let xz = include_bytes!("../tests/data/big.xz");
+    let all = unxz(xz).unwrap().len();
+    assert_eq!(unxz_up_to(xz, all).map(|d| d.len()), Some(all));
+    assert!(unxz_up_to(xz, all - 1).is_none());
+}

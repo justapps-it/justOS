@@ -505,8 +505,8 @@ fn unpacked(headers: &[(String, String)], data: Vec<u8>) -> Result<Vec<u8>, Stri
     Ok(match encoding {
         // A redirect, or a HEAD, has the header without the body.
         Some(_) if data.is_empty() => data,
-        Some(e) if e.contains("gzip") => justzip::gunzip(&data).ok_or("bad gzip data")?,
-        Some(e) if e.contains("deflate") => justzip::zlib(&data).ok_or("bad deflate data")?,
+        Some(e) if e.contains("gzip") => justzip::gunzip_up_to(&data, crate::mem::unpack_room()).ok_or("bad gzip data")?,
+        Some(e) if e.contains("deflate") => justzip::zlib_up_to(&data, crate::mem::unpack_room()).ok_or("bad deflate data")?,
         _ => data,
     })
 }
@@ -577,8 +577,8 @@ fn once(url: &Url, method: &str, extra: &[(&str, &str)], body: Option<&[u8]>, pr
             whole = read_chunked(&mut s, &mut data, progress, &mut sink)?;
         } else {
             let mut buf = alloc::vec![0u8; 32768];
-            if let Some(len) = length {
-                data.reserve(len.min(256 << 20) as usize);
+            if let Some(len) = length.filter(|_| sink.is_none()) {
+                room_for(&mut data, len.min(256 << 20) as usize)?;
             }
             let mut got = 0u64;
             loop {
@@ -596,6 +596,7 @@ fn once(url: &Url, method: &str, extra: &[(&str, &str)], body: Option<&[u8]>, pr
                     }
                     continue;
                 }
+                room_for(&mut data, n)?;
                 data.extend_from_slice(&buf[..n]);
                 if !progress(data.len() as u64, length) {
                     return Err("cancelled".to_string());
@@ -621,6 +622,23 @@ fn once(url: &Url, method: &str, extra: &[(&str, &str)], body: Option<&[u8]>, pr
         keep_idle(key, s);
     }
     Ok((status, headers, data))
+}
+
+/// Makes room for `more` bytes of a body. The server decides how many come,
+/// and the kernel stops when an allocation fails: some memory stays free.
+fn room_for(data: &mut Vec<u8>, more: usize) -> Result<(), String> {
+    let need = data.len().saturating_add(more);
+    if need <= data.capacity() {
+        return Ok(());
+    }
+    const FULL: &str = "not enough memory for the download";
+    let free = crate::mem::frame::stats().0 as usize;
+    let most = free - free / 8;
+    if need > most {
+        return Err(FULL.to_string());
+    }
+    let size = need.max(data.capacity() * 2).min(most);
+    data.try_reserve_exact(size - data.len()).map_err(|_| FULL.to_string())
 }
 
 fn read_line(s: &mut Stream) -> Result<String, String> {
@@ -667,6 +685,7 @@ fn read_chunked(s: &mut Stream, data: &mut Vec<u8>, progress: Progress<'_>, sink
                 }
                 continue;
             }
+            room_for(data, n)?;
             data.extend_from_slice(&buf[..n]);
             if !progress(data.len() as u64, None) {
                 return Err("cancelled".to_string());

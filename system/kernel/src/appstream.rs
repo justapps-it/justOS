@@ -73,8 +73,12 @@ pub fn refresh() -> Result<(), String> {
         }
     };
     let broken = || String::from("il catalogo è danneggiato");
-    let folders = get("CID-Index-amd64.json.gz").ok().and_then(|b| justzip::gunzip(&b)).and_then(|b| justjson::parse_bytes(&b)).unwrap_or(justjson::Value::Null);
-    let yaml = justzip::unxz(&get("Components-amd64.yml.xz")?).ok_or_else(broken)?;
+    let folders = get("CID-Index-amd64.json.gz")
+        .ok()
+        .and_then(|b| justzip::gunzip_up_to(&b, crate::mem::unpack_room()))
+        .and_then(|b| justjson::parse_bytes(&b))
+        .unwrap_or(justjson::Value::Null);
+    let yaml = justzip::unxz_up_to(&get("Components-amd64.yml.xz")?, crate::mem::unpack_room()).ok_or_else(broken)?;
     let yaml = String::from_utf8(yaml).map_err(|_| broken())?;
     let text = appstream::compact(&yaml, lang, &|id| folders.get(id).as_str().map(String::from));
     drop(yaml);

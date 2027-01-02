@@ -28,6 +28,14 @@ pub const STACK_BASE: u64 = 0xFFFF_C000_0000_0000;
 pub const KERNEL_BASE: u64 = 0xFFFF_FFFF_8000_0000;
 pub const REGION_SIZE: u64 = 1 << 40;
 
+/// How much something compressed from outside (a web page, a package) may
+/// unpack to: a few kilobytes can be made to unpack to gigabytes, and the
+/// kernel stops when its memory ends. A vector that grows needs three times
+/// its size for a moment.
+pub fn unpack_room() -> usize {
+    (frame::stats().0 / 4) as usize
+}
+
 #[inline]
 pub fn phys_to_virt(phys: u64) -> u64 {
     HHDM + phys

@@ -14,10 +14,15 @@ const MAGIC: &[u8] = b"\xfd7zXZ\0";
 /// The xz data, all its streams one after another, unpacked; `None` if it
 /// is not xz, uses what is not read here, or is damaged.
 pub fn unxz(data: &[u8]) -> Option<Vec<u8>> {
+    unxz_up_to(data, usize::MAX)
+}
+
+/// [`unxz`], None beyond `max` bytes.
+pub fn unxz_up_to(data: &[u8], max: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut at = 0;
     loop {
-        at = stream(data, at, &mut out)?;
+        at = stream(data, at, &mut out, max)?;
         // Stream padding: zeros, four at a time.
         while at + 4 <= data.len() && data[at..at + 4] == [0; 4] {
             at += 4;
@@ -49,7 +54,7 @@ fn varint(data: &[u8], at: &mut usize) -> Option<u64> {
 }
 
 /// One stream from `at`, appended to `out`; where it ends.
-fn stream(data: &[u8], mut at: usize, out: &mut Vec<u8>) -> Option<usize> {
+fn stream(data: &[u8], mut at: usize, out: &mut Vec<u8>, max: usize) -> Option<usize> {
     let head = data.get(at..at + 12)?;
     if &head[..6] != MAGIC || head[6] != 0 || crate::crc32(&head[6..8]) != le32(&head[8..12]) {
         return None;
@@ -90,7 +95,7 @@ fn stream(data: &[u8], mut at: usize, out: &mut Vec<u8>) -> Option<usize> {
         }
         at += hlen;
         let start = out.len();
-        let used = lzma2(data.get(at..)?, out)?;
+        let used = lzma2(data.get(at..)?, out, max)?;
         if packed.is_some_and(|n| n != used as u64) {
             return None;
         }
@@ -428,12 +433,16 @@ impl Lzma {
 }
 
 /// One LZMA2 block's chunks onto `out`; how many bytes of `data` they took.
-fn lzma2(data: &[u8], out: &mut Vec<u8>) -> Option<usize> {
+fn lzma2(data: &[u8], out: &mut Vec<u8>, max: usize) -> Option<usize> {
     let mut at = 0;
     let mut dict = out.len();
     let mut lzma: Option<Lzma> = None;
     let mut first = true;
     loop {
+        // A piece is 2 MiB at most.
+        if out.len() > max {
+            return None;
+        }
         let c = *data.get(at)?;
         at += 1;
         if c == 0 {

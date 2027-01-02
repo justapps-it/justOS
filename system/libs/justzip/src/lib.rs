@@ -15,7 +15,7 @@ mod write;
 mod xz;
 pub use pdf::pdf_text;
 pub use write::{deflate_raw, deflate_zlib, zip, NewEntry};
-pub use xz::unxz;
+pub use xz::{unxz, unxz_up_to};
 
 use alloc::string::String;
 use alloc::vec;
@@ -254,7 +254,9 @@ pub fn gunzip_up_to(data: &[u8], max: usize) -> Option<Vec<u8>> {
         }
         let (member, used) = inflate_up_to(d.get(i..)?, max - out.len())?;
         let t = i + used;
-        let crc = u32::from_le_bytes(d.get(t..t + 4)?.try_into().ok()?);
+        // The CRC and the length: a file cut short here is damaged too.
+        let end = d.get(t..t + 8)?;
+        let crc = u32::from_le_bytes(end[..4].try_into().ok()?);
         if crc != crc32(&member) {
             return None;
         }
@@ -269,11 +271,16 @@ pub fn gunzip_up_to(data: &[u8], max: usize) -> Option<Vec<u8>> {
 
 /// A zlib stream.
 pub fn zlib(data: &[u8]) -> Option<Vec<u8>> {
+    zlib_up_to(data, usize::MAX)
+}
+
+/// [`zlib`], None beyond `max` bytes.
+pub fn zlib_up_to(data: &[u8], max: usize) -> Option<Vec<u8>> {
     if data.len() < 2 || data[0] & 0x0f != 8 || (u16::from_be_bytes([data[0], data[1]]) % 31) != 0 {
         // Some servers send raw DEFLATE as "deflate".
-        return inflate_raw(data).map(|(d, _)| d);
+        return inflate_up_to(data, max).map(|(d, _)| d);
     }
-    inflate_raw(&data[2..]).map(|(d, _)| d)
+    inflate_up_to(&data[2..], max).map(|(d, _)| d)
 }
 
 /// One file in an archive.

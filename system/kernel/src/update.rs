@@ -431,7 +431,7 @@ fn ours(name: &str) -> bool {
 /// comes last.
 fn put_aside(v: &str, packed: &[u8]) -> Result<(), String> {
     let broken = || String::from("l'archivio dei file è danneggiato");
-    let files = justzip::untar(&justzip::gunzip(packed).ok_or_else(broken)?).ok_or_else(broken)?;
+    let files = justzip::untar(&justzip::gunzip_up_to(packed, crate::mem::unpack_room()).ok_or_else(broken)?).ok_or_else(broken)?;
     let dir = format!("{ASIDE}/{v}");
     let write = |name: &str, data: &[u8]| {
         fs::abs(&format!("{dir}/{name}")).and_then(|p| fs::write_file(&p, data)).map_err(|e| format!("non riesco a salvare {name}: {e}"))

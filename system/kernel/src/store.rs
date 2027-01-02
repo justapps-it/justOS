@@ -1628,10 +1628,11 @@ fn entries(data: &[u8], name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
     let files = |v: Vec<justzip::Entry>| v.into_iter().filter(|e| !e.dir && e.link.is_none()).map(|e| (e.name, e.data)).collect();
     let lower = name.to_ascii_lowercase();
     Ok(if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
-        let tar = justzip::gunzip(data).ok_or("l'archivio è danneggiato")?;
+        let tar = justzip::gunzip_up_to(data, crate::mem::unpack_room()).ok_or("l'archivio è danneggiato")?;
         files(justzip::untar(&tar).ok_or("l'archivio è danneggiato")?)
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
-        let tar = justzip::unxz(data).ok_or("l'archivio è danneggiato (o usa un filtro xz che justOS non legge)")?;
+        let tar = justzip::unxz_up_to(data, crate::mem::unpack_room())
+            .ok_or("l'archivio è danneggiato (o usa un filtro xz che justOS non legge)")?;
         files(justzip::untar(&tar).ok_or("l'archivio è danneggiato")?)
     } else if lower.ends_with(".tar") {
         files(justzip::untar(data).ok_or("l'archivio è danneggiato")?)
@@ -1640,15 +1641,18 @@ fn entries(data: &[u8], name: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
         let member = ar.iter().find(|e| e.name.starts_with("data.tar")).ok_or("il pacchetto non contiene dati")?;
         let tar = match member.name.as_str() {
             "data.tar" => member.data.clone(),
-            "data.tar.gz" => justzip::gunzip(&member.data).ok_or("il pacchetto è danneggiato")?,
-            "data.tar.xz" => justzip::unxz(&member.data).ok_or("il pacchetto è danneggiato")?,
+            "data.tar.gz" => justzip::gunzip_up_to(&member.data, crate::mem::unpack_room()).ok_or("il pacchetto è danneggiato")?,
+            "data.tar.xz" => justzip::unxz_up_to(&member.data, crate::mem::unpack_room()).ok_or("il pacchetto è danneggiato")?,
             other => return Err(format!("{other}: questa compressione non è ancora supportata (solo gzip e xz)")),
         };
         files(justzip::untar(&tar).ok_or("il pacchetto è danneggiato")?)
     } else if lower.ends_with(".zip") {
-        files(justzip::unzip(data).ok_or("l'archivio è danneggiato")?)
+        files(justzip::unzip_up_to(data, crate::mem::unpack_room()).ok_or("l'archivio è danneggiato")?)
     } else if lower.ends_with(".gz") {
-        alloc::vec![(name[..name.len() - 3].to_string(), justzip::gunzip(data).ok_or("il file è danneggiato")?)]
+        alloc::vec![(
+            name[..name.len() - 3].to_string(),
+            justzip::gunzip_up_to(data, crate::mem::unpack_room()).ok_or("il file è danneggiato")?
+        )]
     } else {
         alloc::vec![(name.to_string(), data.to_vec())]
     })

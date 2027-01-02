@@ -9,12 +9,17 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::zlib;
+use crate::zlib_up_to;
+
+/// The most the streams of a document unpack to together, in bytes: the
+/// text of thousands of pages.
+const MAX_STREAMS: usize = 64 << 20;
 
 /// The content of each stream in `pdf`, unpacked when it is FlateDecode;
 /// streams with other filters (images, mostly) are skipped.
 fn streams(pdf: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
+    let mut left = MAX_STREAMS;
     let mut at = 0;
     while let Some(s) = find(pdf, b"stream", at) {
         // "endstream" contains "stream" too.
@@ -42,7 +47,8 @@ fn streams(pdf: &[u8]) -> Vec<Vec<u8>> {
         let other = find(dict, b"/Filter", 0).is_some() && !flate;
         if !images && !other {
             if flate {
-                if let Some(d) = zlib(raw) {
+                if let Some(d) = zlib_up_to(raw, left) {
+                    left = left.saturating_sub(d.len());
                     out.push(d);
                 }
             } else {
