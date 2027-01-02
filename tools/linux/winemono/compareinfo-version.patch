@@ -1,0 +1,63 @@
+CompareInfo.Version: return a Windows sort version instead of throwing NotImplementedException.
+
+--- a/mono/mono/metadata/loader.c	2027-01-02 02:44:49.107324268 +0000
++++ b/mono/mono/metadata/loader.c	2027-01-02 02:45:04.230016693 +0000
+@@ -2104,6 +2104,44 @@
+ }
+ #endif
+ 
++/*
++ * CompareInfo.Version throws NotImplementedException in this class library
++ * (Power BI Desktop's query engine reads it to tell NLS from ICU collation).
++ * This is its body instead: "new SortVersion (0x60101, Guid.Empty)", a
++ * Windows sort version, which is not ICU's.
++ */
++static MonoMethodHeader*
++sort_version_header (void)
++{
++	static guint8 code [16] = { 0x20, 0x01, 0x01, 0x06, 0x00, 0x7e, 0, 0, 0, 0, 0x73, 0, 0, 0, 0, 0x2a };
++	MonoClass *version, *guid;
++	MonoMethod *ctor;
++	MonoClassField *empty;
++	MonoMethodHeader *header;
++	guint32 token;
++	int i;
++
++	version = mono_class_try_load_from_name (mono_defaults.corlib, "System.Globalization", "SortVersion");
++	guid = mono_class_try_load_from_name (mono_defaults.corlib, "System", "Guid");
++	if (!version || !guid)
++		return NULL;
++	ctor = mono_class_get_method_from_name (version, ".ctor", 2);
++	empty = mono_class_get_field_from_name (guid, "Empty");
++	if (!ctor || !empty)
++		return NULL;
++	token = mono_class_get_field_token (empty);
++	for (i = 0; i < 4; i++) {
++		code [6 + i] = token >> (8 * i);
++		code [11 + i] = ctor->token >> (8 * i);
++	}
++	header = (MonoMethodHeader *)g_malloc0 (sizeof (MonoMethodHeader));
++	header->code = code;
++	header->code_size = sizeof (code);
++	header->max_stack = 2;
++	header->is_transient = TRUE;
++	return header;
++}
++
+ // FIXME Replace all internal callers of mono_method_get_header_checked with
+ // mono_method_get_header_internal; the difference is in error initialization.
+ MonoMethodHeader*
+@@ -2128,6 +2166,13 @@
+ 		return NULL;
+ 	}
+ 
++	if (img == mono_defaults.corlib && !strcmp (method->name, "get_Version") &&
++	    !strcmp (m_class_get_name (method->klass), "CompareInfo")) {
++		MonoMethodHeader *header = sort_version_header ();
++		if (header)
++			return header;
++	}
++
+ 	if (method->is_inflated) {
+ 		MonoMethodInflated *imethod = (MonoMethodInflated *) method;
+ 		MonoMethodHeader *header, *iheader;
