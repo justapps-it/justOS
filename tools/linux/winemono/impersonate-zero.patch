@@ -1,0 +1,15 @@
+WindowsIdentity.Impersonate (IntPtr.Zero) reverts to the process's user instead of failing.
+
+--- a/mono/mono/metadata/mono-security.c	2027-01-02 04:19:10.270888878 +0000
++++ b/mono/mono/metadata/mono-security.c	2027-01-02 04:19:10.283683033 +0000
+@@ -371,6 +371,10 @@
+ ves_icall_System_Security_Principal_WindowsImpersonationContext_SetCurrentToken (gpointer token, MonoError *error)
+ {
+ #ifdef HOST_WIN32
++	/* Impersonate (IntPtr.Zero) is how a program goes back to its own user
++	 * (.NET Framework allows it): there is no token to log on with. */
++	if (!token)
++		return (RevertToSelf () != 0);
+ 	return (ImpersonateLoggedOnUser (token) != 0);
+ #else
+ 	uid_t itoken = (uid_t) GPOINTER_TO_INT (token);
