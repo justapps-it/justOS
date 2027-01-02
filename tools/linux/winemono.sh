@@ -3,7 +3,7 @@
 # source of the release wineaddons.sh puts in the image, with justOS's changes
 # (tools/linux/winemono/*.patch), in place of the two DLLs of that release.
 # The rest of Wine Mono stays as released. Mono is LGPL or MIT X11.
-# Added to it: the assembly of winemono/winrt/, compiled with mcs.
+# Added to it: the assemblies of winemono/winrt/, compiled with mcs.
 #
 # The source archive (293 MiB) comes from dl.winehq.org and is checked against
 # its SHA-256. The two DLLs are kept in the cache folder until this script or a
@@ -74,12 +74,24 @@ if [ ! -f "$CACHE/out/$STAMP" ]; then
     rm -rf "$CACHE/build" "$CACHE/$TAR"
     touch "$CACHE/out/$STAMP"
 fi
-NAME=Windows.Foundation.UniversalApiContract
-mcs -nologo -target:library -optimize -out:"$DEST/../lib/mono/4.5/$NAME.dll" "$HERE/winemono/winrt/$NAME.cs"
+# The Windows Runtime contract assemblies, and what awaits their operations.
+# The last one is referenced with the ECMA public key (token
+# b77a5c561934e089), as Mono's own framework assemblies are.
+W=$HERE/winemono/winrt
+LIB=$DEST/../lib/mono/4.5
+printf '\0\0\0\0\0\0\0\0\4\0\0\0\0\0\0\0' > "$CACHE/ecma.pub"
+set --
+for NAME in Windows.Foundation.FoundationContract Windows.Foundation.UniversalApiContract System.Runtime.WindowsRuntime; do
+    KEY=
+    [ $NAME = System.Runtime.WindowsRuntime ] && KEY="-delaysign -keyfile:$CACHE/ecma.pub"
+    # shellcheck disable=SC2086
+    mcs -nologo -target:library -optimize $KEY "$@" -out:"$LIB/$NAME.dll" "$W/$NAME.cs"
+    set -- "$@" -r:"$LIB/$NAME.dll"
+done
 cp "$CACHE"/out/libmono-2.0-x86.dll "$CACHE"/out/libmono-2.0-x86_64.dll "$DEST/"
 cat >> "$OUT/usr/share/wine/ADDONS" <<'ADDONS'
 
 justOS builds Wine Mono's libmono-2.0-x86.dll and libmono-2.0-x86_64.dll again
 from that source archive, with the changes in justOS's tools/linux/winemono/, and
-adds lib/mono/4.5/Windows.Foundation.UniversalApiContract.dll from there.
+adds to lib/mono/4.5 the assemblies built from its winrt/ folder.
 ADDONS
