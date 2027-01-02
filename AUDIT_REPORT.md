@@ -107,12 +107,12 @@
 
 | ID | Severity | Location | Subsystem | Status |
 |---|---|---|---|---|
-| `CORE-011` | Medium | `user.rs:1062, 2058, 2407`, `ipc.rs:243,424,553` | Kernel / IPC | **Partial** (`WRITE` chunked to 1 MiB, `HTTP` capped to 16 MiB, `HTTP_LEFT` pruned in `teardown`; IPC worker thread cap left for follow-up) |
+| `CORE-011` | Medium | `user.rs:1062, 2058, 2407`, `ipc.rs:243,424,553` | Kernel / IPC | **Partial** (`WRITE` chunked to 1 MiB, `HTTP` capped to 16 MiB, `HTTP_LEFT` pruned in `teardown`; request threads of the IPC services capped at 8 a process and 64 in all: `ipc test` and `sandbox test` pass, the caps themselves are only read) |
 | `BOOT-002` | Medium | `boot/uefi/src/secure.rs:67-69` | Bootloader (UEFI) | **Verified** (`test-secureboot.py`) |
 | `CORE-012` | Medium | `mem/heap.rs:176-205`, `mem/region.rs:49-85` | Kernel / Memory | **Verified** (`test-iso`) |
 | `CORE-013` | Medium | `user.rs:1778`, `boot/uefi/src/main.rs:388,407` | Kernel / UEFI | **Verified** (`test-iso`, `test-secureboot.py`) |
 | `UPD-001` | Medium | `sysupdate.rs:181, 217` | Updates (A/B) | **Verified** (`test-update.sh`) |
-| `UPD-002` | Medium | `appupdate.rs:337-340, 411-416` | Updates (Apps) | **Partial** (`system_offer` serial persistence fixed; `apply()` atomic rename left for follow-up) |
+| `UPD-002` | Medium | `appupdate.rs:337-340, 411-416` | Updates (Apps) | **Partial** (`system_offer` serial persistence fixed; `apply()` writes the new program beside the old one, then swaps them: `updates test` passes. JustFS has no renaming over a file, so a power cut between the two steps leaves only the `.new` file) |
 | `FS-006` | Medium | `fs/mod.rs:359-370` | Kernel FS | **Verified** (`test-iso`, `test-windisks`) |
 | `NTFS-004` | Medium | `justntfs/src/write.rs:1063, 1780` | Filesystem (NTFS) | **Verified** (`justntfs` tests + `test-windisks`) |
 | `DRV-004` | Medium | `driver/api.rs:11, 64, 117, 206` | Driver API | **Verified** (`test-iso`) |

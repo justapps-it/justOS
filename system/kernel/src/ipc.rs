@@ -243,15 +243,19 @@ fn bluetooth_service() {
     loop {
         let Ok(m) = recv(port, 0, None, &|| false) else { continue };
         let (to, sender, data) = (m.reply, m.sender, m.data);
-        let started = crate::task::spawn("just.bluetooth.req", move || {
-            if let Some(app) = crate::user::app_of(sender) {
-                if !crate::sandbox::allowed(&app, sender, "bluetooth") {
-                    send_text(to, "{\"error\":\"permesso negato\"}");
-                    return;
+        let worker = Worker::start(sender);
+        let started = worker.and_then(|worker| {
+            crate::task::spawn("just.bluetooth.req", move || {
+                let _worker = worker;
+                if let Some(app) = crate::user::app_of(sender) {
+                    if !crate::sandbox::allowed(&app, sender, "bluetooth") {
+                        send_text(to, "{\"error\":\"permesso negato\"}");
+                        return;
+                    }
                 }
-            }
-            let v = justjson::parse_bytes(&data).unwrap_or(justjson::Value::Null);
-            reply(to, &bluetooth_answer(&v));
+                let v = justjson::parse_bytes(&data).unwrap_or(justjson::Value::Null);
+                reply(to, &bluetooth_answer(&v));
+            })
         });
         if started.is_none() {
             send_text(m.reply, "{\"error\":\"occupato\"}");
@@ -380,7 +384,12 @@ fn net_service() {
         }
         // Connecting and scanning take seconds: answered from a thread.
         let to = m.reply;
-        let asked = crate::task::spawn_big("just.net.ask", 128 * 1024, move || reply(to, &crate::net::wifi::request(&v)));
+        let asked = Worker::start(m.sender).and_then(|worker| {
+            crate::task::spawn_big("just.net.ask", 128 * 1024, move || {
+                let _worker = worker;
+                reply(to, &crate::net::wifi::request(&v));
+            })
+        });
         if asked.is_none() {
             reply(m.reply, &Value::object(alloc::vec![("error", Value::string("occupato"))]));
         }
@@ -424,14 +433,51 @@ fn permissions_service() {
             Err((app, pid, perm)) => {
                 // The user is asked: the answer comes from another thread.
                 let to = m.reply;
-                let asked = crate::task::spawn("just.permissions.ask", move || {
-                    let granted = crate::sandbox::allowed(&app, pid, &perm);
-                    reply(to, &Value::object(alloc::vec![("granted", Value::Bool(granted))]));
+                let asked = Worker::start(m.sender).and_then(|worker| {
+                    crate::task::spawn("just.permissions.ask", move || {
+                        let _worker = worker;
+                        let granted = crate::sandbox::allowed(&app, pid, &perm);
+                        reply(to, &Value::object(alloc::vec![("granted", Value::Bool(granted))]));
+                    })
                 });
                 if asked.is_none() {
                     reply(m.reply, &Value::object(alloc::vec![("granted", Value::Bool(false))]));
                 }
             }
+        }
+    }
+}
+
+/// Requests the services are answering in threads of their own, by who sent
+/// them.
+static WORKERS: IrqLock<Vec<u32>> = IrqLock::new(Vec::new());
+
+/// How many of them one process, and all together, may have waiting: a
+/// question to the user waits as long as they like, and a program that asks
+/// in a loop must not fill the system with threads.
+const WORKERS_EACH: usize = 8;
+const WORKERS_ALL: usize = 64;
+
+/// One request being answered, until it is dropped.
+struct Worker(u32);
+
+impl Worker {
+    /// `None` when `sender`, or everyone, has too many already.
+    fn start(sender: u32) -> Option<Worker> {
+        let mut all = WORKERS.lock();
+        if all.len() >= WORKERS_ALL || all.iter().filter(|&&p| p == sender).count() >= WORKERS_EACH {
+            return None;
+        }
+        all.push(sender);
+        Some(Worker(sender))
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let mut all = WORKERS.lock();
+        if let Some(i) = all.iter().position(|&p| p == self.0) {
+            all.swap_remove(i);
         }
     }
 }
@@ -569,9 +615,12 @@ fn notify_service() {
         match app {
             Some(app) if crate::sandbox::settled(&app, m.sender, "notifications").is_none() => {
                 let (to, sender) = (m.reply, m.sender);
-                let asked = crate::task::spawn("just.notify.ask", move || {
-                    let ok = crate::sandbox::allowed(&app, sender, "notifications");
-                    notify_if(ok, &from, sender, &title, &text, to);
+                let asked = Worker::start(sender).and_then(|worker| {
+                    crate::task::spawn("just.notify.ask", move || {
+                        let _worker = worker;
+                        let ok = crate::sandbox::allowed(&app, sender, "notifications");
+                        notify_if(ok, &from, sender, &title, &text, to);
+                    })
                 });
                 if asked.is_none() {
                     send_text(m.reply, "{\"ok\":false,\"error\":\"permesso negato\"}");
