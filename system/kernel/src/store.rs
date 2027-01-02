@@ -1494,7 +1494,7 @@ fn remove_deb(id: &str, p: &PackageInfo) -> Result<(), String> {
 fn save(app: &CatalogApp, version: &str, url: &str, program: &[u8]) -> Result<(), String> {
     let file = program_file(app);
     let fp = path(&file).map_err(|e| e.to_string())?;
-    fs::write_file(&fp, program).map_err(|e| format!("{file}: {e}"))?;
+    fs::replace_file(&fp, program).map_err(|e| format!("{file}: {e}"))?;
     let info = info_text(app, version, url);
     fs::write_file(&path(&format!("{APPS}/{}.info", app.id)).map_err(|e| e.to_string())?, info.as_bytes()).map_err(|e| e.to_string())?;
     let icon = own_icon(app, program).unwrap_or_else(|| crate::gui::res::make_icon(&app.name, app.color, app.platform));

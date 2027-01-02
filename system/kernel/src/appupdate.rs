@@ -421,7 +421,11 @@ pub fn apply(src: &Source, id: &str) -> Result<Applied, String> {
     if running(&target) || old.as_ref().is_some_and(|o| running(&store::program_path(o))) {
         return Ok(Applied::InUse);
     }
-    let copy = |from: &str, to: &str| fs::abs(from).and_then(|f| fs::abs(to).and_then(|t| fs::copy_file(&f, &t))).map_err(|e| format!("{to}: {e}"));
+    // The information goes after the program: cut short before it, the update
+    // is still newer than what is installed, and is applied again.
+    let copy = |from: &str, to: &str| {
+        fs::abs(from).and_then(|f| fs::abs(to).and_then(|t| fs::replace_file(&t, &fs::read_file(&f)?))).map_err(|e| format!("{to}: {e}"))
+    };
     copy(&format!("{dir}/app"), &target)?;
     copy(&format!("{dir}/info"), &format!("{APPS}/{id}.info"))?;
     if fs::abs(&format!("{dir}/icon.qoi")).is_ok_and(|p| fs::exists(&p)) {

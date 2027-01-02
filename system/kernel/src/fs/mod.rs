@@ -866,6 +866,21 @@ pub fn write_file(path: &Path, data: &[u8]) -> Result<()> {
     changed(&v)
 }
 
+/// Puts `data` in place of the file at `path`, or makes it. The data is
+/// written beside it first, so that a full disk or a power cut while it is
+/// written leaves the file as it was.
+pub fn replace_file(path: &Path, data: &[u8]) -> Result<()> {
+    let beside = Path { volume: path.volume.clone(), inner: alloc::format!("{}.new", path.inner) };
+    if let Err(e) = write_file(&beside, data) {
+        let _ = remove(&beside);
+        return Err(e);
+    }
+    if exists(path) {
+        remove(path)?;
+    }
+    rename(&beside, path)
+}
+
 /// Reads up to `buf.len()` bytes at `offset`.
 pub fn read_at(path: &Path, offset: u64, buf: &mut [u8]) -> Result<usize> {
     let v = vol(path)?;
