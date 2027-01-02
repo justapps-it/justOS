@@ -1,0 +1,55 @@
+zzz-mscoree-windows-runtime-contracts
+
+mscoree: find the Windows Runtime contract assemblies in Mono's folder.
+
+A .NET Framework program references Windows.Foundation.UniversalApiContract
+without a public key; on Windows the WinRT metadata answers. Wine Mono has
+no Windows Runtime: when an assembly of that name was put in Mono's
+framework folder, load it.
+
+diff --git a/dlls/mscoree/metahost.c b/dlls/mscoree/metahost.c
+index 262a985..93e6572 100644
+--- a/dlls/mscoree/metahost.c
++++ b/dlls/mscoree/metahost.c
+@@ -137,6 +137,9 @@ static void (CDECL *wine_mono_install_assembly_preload_hook_v2)(WineMonoAssembly
+ static BOOL find_mono_dll(LPCWSTR path, LPWSTR dll_path);
+ 
+ static MonoAssembly* CDECL mono_assembly_preload_hook_fn(MonoAssemblyName *aname, char **assemblies_path, void *user_data);
++/* Wine Mono's lib folder, where the assemblies found by name alone are. */
++static char mono_contracts_root[MAX_PATH];
++
+ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_fn(MonoAssemblyName *aname, char **assemblies_path, int *search_path, void *user_data);
+ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyName *aname, char **assemblies_path, int *flags, void *user_data);
+ 
+@@ -185,6 +188,7 @@ static HRESULT load_mono(LPCWSTR mono_path)
+         lstrcpyW(mono_lib_path, mono_path);
+         lstrcatW(mono_lib_path, lib);
+         WideCharToMultiByte(CP_UTF8, 0, mono_lib_path, -1, mono_lib_path_a, MAX_PATH, NULL, NULL);
++        strcpy(mono_contracts_root, mono_lib_path_a);
+ 
+         lstrcpyW(mono_etc_path, mono_path);
+         lstrcatW(mono_etc_path, etc);
+@@ -1872,6 +1876,23 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
+         }
+     }
+ 
++    /* A Windows Runtime contract assembly (Windows.Foundation.UniversalApiContract
++     * and the like) is referenced without a public key, so no GAC has it:
++     * take the one in Mono's framework folder, if it was put there. */
++    if (!strncmp(assemblyname, "Windows.", 8) && strlen(assemblyname) > 16 &&
++        !strcmp(assemblyname + strlen(assemblyname) - 8, "Contract"))
++    {
++        char file[MAX_PATH];
++
++        if (snprintf(file, sizeof(file), "%s\\mono\\4.5\\%s.dll", mono_contracts_root, assemblyname) < sizeof(file)
++            && GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES
++            && (result = mono_assembly_open(file, &stat)))
++        {
++            TRACE("found in Mono's framework folder: %s\n", debugstr_a(file));
++            goto done;
++        }
++    }
++
+     if ((search_flags & ASSEMBLY_SEARCH_PRIVATEPATH) == 0)
+     {
+         TRACE("skipping AppDomain search path due to override setting\n");
