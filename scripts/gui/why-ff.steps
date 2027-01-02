@@ -1,0 +1,14 @@
+# Temporary: Firefox on Adobe's sign-in page, with its network log. size=20G.
+# download ff.sh repo:scripts/gui/src/ffprobe.sh
+serial export WAYLAND_DISPLAY=wayland-0
+serial export XDG_RUNTIME_DIR=/home/tmp
+serial cd sys:/usr/bin
+serial ./sh /home/ff.sh
+wait 60
+shot ff1
+wait 150
+shot ff2
+until 900 ffprobe-done
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
