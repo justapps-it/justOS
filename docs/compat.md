@@ -1093,7 +1093,7 @@ nella barra) torna sul desktop.
 | Steam | si installa e comincia ad aggiornarsi |
 | Discord | parte e apre il browser per l'accesso; l'accesso non è provato |
 | Adobe Creative Cloud (installazione) | la finestra di installazione si apre e «Continue» porta Firefox alla pagina di accesso di Adobe; l'accesso non è provato (`scripts/gui/creativecloud.steps`). La sua pagina usa `replaceWith`, aggiunto a mshtml (`zzz-mshtml-element-replace-with.patch`) |
-| Power BI Desktop | si installa e apre una finestra vuota: `Microsoft.PowerBI.Client.Windows.dll` usa i tipi WinRT di `Windows.Foundation.UniversalApiContract`, che Wine Mono non ha (`scripts/gui/powerbi.steps`) |
+| Power BI Desktop | si installa e apre la finestra «Untitled - Power BI Desktop», vuota, con «Something went wrong»: il suo database interno (`msmdsrv.exe`) si chiude con codice 5 (accesso negato), causa non trovata. Prima si fermava molto prima: gli mancavano i tipi WinRT, `System.Runtime.WindowsRuntime`, `CompareInfo.Version` e il ritorno all'utente di partenza (`tools/linux/winemono/`; `scripts/gui/powerbi.steps`) |
 | Microsoft Visio | si installa; a volte si chiude subito, a volte apre la sua finestra e poi va in crash dentro Office (`mso98win32client.dll`, puntatore nullo): non va ancora (`scripts/gui/visiocrash.steps`) |
 | Programmi C++ con gli algoritmi paralleli (Stellarium) | si chiudevano chiamando l'indirizzo 0: in `msvcp140_atomic_wait` di Wine un parametro di nome `environ` è una macro della libreria C e diventava un puntatore a funzione (`zzz-msvcp140-atomic-wait-environ.patch`) |
 | CapCut 10.1 | dopo l'avviso sulla scheda grafica si apre la finestra principale, con i termini da accettare; oltre non è provato (`scripts/gui/capcut.steps`) |

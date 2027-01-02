@@ -1,7 +1,6 @@
 # Power BI Desktop: installed, opened, and the exceptions behind its
 # "Something went wrong". size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
-# download tlsprobe.exe cc:scripts/gui/src/tlsprobe.cs
 # download err.sh repo:scripts/gui/src/powerbi-errors.sh
 # download powerbisetup.exe winget:Microsoft.PowerBI
 serial export WAYLAND_DISPLAY=
