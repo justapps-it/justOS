@@ -1,8 +1,7 @@
 # Adobe's free programs (the paid ones install only from Creative Cloud,
-# signed in): DNG Converter and Digital Editions. size=80G.
+# signed in): DNG Converter. size=80G.
 # download sweep.sh repo:scripts/gui/src/winsweep.sh
 # download dngsetup.exe winget:Adobe.DNGConverter
-# download adesetup.exe winget:Adobe.DigitalEditions
 serial export WAYLAND_DISPLAY=
 serial export XDG_RUNTIME_DIR=
 serial export WINEDEBUG=-all
@@ -17,13 +16,6 @@ serial ./sh /home/sweep.sh dng dngsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORES
 until 900 dng-opened
 wait 90
 shot dng1
-serial cd sys:/usr/bin
-serial ./sh /home/sweep.sh editions adesetup.exe /S
-until 900 editions-opened
-wait 90
-shot editions1
-serial ./sh -c "ls '/home/.wine/drive_c/Program Files (x86)/Adobe'; grep -a -v 'waylanddrv\|fixme' /home/editions.in | cut -c1-200 | tail -n 8"
-wait 10
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
