@@ -164,10 +164,13 @@ impl Dex {
             return Err(Error("not a DEX file"));
         }
         let d = &data;
+        // What to set aside for a table: no more entries than the file can
+        // hold, whatever count it writes.
+        let room = |n: usize| n.min(d.len() / 2);
         let table = |o: usize| -> Result<(usize, usize)> { Ok((u32_at(d, o)? as usize, u32_at(d, o + 4)? as usize)) };
 
         let (n, off) = table(0x38)?;
-        let mut strings = Vec::with_capacity(n);
+        let mut strings = Vec::with_capacity(room(n));
         for i in 0..n {
             let mut at = u32_at(d, off + i * 4)? as usize;
             uleb(d, &mut at)?; // length in UTF-16 units
@@ -176,14 +179,14 @@ impl Dex {
         let s = |i: u32| -> Result<Rc<str>> { strings.get(i as usize).cloned().ok_or(Error("bad string index")) };
 
         let (n, off) = table(0x40)?;
-        let mut types = Vec::with_capacity(n);
+        let mut types = Vec::with_capacity(room(n));
         for i in 0..n {
             types.push(s(u32_at(d, off + i * 4)?)?);
         }
         let t = |i: u32| -> Result<Rc<str>> { types.get(i as usize).cloned().ok_or(Error("bad type index")) };
 
         let (n, off) = table(0x48)?;
-        let mut protos = Vec::with_capacity(n);
+        let mut protos = Vec::with_capacity(room(n));
         for i in 0..n {
             let o = off + i * 12;
             let shorty = s(u32_at(d, o)?)?;
@@ -202,21 +205,21 @@ impl Dex {
         }
 
         let (n, off) = table(0x50)?;
-        let mut fields = Vec::with_capacity(n);
+        let mut fields = Vec::with_capacity(room(n));
         for i in 0..n {
             let o = off + i * 8;
             fields.push(FieldId { class: u16_at(d, o)? as u32, ty: u16_at(d, o + 2)? as u32, name: u32_at(d, o + 4)? });
         }
 
         let (n, off) = table(0x58)?;
-        let mut methods = Vec::with_capacity(n);
+        let mut methods = Vec::with_capacity(room(n));
         for i in 0..n {
             let o = off + i * 8;
             methods.push(MethodId { class: u16_at(d, o)? as u32, proto: u16_at(d, o + 2)? as u32, name: u32_at(d, o + 4)? });
         }
 
         let (n, off) = table(0x60)?;
-        let mut classes = Vec::with_capacity(n);
+        let mut classes = Vec::with_capacity(room(n));
         for i in 0..n {
             let o = off + i * 32;
             let interfaces_off = u32_at(d, o + 12)? as usize;
@@ -272,7 +275,7 @@ impl Dex {
         let ins = u16_at(d, o + 2)?;
         let tries_size = u16_at(d, o + 6)? as usize;
         let n = u32_at(d, o + 12)? as usize;
-        let mut insns = Vec::with_capacity(n);
+        let mut insns = Vec::with_capacity(n.min(d.len() / 2));
         for i in 0..n {
             insns.push(u16_at(d, o + 16 + i * 2)?);
         }

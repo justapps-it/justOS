@@ -255,3 +255,14 @@ fn an_activity_from_an_xml_layout() {
     vm.stop_activity().unwrap();
     assert!(host.0.borrow().err.ends_with("D/Layout: label Premuto 5 volte\nD/Layout: closed after 5\n"));
 }
+
+#[test]
+fn a_table_larger_than_the_file_is_an_error() {
+    let dex = include_bytes!("../tests/Basics.dex");
+    // The counts of strings, types, prototypes, fields, methods, classes.
+    for at in [0x38, 0x40, 0x48, 0x50, 0x58, 0x60] {
+        let mut d = dex.to_vec();
+        d[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(crate::dex::Dex::parse(d).is_err(), "{at:#x}");
+    }
+}
