@@ -28,11 +28,13 @@ if [ -n "$n" ]; then
     echo "== what failed to load just before the failed initializer"
     m=$(grep -a -n 'TypeInitializationException' /home/pbi.head | grep 'EXCEPTION handling' | head -n 1 | cut -d: -f1)
     [ -n "$m" ] && head -n "$m" /home/pbi.head | tail -n 400 | grep -a -i 'could not\|fail\|not found\|unable\|winmd\|Windows\.' | grep -a -v '^ *at \|Mono.Btls' | tail -n 30 | cut -c1-260
-    for what in 'System.NotImplementedException' 'System.NullReferenceException'; do
-        m=$(grep -a -n "$what" /home/pbi.head | grep 'EXCEPTION handling' | head -n 1 | cut -d: -f1)
+    for what in 'impersonate token' 'System.NullReferenceException'; do
+        m=$(grep -a -n "$what" /home/pbi.log | grep 'EXCEPTION handling' | head -n 1 | cut -d: -f1)
         echo "== first $what at line ${m:-none}"
-        [ -n "$m" ] && sed -n "$m,$((m + 40))p" /home/pbi.head | grep -a '  at ' | grep -v 'wrapper runtime-invoke' | sed 's/ \[0x.*//' | head -n 14 | cut -c1-200
+        [ -n "$m" ] && sed -n "$m,$((m + 40))p" /home/pbi.log | grep -a '  at ' | grep -v 'wrapper runtime-invoke\|DependencyInjection' | sed 's/ \[0x.*//' | head -n 14 | cut -c1-200
     done
+    echo '== the last exceptions before the second failed view'
+    grep -a 'EXCEPTION handling' /home/pbi.log | grep -a -v 'Pkcs12\|private key' | grep -a -B6 -m1 'ReportViewInteropHost' | sed 's/^\[[^]]*\] *//' | cut -c1-200
     echo '== its message and the resolver'
     sed -n "$n,$((n + 12))p" /home/pbi.log | cut -c1-300
 fi
