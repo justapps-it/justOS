@@ -16,6 +16,7 @@ pub fn decode(data: &[u8]) -> Option<Canvas> {
         let kind = &data[i + 4..i + 8];
         let body = data.get(i + 8..i + 8 + len)?;
         match kind {
+            b"IHDR" if body.len() < 13 => return None,
             b"IHDR" => {
                 w = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
                 h = u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize;
@@ -23,7 +24,9 @@ pub fn decode(data: &[u8]) -> Option<Canvas> {
                 ctype = body[9];
                 interlace = body[12];
             }
-            b"PLTE" => palette = body.chunks(3).map(|c| 0xFF00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect(),
+            b"PLTE" => {
+                palette = body.chunks_exact(3).map(|c| 0xFF00_0000 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect()
+            }
             b"tRNS" => trns = body.to_vec(),
             b"IDAT" => idat.extend_from_slice(body),
             b"IEND" => break,
@@ -34,13 +37,13 @@ pub fn decode(data: &[u8]) -> Option<Canvas> {
     if w == 0 || h == 0 || w * h > MAX_PIXELS {
         return None;
     }
-    let raw = justzip::zlib(&idat)?;
-    let channels = match ctype {
-        0 => 1,
-        2 => 3,
-        3 => 1,
-        4 => 2,
-        6 => 4,
+    // The depths each colour type allows (PNG specification, table 11.1).
+    let channels = match (ctype, depth) {
+        (0, 1 | 2 | 4 | 8 | 16) => 1,
+        (2, 8 | 16) => 3,
+        (3, 1 | 2 | 4 | 8) => 1,
+        (4, 8 | 16) => 2,
+        (6, 8 | 16) => 4,
         _ => return None,
     };
     let bpp = (channels * depth as usize).div_ceil(8).max(1);
@@ -50,6 +53,12 @@ pub fn decode(data: &[u8]) -> Option<Canvas> {
     } else {
         &[(0, 0, 1, 1)]
     };
+    // What the lines take, so that a few kilobytes cannot unpack to
+    // gigabytes; some encoders write a little more than that.
+    let lines = passes.iter().filter(|p| p.0 < w && p.1 < h);
+    let need: usize =
+        lines.map(|&(x0, y0, dx, dy)| (((w - x0).div_ceil(dx) * channels * depth as usize).div_ceil(8) + 1) * (h - y0).div_ceil(dy)).sum();
+    let raw = justzip::zlib_up_to(&idat, need + 64 * 1024)?;
     let mut at = 0;
     for &(x0, y0, dx, dy) in passes {
         if x0 >= w || y0 >= h {

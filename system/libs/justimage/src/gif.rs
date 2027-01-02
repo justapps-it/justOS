@@ -10,7 +10,7 @@ pub fn decode(d: &[u8]) -> Option<Canvas> {
     if w == 0 || h == 0 || w * h > MAX_PIXELS {
         return None;
     }
-    let flags = d[10];
+    let flags = *d.get(10)?;
     let mut i = 13;
     let mut global: Vec<u32> = Vec::new();
     if flags & 0x80 != 0 {
@@ -26,8 +26,9 @@ pub fn decode(d: &[u8]) -> Option<Canvas> {
                 let label = *d.get(i + 1)?;
                 i += 2;
                 if label == 0xF9 && d.get(i) == Some(&4) {
-                    if d[i + 1] & 1 != 0 {
-                        transparent = Some(d[i + 4]);
+                    let b = d.get(i + 1..i + 5)?;
+                    if b[0] & 1 != 0 {
+                        transparent = Some(b[3]);
                     }
                 }
                 // Skip the sub-blocks.
@@ -42,6 +43,9 @@ pub fn decode(d: &[u8]) -> Option<Canvas> {
                 let fy = u16::from_le_bytes([b[2], b[3]]) as usize;
                 let fw = u16::from_le_bytes([b[4], b[5]]) as usize;
                 let fh = u16::from_le_bytes([b[6], b[7]]) as usize;
+                if fw * fh > MAX_PIXELS {
+                    return None;
+                }
                 let f = b[8];
                 i += 10;
                 let mut pal = global.clone();
@@ -130,10 +134,19 @@ fn lzw(data: &[u8], min: u32, max: usize) -> Vec<u8> {
             break;
         }
         let Some(p) = prev else {
+            // The first code is a byte: nothing else is known yet.
+            if code > end {
+                break;
+            }
             out.push(suffix[code as usize]);
             prev = Some(code);
             continue;
         };
+        // Only the code about to be made may be met before it is there. One
+        // further on is damage, and could make a chain that never ends.
+        if code > next {
+            break;
+        }
         let known = code < next;
         let mut c = if known { code } else { p };
         stack.clear();

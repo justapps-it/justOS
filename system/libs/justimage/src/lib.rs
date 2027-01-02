@@ -157,4 +157,66 @@ mod tests {
         let c = yuv::nv12(&nv12, 2, 2).expect("nv12");
         assert!(c.px.iter().all(|&p| p == c.px[0] && (p >> 8) & 0xFF == p & 0xFF));
     }
+
+    fn png(ihdr: &[u8], more: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, body) in core::iter::once(&(b"IHDR", ihdr)).chain(more) {
+            out.extend((body.len() as u32).to_be_bytes());
+            out.extend(*kind);
+            out.extend(*body);
+            out.extend([0; 4]);
+        }
+        out
+    }
+
+    #[test]
+    fn damaged_pngs_are_refused() {
+        // A header cut short, a palette that is not whole, a depth that
+        // does not exist.
+        assert!(decode(&png(&[0, 0, 0, 1], &[])).is_none());
+        let line = justzip::deflate_zlib(&[0, 0]);
+        assert!(decode(&png(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0], &[(b"PLTE", &[1, 2, 3, 4]), (b"IDAT", &line)])).is_some());
+        assert!(decode(&png(&[0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0], &[(b"IDAT", &line)])).is_none());
+        // A pixel that unpacks to megabytes.
+        let bomb = justzip::deflate_zlib(&alloc::vec![0; 4 << 20]);
+        assert!(decode(&png(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0], &[(b"IDAT", &bomb)])).is_none());
+    }
+
+    #[test]
+    fn damaged_jpegs_do_not_stop_the_system() {
+        let good = encode_jpeg(&[0xFF80_4020; 64], 8, 8, 8, 80);
+        assert!(decode(&good).is_some());
+        for cut in 0..good.len() {
+            let _ = decode(&good[..cut]);
+        }
+        // Every byte of it, damaged.
+        for i in 2..good.len() {
+            for v in [0, 1, 0x7F, 0xFF, good[i] ^ 0x11] {
+                let mut d = good.clone();
+                d[i] = v;
+                let _ = decode(&d);
+            }
+        }
+        // Segments with nothing in them.
+        for m in [0xC0, 0xDA, 0xDD, 0xDB, 0xC4] {
+            let _ = decode(&[0xFF, 0xD8, 0xFF, m, 0, 2, 0, 0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_gif_code_from_the_future_ends_the_picture() {
+        // 8 x 8, codes of 3 bits: clear, 0, then 7 when the next is 6, and
+        // on until 7 is made from itself.
+        let mut d = b"GIF89a\x40\0\x40\0\x80\0\0\0\0\0\xFF\xFF\xFF\x2C\0\0\0\0\x40\0\x40\0\0\x02".to_vec();
+        let codes = [4u32, 0, 7, 0, 7, 7, 7, 7];
+        let bits = codes.iter().enumerate().fold(0u32, |a, (i, c)| a | c << (3 * i));
+        d.push(64);
+        d.extend(&bits.to_le_bytes()[..3]);
+        d.extend([0xFF; 61]);
+        d.extend([0, 0x3B]);
+        assert!(decode(&d).is_some());
+        // A frame of 65535 x 65535 in a picture of 64 x 64.
+        d[24..28].fill(0xFF);
+        assert!(decode(&d).is_none());
+    }
 }

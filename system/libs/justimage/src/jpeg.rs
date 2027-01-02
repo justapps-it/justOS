@@ -108,7 +108,9 @@ impl Bits<'_> {
         if s == 0 {
             return 0;
         }
-        let v = self.bits(s.min(16)) as i32;
+        // A table may say anything; a value has 16 bits at most.
+        let s = s.min(16);
+        let v = self.bits(s) as i32;
         if v < (1 << (s - 1)) {
             v - (1 << s) + 1
         } else {
@@ -119,7 +121,8 @@ impl Bits<'_> {
     fn decode(&mut self, h: &Huff) -> Option<u8> {
         self.fill();
         let look = (self.acc >> 24) as usize;
-        let f = h.fast[look];
+        // No table: the file names one it never gave.
+        let f = *h.fast.get(look)?;
         if f != 0 {
             let len = (f >> 8) as u32;
             self.acc <<= len;
@@ -305,6 +308,10 @@ fn decode_frame(d: &[u8]) -> Option<Canvas> {
                 }
             }
             0xC0 | 0xC1 | 0xC2 => {
+                // One frame in a file.
+                if seg.len() < 6 || !comps.is_empty() {
+                    return None;
+                }
                 progressive = m == 0xC2;
                 h = u16::from_be_bytes([seg[1], seg[2]]) as usize;
                 w = u16::from_be_bytes([seg[3], seg[4]]) as usize;
@@ -327,25 +334,29 @@ fn decode_frame(d: &[u8]) -> Option<Canvas> {
                 }
             }
             0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return None,
-            0xDD => restart = u16::from_be_bytes([seg[0], seg[1]]) as usize,
+            0xDD => restart = u16::from_be_bytes([*seg.first()?, *seg.get(1)?]) as usize,
             0xEE => {
                 if seg.starts_with(b"Adobe") && seg.len() >= 12 {
                     adobe = Some(seg[11]);
                 }
             }
             0xDA => {
-                let ns = seg[0] as usize;
+                let ns = *seg.first()? as usize;
                 let mut sc: Vec<usize> = Vec::new();
                 for k in 0..ns {
-                    let id = seg[1 + k * 2];
-                    let t = seg[2 + k * 2];
+                    let id = *seg.get(1 + k * 2)?;
+                    let t = *seg.get(2 + k * 2)?;
                     let ci = comps.iter().position(|c| c.id == id)?;
                     comps[ci].td = (t >> 4) as usize & 3;
                     comps[ci].ta = (t & 15) as usize & 3;
                     sc.push(ci);
                 }
                 let p = 1 + ns * 2;
-                let (ss, se, ah, al) = (seg[p] as usize, seg[p + 1] as usize, seg[p + 2] >> 4, seg[p + 2] & 15);
+                let &[ss, se, a] = seg.get(p..p + 3)? else { return None };
+                let (ss, se, ah, al) = (ss as usize, se as usize, a >> 4, a & 15);
+                if progressive && (ss > se || se > 63 || al > 13) {
+                    return None;
+                }
                 let mut bits = Bits { d, pos: i + 2 + len, acc: 0, n: 0, marker: false };
                 for c in comps.iter_mut() {
                     c.pred = 0;
@@ -450,7 +461,7 @@ fn scan(
         if !progressive {
             let t = bits.decode(&dc[c.td])?;
             let diff = bits.receive_extend(t as u32);
-            c.pred += diff;
+            c.pred = c.pred.wrapping_add(diff);
             data[0] = c.pred as i16;
             let mut k = 1;
             while k < 64 {
@@ -475,7 +486,7 @@ fn scan(
             if ah == 0 {
                 let t = bits.decode(&dc[c.td])?;
                 let diff = bits.receive_extend(t as u32);
-                c.pred += diff;
+                c.pred = c.pred.wrapping_add(diff);
                 data[0] = (c.pred << al) as i16;
             } else if bits.bit() != 0 {
                 data[0] |= (1 << al) as i16;
@@ -606,19 +617,23 @@ fn scan(
     }
 }
 
-const fn f2f(x: f64) -> i32 {
-    (x * 4096.0 + 0.5) as i32
+/// The transform's numbers. A good file's fit easily; a damaged one's may
+/// go round, and give a wrong colour.
+type Num = core::num::Wrapping<i32>;
+
+const fn f2f(x: f64) -> Num {
+    core::num::Wrapping((x * 4096.0 + 0.5) as i32)
 }
 
 #[inline(always)]
-fn idct_1d(s: [i32; 8]) -> ([i32; 4], [i32; 4]) {
+fn idct_1d(s: [Num; 8]) -> ([Num; 4], [Num; 4]) {
     let p2 = s[2];
     let p3 = s[6];
     let p1 = (p2 + p3) * f2f(0.5411961);
     let t2 = p1 + p3 * f2f(-1.847759065);
     let t3 = p1 + p2 * f2f(0.765366865);
-    let t0 = (s[0] + s[4]) * 4096;
-    let t1 = (s[0] - s[4]) * 4096;
+    let t0 = (s[0] + s[4]) * core::num::Wrapping(4096);
+    let t1 = (s[0] - s[4]) * core::num::Wrapping(4096);
     let x0 = t0 + t3;
     let x3 = t0 - t3;
     let x1 = t1 + t2;
@@ -646,17 +661,19 @@ fn idct_1d(s: [i32; 8]) -> ([i32; 4], [i32; 4]) {
 
 /// The 8x8 inverse DCT (as in the IJG integer "islow" method).
 fn idct(d: &[i32; 64], out: &mut [u8], stride: usize) {
-    let mut v = [0i32; 64];
+    let n = core::num::Wrapping::<i32>;
+    let d = d.map(n);
+    let mut v = [n(0); 64];
     for i in 0..8 {
-        if (1..8).all(|r| d[r * 8 + i] == 0) {
-            let dc = d[i] * 4;
+        if (1..8).all(|r| d[r * 8 + i] == n(0)) {
+            let dc = d[i] * n(4);
             for r in 0..8 {
                 v[r * 8 + i] = dc;
             }
             continue;
         }
         let ([x0, x1, x2, x3], [t0, t1, t2, t3]) = idct_1d([d[i], d[8 + i], d[16 + i], d[24 + i], d[32 + i], d[40 + i], d[48 + i], d[56 + i]]);
-        let (x0, x1, x2, x3) = (x0 + 512, x1 + 512, x2 + 512, x3 + 512);
+        let (x0, x1, x2, x3) = (x0 + n(512), x1 + n(512), x2 + n(512), x3 + n(512));
         v[i] = (x0 + t3) >> 10;
         v[56 + i] = (x0 - t3) >> 10;
         v[8 + i] = (x1 + t2) >> 10;
@@ -669,10 +686,10 @@ fn idct(d: &[i32; 64], out: &mut [u8], stride: usize) {
     for r in 0..8 {
         let row = [v[r * 8], v[r * 8 + 1], v[r * 8 + 2], v[r * 8 + 3], v[r * 8 + 4], v[r * 8 + 5], v[r * 8 + 6], v[r * 8 + 7]];
         let ([x0, x1, x2, x3], [t0, t1, t2, t3]) = idct_1d(row);
-        let bias = 65536 + (128 << 17);
+        let bias = n(65536 + (128 << 17));
         let (x0, x1, x2, x3) = (x0 + bias, x1 + bias, x2 + bias, x3 + bias);
         let o = &mut out[r * stride..r * stride + 8];
-        let c = |v: i32| (v >> 17).clamp(0, 255) as u8;
+        let c = |v: Num| (v.0 >> 17).clamp(0, 255) as u8;
         o[0] = c(x0 + t3);
         o[7] = c(x0 - t3);
         o[1] = c(x1 + t2);
