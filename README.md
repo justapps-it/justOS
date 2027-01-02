@@ -126,6 +126,9 @@ package and photographed on justOS:
 <tr>
 <td colspan="2"><img src="docs/screenshots/winapps/kicad.jpg" alt="KiCad's first-run setup on justOS" width="100%"><br><sub>KiCad (the Windows version; it also has a Linux one)</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/winapps/affinity.jpg" alt="Affinity, by Canva, at its sign-in page, running on justOS" width="100%"><br><sub>Affinity, by Canva, at its sign-in page</sub></td>
+</tr>
 </table>
 
 Also opened in our tests: Word (it asks you to sign in with your Microsoft
@@ -187,7 +190,6 @@ function of every program.
 | AutoCAD 2027 | installs; in one try it opens a drawing and then shows a .NET error dialog whose buttons are off the screen, in another its window stays empty: not usable yet |
 | TreeSize Free | opens and scans a folder it is given, but the bar at its top is missing (Wine does not draw the Windows Ribbon), so there is no menu to choose a folder |
 | FL Studio | opens in trial mode, but in some tries it freezes while loading |
-| Affinity | installs and its process runs, but no window appears (without a real GPU; not verified with one) |
 | ABB RobotStudio | does not install: its installer checks requirements with a Windows PowerShell script, a Microsoft component Wine does not have |
 | SketchUp 2025 | does not install: its installer stops with "Invalid handle" while preparing its packages (cause not found yet) |
 | Camtasia | installs, but its own startup check says "Unable to start" (cause not found yet) |
