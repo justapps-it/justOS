@@ -1,0 +1,8 @@
+# Temporary: name lookups of Adobe's sign-in hosts. size=20G.
+# download dns.sh repo:scripts/gui/src/dnsprobe.sh
+serial cd sys:/usr/bin
+serial ./sh /home/dns.sh
+until 900 dnsprobe-done
+serial cd sys:/usr/lib/wine
+serial shutdown
+wait 30
