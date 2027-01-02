@@ -38,4 +38,11 @@ if [ -n "$n" ]; then
     echo '== its message and the resolver'
     sed -n "$n,$((n + 12))p" /home/pbi.log | cut -c1-300
 fi
+echo '== the engine'
+for f in $(find /home/.wine/drive_c/users -name 'msmdsrv*.log' -o -name 'msmdsrv.port.txt' 2>/dev/null | head -n 3); do
+    echo "-- $f"
+    tr -d '\000' < "$f" | grep -a -i 'error\|fail\|denied\|exit' | tail -n 8 | cut -c1-260
+done
+grep -a -i 'msmdsrv.*err\|AS Process.*exited' /home/pbi.log | head -n 3 | cut -c1-200
+./wine64 'Z:\home\tlsprobe.exe' 2>/dev/null | grep -a '^tls'
 echo powerbi-errors-done
