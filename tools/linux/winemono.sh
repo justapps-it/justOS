@@ -41,7 +41,11 @@ if [ ! -f "$CACHE/out/$STAMP" ]; then
         --exclude='*/mono/mcs/class/*' "wine-mono-$VERSION/mono"
     for p in "$HERE"/winemono/*.patch; do patch -s -d "$SRC" -p2 < "$p"; done
     echo "winemono: building (log: $CACHE/build.log)"
+    # Not "( ... ) || ...": the shell ignores set -e in there, and a failed
+    # build went on to leave empty DLLs in the image.
+    set +e
     (
+        set -e
         export WINEPREFIX=/dev/null
         cd "$SRC"
         NOCONFIGURE=1 ./autogen.sh
@@ -70,7 +74,10 @@ if [ ! -f "$CACHE/out/$STAMP" ]; then
             # Wine's mark of a DLL of its own (wine-mono's mark-wine-builtin.sh).
             printf 'Wine builtin DLL\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' | dd of="$dll" bs=1 seek=64 count=32 conv=notrunc status=none
         done
-    ) > "$CACHE/build.log" 2>&1 || { echo "winemono: the build failed; the end of $CACHE/build.log:" >&2; tail -n 40 "$CACHE/build.log" >&2; exit 1; }
+    ) > "$CACHE/build.log" 2>&1
+    status=$?
+    set -e
+    [ $status = 0 ] || { echo "winemono: the build failed; the end of $CACHE/build.log:" >&2; grep -m5 ' error' "$CACHE/build.log" >&2; tail -n 40 "$CACHE/build.log" >&2; exit 1; }
     rm -rf "$CACHE/build" "$CACHE/$TAR"
     touch "$CACHE/out/$STAMP"
 fi
