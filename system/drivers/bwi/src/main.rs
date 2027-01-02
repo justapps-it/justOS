@@ -9,7 +9,11 @@
 
 use bwi_hw::fw::{self, FirmwareSet};
 use bwi_hw::phy;
-use bwi_hw::regs::{CORE_80211, PCI_BAR0_WIN, SSB_TMSLOW_80211_PHY_CLKEN};
+use bwi_hw::regs::{
+    CC_CAPABILITIES, CC_CLKSTSTR, CC_SYSCLKCTL, CC_SYSCLKCTL_IDLPEN, CC_SYSCLKCTL_PLLEN, CORE_80211, CORE_PCIE, GEN_IRQ_REASON, MAC_CTL,
+    MAC_CTL_AWAKE, MAC_CTL_GMODE, MAC_CTL_HWPS, MAC_CTL_IHR_ENABLED, PCI_BAR0_WIN, RADIO_HWENABLED_HI, RADIO_HWENABLED_LO, SSB_ENUM_BASE,
+    SSB_TMSLOW, SSB_TMSLOW_80211_GMODE, SSB_TMSLOW_80211_PHY_CLKEN, SSB_TMSLOW_80211_PHY_RESET, SSB_TMSLOW_FGC,
+};
 use bwi_hw::ssb::Backplane;
 use bwi_hw::{sprom, ssb, Io};
 use justdrv::{DeviceInfo, Mmio, Pci, Status, E_IO, E_NODEV, E_NOMEM, RES_MEMORY};
@@ -106,19 +110,98 @@ fn probe(dev: &DeviceInfo) -> Status {
     }
 
     if let Some(core) = dot11 {
-        ssb::core_enable(&io, core.base, SSB_TMSLOW_80211_PHY_CLKEN);
+        // Power up ChipCommon rev 17 (pre-PMU, PCTL) fast clock via CC_SYSCLKCTL (0x00C0).
+        io.set_window(SSB_ENUM_BASE);
+        let cc_caps = io.read32(CC_CAPABILITIES);
+        let cc_gpio_in = io.read32(0x0060);
+        let cc_gpio_out = io.read32(0x0064);
+        let cc_sysclk_before = io.read32(CC_SYSCLKCTL);
+        if cc_sysclk_before != u32::MAX {
+            let fast = (cc_sysclk_before & !CC_SYSCLKCTL_IDLPEN) | CC_SYSCLKCTL_PLLEN;
+            io.write32(CC_SYSCLKCTL, fast);
+            let _ = io.read32(CC_SYSCLKCTL);
+            io.delay_us(2000);
+        }
+        let cc_sysclk_after = io.read32(CC_SYSCLKCTL);
+        let cc_clkststr = io.read32(CC_CLKSTSTR);
+        let pcie_tmslow = if let Some(pcie) = bp.find(CORE_PCIE) {
+            io.set_window(pcie.base);
+            io.read32(SSB_TMSLOW)
+        } else {
+            0
+        };
+        justdrv::info!(
+            "stage 4b: cc_caps={:#010x} gpio_in={:#010x} gpio_out={:#010x} sysclk={:#010x}->{:#010x} clkst={:#010x} pcie_tmslow={:#010x}",
+            cc_caps,
+            cc_gpio_in,
+            cc_gpio_out,
+            cc_sysclk_before,
+            cc_sysclk_after,
+            cc_clkststr,
+            pcie_tmslow
+        );
+
+        // Match Linux b43_ssb_wireless_core_reset + b43_phy_take_out_of_reset:
+        // 1. Enable core in G-mode with PHY clock on and PHY held in reset; wait 2 ms for PLL.
+        ssb::core_enable(&io, core.base, SSB_TMSLOW_80211_GMODE | SSB_TMSLOW_80211_PHY_CLKEN | SSB_TMSLOW_80211_PHY_RESET);
+        io.delay_us(2000);
+        // 2. Assert FGC while clearing both PHY_RESET and PHY_CLKEN (0x20030000); wait 1 ms.
+        let mut tmslow_on = io.read32(SSB_TMSLOW);
+        tmslow_on |= SSB_TMSLOW_FGC;
+        tmslow_on &= !(SSB_TMSLOW_80211_PHY_RESET | SSB_TMSLOW_80211_PHY_CLKEN);
+        io.write32(SSB_TMSLOW, tmslow_on);
+        let _ = io.read32(SSB_TMSLOW);
+        io.delay_us(1000);
+        // 3. Clear FGC and enable PHY_CLKEN (0x20050000); wait 1 ms.
+        tmslow_on &= !SSB_TMSLOW_FGC;
+        tmslow_on |= SSB_TMSLOW_80211_PHY_CLKEN;
+        io.write32(SSB_TMSLOW, tmslow_on);
+        let _ = io.read32(SSB_TMSLOW);
+        io.delay_us(1000);
+
         // Switch BAR0 back to the 802.11 core before reading PHY/Radio registers
         // (sprom::read_and_parse leaves PCI_BAR0_WIN pointing at ChipCommon).
         io.set_window(core.base);
+        let win_rb = pci.read32(PCI_BAR0_WIN);
+        let tmslow_rb = io.read32(SSB_TMSLOW);
+
+        // Enable G-PHY mode, internal hardware registers (IHR_ENABLED), and wake MAC/PHY before probing PHY_VER.
+        let mac_ctl = io.read32(MAC_CTL);
+        if mac_ctl != u32::MAX {
+            io.write32(MAC_CTL, (mac_ctl | MAC_CTL_GMODE | MAC_CTL_IHR_ENABLED | MAC_CTL_AWAKE) & !MAC_CTL_HWPS);
+            io.delay_us(1000);
+        }
+        let mac_ctl_rb = io.read32(MAC_CTL);
+        let phy_ver_raw = io.read16(phy::PHY_VER);
+
         let phy_info = phy::probe(&io);
         justdrv::info!(
-            "stage 5: 802.11 core rev {} enabled={}, PHY type={} rev={}, Radio {:04x} rev {}",
+            "stage 5: 802.11 core rev {} enabled={}, win={:#010x}, tmslow={:#010x}, mac_ctl={:#010x}, phy_ver={:#06x}, PHY type={} rev={}, Radio {:04x} rev {}",
             core.rev,
             ssb::core_is_enabled(&io, core.base),
+            win_rb,
+            tmslow_rb,
+            mac_ctl_rb,
+            phy_ver_raw,
             phy_info.phy_type,
             phy_info.phy_rev,
             phy_info.radio_id,
             phy_info.radio_rev
+        );
+        justdrv::info!(
+            "stage 5b: dump [000]={:#010x} [020]={:#010x} [120]={:#010x} [158]={:#010x} [160]={:#010x} [380]={:#010x} [3c0]={:#010x} [3e0]={:#010x} [3f4]={:#010x} [3f8]={:#010x} [498]={:#010x} [f90]={:#010x}",
+            io.read32(0x0000),
+            io.read32(0x0020),
+            io.read32(0x0120),
+            io.read32(0x0158),
+            io.read32(0x0160),
+            io.read32(0x0380),
+            io.read32(0x03c0),
+            io.read32(0x03e0),
+            io.read32(0x03f4),
+            io.read32(0x03f8),
+            io.read32(0x0498),
+            io.read32(0x0f90)
         );
     }
 
@@ -158,6 +241,28 @@ fn probe(dev: &DeviceInfo) -> Status {
                 }
             }
             let _ = phy::set_channel(&io, 1);
+            let phy_ver_post = io.read16(phy::PHY_VER);
+            let phy_ver32_post = io.read32(phy::PHY_VER);
+            let phy_radio_post = io.read16(phy::PHY_RADIO);
+            let rf_hi = io.read32(RADIO_HWENABLED_HI);
+            let rf_lo = io.read16(RADIO_HWENABLED_LO);
+            let rf_lo32 = io.read32(0x0498);
+            let irq_reason = io.read32(GEN_IRQ_REASON);
+            let phy_post = phy::probe(&io);
+            justdrv::info!(
+                "stage 7b: post-fw phy_ver={:#06x} phy_ver32={:#010x} phy_radio={:#06x} rf_hi={:#010x} rf_lo={:#06x} rf_lo32={:#010x} irq={:#010x} PHY type={} rev={} Radio {:04x} rev {}",
+                phy_ver_post,
+                phy_ver32_post,
+                phy_radio_post,
+                rf_hi,
+                rf_lo,
+                rf_lo32,
+                irq_reason,
+                phy_post.phy_type,
+                phy_post.phy_rev,
+                phy_post.radio_id,
+                phy_post.radio_rev
+            );
             justdrv::info!("stage 7: PSM microcode & initvals uploaded, tuned ch 1; DMA TX/RX + wifi_register pending hardware test");
         }
     } else {
