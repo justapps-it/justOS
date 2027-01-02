@@ -8,7 +8,7 @@ no Windows Runtime: when an assembly of that name was put in Mono's
 framework folder, load it.
 
 diff --git a/dlls/mscoree/metahost.c b/dlls/mscoree/metahost.c
-index 262a985..93e6572 100644
+index 262a985..bccc4cd 100644
 --- a/dlls/mscoree/metahost.c
 +++ b/dlls/mscoree/metahost.c
 @@ -137,6 +137,9 @@ static void (CDECL *wine_mono_install_assembly_preload_hook_v2)(WineMonoAssembly
@@ -29,15 +29,17 @@ index 262a985..93e6572 100644
  
          lstrcpyW(mono_etc_path, mono_path);
          lstrcatW(mono_etc_path, etc);
-@@ -1872,6 +1876,23 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
+@@ -1872,6 +1876,25 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
          }
      }
  
 +    /* A Windows Runtime contract assembly (Windows.Foundation.UniversalApiContract
-+     * and the like) is referenced without a public key, so no GAC has it:
-+     * take the one in Mono's framework folder, if it was put there. */
-+    if (!strncmp(assemblyname, "Windows.", 8) && strlen(assemblyname) > 16 &&
-+        !strcmp(assemblyname + strlen(assemblyname) - 8, "Contract"))
++     * and the like) is referenced without a public key, so no GAC has it, and
++     * Wine Mono has no System.Runtime.WindowsRuntime: take the one in Mono's
++     * framework folder, if it was put there. */
++    if (!strcmp(assemblyname, "System.Runtime.WindowsRuntime") ||
++        (!strncmp(assemblyname, "Windows.", 8) && strlen(assemblyname) > 16 &&
++         !strcmp(assemblyname + strlen(assemblyname) - 8, "Contract")))
 +    {
 +        char file[MAX_PATH];
 +
