@@ -7,12 +7,10 @@ sleep 240
 echo '== log files'
 ls -l /home/ff*
 cat /home/ff*.moz_log* 2>/dev/null > /home/ffall
-echo '== lookups'
-grep -a 'auth.services' /home/ffall | grep -a -i 'resolv\|lookup\|DNS' | head -n 8 | cut -c1-220
-echo '== sockets and errors'
-grep -a 'auth.services' /home/ffall | grep -a -i 'socket\|state\|fail\|error' | head -n 12 | cut -c1-220
-echo '== last of them'
-grep -a 'auth.services' /home/ffall | tail -n 8 | cut -c1-220
-echo '== statuses'
-grep -a -o 'HTTP/[0-9.]* [0-9][0-9][0-9]' /home/ffall | sort | uniq -c
+echo '== http3'
+grep -a 'Http3\|neqo\|QUIC\|UDP\|Udp' /home/ffall | cut -c28-230 | head -n 14
+echo '== http3 last'
+grep -a 'Http3\|neqo\|QUIC\|UDP\|Udp' /home/ffall | cut -c1-230 | tail -n 8
+echo '== errors'
+grep -a 'rv=8\|reason=8\|NS_ERROR\|NS_BINDING' /home/ffall | cut -c28-230 | head -n 12
 echo ffprobe-done
