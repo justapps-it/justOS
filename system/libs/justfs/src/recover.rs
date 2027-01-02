@@ -70,7 +70,7 @@ impl<D: BlockDevice> Fs<D> {
             if node.extent_count as usize > MAX_EXTENTS {
                 continue;
             }
-            let extents = match self.load_extents(&node) {
+            let extents = match self.raw_extents(&node) {
                 Ok(extents) => extents,
                 Err(Error::Io) => return Err(Error::Io),
                 Err(_) => continue,

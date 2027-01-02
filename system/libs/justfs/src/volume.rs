@@ -8,7 +8,7 @@
 //! them empty). Only `read_link`, `set_mode` and `symlink` have no meaning
 //! everywhere: they have defaults, as have the path helpers.
 
-use crate::{BlockDevice, DirEntry, Error, Kind, Node, NodeId, Result, BLOCK_SIZE, MAX_LINKS, ROOT};
+use crate::{room_for, BlockDevice, DirEntry, Error, Kind, Node, NodeId, Result, BLOCK_SIZE, MAX_LINKS, ROOT};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -80,7 +80,7 @@ pub trait FileSystem {
 
     fn read_all(&mut self, id: NodeId) -> Result<Vec<u8>> {
         let size = self.node(id)?.size as usize;
-        let mut data = vec![0u8; size];
+        let mut data = room_for(size)?;
         let mut done = 0;
         while done < size {
             let n = self.read(id, done as u64, &mut data[done..])?;

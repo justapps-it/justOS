@@ -61,6 +61,8 @@ fn slots_for(len: usize) -> usize {
     1 + len.saturating_sub(HEAD_NAME).div_ceil(CONT_NAME)
 }
 pub const ROOT: NodeId = 1;
+/// The longest target of a symbolic link, in bytes.
+const MAX_TARGET: usize = 4096;
 
 pub type NodeId = u32;
 pub type Block = [u8; BLOCK_SIZE];
@@ -82,6 +84,17 @@ pub enum Error {
     Io,
     /// A path went through too many symbolic links (or a loop of them).
     Loop,
+    /// The file is larger than the free memory.
+    NoMemory,
+}
+
+/// `size` zeros, or an error when the memory has no room for them: a file
+/// may be larger than it (or damaged, and say so).
+fn room_for(size: usize) -> Result<Vec<u8>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(size).map_err(|_| Error::NoMemory)?;
+    v.resize(size, 0);
+    Ok(v)
 }
 
 impl Error {
@@ -101,6 +114,7 @@ impl Error {
             Error::Corrupt => "corrupt file system",
             Error::Io => "I/O error",
             Error::Loop => "too many links",
+            Error::NoMemory => "not enough memory",
         }
     }
 }
@@ -805,7 +819,19 @@ impl<D: BlockDevice> Fs<D> {
     // ------------------------------------------------------------------
     // Extents
 
+    /// A node's extents, which all lie inside the volume (or the node is
+    /// damaged).
     fn load_extents(&mut self, node: &Node) -> Result<Vec<Extent>> {
+        let out = self.raw_extents(node)?;
+        let total = self.sb.block_count;
+        if node.indirect as u64 >= total || out.iter().any(|e| e.start as u64 + e.len as u64 > total) {
+            return Err(Error::Corrupt);
+        }
+        Ok(out)
+    }
+
+    /// The extents as the disk has them, wherever they point.
+    fn raw_extents(&mut self, node: &Node) -> Result<Vec<Extent>> {
         let n = node.extent_count as usize;
         if n > MAX_EXTENTS {
             return Err(Error::Corrupt);
@@ -1025,7 +1051,12 @@ impl<D: BlockDevice> Fs<D> {
         if node.is_dir() {
             return Err(Error::IsDir);
         }
-        let mut out = vec![0u8; node.size as usize];
+        // Every byte of a file has a block: one larger than the volume is
+        // damaged, and its size must not be asked of the memory.
+        if node.size > self.sb.block_count * BLOCK_SIZE as u64 {
+            return Err(Error::Corrupt);
+        }
+        let mut out = room_for(node.size as usize)?;
         self.read_node(&node, 0, &mut out)?;
         Ok(out)
     }
@@ -1292,6 +1323,9 @@ impl<D: BlockDevice> Fs<D> {
         if !node.is_link() {
             return Err(Error::InvalidName);
         }
+        if node.size > MAX_TARGET as u64 {
+            return Err(Error::Corrupt);
+        }
         let mut raw = vec![0u8; node.size as usize];
         self.read_node(&node, 0, &mut raw)?;
         Ok(String::from_utf8_lossy(&raw).into_owned())
@@ -1299,7 +1333,7 @@ impl<D: BlockDevice> Fs<D> {
 
     /// Creates a symbolic link at `path` pointing to `target`.
     pub fn symlink(&mut self, path: &str, target: &str) -> Result<NodeId> {
-        if target.is_empty() || target.len() > 4096 {
+        if target.is_empty() || target.len() > MAX_TARGET {
             return Err(Error::InvalidName);
         }
         let (dir, name) = self.lookup_parent(path)?;
@@ -1483,9 +1517,15 @@ impl<D: BlockDevice> Fs<D> {
         }
         // A directory cannot move inside itself.
         let mut up = new_dir;
+        let mut steps = 0;
         while up != ROOT {
             if up == id {
                 return Err(Error::InvalidName);
+            }
+            // Parents that go round in a circle: a damaged volume.
+            steps += 1;
+            if steps > self.sb.node_count {
+                return Err(Error::Corrupt);
             }
             up = self.node(up)?.parent;
         }
@@ -1573,11 +1613,21 @@ impl<D: BlockDevice> Fs<D> {
             if node.kind == Kind::Free {
                 continue;
             }
-            let extents = self.load_extents(&node)?;
-            if node.indirect != 0 {
+            let Ok(extents) = self.raw_extents(&node) else {
+                problems += 1;
+                continue;
+            };
+            let total = self.sb.block_count;
+            if node.indirect as u64 >= total {
+                problems += 1;
+            } else if node.indirect != 0 {
                 problems += mark(&mut seen, node.indirect as u64);
             }
             for e in &extents {
+                if e.start as u64 + e.len as u64 > total {
+                    problems += 1;
+                    continue;
+                }
                 for b in e.start as u64..e.start as u64 + e.len as u64 {
                     problems += mark(&mut seen, b);
                 }
@@ -2078,5 +2128,34 @@ mod tests {
         // A smaller one is used whole.
         assert_eq!(Superblock::plan(1 << 20, "small", 0).unwrap().block_count, 1 << 20);
         assert!(Superblock::plan(16, "tiny", 0).is_err());
+    }
+
+    #[test]
+    fn damaged_nodes_are_errors() {
+        let mut fs = fs(512);
+        let file = fs.write_file("f", &[7; 5000]).unwrap();
+        let link = fs.symlink("l", "f").unwrap();
+        // Sizes no volume this large can have.
+        for id in [file, link] {
+            let mut node = fs.node(id).unwrap();
+            node.size = 1 << 48;
+            fs.write_node(id, &node).unwrap();
+        }
+        assert_eq!(fs.read_all(file), Err(Error::Corrupt));
+        assert_eq!(fs.read_link(link), Err(Error::Corrupt));
+        // Blocks past the end of the volume.
+        let mut node = fs.node(file).unwrap();
+        node.size = 5000;
+        node.extents[0].start = u32::MAX - 1;
+        fs.write_node(file, &node).unwrap();
+        assert_eq!(fs.read_all(file), Err(Error::Corrupt));
+        assert_eq!(fs.truncate(file, 0), Err(Error::Corrupt));
+        assert!(fs.check().unwrap() > 0);
+    }
+
+    #[test]
+    fn a_file_too_large_for_the_memory_is_an_error() {
+        assert_eq!(room_for(usize::MAX), Err(Error::NoMemory));
+        assert_eq!(room_for(3), Ok(vec![0; 3]));
     }
 }
