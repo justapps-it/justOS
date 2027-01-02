@@ -28,9 +28,9 @@ serial ./wine64 reg add "HKLM\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureL
 serial ./wine64 reg add "HKLM\SOFTWARE\Policies\Adobe\Adobe Acrobat\DC\FeatureLockDown" /v bIsSCReducedModeEnforcedEx /t REG_DWORD /d 1 /f
 serial ./wine64 reg add "HKLM\SOFTWARE\Policies\Adobe\Acrobat Reader\DC\FeatureLockDown" /v bAcroSuppressUpsell /t REG_DWORD /d 1 /f
 wait 10
-serial ./wine64 cmd /c dir /s /b "C:\Program Files\Adobe\*.exe"
+serial ./wine64 cmd /c dir /s /b "C:\Program Files (x86)\Adobe\*.exe"
 wait 10
-serial ./wine64 cmd /c "if exist "C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe" (start "" "C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe" Z:\home\paper.pdf) else (start "" "C:\Program Files\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe" Z:\home\paper.pdf)"
+serial ./wine64 cmd /c start "" "C:\Program Files (x86)\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe" Z:\home\paper.pdf
 wait 240
 shot reader1
 key esc
@@ -59,7 +59,7 @@ wait 15
 shot reader-find
 serial ./wine64 tasklist
 wait 20
-serial ./wine64 taskkill /f /t /im Acrobat.exe
+serial ./wine64 taskkill /f /t /im AcroRd32.exe
 wait 15
 serial shutdown
 wait 30
