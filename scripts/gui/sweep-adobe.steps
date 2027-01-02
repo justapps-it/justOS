@@ -13,7 +13,7 @@ serial export WAYLAND_DISPLAY=wayland-0
 serial export XDG_RUNTIME_DIR=/home/tmp
 serial cd sys:/usr/bin
 serial cd sys:/usr/bin
-serial ./sh /home/sweep.sh dng dngsetup.exe /S
+serial ./sh /home/sweep.sh dng dngsetup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 until 900 dng-opened
 wait 90
 shot dng1
@@ -22,6 +22,8 @@ serial ./sh /home/sweep.sh editions adesetup.exe /S
 until 900 editions-opened
 wait 90
 shot editions1
+serial ./sh -c "ls '/home/.wine/drive_c/Program Files (x86)/Adobe'; grep -a -v 'waylanddrv\|fixme' /home/editions.in | cut -c1-200 | tail -n 8"
+wait 10
 serial cd sys:/usr/lib/wine
 serial shutdown
 wait 30
